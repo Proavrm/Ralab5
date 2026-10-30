@@ -223,7 +223,9 @@ class QsseImportService:
                         continue
 
                     sheet_count += 1
-                    for row_index, row_map, raw_row in parsed_rows:
+                    for position, (row_index, row_map, raw_row) in enumerate(parsed_rows):
+                        previous_raw = parsed_rows[position - 1][2] if position else None
+                        next_raw = parsed_rows[position + 1][2] if position + 1 < len(parsed_rows) else None
                         record = self._build_record(
                             source=source,
                             source_name=source_name,
@@ -232,6 +234,8 @@ class QsseImportService:
                             row_index=row_index,
                             row_map=row_map,
                             raw_row=raw_row,
+                            previous_raw=previous_raw,
+                            next_raw=next_raw,
                             spec=spec,
                             file_hash=file_hash,
                         )
@@ -618,6 +622,8 @@ class QsseImportService:
         raw_row: dict[str, Any],
         spec: SheetSpec | None,
         file_hash: str,
+        previous_raw: dict[str, Any] | None = None,
+        next_raw: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         normalized_row = {self._normalize_key(key): value for key, value in row_map.items()}
         record_kind = spec.record_kind if spec else self._record_kind_for_sheet(sheet_key)
@@ -654,6 +660,11 @@ class QsseImportService:
                 saisie_date = generic_date
             if not event_date:
                 event_date = generic_date
+
+        generic_date = self._align_date_from_neighbors(generic_date, raw_row, previous_raw, next_raw)
+        event_date = self._align_date_from_neighbors(event_date, raw_row, previous_raw, next_raw)
+        closed_date = self._align_date_from_neighbors(closed_date, raw_row, previous_raw, next_raw)
+        saisie_date = self._align_date_from_neighbors(saisie_date, raw_row, previous_raw, next_raw)
 
         data = {
             "source_file": source_name,
@@ -1095,6 +1106,56 @@ class QsseImportService:
         normalized = normalized.replace(",", " ")
         normalized = re.sub(r"\s+", " ", normalized)
         return normalized.strip()
+
+    def _align_date_from_neighbors(
+        self,
+        value: str,
+        raw_row: dict[str, Any] | None,
+        previous_raw: dict[str, Any] | None,
+        next_raw: dict[str, Any] | None,
+    ) -> str:
+        """Complete a cut-off year from the cells above and below in the same column.
+
+        09/09/206 stays incomplete unless both neighbouring cells are dates in 2026.
+        A complete year, such as 12/12/2025, is left unchanged.
+        """
+        text = str(value or "").strip()
+        french = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{2,3})", text)
+        if french is None or not raw_row or previous_raw is None or next_raw is None:
+            return text
+
+        column = next(
+            (str(key) for key, cell in raw_row.items() if self._clean(cell) == text),
+            None,
+        )
+        if column is None:
+            return text
+
+        above_year = self._explicit_cell_year(previous_raw.get(column))
+        below_year = self._explicit_cell_year(next_raw.get(column))
+        if above_year is None or above_year != below_year:
+            return text
+
+        day_text, month_text, _year_token = french.groups()
+        try:
+            parsed = date(above_year, int(month_text), int(day_text))
+        except ValueError:
+            return text
+        return datetime(parsed.year, parsed.month, parsed.day).isoformat()
+
+    def _explicit_cell_year(self, value: Any) -> Optional[int]:
+        if isinstance(value, datetime):
+            return value.year
+        if isinstance(value, date):
+            return value.year
+        text = self._clean(value)
+        iso_match = re.match(r"^(\d{4})-\d{2}-\d{2}", text)
+        if iso_match:
+            return int(iso_match.group(1))
+        french_match = re.fullmatch(r"\d{1,2}/\d{1,2}/(\d{4})", text)
+        if french_match:
+            return int(french_match.group(1))
+        return None
 
     def _clean(self, value: Any) -> str:
         if value is None:

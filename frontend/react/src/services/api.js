@@ -705,8 +705,15 @@ export const qualiteApi = {
       return api.postForm(`/qualite/qsse/records/${Number(recordId)}/documents`, form)
     },
     deleteDocument: (documentId) => api.delete(`/qualite/qsse/documents/${Number(documentId)}`),
-      refreshLive: (replaceExisting = true) =>
-          api.post(`/qualite/qsse/refresh-live?replace_existing=${replaceExisting ? 'true' : 'false'}`, {}),
+      refreshLive: (file, year, replaceExisting = true) => {
+          const form = new FormData()
+          form.append('file', file)
+          const params = new URLSearchParams({
+              year: String(year),
+              replace_existing: replaceExisting ? 'true' : 'false',
+          })
+          return api.postForm(`/qualite/qsse/refresh-live?${params}`, form)
+      },
   },
   equipment:  {
       list:   () => api.get('/qualite/equipment'),

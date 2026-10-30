@@ -7,6 +7,7 @@ from datetime import datetime
 import io
 import json
 import secrets
+import zipfile
 from pathlib import Path
 from typing import Optional, Any
 from pydantic import BaseModel
@@ -26,12 +27,17 @@ from app.repositories.qualite_repository import (
     get_stats,
 )
 from app.core.database import connect_qsse_db
+from openpyxl.utils.exceptions import InvalidFileException
+
 from app.services.qsse_import_service import QsseImportService, WorkbookSource
 from app.services.qsse_rex_draft_service import QsseRexDraftService
 
 router = APIRouter()
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 QSSE_STORAGE_ROOT = PROJECT_ROOT / "storage" / "qsse"
+QSSE_LIVE_WORKBOOK_ROOT = PROJECT_ROOT / "storage" / "documents" / "qsse"
+QSSE_LIVE_WORKBOOK_EXTENSIONS = {".xlsx"}
+QSSE_LIVE_WORKBOOK_SIZE_LIMIT = 40 * 1024 * 1024
 QSSE_ATTACHMENTS_ROOT = QSSE_STORAGE_ROOT / "fnc"
 QSSE_ATTACHMENT_EXTENSIONS = {".pdf"}
 QSSE_ATTACHMENT_SIZE_LIMIT = 25 * 1024 * 1024
@@ -1311,12 +1317,42 @@ def qsse_analysis_stats(
             return None
     
     def get_quarter_from_date(date_str: str) -> Optional[str]:
-        """Retourne 'Q1', 'Q2', 'Q3', 'Q4' à partir d'une date YYYY-MM-DD"""
-        if not date_str or len(date_str) < 7:
+        """Retourne '2026-Q1' à partir d'une date ISO ou JJ/MM/AAAA. Une date illisible est ignorée."""
+        raw = str(date_str or "").strip()
+        if not raw or raw == "/":
             return None
-        month = int(date_str[5:7])
+
+        year_part: Optional[int] = None
+        month: Optional[int] = None
+        if len(raw) >= 10 and raw[4] == "-" and raw[7] == "-":
+            try:
+                year_part = int(raw[:4])
+                month = int(raw[5:7])
+            except ValueError:
+                return None
+        elif len(raw) >= 8 and raw[2] == "/" and raw[5] == "/":
+            try:
+                month = int(raw[3:5])
+                year_text = raw[6:10]
+                if len(year_text) == 4 and year_text.isdigit():
+                    year_part = int(year_text)
+                elif len(raw) == 8 and raw[6:8].isdigit():
+                    year_part = 2000 + int(raw[6:8])
+                else:
+                    return None
+            except ValueError:
+                return None
+        else:
+            try:
+                parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            year_part = parsed.year
+            month = parsed.month
+
+        if year_part is None or month is None or not 1 <= month <= 12:
+            return None
         quarter = (month - 1) // 3 + 1
-        year_part = date_str[:4]
         return f"{year_part}-Q{quarter}"
     
     def fetch_year_data(
@@ -1557,17 +1593,51 @@ def generate_qsse_record_rex_draft(record_id: int):
     }
 
 
-@router.post("/qsse/refresh-live")
-def qsse_refresh_live(replace_existing: bool = Query(True)):
-    workbook_path = PROJECT_ROOT / "storage" / "documents" / "Suivi des indicateurs 2026.xlsx"
-    service = QsseImportService()
+def _safe_qsse_workbook_name(original_name: str) -> str:
+    raw_name = Path(original_name or "").name.replace("\\", "_").replace("/", "_").strip()
+    cleaned = []
+    for char in raw_name:
+        if char in '<>:"|?*' or ord(char) < 32:
+            cleaned.append("_")
+        else:
+            cleaned.append(char)
+    name = "".join(cleaned).strip(" .")
+    suffix = Path(name).suffix.lower()
+    stem = Path(name).stem.strip(" .")
+    if not name or not stem or suffix not in QSSE_LIVE_WORKBOOK_EXTENSIONS or name in {".", ".."}:
+        raise HTTPException(status_code=400, detail="Nom de fichier invalide. Utilisez un fichier XLSX.")
+    return name
 
+
+@router.post("/qsse/refresh-live")
+async def qsse_refresh_live(
+    file: UploadFile = File(...),
+    year: int = Query(...),
+    replace_existing: bool = Query(True),
+):
+    source_year = int(year)
+    if source_year < 2000 or source_year > 2100:
+        raise HTTPException(status_code=400, detail="Année invalide.")
+
+    safe_name = _safe_qsse_workbook_name(file.filename or "")
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Fichier vide.")
+    if len(content) > QSSE_LIVE_WORKBOOK_SIZE_LIMIT:
+        raise HTTPException(status_code=400, detail="Fichier trop volumineux (max 40 Mo).")
+
+    target_dir = QSSE_LIVE_WORKBOOK_ROOT / str(source_year)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    workbook_path = target_dir / safe_name
+    workbook_path.write_bytes(content)
+
+    service = QsseImportService()
     try:
         result = service.import_sources(
             (
                 WorkbookSource(
                     path=workbook_path,
-                    source_year=2026,
+                    source_year=source_year,
                     source_mode="live",
                 ),
             ),
@@ -1575,9 +1645,13 @@ def qsse_refresh_live(replace_existing: bool = Query(True)):
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (InvalidFileException, zipfile.BadZipFile) as exc:
+        raise HTTPException(status_code=400, detail="Fichier Excel illisible. Utilisez un XLSX valide.") from exc
 
     return {
-        "message": "QSSE 2026 refreshed successfully.",
+        "message": f"QSSE {source_year} refreshed successfully.",
+        "year": source_year,
+        "source_file": safe_name,
         "replace_existing": bool(replace_existing),
         "result": result,
     }

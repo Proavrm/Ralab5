@@ -1316,6 +1316,7 @@ export default function TabQSSE({
   const rootRef = useRef(null)
   const attachmentInputRef = useRef(null)
   const analysisPptInputRef = useRef(null)
+  const sourceInputRef = useRef(null)
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
   const [yearFilter, setYearFilter] = useState(String(new Date().getFullYear()))
@@ -1343,6 +1344,21 @@ export default function TabQSSE({
   const detailRef = useRef(null)
   const effectiveWorkspaceMode = forcedWorkspaceMode || workspaceMode
   const includeHistoricalBacklog = !hideBacklog
+
+  const { data: qsseYearOverview = {} } = useQuery({
+    queryKey: ['qsse-overview-years'],
+    queryFn: () => qualiteApi.qsse.overview({}),
+  })
+
+  const yearOptions = useMemo(() => {
+    const currentYear = new Date().getFullYear()
+    const years = new Set([currentYear, currentYear + 1])
+    for (const row of qsseYearOverview.years || []) {
+      const value = Number(row?.source_year)
+      if (value >= 2000 && value <= 2100) years.add(value)
+    }
+    return [...years].sort((left, right) => right - left)
+  }, [qsseYearOverview.years])
 
   const { data: recordsResp = {} } = useQuery({
     queryKey: ['qsse-records', yearFilter, search],
@@ -1606,23 +1622,58 @@ export default function TabQSSE({
   })
 
   const refreshLiveMutation = useMutation({
-    mutationFn: () => qualiteApi.qsse.refreshLive(true),
-    onSuccess: (payload) => {
+    mutationFn: ({ file, year }) => qualiteApi.qsse.refreshLive(file, year, true),
+    onSuccess: (payload, variables) => {
       const inserted = Number(payload?.result?.inserted_count || 0)
+      const sourceName = payload?.source_file || variables.file?.name || 'fichier'
+      const yearLabel = payload?.year || variables.year
       setRefreshLiveNotice({
         type: 'success',
-        text: `Actualisation 2026 terminée: ${inserted} ligne${inserted > 1 ? 's' : ''} reimportée${inserted > 1 ? 's' : ''}.`,
+        text: `Actualisation ${yearLabel} terminée: ${inserted} ligne${inserted > 1 ? 's' : ''} importée${inserted > 1 ? 's' : ''} depuis ${sourceName}.`,
       })
       queryClient.invalidateQueries({ queryKey: ['qsse-records'] })
       queryClient.invalidateQueries({ queryKey: ['qsse-analysis-stats'] })
+      queryClient.invalidateQueries({ queryKey: ['qsse-overview-years'] })
     },
     onError: (error) => {
       setRefreshLiveNotice({
         type: 'error',
-        text: error?.message || 'Impossible d\'actualiser la source 2026.',
+        text: error?.message || 'Impossible d\'actualiser la source.',
       })
     },
   })
+
+  const openSourcePicker = () => {
+    if (yearFilter === 'ALL') {
+      setRefreshLiveNotice({
+        type: 'error',
+        text: 'Choisissez une année avant d\'actualiser la source.',
+      })
+      return
+    }
+    setRefreshLiveNotice(null)
+    sourceInputRef.current?.click()
+  }
+
+  const handleSourceFile = (file) => {
+    if (!file) return
+    if (yearFilter === 'ALL') {
+      setRefreshLiveNotice({
+        type: 'error',
+        text: 'Choisissez une année avant d\'actualiser la source.',
+      })
+      return
+    }
+    if (!String(file.name || '').toLowerCase().endsWith('.xlsx')) {
+      setRefreshLiveNotice({
+        type: 'error',
+        text: 'Seuls les fichiers XLSX sont acceptés.',
+      })
+      return
+    }
+    setRefreshLiveNotice(null)
+    refreshLiveMutation.mutate({ file, year: Number(yearFilter) })
+  }
 
   const handleAttachmentFile = (file) => {
     if (!file || !selectedRecordId || !selectedSupportsAttachments) return
@@ -1816,9 +1867,9 @@ export default function TabQSSE({
 
           <select className="select" value={yearFilter} onChange={(e) => setYearFilter(e.target.value)}>
             <option value="ALL">Toutes années</option>
-            <option value="2026">2026</option>
-            <option value="2025">2025</option>
-            <option value="2024">2024</option>
+            {yearOptions.map((year) => (
+              <option key={year} value={String(year)}>{year}</option>
+            ))}
           </select>
 
           <select className="select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
@@ -1875,14 +1926,22 @@ export default function TabQSSE({
           <button
             type="button"
             className="btn"
-            onClick={() => {
-              setRefreshLiveNotice(null)
-              refreshLiveMutation.mutate()
-            }}
+            onClick={openSourcePicker}
             disabled={refreshLiveMutation.isPending}
           >
-            {refreshLiveMutation.isPending ? 'Actualisation…' : 'Actualiser source 2026'}
+            {refreshLiveMutation.isPending ? 'Actualisation…' : 'Actualiser source'}
           </button>
+          <input
+            ref={sourceInputRef}
+            hidden
+            type="file"
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            onChange={(event) => {
+              const file = event.target.files?.[0] || null
+              handleSourceFile(file)
+              event.target.value = ''
+            }}
+          />
 
           <div className="toolbar-right">
             <span className="toolbar-count">

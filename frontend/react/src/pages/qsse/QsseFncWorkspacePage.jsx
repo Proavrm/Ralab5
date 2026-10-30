@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
@@ -42,6 +42,7 @@ function extractYearCount(yearRows, targetYear) {
 
 export default function QsseFncWorkspacePage({ context = 'qualite' }) {
   const qc = useQueryClient()
+  const sourceInputRef = useRef(null)
   const [year, setYear] = useState('ALL')
   const [register, setRegister] = useState('ALL')
   const [search, setSearch] = useState('')
@@ -67,23 +68,58 @@ export default function QsseFncWorkspacePage({ context = 'qualite' }) {
   })
 
   const refreshLiveMutation = useMutation({
-    mutationFn: () => qualiteApi.qsse.refreshLive(true),
-    onSuccess: (payload) => {
+    mutationFn: ({ file, sourceYear }) => qualiteApi.qsse.refreshLive(file, sourceYear, true),
+    onSuccess: (payload, variables) => {
       const inserted = payload?.result?.inserted_count || 0
+      const sourceName = payload?.source_file || variables.file?.name || 'ficheiro'
+      const yearLabel = payload?.year || variables.sourceYear
       setNotice({
         type: 'success',
-        text: `Atualização 2026 concluída: ${inserted} linhas reimportadas da fonte live.`,
+        text: `Atualização ${yearLabel} concluída: ${inserted} linhas importadas desde ${sourceName}.`,
       })
       qc.invalidateQueries({ queryKey: ['qualite-qsse-overview'] })
       qc.invalidateQueries({ queryKey: ['qualite-qsse-records'] })
+      qc.invalidateQueries({ queryKey: ['qsse-overview-years'] })
     },
     onError: (error) => {
       setNotice({
         type: 'error',
-        text: error?.message || 'Falha ao atualizar a fonte live 2026.',
+        text: error?.message || 'Falha ao atualizar a fonte.',
       })
     },
   })
+
+  const openSourcePicker = () => {
+    if (year === 'ALL') {
+      setNotice({
+        type: 'error',
+        text: 'Escolha um ano antes de atualizar a fonte.',
+      })
+      return
+    }
+    setNotice(null)
+    sourceInputRef.current?.click()
+  }
+
+  const handleSourceFile = (file) => {
+    if (!file) return
+    if (year === 'ALL') {
+      setNotice({
+        type: 'error',
+        text: 'Escolha um ano antes de atualizar a fonte.',
+      })
+      return
+    }
+    if (!String(file.name || '').toLowerCase().endsWith('.xlsx')) {
+      setNotice({
+        type: 'error',
+        text: 'Só são aceites ficheiros XLSX.',
+      })
+      return
+    }
+    setNotice(null)
+    refreshLiveMutation.mutate({ file, sourceYear: Number(year) })
+  }
 
   const totals = overviewQuery.data?.totals || {}
   const yearRows = overviewQuery.data?.years || []
@@ -93,6 +129,15 @@ export default function QsseFncWorkspacePage({ context = 'qualite' }) {
   const records2025 = totals.records_2025 ?? extractYearCount(yearRows, 2025)
   const records2026 = totals.records_2026 ?? extractYearCount(yearRows, 2026)
   const latestLiveRun = overviewQuery.data?.latest_live_run
+  const yearOptions = useMemo(() => {
+    const currentYear = new Date().getFullYear()
+    const years = new Set([currentYear, currentYear + 1])
+    for (const row of yearRows) {
+      const value = Number(row?.source_year)
+      if (value >= 2000 && value <= 2100) years.add(value)
+    }
+    return [...years].sort((left, right) => right - left)
+  }, [yearRows])
 
   const pageMeta = useMemo(() => {
     if (context === 'dashboard') {
@@ -128,11 +173,22 @@ export default function QsseFncWorkspacePage({ context = 'qualite' }) {
         <Button
           variant="primary"
           size="sm"
-          onClick={() => refreshLiveMutation.mutate()}
+          onClick={openSourcePicker}
           disabled={refreshLiveMutation.isPending}
         >
-          {refreshLiveMutation.isPending ? 'Atualizando…' : 'Atualizar fonte 2026'}
+          {refreshLiveMutation.isPending ? 'Atualizando…' : 'Atualizar fonte'}
         </Button>
+        <input
+          ref={sourceInputRef}
+          hidden
+          type="file"
+          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          onChange={(event) => {
+            const file = event.target.files?.[0] || null
+            handleSourceFile(file)
+            event.target.value = ''
+          }}
+        />
       </FicheTopbar>
 
       <FicheMain className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
@@ -188,9 +244,10 @@ export default function QsseFncWorkspacePage({ context = 'qualite' }) {
               onChange={(event) => setYear(event.target.value)}
               className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
             >
-              <option value="ALL">2025 + 2026</option>
-              <option value="2026">2026 (live)</option>
-              <option value="2025">2025 (archive)</option>
+              <option value="ALL">Todos os anos</option>
+              {yearOptions.map((optionYear) => (
+                <option key={optionYear} value={String(optionYear)}>{optionYear}</option>
+              ))}
             </select>
           </div>
           <div className="flex flex-col gap-1">
