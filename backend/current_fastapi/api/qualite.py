@@ -7,26 +7,91 @@ from datetime import datetime
 import io
 import json
 import secrets
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Optional, Any
 from pydantic import BaseModel
-from fastapi import APIRouter, HTTPException, Query, Depends, UploadFile, File
+from fastapi import APIRouter, Header, HTTPException, Query, Depends, UploadFile, File
 from app.models.qualite import (
     EquipmentCreateSchema, EquipmentUpdateSchema, EquipmentResponseSchema,
+    EquipmentQualifySchema, EquipmentSuggestionApplySchema, EquipmentBulkResultSchema,
+    EquipmentTypeCatalogSchema, EquipmentTypeSuggestionSchema,
     MetrologyCreateSchema, MetrologyUpdateSchema, MetrologyResponseSchema,
+    MetrologyPlanCreateSchema, MetrologyPlanUpdateSchema, MetrologyPlanResponseSchema,
+    MetrologyReferenceWriteSchema, MetrologyReferenceUpdateSchema, MetrologyReferenceResponseSchema,
+    ApplyReferenceSchema, FrequencyParseSchema, PlanPhaseChangeSchema,
+    MetrologyDocumentCreateSchema, MetrologyDocumentResponseSchema,
+    MetrologyStatusSchema,
     ProcedureCreateSchema, ProcedureUpdateSchema, ProcedureResponseSchema,
     StandardCreateSchema, StandardUpdateSchema, StandardResponseSchema,
     NcCreateSchema, NcUpdateSchema, NcResponseSchema,
-    CATEGORIES_EQ, STATUTS_EQ, CONTROL_TYPES, CONTROL_STATUTS,
+    CATEGORIES_EQ, STATUTS_EQ, CONTROL_TYPES, CONTROL_STATUTS, METROLOGY_MODES,
     PROC_FAMILIES, STD_FAMILIES, DOC_STATUTS, NC_SOURCES, NC_SEVERITES, NC_STATUTS,
 )
 from app.repositories.qualite_repository import (
     EquipmentRepository, MetrologyRepository,
+    MetrologyPlanRepository, MetrologyDocumentRepository,
     ProcedureRepository, StandardRepository, NcRepository,
     get_stats,
 )
-from app.core.database import connect_qsse_db
+from app.repositories.metrology_reference_repository import MetrologyReferenceRepository
+from app.services.metrology_frequency import parse_frequency
+from app.services.metrology_staged_frequency import StagedFrequencyError, change_plan_phase
+from app.services.metrology_reference_import import compact_preview, finalize_summary, preview_workbook
+from app.services.metrology_check_calc import FormulaError
+from app.services.metrology_check_service import (
+    CheckTemplateInUseError,
+    CheckValidationError,
+    MetrologyCheckService,
+)
+from app.services.metrology_check_import import preview_check_workbook
+from app.models.metrology_check import (
+    CheckParameterWrite,
+    CheckSessionStart,
+    CheckSessionWrite,
+    CheckTemplateUpdate,
+    CheckTemplateValidate,
+    CheckTemplateWrite,
+)
+from app.services.metrology_status import (
+    AmbiguousMetrologyPlanError,
+    MetrologyPlanLinkError,
+    fetch_status,
+)
+from app.services.equipment_retention import EquipmentRetentionError, MetrologyPlanInUseError
+from app.services.equipment_type_catalog import recognized_types, suggest_equipment_type
+from app.repositories.laboratoires_repository import LaboratoiresRepository
+from app.core.database import connect_qsse_db, ensure_qsse_schema, get_db_path
+from app.services.equipment_usability import assess_equipment
+from app.models.norme_referentiel import (
+    ALIAS_ORIGINS,
+    EDITION_LIFECYCLES,
+    AliasCreateSchema,
+    DocumentCreateSchema,
+    DocumentPathSchema,
+    DocumentResponseSchema,
+    DocumentStatusSchema,
+    DocumentUpdateSchema,
+    ManualNormeStatusSchema,
+    NormesDossierSchema,
+    EditionResponseSchema,
+    EditionUpdateSchema,
+    EditionWriteSchema,
+    FamilleAssignSchema,
+    FamilleResponseSchema,
+    EssaiApplicationResponseSchema,
+    EssaiApplicationUpdateSchema,
+    NormeCreateSchema,
+    NormeDuplicateGroupSchema,
+    NormeResponseSchema,
+    NormeUpdateSchema,
+    ReferenceEditionSchema,
+)
+from app.repositories.norme_referentiel_repository import NormeReferentielError, NormeReferentielRepository
+from app.services.norme_excel_import import plan_norme_workbook
+from app.services.norme_excel_preview import store_norme_address_file, store_norme_workbook
+import sqlite3
 from openpyxl.utils.exceptions import InvalidFileException
 
 from app.services.qsse_import_service import QsseImportService, WorkbookSource
@@ -70,8 +135,13 @@ QSSE_EDITABLE_COLUMN_FIELDS = {
 
 _eq    = EquipmentRepository()
 _metro = MetrologyRepository()
+_references = MetrologyReferenceRepository()
+_checks = MetrologyCheckService()
+_plans = MetrologyPlanRepository()
+_docs  = MetrologyDocumentRepository()
 _proc  = ProcedureRepository()
 _std   = StandardRepository()
+_normes = NormeReferentielRepository()
 _nc    = NcRepository()
 _qsse_rex = QsseRexDraftService()
 
@@ -372,6 +442,128 @@ class QsseRecordCellUpdateSchema(BaseModel):
     aliases: list[str] = []
 
 
+class QsseMeetingCreateSchema(BaseModel):
+    title: str = "Réunion exploitation FNC"
+    meeting_type: str = "exploitation"
+    statut: str = "Planifie"
+    date_debut: str
+    date_fin: Optional[str] = None
+    lieu: str = ""
+    labo_code: str = ""
+    organisateur: str = ""
+    ordre_du_jour: str = ""
+    notes: str = ""
+    source_year: Optional[int] = None
+    reference: Optional[str] = None
+
+
+class QsseMeetingUpdateSchema(BaseModel):
+    title: Optional[str] = None
+    meeting_type: Optional[str] = None
+    statut: Optional[str] = None
+    date_debut: Optional[str] = None
+    date_fin: Optional[str] = None
+    lieu: Optional[str] = None
+    labo_code: Optional[str] = None
+    organisateur: Optional[str] = None
+    ordre_du_jour: Optional[str] = None
+    notes: Optional[str] = None
+    source_year: Optional[int] = None
+    reference: Optional[str] = None
+    qsse_analysis_document_id: Optional[int] = None
+
+
+QSSE_MEETING_TYPES = {"exploitation", "codir", "autre"}
+QSSE_MEETING_STATUTS = {"A planifier", "Planifie", "En cours", "Termine", "Annule"}
+
+
+def _parse_qsse_meeting_date(value: Any, *, field_name: str = "date") -> str:
+    text = str(value or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail=f"{field_name} obligatoire (YYYY-MM-DD).")
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date().isoformat()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"{field_name} invalide: {text}") from exc
+
+
+def _normalize_qsse_meeting_type(value: Any) -> str:
+    text = str(value or "exploitation").strip().lower() or "exploitation"
+    if text not in QSSE_MEETING_TYPES:
+        raise HTTPException(status_code=400, detail=f"Type de réunion invalide: {value}")
+    return text
+
+
+def _normalize_qsse_meeting_statut(value: Any) -> str:
+    text = str(value or "Planifie").strip() or "Planifie"
+    aliases = {
+        "a planifier": "A planifier",
+        "planifie": "Planifie",
+        "planifiée": "Planifie",
+        "planifiee": "Planifie",
+        "en cours": "En cours",
+        "termine": "Termine",
+        "terminée": "Termine",
+        "terminee": "Termine",
+        "annule": "Annule",
+        "annulée": "Annule",
+        "annulee": "Annule",
+    }
+    key = text.lower()
+    canonical = aliases.get(key, text)
+    if canonical not in QSSE_MEETING_STATUTS:
+        raise HTTPException(status_code=400, detail=f"Statut invalide: {value}")
+    return canonical
+
+
+def _build_qsse_meeting_reference(date_debut: str, meeting_type: str) -> str:
+    year = date_debut[:4] if len(date_debut) >= 4 else str(datetime.now().year)
+    month = date_debut[5:7] if len(date_debut) >= 7 else "00"
+    prefix = "CODIR" if meeting_type == "codir" else "FNC"
+    return f"{prefix}-REU-{year}-{month}"
+
+
+def _serialize_qsse_meeting(row) -> dict[str, Any]:
+    try:
+        participants = json.loads(row["participants_json"] or "[]")
+    except Exception:
+        participants = []
+    if not isinstance(participants, list):
+        participants = []
+    return {
+        "id": int(row["id"]),
+        "reference": row["reference"] or "",
+        "title": row["title"] or "",
+        "meeting_type": row["meeting_type"] or "exploitation",
+        "statut": row["statut"] or "Planifie",
+        "date_debut": row["date_debut"] or "",
+        "date_fin": row["date_fin"] or "",
+        "lieu": row["lieu"] or "",
+        "labo_code": row["labo_code"] or "",
+        "organisateur": row["organisateur"] or "",
+        "participants": participants,
+        "ordre_du_jour": row["ordre_du_jour"] or "",
+        "notes": row["notes"] or "",
+        "qsse_analysis_document_id": int(row["qsse_analysis_document_id"]) if row["qsse_analysis_document_id"] is not None else None,
+        "source_year": int(row["source_year"] or 0),
+        "created_at": row["created_at"] or "",
+        "updated_at": row["updated_at"] or "",
+        "planning_kind": "reunion_fnc",
+        "planning_route": f"/qualite/qsse/planning?meeting={int(row['id'])}",
+    }
+
+
+def _qsse_meeting_row(conn, meeting_id: int):
+    return conn.execute(
+        """
+        SELECT *
+        FROM qsse_meetings
+        WHERE id = ?
+        """,
+        (int(meeting_id),),
+    ).fetchone()
+
+
 def _qsse_json_object(value: Any) -> dict[str, Any]:
     if not value:
         return {}
@@ -491,7 +683,10 @@ def qualite_meta():
         "categories_eq": CATEGORIES_EQ, "statuts_eq": STATUTS_EQ,
         "control_types": CONTROL_TYPES, "control_statuts": CONTROL_STATUTS,
         "proc_families": PROC_FAMILIES, "std_families": STD_FAMILIES,
-        "doc_statuts": DOC_STATUTS, "nc_sources": NC_SOURCES,
+        "doc_statuts": DOC_STATUTS,
+        "edition_lifecycles": list(EDITION_LIFECYCLES),
+        "alias_origins": list(ALIAS_ORIGINS),
+        "nc_sources": NC_SOURCES,
         "nc_severites": NC_SEVERITES, "nc_statuts": NC_STATUTS,
     }
 
@@ -505,6 +700,192 @@ def list_equipment(
     labo_code: Optional[str] = Query(None),
 ):
     return [EquipmentResponseSchema(**_to_dict(r)) for r in _eq.all(search, category, status, labo_code)]
+
+
+def _qualify_fields(data: EquipmentQualifySchema) -> dict:
+    sent = data.model_fields_set
+    fields: dict = {}
+    if "equipment_type" in sent:
+        text = str(data.equipment_type or "").strip()
+        if text:
+            fields["equipment_type"] = text
+    if "usage_scope" in sent:
+        text = str(data.usage_scope or "").strip()
+        if text:
+            if text not in ("Labo", "Terrain", "Mixte"):
+                raise HTTPException(400, "Usage invalide. Valeurs attendues : Labo, Terrain, Mixte.")
+            fields["usage_scope"] = text
+    if "labo_code" in sent:
+        text = str(data.labo_code or "").strip().upper()
+        if text:
+            if LaboratoiresRepository().get_by_code(text) is None:
+                raise HTTPException(400, f"Laboratoire inconnu du référentiel : {text}.")
+            fields["labo_code"] = text
+    if "status" in sent:
+        text = str(data.status or "").strip()
+        if text:
+            if text not in STATUTS_EQ:
+                raise HTTPException(400, "État matériel invalide.")
+            fields["status"] = text
+    if "metrology_required" in sent and data.metrology_required is not None:
+        fields["metrology_required"] = bool(data.metrology_required)
+    return fields
+
+
+@router.get("/equipment/type-catalog", response_model=EquipmentTypeCatalogSchema)
+def equipment_type_catalog():
+    used = sorted({
+        str(row.equipment_type or "").strip()
+        for row in _eq.all()
+        if str(row.equipment_type or "").strip()
+    }, key=str.casefold)
+    return EquipmentTypeCatalogSchema(used=used, recognized=recognized_types())
+
+
+@router.get("/equipment/type-suggestions", response_model=list[EquipmentTypeSuggestionSchema])
+def equipment_type_suggestions():
+    from app.services.equipment_park_closure import pending_review_codes
+    held = pending_review_codes()
+    found = []
+    for row in _eq.all():
+        if str(row.equipment_type or "").strip() or str(row.code or "") in held:
+            continue
+        suggested = suggest_equipment_type(row)
+        if not suggested:
+            continue
+        found.append(EquipmentTypeSuggestionSchema(equipment_id=row.uid, suggested_type=suggested))
+    return found
+
+
+@router.post("/equipment/qualify", response_model=EquipmentBulkResultSchema)
+def qualify_equipment(data: EquipmentQualifySchema):
+    fields = _qualify_fields(data)
+    if not fields:
+        raise HTTPException(400, "Aucun champ à modifier.")
+    updated, skipped = _eq.qualify(data.ids, fields)
+    return EquipmentBulkResultSchema(updated=updated, skipped=skipped)
+
+
+@router.post("/equipment/apply-type-suggestions", response_model=EquipmentBulkResultSchema)
+def apply_equipment_type_suggestions(data: EquipmentSuggestionApplySchema):
+    updated, skipped = _eq.apply_type_suggestions(data.ids)
+    return EquipmentBulkResultSchema(updated=updated, skipped=skipped)
+
+
+class InventoryDecisionSchema(BaseModel):
+    equipment_id: int
+    field: str
+    decision: str
+
+
+class InventoryApplySchema(BaseModel):
+    confirmed: bool = False
+    safe_only: bool = False
+    equipment_ids: list[int] = []
+    decisions: list[InventoryDecisionSchema] = []
+
+
+@router.post("/equipment/inventory-preview")
+def preview_equipment_inventory():
+    from app.services.equipment_inventory_reprise import InventoryRepriseError, build_preview
+    try:
+        return build_preview()
+    except InventoryRepriseError as exc:
+        raise HTTPException(400, exc.message) from exc
+
+
+@router.post("/equipment/inventory-apply")
+def apply_equipment_inventory(
+    data: InventoryApplySchema,
+    authorization: Optional[str] = Header(None),
+):
+    from app.services.equipment_inventory_reprise import InventoryRepriseError, apply_reprise
+    try:
+        return apply_reprise(
+            [item.model_dump() for item in data.decisions],
+            safe_only=data.safe_only,
+            confirmed=data.confirmed,
+            applied_by=_optional_validator(authorization),
+            equipment_ids=data.equipment_ids,
+        )
+    except InventoryRepriseError as exc:
+        raise HTTPException(400, exc.message) from exc
+
+
+@router.post("/equipment/inventory-rollback")
+def rollback_equipment_inventory():
+    from app.services.equipment_inventory_reprise import InventoryRepriseError, rollback_reprise
+    try:
+        return rollback_reprise()
+    except InventoryRepriseError as exc:
+        raise HTTPException(400, exc.message) from exc
+
+
+class TypeGroupApplySchema(BaseModel):
+    group_id: str
+    equipment_ids: list[int] = []
+    confirmed: bool = False
+
+
+@router.post("/equipment/type-qualification")
+def preview_equipment_type_qualification():
+    from app.services.equipment_inventory_reprise import InventoryRepriseError
+    from app.services.equipment_type_groups import build_type_qualification
+    try:
+        return build_type_qualification()
+    except InventoryRepriseError as exc:
+        raise HTTPException(400, exc.message) from exc
+
+
+@router.get("/equipment/park-closure")
+def equipment_park_closure(site_scope: str = Query("SP")):
+    from app.services.equipment_inventory_reprise import InventoryRepriseError
+    from app.services.equipment_park_closure import build_park_closure
+    try:
+        return build_park_closure(site_scope)
+    except InventoryRepriseError as exc:
+        raise HTTPException(400, exc.message) from exc
+
+
+@router.post("/equipment/type-qualification/apply")
+def apply_equipment_type_qualification(
+    data: TypeGroupApplySchema,
+    authorization: Optional[str] = Header(None),
+):
+    from app.services.equipment_inventory_reprise import InventoryRepriseError
+    from app.services.equipment_type_groups import apply_type_group
+    try:
+        return apply_type_group(
+            data.group_id,
+            data.equipment_ids,
+            confirmed=data.confirmed,
+            applied_by=_optional_validator(authorization),
+        )
+    except InventoryRepriseError as exc:
+        raise HTTPException(400, exc.message) from exc
+
+
+@router.get("/equipment-candidates")
+def equipment_candidates(role: str = Query(...), on_date: Optional[str] = Query(None)):
+    """Un seul passage : les sélecteurs d'essais reçoivent le verdict avec les candidats."""
+    from datetime import date as date_cls
+
+    from app.services.equipment_trial_selection import ROLES, list_candidates
+
+    if role not in ROLES:
+        raise HTTPException(400, "Rôle matériel inconnu.")
+    parsed = None
+    if on_date:
+        try:
+            parsed = date_cls.fromisoformat(on_date[:10])
+        except ValueError as exc:
+            raise HTTPException(400, "Date d'évaluation invalide.") from exc
+    conn = sqlite3.connect(str(get_db_path()))
+    conn.row_factory = sqlite3.Row
+    try:
+        return list_candidates(conn, role, on_date=parsed)
+    finally:
+        conn.close()
 
 
 @router.get("/equipment-options", response_model=list[EquipmentOptionSchema])
@@ -556,7 +937,10 @@ def update_equipment(uid: int, data: EquipmentUpdateSchema):
 
 @router.delete("/equipment/{uid}", status_code=204)
 def delete_equipment(uid: int):
-    _eq.delete(uid)
+    try:
+        _eq.delete(uid)
+    except EquipmentRetentionError as exc:
+        raise HTTPException(409, exc.message) from exc
 
 
 # ── Métrologie par équipement ─────────────────────────────────────────────────
@@ -570,6 +954,473 @@ def metrology_alerts(days: int = Query(60)):
     return [MetrologyResponseSchema(**_to_dict(r)) for r in _metro.alerts(days)]
 
 
+@router.get("/metrology/status", response_model=list[MetrologyStatusSchema])
+def metrology_status(
+    equipment_id: Optional[int] = Query(None),
+    labo_code: Optional[str] = Query(None),
+    situation: Optional[str] = Query(None),
+    days: Optional[int] = Query(None),
+    equipment_type: Optional[str] = Query(None),
+    control_type: Optional[str] = Query(None),
+    include_inactive: bool = Query(False),
+    include_not_applicable: bool = Query(False),
+):
+    return [
+        MetrologyStatusSchema(**row)
+        for row in fetch_status(
+            equipment_id=equipment_id,
+            labo_code=labo_code,
+            situation=situation,
+            horizon_days=days,
+            equipment_type=equipment_type,
+            control_type=control_type,
+            include_inactive=include_inactive,
+            include_not_applicable=include_not_applicable,
+        )
+    ]
+
+
+def _validate_metrology_plan(mode: Optional[str], periodicity_months: Optional[int], *, mode_sent: bool) -> None:
+    if mode_sent and mode not in (None, "") and mode not in METROLOGY_MODES:
+        raise HTTPException(400, "Mode invalide. Valeurs attendues : Interne, Externe, Mixte.")
+    if periodicity_months is not None and int(periodicity_months) < 1:
+        raise HTTPException(400, "La périodicité doit être d'au moins 1 mois.")
+
+
+@router.get("/equipment/{uid}/metrology-plans", response_model=list[MetrologyPlanResponseSchema])
+def list_metrology_plans(uid: int):
+    if not _eq.get(uid):
+        raise HTTPException(404, "Équipement non trouvé")
+    return [MetrologyPlanResponseSchema(**_to_dict(r)) for r in _plans.for_equipment(uid)]
+
+
+@router.post("/equipment/{uid}/metrology-plans", response_model=MetrologyPlanResponseSchema, status_code=201)
+def create_metrology_plan(uid: int, data: MetrologyPlanCreateSchema):
+    if not _eq.get(uid):
+        raise HTTPException(404, "Équipement non trouvé")
+    _validate_metrology_plan(data.mode, data.periodicity_months, mode_sent=True)
+    return MetrologyPlanResponseSchema(**_to_dict(_plans.create(uid, data)))
+
+
+@router.put("/metrology-plans/{uid}", response_model=MetrologyPlanResponseSchema)
+def update_metrology_plan(uid: int, data: MetrologyPlanUpdateSchema):
+    sent = data.model_fields_set
+    _validate_metrology_plan(
+        data.mode,
+        data.periodicity_months,
+        mode_sent="mode" in sent,
+    )
+    row = _plans.update(uid, data)
+    if not row:
+        raise HTTPException(404, "Règle métrologique non trouvée")
+    return MetrologyPlanResponseSchema(**_to_dict(row))
+
+
+@router.post("/metrology-plans/{uid}/phase", response_model=MetrologyPlanResponseSchema)
+def change_metrology_plan_phase(
+    uid: int,
+    data: PlanPhaseChangeSchema,
+    authorization: Optional[str] = Header(None),
+):
+    actor = _optional_validator(authorization)
+    if not actor:
+        raise HTTPException(400, "Utilisateur non identifié.")
+    from app.core.database import connect_db
+
+    conn = connect_db()
+    try:
+        change_plan_phase(conn, uid, data.phase, data.reason, actor)
+    except StagedFrequencyError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    finally:
+        conn.close()
+    row = _plans.get(uid)
+    if not row:
+        raise HTTPException(404, "Règle métrologique non trouvée")
+    return MetrologyPlanResponseSchema(**_to_dict(row))
+
+
+@router.delete("/metrology-plans/{uid}", status_code=204)
+def delete_metrology_plan(uid: int):
+    if not _plans.get(uid):
+        raise HTTPException(404, "Règle métrologique non trouvée")
+    try:
+        _plans.delete(uid)
+    except MetrologyPlanInUseError as exc:
+        raise HTTPException(409, exc.message) from exc
+
+
+def _reference_response(record) -> MetrologyReferenceResponseSchema:
+    return MetrologyReferenceResponseSchema(**_to_dict(record))
+
+
+@router.get("/metrology/references", response_model=list[MetrologyReferenceResponseSchema])
+def list_metrology_references(
+    equipment_type: Optional[str] = None,
+    control_type: Optional[str] = None,
+    mode: Optional[str] = None,
+    needs_validation: Optional[bool] = None,
+    search: Optional[str] = None,
+    include_inactive: bool = False,
+):
+    rows = _references.list(
+        equipment_type=equipment_type or None,
+        control_type=control_type or None,
+        mode=mode or None,
+        needs_validation=needs_validation,
+        search=search,
+        include_inactive=include_inactive,
+    )
+    return [_reference_response(row) for row in rows]
+
+
+@router.post("/metrology/references/parse")
+def parse_metrology_frequency(data: FrequencyParseSchema):
+    return parse_frequency(data.frequency_text)
+
+
+@router.post("/metrology/references", response_model=MetrologyReferenceResponseSchema, status_code=201)
+def create_metrology_reference(data: MetrologyReferenceWriteSchema):
+    if data.mode not in (None, "") and data.mode not in METROLOGY_MODES:
+        raise HTTPException(400, "Mode invalide. Valeurs attendues : Interne, Externe, Mixte.")
+    return _reference_response(_references.create(data))
+
+
+@router.put("/metrology/references/{uid}", response_model=MetrologyReferenceResponseSchema)
+def update_metrology_reference(uid: int, data: MetrologyReferenceUpdateSchema):
+    if data.mode not in (None, "") and data.mode not in METROLOGY_MODES:
+        raise HTTPException(400, "Mode invalide. Valeurs attendues : Interne, Externe, Mixte.")
+    row = _references.update(uid, data)
+    if not row:
+        raise HTTPException(404, "Règle de référentiel non trouvée")
+    return _reference_response(row)
+
+
+@router.post("/metrology/references/{uid}/deactivate", response_model=MetrologyReferenceResponseSchema)
+def deactivate_metrology_reference(uid: int):
+    row = _references.update(uid, MetrologyReferenceUpdateSchema(active=False))
+    if not row:
+        raise HTTPException(404, "Règle de référentiel non trouvée")
+    return _reference_response(row)
+
+
+@router.post("/equipment/{uid}/metrology-plans/from-reference", response_model=MetrologyPlanResponseSchema, status_code=201)
+def apply_metrology_reference(uid: int, data: ApplyReferenceSchema):
+    if not _eq.get(uid):
+        raise HTTPException(404, "Équipement non trouvé")
+    source = _references.get_row(data.reference_rule_id)
+    if source is None:
+        raise HTTPException(404, "Règle de référentiel non trouvée")
+    if not source["active"]:
+        raise HTTPException(409, "Cette règle de référentiel est inactive.")
+    plan = _plans.create_from_reference(uid, source, _references.links_for(data.reference_rule_id))
+    return MetrologyPlanResponseSchema(**_to_dict(plan))
+
+
+@router.post("/metrology/reference-import/preview")
+async def preview_metrology_reference_import(file: UploadFile = File(...)):
+    name = Path(file.filename or "classeur.xlsx").name
+    if Path(name).suffix.lower() not in {".xlsx", ".xlsm"}:
+        raise HTTPException(400, "Le classeur doit être un fichier .xlsx.")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Fichier vide.")
+    if len(raw) > 25 * 1024 * 1024:
+        raise HTTPException(400, "Fichier trop volumineux.")
+    handle = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx")
+    try:
+        handle.write(raw)
+        handle.close()
+        equipment = [
+            {
+                "uid": item.uid,
+                "code": item.code,
+                "label": item.label,
+                "serial_number": item.serial_number,
+                "equipment_type": item.equipment_type,
+                "category": item.category,
+                "notes": item.notes,
+                "domain": item.domain,
+            }
+            for item in _eq.all()
+        ]
+        plans = [
+            {
+                "equipment_id": item.equipment_id,
+                "control_type": item.control_type,
+                "periodicity_months": item.periodicity_months,
+                "active": item.active,
+            }
+            for item in _plans.all()
+        ]
+        labs = {item.code for item in LaboratoiresRepository().list_all()}
+        preview = finalize_summary(preview_workbook(Path(handle.name), equipment, plans, labs))
+        payload = compact_preview(preview)
+        payload["filename"] = name
+        payload["saved"] = False
+        return payload
+    finally:
+        Path(handle.name).unlink(missing_ok=True)
+
+
+def _check_call(action):
+    try:
+        return action()
+    except CheckTemplateInUseError as exc:
+        raise HTTPException(409, exc.message) from exc
+    except CheckValidationError as exc:
+        raise HTTPException(409, exc.message) from exc
+    except FormulaError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/metrology/check-templates")
+def list_check_templates(equipment_type: Optional[str] = None, include_inactive: bool = False, operational: bool = False):
+    return _checks.list_templates(
+        equipment_type=equipment_type or "",
+        include_inactive=include_inactive,
+        operational=operational,
+    )
+
+
+@router.post("/metrology/check-templates", status_code=201)
+def create_check_template(data: CheckTemplateWrite):
+    return _check_call(lambda: _checks.create_template(data))
+
+
+@router.put("/metrology/check-templates/{uid}")
+def update_check_template(uid: int, data: CheckTemplateUpdate):
+    row = _check_call(lambda: _checks.update_template(uid, data))
+    if row is None:
+        raise HTTPException(404, "Modèle de vérification non trouvé")
+    return row
+
+
+@router.put("/metrology/check-templates/{uid}/parameters/{equipment_id}")
+def set_check_parameters(uid: int, equipment_id: int, parameters: list[CheckParameterWrite]):
+    row = _check_call(lambda: _checks.set_equipment_parameters(uid, equipment_id, parameters))
+    if row is None:
+        raise HTTPException(404, "Modèle de vérification non trouvé")
+    return row
+
+
+def _optional_validator(authorization: Optional[str]) -> Optional[str]:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        return None
+    try:
+        from api.auth import _decode_token
+        payload = _decode_token(token)
+    except Exception:
+        return None
+    value = payload.get("name") or payload.get("sub")
+    text = str(value).strip() if value else ""
+    return text or None
+
+
+@router.post("/metrology/check-templates/{uid}/validate")
+def validate_check_template(
+    uid: int,
+    data: CheckTemplateValidate,
+    authorization: Optional[str] = Header(None),
+):
+    row = _check_call(lambda: _checks.validate_template(
+        uid,
+        data.acknowledgements,
+        validated_by=_optional_validator(authorization),
+    ))
+    if row is None:
+        raise HTTPException(404, "Modèle de vérification non trouvé")
+    return row
+
+
+@router.post("/metrology/check-templates/{uid}/versions", status_code=201)
+def version_check_template(uid: int, deactivate_previous: bool = True):
+    row = _check_call(lambda: _checks.new_version(uid, deactivate_previous=deactivate_previous))
+    if row is None:
+        raise HTTPException(404, "Modèle de vérification non trouvé")
+    return row
+
+
+@router.post("/metrology/check-templates/preview")
+async def preview_check_template_import(file: UploadFile = File(...)):
+    name = Path(file.filename or "constat.xlsx").name
+    if Path(name).suffix.lower() not in {".xlsx", ".xlsm"}:
+        raise HTTPException(400, "Le classeur doit être un fichier .xlsx.")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Fichier vide.")
+    handle = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx")
+    try:
+        handle.write(raw)
+        handle.close()
+        payload = preview_check_workbook(Path(handle.name))
+        payload["filename"] = name
+        return payload
+    finally:
+        Path(handle.name).unlink(missing_ok=True)
+
+
+@router.get("/equipment/{uid}/metrology-checks")
+def list_equipment_checks(uid: int):
+    if not _eq.get(uid):
+        raise HTTPException(404, "Équipement non trouvé")
+    return _checks.list_sessions(uid)
+
+
+@router.post("/equipment/{uid}/metrology-checks", status_code=201)
+def start_equipment_check(uid: int, data: CheckSessionStart):
+    if not _eq.get(uid):
+        raise HTTPException(404, "Équipement non trouvé")
+    return _check_call(lambda: _checks.start_session(uid, data))
+
+
+@router.get("/equipment/{uid}/compatible-templates")
+def compatible_check_templates(uid: int, plan_id: Optional[int] = Query(None)):
+    if not _eq.get(uid):
+        raise HTTPException(404, "Équipement non trouvé")
+    return _check_call(lambda: _checks.compatible_templates(uid, plan_id))
+
+
+@router.get("/equipment/{uid}/usability")
+def equipment_usability(uid: int):
+    conn = sqlite3.connect(str(get_db_path()))
+    conn.row_factory = sqlite3.Row
+    try:
+        row = assess_equipment(conn, uid)
+    finally:
+        conn.close()
+    if row is None:
+        raise HTTPException(404, "Équipement non trouvé")
+    return row
+
+
+@router.get("/metrology/checks/open")
+def list_open_metrology_checks():
+    return _checks.list_open_sessions()
+
+
+@router.get("/metrology/checks/{uid}")
+def get_metrology_check(uid: int):
+    row = _checks.get_session(uid)
+    if row is None:
+        raise HTTPException(404, "Vérification non trouvée")
+    return row
+
+
+@router.put("/metrology/checks/{uid}")
+def save_metrology_check(uid: int, data: CheckSessionWrite):
+    row = _check_call(lambda: _checks.save_session(uid, data))
+    if row is None:
+        raise HTTPException(404, "Vérification non trouvée")
+    return row
+
+
+@router.post("/metrology/checks/{uid}/finalize")
+def finalize_metrology_check(uid: int):
+    row = _check_call(lambda: _checks.finalize(uid, validate=False))
+    if row is None:
+        raise HTTPException(404, "Vérification non trouvée")
+    return row
+
+
+@router.post("/metrology/checks/{uid}/constat-version")
+def new_constat_version(uid: int):
+    row = _check_call(lambda: _checks.new_constat_version(uid))
+    if row is None:
+        raise HTTPException(404, "Vérification non trouvée")
+    return row
+
+
+@router.post("/metrology/checks/{uid}/validate")
+def validate_metrology_check(uid: int):
+    row = _check_call(lambda: _checks.finalize(uid, validate=True))
+    if row is None:
+        raise HTTPException(404, "Vérification non trouvée")
+    return row
+
+
+@router.get("/metrology/{uid}/documents", response_model=list[MetrologyDocumentResponseSchema])
+def list_metrology_documents(uid: int):
+    if not _metro.get(uid):
+        raise HTTPException(404, "Opération métrologique non trouvée")
+    return [MetrologyDocumentResponseSchema(**_to_dict(r)) for r in _docs.for_operation(uid)]
+
+
+METROLOGY_STORAGE_ROOT = PROJECT_ROOT / "storage" / "qualite" / "metrology"
+METROLOGY_DOCUMENT_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+METROLOGY_DOCUMENT_SIZE_LIMIT = 25 * 1024 * 1024
+
+
+def _metrology_storage_file(stored_path: str) -> Optional[Path]:
+    raw = str(stored_path or "").replace("\\", "/").lstrip("/")
+    if not raw.startswith("qualite/metrology/"):
+        return None
+    root = METROLOGY_STORAGE_ROOT.resolve()
+    target = (PROJECT_ROOT / "storage" / raw).resolve()
+    if target != root and root not in target.parents:
+        return None
+    return target
+
+
+@router.post("/metrology/{uid}/documents", response_model=MetrologyDocumentResponseSchema, status_code=201)
+def create_metrology_document(uid: int, data: MetrologyDocumentCreateSchema):
+    if not _metro.get(uid):
+        raise HTTPException(404, "Opération métrologique non trouvée")
+    return MetrologyDocumentResponseSchema(**_to_dict(_docs.create(uid, data)))
+
+
+@router.post("/metrology/{uid}/documents/upload", response_model=MetrologyDocumentResponseSchema, status_code=201)
+async def upload_metrology_document(
+    uid: int,
+    file: UploadFile = File(...),
+    document_kind: str = Query("certificat"),
+):
+    """Enregistre le fichier dans le stockage RaLab, puis une ligne qualite_metrology_documents."""
+    if not _metro.get(uid):
+        raise HTTPException(404, "Opération métrologique non trouvée")
+    original_name = Path(file.filename or "document").name
+    suffix = Path(original_name).suffix.lower()
+    if suffix not in METROLOGY_DOCUMENT_EXTENSIONS:
+        raise HTTPException(400, "Format non supporté. Utilisez un PDF ou une image.")
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "Fichier vide.")
+    if len(content) > METROLOGY_DOCUMENT_SIZE_LIMIT:
+        raise HTTPException(400, "Fichier trop volumineux (max 25 Mo).")
+
+    target_dir = METROLOGY_STORAGE_ROOT / str(int(uid))
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stored_name = f"{secrets.token_hex(12)}{suffix}"
+    target_path = target_dir / stored_name
+    target_path.write_bytes(content)
+    stored_path = f"qualite/metrology/{int(uid)}/{stored_name}"
+    try:
+        created = _docs.create(uid, MetrologyDocumentCreateSchema(
+            document_kind=(document_kind or "certificat").strip() or "certificat",
+            file_name=original_name,
+            stored_path=stored_path,
+            content_type=file.content_type or "application/octet-stream",
+        ))
+    except Exception:
+        target_path.unlink(missing_ok=True)
+        raise
+    return MetrologyDocumentResponseSchema(**_to_dict(created))
+
+
+@router.delete("/metrology/documents/{doc_uid}", status_code=204)
+def delete_metrology_document(doc_uid: int):
+    document = _docs.get(doc_uid)
+    if not document:
+        raise HTTPException(404, "Document non trouvé")
+    stored = _metrology_storage_file(document.stored_path)
+    _docs.delete(doc_uid)
+    if stored is not None and stored.is_file():
+        stored.unlink()
+
+
 @router.get("/metrology/{uid}", response_model=MetrologyResponseSchema)
 def get_metrology(uid: int):
     r = _metro.get(uid)
@@ -580,7 +1431,13 @@ def get_metrology(uid: int):
 @router.post("/equipment/{eq_uid}/metrology", response_model=MetrologyResponseSchema, status_code=201)
 def create_metrology(eq_uid: int, data: MetrologyCreateSchema):
     data.equipment_id = eq_uid
-    return MetrologyResponseSchema(**_to_dict(_metro.create(data)))
+    try:
+        created = _metro.create(data)
+    except AmbiguousMetrologyPlanError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except MetrologyPlanLinkError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return MetrologyResponseSchema(**_to_dict(created))
 
 
 @router.put("/metrology/{uid}", response_model=MetrologyResponseSchema)
@@ -661,6 +1518,296 @@ def update_standard(uid: int, data: StandardUpdateSchema):
 @router.delete("/standards/{uid}", status_code=204)
 def delete_standard(uid: int):
     _std.delete(uid)
+
+
+def _norme_or_400(action):
+    try:
+        return action()
+    except NormeReferentielError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+# ── Référentiel normatif (phase 1 : identité, alias, éditions) ───────────────
+@router.get("/normes", response_model=list[NormeResponseSchema])
+def list_normes(
+    search: Optional[str] = Query(None),
+    family: Optional[str] = Query(None),
+    attention: bool = Query(False),
+):
+    return [NormeResponseSchema(**row) for row in _normes.list(search, family, attention=attention)]
+
+
+@router.get("/normes/doublons", response_model=list[NormeDuplicateGroupSchema])
+def list_norme_duplicates():
+    return [NormeDuplicateGroupSchema(**row) for row in _normes.duplicates()]
+
+
+@router.get("/normes/familles", response_model=list[FamilleResponseSchema])
+def list_norme_familles():
+    return [FamilleResponseSchema(**row) for row in _normes.list_familles()]
+
+
+@router.post("/normes/familles", response_model=FamilleResponseSchema, status_code=201)
+def create_norme_famille(label: str = Query(...), parent_code: Optional[str] = Query(None)):
+    return FamilleResponseSchema(**_norme_or_400(lambda: _normes.create_famille(label, parent_code)))
+
+
+@router.get("/normes/documents/inventaire")
+def preview_norme_document_inventory():
+    """Lit l'inventaire de chemins. N'ouvre aucun PDF et n'enregistre aucune association."""
+    from app.services.norme_document_inventory import document_root, preview_inventory
+
+    path = PROJECT_ROOT / "storage" / "qualite" / "normes-import" / "adresse-20261020-110601.txt"
+    if not path.is_file():
+        raise HTTPException(404, "Inventaire de chemins introuvable.")
+    result = preview_inventory(path.read_text(encoding="utf-8"), _normes.inventory_norms())
+    result["source_file"] = path.name
+    result["root"] = document_root()
+    result["root_note"] = "Racine de l'installation en entreprise. Les PDF ne sont pas lus sur le poste de développement."
+    return result
+
+
+@router.post("/normes/familles/depuis-inventaire")
+def apply_inventory_families():
+    """Enregistre les familles des correspondances certaines. N'associe aucun document."""
+    from app.services.norme_document_inventory import preview_inventory
+
+    path = PROJECT_ROOT / "storage" / "qualite" / "normes-import" / "adresse-20261020-110601.txt"
+    if not path.is_file():
+        raise HTTPException(404, "Inventaire de chemins introuvable.")
+    preview = preview_inventory(path.read_text(encoding="utf-8"), _normes.inventory_norms())
+    applied = _normes.apply_inventory_families(preview["familles_proposees"])
+    applied["documents_enregistres"] = 0
+    return applied
+
+
+@router.post("/normes/documents/depuis-inventaire")
+def apply_inventory_documents():
+    """Enregistre les chemins certains, sans ouvrir les PDF et sans les marquer vérifiés."""
+    from app.services.norme_document_inventory import preview_inventory
+
+    path = PROJECT_ROOT / "storage" / "qualite" / "normes-import" / "adresse-20261020-110601.txt"
+    if not path.is_file():
+        raise HTTPException(404, "Inventaire de chemins introuvable.")
+    preview = preview_inventory(path.read_text(encoding="utf-8"), _normes.inventory_norms())
+    certain = [
+        item for item in preview["groups"]["certaine"]
+        if item.get("reason") == "code_univoque" and item.get("document_kind") != "extrait" and item.get("norme_id")
+    ]
+    applied = _normes.apply_inventory_documents(certain)
+    applied["preview_certaine"] = preview["counts"]["certaine"]
+    applied["laisses_de_cote"] = preview["counts"]["a_confirmer"] + preview["counts"]["non_identifie"]
+    return applied
+
+
+@router.get("/normes/conformite")
+def norme_conformity():
+    """Tableau de conformité. Ne modifie ni les formules ni les essais existants."""
+    return _normes.conformity()
+
+
+@router.put("/normes/essais/{application_id}", response_model=EssaiApplicationResponseSchema)
+def update_norme_essai_application(application_id: int, data: EssaiApplicationUpdateSchema):
+    row = _norme_or_400(lambda: _normes.update_essai_application(application_id, data))
+    if not row:
+        raise HTTPException(404, "Application d'essai non trouvée")
+    return EssaiApplicationResponseSchema(**row)
+
+
+NORME_EXCEL_EXTENSIONS = {".xlsx", ".xlsm"}
+NORME_EXCEL_SIZE_LIMIT = 20 * 1024 * 1024
+
+
+@router.post("/normes/import-excel/preview")
+async def preview_norme_excel(file: UploadFile = File(...)):
+    """Reçoit l'Excel envoyé depuis un autre poste. N'écrit aucune norme."""
+    original_name = Path(file.filename or "normes.xlsx").name
+    suffix = Path(original_name).suffix.lower()
+    if suffix not in NORME_EXCEL_EXTENSIONS:
+        raise HTTPException(400, "Format non supporté. Envoyez un fichier .xlsx.")
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "Fichier vide.")
+    if len(content) > NORME_EXCEL_SIZE_LIMIT:
+        raise HTTPException(400, "Fichier trop volumineux (max 20 Mo).")
+    try:
+        return store_norme_workbook(content, original_name, PROJECT_ROOT / "storage")
+    except Exception as exc:
+        raise HTTPException(400, "Le fichier Excel n'a pas pu être lu.") from exc
+
+
+NORME_ADDRESS_EXTENSIONS = {".txt", ".csv", ".md", ".log", ".text"}
+NORME_ADDRESS_SIZE_LIMIT = 2 * 1024 * 1024
+
+
+@router.post("/normes/import-adresse")
+async def receive_norme_address(file: UploadFile = File(...)):
+    """Reçoit un fichier texte avec l'adresse des normes. N'écrit aucune norme."""
+    original_name = Path(file.filename or "adresse.txt").name
+    suffix = Path(original_name).suffix.lower()
+    if suffix not in NORME_ADDRESS_EXTENSIONS:
+        raise HTTPException(400, "Format non supporté. Envoyez un fichier texte (.txt).")
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "Fichier vide.")
+    if len(content) > NORME_ADDRESS_SIZE_LIMIT:
+        raise HTTPException(400, "Fichier trop volumineux (max 2 Mo).")
+    return store_norme_address_file(content, original_name, PROJECT_ROOT / "storage")
+
+
+@router.post("/normes/import-excel/plan")
+async def plan_norme_excel(file: UploadFile = File(...)):
+    """Prévisualise l'import. N'écrit aucune norme."""
+    original_name = Path(file.filename or "normes.xlsx").name
+    suffix = Path(original_name).suffix.lower()
+    if suffix not in NORME_EXCEL_EXTENSIONS:
+        raise HTTPException(400, "Format non supporté. Envoyez un fichier .xlsx.")
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "Fichier vide.")
+    if len(content) > NORME_EXCEL_SIZE_LIMIT:
+        raise HTTPException(400, "Fichier trop volumineux (max 20 Mo).")
+    from app.core.database import get_db_path
+
+    connection = sqlite3.connect(str(get_db_path()))
+    connection.execute("PRAGMA query_only = ON")
+    try:
+        return plan_norme_workbook(content, connection, source_name=original_name)
+    except Exception as exc:
+        raise HTTPException(400, "Le fichier Excel n'a pas pu être lu.") from exc
+    finally:
+        connection.close()
+
+
+@router.get("/normes/dossier", response_model=NormesDossierSchema)
+def norme_dossier():
+    from app.services.norme_document_inventory import document_root
+
+    root = document_root()
+    return NormesDossierSchema(configured=bool(root), root=root)
+
+
+@router.get("/normes/{uid}", response_model=NormeResponseSchema)
+def get_norme(uid: int):
+    row = _normes.get(uid)
+    if not row:
+        raise HTTPException(404, "Norme non trouvée")
+    return NormeResponseSchema(**row)
+
+
+@router.post("/normes", response_model=NormeResponseSchema, status_code=201)
+def create_norme(data: NormeCreateSchema):
+    return NormeResponseSchema(**_normes.create(data))
+
+
+@router.put("/normes/{uid}/familles", response_model=NormeResponseSchema)
+def assign_norme_familles(uid: int, data: FamilleAssignSchema):
+    row = _norme_or_400(lambda: _normes.set_familles(uid, data.codes))
+    if not row:
+        raise HTTPException(404, "Norme non trouvée")
+    return NormeResponseSchema(**row)
+
+
+@router.put("/normes/{uid}/edition-reference", response_model=NormeResponseSchema)
+def set_norme_reference_edition(uid: int, data: ReferenceEditionSchema):
+    row = _norme_or_400(lambda: _normes.set_reference_edition(uid, data.edition_id))
+    if not row:
+        raise HTTPException(404, "Norme non trouvée")
+    return NormeResponseSchema(**row)
+
+
+@router.put("/normes/{uid}", response_model=NormeResponseSchema)
+def update_norme(uid: int, data: NormeUpdateSchema):
+    row = _normes.update(uid, data)
+    if not row:
+        raise HTTPException(404, "Norme non trouvée")
+    return NormeResponseSchema(**row)
+
+
+@router.get("/normes/{uid}/editions", response_model=list[EditionResponseSchema])
+def list_norme_editions(uid: int):
+    row = _normes.get(uid)
+    if not row:
+        raise HTTPException(404, "Norme non trouvée")
+    return [EditionResponseSchema(**edition) for edition in row["editions"]]
+
+
+@router.post("/normes/{uid}/editions", response_model=EditionResponseSchema, status_code=201)
+def create_norme_edition(uid: int, data: EditionWriteSchema):
+    row = _norme_or_400(lambda: _normes.create_edition(uid, data))
+    if not row:
+        raise HTTPException(404, "Norme non trouvée")
+    return EditionResponseSchema(**row)
+
+
+@router.put("/normes/{uid}/editions/{edition_id}", response_model=EditionResponseSchema)
+def update_norme_edition(uid: int, edition_id: int, data: EditionUpdateSchema):
+    row = _norme_or_400(lambda: _normes.update_edition(uid, edition_id, data))
+    if not row:
+        raise HTTPException(404, "Édition non trouvée")
+    return EditionResponseSchema(**row)
+
+
+@router.post("/normes/{uid}/aliases", response_model=NormeResponseSchema, status_code=201)
+def create_norme_alias(uid: int, data: AliasCreateSchema):
+    created = _norme_or_400(lambda: _normes.create_alias(uid, data))
+    if not created:
+        raise HTTPException(404, "Norme non trouvée")
+    return NormeResponseSchema(**_normes.get(uid))
+
+
+@router.delete("/normes/{uid}/aliases/{alias_id}", status_code=204)
+def delete_norme_alias(uid: int, alias_id: int):
+    if not _normes.delete_alias(uid, alias_id):
+        raise HTTPException(404, "Référence alternative non trouvée")
+
+
+@router.put("/normes/{uid}/statut", response_model=NormeResponseSchema)
+def set_norme_manual_status(uid: int, data: ManualNormeStatusSchema):
+    updated = _norme_or_400(lambda: _normes.set_manual_status(uid, data.official_status))
+    if not updated:
+        raise HTTPException(404, "Norme non trouvée")
+    return NormeResponseSchema(**updated)
+
+
+@router.put("/normes/{uid}/documents/{document_id}/statut", response_model=DocumentResponseSchema)
+def set_norme_document_status(uid: int, document_id: int, data: DocumentStatusSchema):
+    updated = _norme_or_400(lambda: _normes.set_document_status(uid, document_id, data.verification_status))
+    if not updated:
+        raise HTTPException(404, "Document non trouvé")
+    return DocumentResponseSchema(**updated)
+
+
+@router.post("/normes/{uid}/documents/chemin", response_model=DocumentResponseSchema, status_code=201)
+def register_norme_document_path(uid: int, data: DocumentPathSchema):
+    created = _norme_or_400(
+        lambda: _normes.register_document_path(uid, data.raw_path, data.edition_id, data.root)
+    )
+    if not created:
+        raise HTTPException(404, "Norme non trouvée")
+    return DocumentResponseSchema(**created)
+
+
+@router.post("/normes/{uid}/documents", response_model=DocumentResponseSchema, status_code=201)
+def create_norme_document(uid: int, data: DocumentCreateSchema):
+    created = _norme_or_400(lambda: _normes.create_document(uid, data.label, data.edition_id, data.location))
+    if not created:
+        raise HTTPException(404, "Norme non trouvée")
+    return DocumentResponseSchema(**created)
+
+
+@router.put("/normes/{uid}/documents/{document_id}", response_model=DocumentResponseSchema)
+def update_norme_document(uid: int, document_id: int, data: DocumentUpdateSchema):
+    fields = data.model_dump(exclude_unset=True)
+    updated = _normes.update_document_location(
+        uid,
+        document_id,
+        fields.get("location"),
+        fields.get("label"),
+    )
+    if not updated:
+        raise HTTPException(404, "Document non trouvé")
+    return DocumentResponseSchema(**updated)
 
 
 # ── Non-conformités ───────────────────────────────────────────────────────────
@@ -1655,3 +2802,172 @@ async def qsse_refresh_live(
         "replace_existing": bool(replace_existing),
         "result": result,
     }
+
+
+# ── QSSE meetings (planning FNC / exploitation) ───────────────────────────────
+@router.get("/qsse/meetings")
+def list_qsse_meetings(
+    year: Optional[int] = Query(None),
+    meeting_type: Optional[str] = Query(None),
+    statut: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None, alias="from"),
+    date_to: Optional[str] = Query(None, alias="to"),
+):
+    ensure_qsse_schema()
+    clauses: list[str] = ["1=1"]
+    params: list[Any] = []
+    if year is not None:
+        clauses.append("(source_year = ? OR substr(date_debut, 1, 4) = ?)")
+        params.extend([int(year), str(int(year))])
+    if meeting_type:
+        clauses.append("meeting_type = ?")
+        params.append(_normalize_qsse_meeting_type(meeting_type))
+    if statut:
+        clauses.append("statut = ?")
+        params.append(_normalize_qsse_meeting_statut(statut))
+    if date_from:
+        clauses.append("date_debut >= ?")
+        params.append(_parse_qsse_meeting_date(date_from, field_name="from"))
+    if date_to:
+        clauses.append("date_debut <= ?")
+        params.append(_parse_qsse_meeting_date(date_to, field_name="to"))
+
+    where_sql = " AND ".join(clauses)
+    with connect_qsse_db() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT *
+            FROM qsse_meetings
+            WHERE {where_sql}
+            ORDER BY date_debut ASC, id ASC
+            """,
+            params,
+        ).fetchall()
+    return {
+        "total": len(rows),
+        "items": [_serialize_qsse_meeting(row) for row in rows],
+    }
+
+
+@router.post("/qsse/meetings")
+def create_qsse_meeting(data: QsseMeetingCreateSchema):
+    ensure_qsse_schema()
+    meeting_type = _normalize_qsse_meeting_type(data.meeting_type)
+    statut = _normalize_qsse_meeting_statut(data.statut)
+    date_debut = _parse_qsse_meeting_date(data.date_debut, field_name="date_debut")
+    date_fin = _parse_qsse_meeting_date(data.date_fin or date_debut, field_name="date_fin")
+    title = str(data.title or "").strip() or "Réunion exploitation FNC"
+    reference = str(data.reference or "").strip() or _build_qsse_meeting_reference(date_debut, meeting_type)
+    source_year = int(data.source_year) if data.source_year is not None else int(date_debut[:4])
+
+    with connect_qsse_db() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO qsse_meetings (
+                reference, title, meeting_type, statut,
+                date_debut, date_fin, lieu, labo_code, organisateur,
+                ordre_du_jour, notes, source_year
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                reference,
+                title,
+                meeting_type,
+                statut,
+                date_debut,
+                date_fin,
+                str(data.lieu or "").strip(),
+                str(data.labo_code or "").strip().upper(),
+                str(data.organisateur or "").strip(),
+                str(data.ordre_du_jour or "").strip(),
+                str(data.notes or "").strip(),
+                source_year,
+            ),
+        )
+        meeting_id = int(cur.lastrowid)
+        conn.commit()
+        row = _qsse_meeting_row(conn, meeting_id)
+    return {"ok": True, "item": _serialize_qsse_meeting(row)}
+
+
+@router.get("/qsse/meetings/{meeting_id}")
+def get_qsse_meeting(meeting_id: int):
+    ensure_qsse_schema()
+    with connect_qsse_db() as conn:
+        row = _qsse_meeting_row(conn, meeting_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Réunion QSSE introuvable.")
+    return {"item": _serialize_qsse_meeting(row)}
+
+
+@router.patch("/qsse/meetings/{meeting_id}")
+def update_qsse_meeting(meeting_id: int, data: QsseMeetingUpdateSchema):
+    ensure_qsse_schema()
+    payload = data.model_dump(exclude_unset=True)
+    if not payload:
+        raise HTTPException(status_code=400, detail="Aucune modification fournie.")
+
+    fields: dict[str, Any] = {}
+    if "title" in payload:
+        fields["title"] = str(payload["title"] or "").strip() or "Réunion exploitation FNC"
+    if "meeting_type" in payload:
+        fields["meeting_type"] = _normalize_qsse_meeting_type(payload["meeting_type"])
+    if "statut" in payload:
+        fields["statut"] = _normalize_qsse_meeting_statut(payload["statut"])
+    if "date_debut" in payload:
+        fields["date_debut"] = _parse_qsse_meeting_date(payload["date_debut"], field_name="date_debut")
+    if "date_fin" in payload:
+        fields["date_fin"] = _parse_qsse_meeting_date(payload["date_fin"], field_name="date_fin")
+    if "lieu" in payload:
+        fields["lieu"] = str(payload["lieu"] or "").strip()
+    if "labo_code" in payload:
+        fields["labo_code"] = str(payload["labo_code"] or "").strip().upper()
+    if "organisateur" in payload:
+        fields["organisateur"] = str(payload["organisateur"] or "").strip()
+    if "ordre_du_jour" in payload:
+        fields["ordre_du_jour"] = str(payload["ordre_du_jour"] or "").strip()
+    if "notes" in payload:
+        fields["notes"] = str(payload["notes"] or "").strip()
+    if "source_year" in payload and payload["source_year"] is not None:
+        fields["source_year"] = int(payload["source_year"])
+    if "reference" in payload:
+        fields["reference"] = str(payload["reference"] or "").strip()
+    if "qsse_analysis_document_id" in payload:
+        fields["qsse_analysis_document_id"] = (
+            int(payload["qsse_analysis_document_id"])
+            if payload["qsse_analysis_document_id"] is not None
+            else None
+        )
+
+    fields["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    clause = ", ".join(f"{key} = ?" for key in fields)
+    values = list(fields.values()) + [int(meeting_id)]
+
+    with connect_qsse_db() as conn:
+        cur = conn.execute(f"UPDATE qsse_meetings SET {clause} WHERE id = ?", values)
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="Réunion QSSE introuvable.")
+        conn.commit()
+        row = _qsse_meeting_row(conn, meeting_id)
+    return {"ok": True, "item": _serialize_qsse_meeting(row)}
+
+
+@router.delete("/qsse/meetings/{meeting_id}")
+def delete_qsse_meeting(meeting_id: int):
+    """Soft-delete: marque la réunion comme Annule."""
+    ensure_qsse_schema()
+    with connect_qsse_db() as conn:
+        cur = conn.execute(
+            """
+            UPDATE qsse_meetings
+            SET statut = 'Annule', updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (int(meeting_id),),
+        )
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="Réunion QSSE introuvable.")
+        conn.commit()
+        row = _qsse_meeting_row(conn, meeting_id)
+    return {"ok": True, "item": _serialize_qsse_meeting(row)}
+

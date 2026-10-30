@@ -8,11 +8,25 @@ from typing import Optional
 from app.core.database import get_db_path
 from app.models.qualite import (
     EquipmentRecord, MetrologyRecord, ProcedureRecord, StandardRecord, NcRecord,
+    MetrologyPlanRecord, MetrologyDocumentRecord,
     EquipmentCreateSchema, EquipmentUpdateSchema,
     MetrologyCreateSchema, MetrologyUpdateSchema,
+    MetrologyPlanCreateSchema, MetrologyPlanUpdateSchema,
+    MetrologyDocumentCreateSchema,
     ProcedureCreateSchema, ProcedureUpdateSchema,
     StandardCreateSchema, StandardUpdateSchema,
     NcCreateSchema, NcUpdateSchema,
+)
+from app.services.metrology_status import (
+    LATEST_VALID_METROLOGY_JOIN,
+    AmbiguousMetrologyPlanError,
+    MetrologyPlanLinkError,
+    SITUATION_RESULT_MISSING,
+    add_months,
+    count_due,
+    count_situation,
+    current_alerts,
+    now_iso,
 )
 
 
@@ -51,31 +65,31 @@ class EquipmentRepository:
             capacite=r["capacite"] if "capacite" in k else None,
             sensibilite=r["sensibilite"] if "sensibilite" in k else None,
             facteur_k=r["facteur_k"] if "facteur_k" in k else None,
+            equipment_type=r["equipment_type"] if "equipment_type" in k else None,
+            usage_scope=r["usage_scope"] if "usage_scope" in k else None,
+            metrology_required=bool(r["metrology_required"]) if "metrology_required" in k and r["metrology_required"] is not None else False,
             created_at=r["created_at"] or "", updated_at=r["updated_at"] or "",
             last_metrology=r["last_metrology"] if "last_metrology" in k else None,
             next_metrology=r["next_metrology"] if "next_metrology" in k else None,
+            last_calibration=r["last_calibration"] if "last_calibration" in k else (r["last_metrology"] if "last_metrology" in k else None),
+            next_calibration=r["next_calibration"] if "next_calibration" in k else (r["next_metrology"] if "next_metrology" in k else None),
         )
 
     def all(self, search=None, category=None, status=None, labo_code=None) -> list[EquipmentRecord]:
         sql = """
             SELECT e.*,
                    m.performed_on AS last_metrology,
-                   m.valid_until  AS next_metrology
+                   m.valid_until  AS next_metrology,
+                   m.performed_on AS last_calibration,
+                   m.valid_until  AS next_calibration
             FROM qualite_equipment e
-            LEFT JOIN (
-                SELECT equipment_id,
-                       MAX(performed_on) AS performed_on,
-                       valid_until
-                FROM qualite_metrology
-                WHERE status = 'Valide'
-                GROUP BY equipment_id
-            ) m ON m.equipment_id = e.id
+            """ + LATEST_VALID_METROLOGY_JOIN + """
             WHERE 1=1
         """
         params = []
         if search:
-            sql += " AND (e.code LIKE ? OR e.label LIKE ? OR e.serial_number LIKE ?)"
-            q = f"%{search}%"; params += [q, q, q]
+            sql += " AND (e.code LIKE ? OR e.label LIKE ? OR e.serial_number LIKE ? OR COALESCE(e.equipment_type, '') LIKE ?)"
+            q = f"%{search}%"; params += [q, q, q, q]
         if category: sql += " AND e.category = ?"; params.append(category)
         if status:   sql += " AND e.status = ?";   params.append(status)
         if labo_code:
@@ -92,12 +106,11 @@ class EquipmentRepository:
         sql = """
             SELECT e.*,
                    m.performed_on AS last_metrology,
-                   m.valid_until  AS next_metrology
+                   m.valid_until  AS next_metrology,
+                   m.performed_on AS last_calibration,
+                   m.valid_until  AS next_calibration
             FROM qualite_equipment e
-            LEFT JOIN (
-                SELECT equipment_id, MAX(performed_on) AS performed_on, valid_until
-                FROM qualite_metrology WHERE status='Valide' GROUP BY equipment_id
-            ) m ON m.equipment_id = e.id
+            """ + LATEST_VALID_METROLOGY_JOIN + """
             WHERE e.id = ?
         """
         con = _get_db()
@@ -106,13 +119,17 @@ class EquipmentRepository:
         return self._row(row) if row else None
 
     def create(self, data: EquipmentCreateSchema) -> EquipmentRecord:
+        usage_scope = data.usage_scope
+        if not usage_scope and data.category in ("Labo", "Terrain"):
+            usage_scope = data.category
         con = _get_db()
         cur = con.execute(
             """INSERT INTO qualite_equipment
                (code,label,category,domain,status,serial_number,supplier,
                 purchase_date,lieu,labo_code,etalonnage_interval,verification_interval,presence,notes,
-                m_tare,volume_cm3,division,precision,capacite,sensibilite,facteur_k)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                m_tare,volume_cm3,division,precision,capacite,sensibilite,facteur_k,
+                equipment_type,usage_scope,metrology_required,metrology_plan_backfill_done)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)""",
             [data.code, data.label, data.category, data.domain, data.status,
              data.serial_number, data.supplier, data.purchase_date, data.lieu,
              getattr(data, 'labo_code', None) or '',
@@ -120,10 +137,51 @@ class EquipmentRepository:
              getattr(data, 'm_tare', None), getattr(data, 'volume_cm3', None),
              getattr(data, 'division', None), getattr(data, 'precision', None),
              getattr(data, 'capacite', None), getattr(data, 'sensibilite', None),
-             getattr(data, 'facteur_k', None)]
+             getattr(data, 'facteur_k', None),
+             data.equipment_type, usage_scope, 1 if data.metrology_required else 0]
         )
-        con.commit(); uid = cur.lastrowid; con.close()
+        uid = cur.lastrowid
+        self._sync_legacy_intervals(con, uid, data.etalonnage_interval, data.verification_interval)
+        con.commit(); con.close()
         return self.get(uid)
+
+    def _sync_legacy_intervals(self, con, equipment_id: int, etalonnage, verification) -> None:
+        activated = False
+        if etalonnage is not None:
+            self._upsert_plan_period(con, equipment_id, "Étalonnage", int(etalonnage))
+            activated = True
+        if verification is not None:
+            self._upsert_plan_period(con, equipment_id, "Vérification", int(verification))
+            activated = True
+        if activated:
+            con.execute(
+                "UPDATE qualite_equipment SET metrology_required=1 WHERE id=?",
+                [equipment_id],
+            )
+
+    def _upsert_plan_period(self, con, equipment_id: int, control_type: str, months: int) -> None:
+        existing = con.execute(
+            """
+            SELECT id FROM qualite_metrology_plan
+            WHERE equipment_id=? AND control_type=?
+            ORDER BY id LIMIT 1
+            """,
+            [equipment_id, control_type],
+        ).fetchone()
+        if existing:
+            con.execute(
+                "UPDATE qualite_metrology_plan SET periodicity_months=?, active=1, updated_at=? WHERE id=?",
+                [months, now_iso(), existing["id"]],
+            )
+            return
+        con.execute(
+            """
+            INSERT INTO qualite_metrology_plan
+                (equipment_id, control_type, periodicity_months, active)
+            VALUES (?, ?, ?, 1)
+            """,
+            [equipment_id, control_type, months],
+        )
 
     def update(self, uid: int, data: EquipmentUpdateSchema) -> Optional[EquipmentRecord]:
         fields = data.model_dump(exclude_unset=True)
@@ -132,14 +190,94 @@ class EquipmentRepository:
         sets = ", ".join(f"{k}=?" for k in fields)
         con = _get_db()
         con.execute(f"UPDATE qualite_equipment SET {sets} WHERE id=?", list(fields.values()) + [uid])
+        self._sync_legacy_intervals(
+            con,
+            uid,
+            fields.get("etalonnage_interval") if "etalonnage_interval" in fields else None,
+            fields.get("verification_interval") if "verification_interval" in fields else None,
+        )
         con.commit(); con.close()
         return self.get(uid)
 
     def delete(self, uid: int) -> bool:
+        from app.services.equipment_retention import EquipmentRetentionError, retention_reasons
+
         con = _get_db()
-        con.execute("DELETE FROM qualite_equipment WHERE id=?", [uid])
-        con.commit(); con.close()
-        return True
+        try:
+            exists = con.execute("SELECT 1 FROM qualite_equipment WHERE id=?", [uid]).fetchone()
+            if not exists:
+                return False
+            reasons = retention_reasons(con, uid)
+            if reasons:
+                raise EquipmentRetentionError(reasons)
+            con.execute("DELETE FROM qualite_equipment WHERE id=?", [uid])
+            con.commit()
+            return True
+        finally:
+            con.close()
+
+    def qualify(self, ids: list[int], fields: dict) -> tuple[int, int]:
+        """Met à jour seulement les clés présentes dans fields."""
+        if not fields:
+            return 0, len(ids)
+        updated = 0
+        skipped = 0
+        con = _get_db()
+        try:
+            for uid in ids:
+                exists = con.execute("SELECT 1 FROM qualite_equipment WHERE id=?", [uid]).fetchone()
+                if not exists:
+                    skipped += 1
+                    continue
+                payload = dict(fields)
+                if "metrology_required" in payload:
+                    payload["metrology_required"] = 1 if payload["metrology_required"] else 0
+                payload["updated_at"] = datetime.now().isoformat()
+                sets = ", ".join(f"{key}=?" for key in payload)
+                con.execute(
+                    f"UPDATE qualite_equipment SET {sets} WHERE id=?",
+                    list(payload.values()) + [uid],
+                )
+                updated += 1
+            con.commit()
+        finally:
+            con.close()
+        return updated, skipped
+
+    def apply_type_suggestions(self, ids: list[int]) -> tuple[int, int]:
+        """Écrit la suggestion seulement si equipment_type est encore vide."""
+        from app.services.equipment_type_catalog import suggest_equipment_type
+        from app.services.equipment_park_closure import pending_review_codes
+
+        updated = 0
+        skipped = 0
+        held = pending_review_codes()
+        con = _get_db()
+        try:
+            for uid in ids:
+                row = con.execute("SELECT * FROM qualite_equipment WHERE id=?", [uid]).fetchone()
+                if row is None:
+                    skipped += 1
+                    continue
+                if str(row["equipment_type"] or "").strip():
+                    skipped += 1
+                    continue
+                if str(row["code"] or "") in held:
+                    skipped += 1
+                    continue
+                suggested = suggest_equipment_type(row)
+                if not suggested:
+                    skipped += 1
+                    continue
+                con.execute(
+                    "UPDATE qualite_equipment SET equipment_type=?, updated_at=? WHERE id=?",
+                    [suggested, datetime.now().isoformat(), uid],
+                )
+                updated += 1
+            con.commit()
+        finally:
+            con.close()
+        return updated, skipped
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -157,6 +295,20 @@ class MetrologyRepository:
             eq_code=r["eq_code"] if "eq_code" in k else "",
             eq_label=r["eq_label"] if "eq_label" in k else "",
             eq_category=r["eq_category"] if "eq_category" in k else "",
+            due_date_overridden=bool(r["due_date_overridden"]) if "due_date_overridden" in k and r["due_date_overridden"] is not None else False,
+            override_reason=r["override_reason"] if "override_reason" in k else None,
+            updated_at=(r["updated_at"] or "") if "updated_at" in k else "",
+            created_by=r["created_by"] if "created_by" in k else None,
+            metrology_plan_id=r["metrology_plan_id"] if "metrology_plan_id" in k else None,
+            days_until_due=r["days_until_due"] if "days_until_due" in k else None,
+            metrology_situation=r["metrology_situation"] if "metrology_situation" in k else "",
+            source_periodicity_months=r["source_periodicity_months"] if "source_periodicity_months" in k else None,
+            source_file=r["source_file"] if "source_file" in k else None,
+            source_sheet=r["source_sheet"] if "source_sheet" in k else None,
+            source_row=r["source_row"] if "source_row" in k else None,
+            source_fingerprint=r["source_fingerprint"] if "source_fingerprint" in k else None,
+            due_origin=r["due_origin"] if "due_origin" in k else None,
+            import_batch=r["import_batch"] if "import_batch" in k else None,
         )
 
     def for_equipment(self, equipment_id: int) -> list[MetrologyRecord]:
@@ -164,25 +316,28 @@ class MetrologyRepository:
         rows = con.execute(
             """SELECT m.*, e.code as eq_code, e.label as eq_label, e.category as eq_category
                FROM qualite_metrology m JOIN qualite_equipment e ON e.id=m.equipment_id
-               WHERE m.equipment_id=? ORDER BY m.performed_on DESC""",
+               WHERE m.equipment_id=?
+               ORDER BY CASE WHEN m.performed_on IS NULL OR trim(m.performed_on) = '' THEN 1 ELSE 0 END,
+                        m.performed_on DESC,
+                        m.id DESC""",
             [equipment_id]
         ).fetchall()
         con.close()
         return [self._row(r) for r in rows]
 
     def alerts(self, days: int = 60) -> list[MetrologyRecord]:
-        limit = (date.today() + timedelta(days=days)).isoformat()
         con = _get_db()
-        rows = con.execute(
-            """SELECT m.*, e.code as eq_code, e.label as eq_label, e.category as eq_category
-               FROM qualite_metrology m JOIN qualite_equipment e ON e.id=m.equipment_id
-               WHERE m.status='Valide' AND m.valid_until IS NOT NULL AND m.valid_until <= ?
-               AND e.status='En service'
-               ORDER BY m.valid_until ASC""",
-            [limit]
-        ).fetchall()
-        con.close()
-        return [self._row(r) for r in rows]
+        try:
+            rows = current_alerts(con, days=days)
+        finally:
+            con.close()
+        return [self._row_from_mapping(row) for row in rows]
+
+    def _row_from_mapping(self, row: dict) -> MetrologyRecord:
+        class _Row(dict):
+            def keys(self):
+                return super().keys()
+        return self._row(_Row(row))
 
     def get(self, uid: int) -> Optional[MetrologyRecord]:
         con = _get_db()
@@ -195,20 +350,87 @@ class MetrologyRepository:
         return self._row(row) if row else None
 
     def create(self, data: MetrologyCreateSchema) -> MetrologyRecord:
+        performed_on = data.performed_on
+        valid_until = data.valid_until
+        explicit_due = valid_until is not None
         con = _get_db()
-        cur = con.execute(
-            """INSERT INTO qualite_metrology
-               (equipment_id,control_type,status,reference,provider,performed_on,valid_until,notes)
-               VALUES (?,?,?,?,?,?,?,?)""",
-            [data.equipment_id, data.control_type, data.status, data.reference,
-             data.provider, data.performed_on, data.valid_until, data.notes]
-        )
-        con.commit(); uid = cur.lastrowid; con.close()
+        try:
+            plan = self._resolve_plan(con, data)
+            control_type = str(plan["control_type"]) if plan is not None else data.control_type
+            plan_id = int(plan["id"]) if plan is not None else None
+            overridden = 1 if explicit_due else 0
+            reason = data.override_reason if explicit_due else None
+            if (
+                not explicit_due
+                and performed_on
+                and plan is not None
+                and plan["periodicity_months"] is not None
+            ):
+                computed = add_months(performed_on, int(plan["periodicity_months"]))
+                if computed:
+                    valid_until = computed
+                    overridden = 0
+                    reason = None
+            cur = con.execute(
+                """INSERT INTO qualite_metrology
+                   (equipment_id,control_type,status,reference,provider,performed_on,valid_until,notes,
+                    due_date_overridden,override_reason,created_by,updated_at,metrology_plan_id,
+                    source_periodicity_months,source_file,source_sheet,import_batch)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                [data.equipment_id, control_type, data.status, data.reference,
+                 data.provider, performed_on, valid_until, data.notes,
+                 overridden, reason, data.created_by, now_iso(), plan_id,
+                 data.source_periodicity_months, data.source_file, data.source_sheet, data.import_batch]
+            )
+            con.execute(
+                "UPDATE qualite_equipment SET metrology_required=1 WHERE id=?",
+                [data.equipment_id],
+            )
+            con.commit()
+            uid = cur.lastrowid
+        finally:
+            con.close()
         return self.get(uid)
 
+    def _resolve_plan(self, con, data: MetrologyCreateSchema):
+        if data.metrology_plan_id is not None:
+            plan = con.execute(
+                "SELECT * FROM qualite_metrology_plan WHERE id=?",
+                [data.metrology_plan_id],
+            ).fetchone()
+            if plan is None:
+                raise MetrologyPlanLinkError("Règle métrologique introuvable.")
+            if int(plan["equipment_id"]) != int(data.equipment_id):
+                raise MetrologyPlanLinkError("Cette règle n'appartient pas à cet équipement.")
+            sent_type = ""
+            if "control_type" in data.model_fields_set:
+                sent_type = str(data.control_type or "").strip()
+            if sent_type and sent_type != str(plan["control_type"] or ""):
+                raise MetrologyPlanLinkError(
+                    "Le type de contrôle de l'opération doit être celui de la règle."
+                )
+            return plan
+        matches = con.execute(
+            """
+            SELECT * FROM qualite_metrology_plan
+            WHERE equipment_id = ? AND control_type = ? AND active = 1
+            ORDER BY id
+            """,
+            [data.equipment_id, data.control_type],
+        ).fetchall()
+        if len(matches) > 1:
+            raise AmbiguousMetrologyPlanError(
+                "Plusieurs règles actives correspondent à ce type de contrôle. Précisez metrology_plan_id."
+            )
+        return matches[0] if matches else None
+
     def update(self, uid: int, data: MetrologyUpdateSchema) -> Optional[MetrologyRecord]:
-        fields = {k: v for k, v in data.model_dump(exclude_none=True).items()}
-        if not fields: return self.get(uid)
+        fields = data.model_dump(exclude_unset=True)
+        if not fields:
+            return self.get(uid)
+        if "valid_until" in fields:
+            fields["due_date_overridden"] = 1
+        fields["updated_at"] = now_iso()
         sets = ", ".join(f"{k}=?" for k in fields)
         con = _get_db()
         con.execute(f"UPDATE qualite_metrology SET {sets} WHERE id=?", list(fields.values()) + [uid])
@@ -218,6 +440,261 @@ class MetrologyRepository:
     def delete(self, uid: int) -> bool:
         con = _get_db()
         con.execute("DELETE FROM qualite_metrology WHERE id=?", [uid])
+        con.commit(); con.close()
+        return True
+
+
+class MetrologyPlanRepository:
+    def _row(self, r: sqlite3.Row) -> MetrologyPlanRecord:
+        keys = set(r.keys())
+
+        def opt(name, default=None):
+            if name not in keys or r[name] is None:
+                return default
+            return r[name]
+
+        return MetrologyPlanRecord(
+            uid=r["id"],
+            equipment_id=r["equipment_id"],
+            control_type=r["control_type"],
+            periodicity_months=r["periodicity_months"],
+            mode=r["mode"],
+            reference=r["reference"],
+            intermediate_check=bool(r["intermediate_check"]),
+            intermediate_description=r["intermediate_description"],
+            default_provider=r["default_provider"],
+            active=bool(r["active"]),
+            created_at=r["created_at"] or "",
+            updated_at=r["updated_at"] or "",
+            reference_rule_id=opt("reference_rule_id"),
+            frequency_text=opt("frequency_text"),
+            frequency_mode=opt("frequency_mode"),
+            interval_value=opt("interval_value"),
+            interval_unit=opt("interval_unit"),
+            occurrences=opt("occurrences"),
+            occurrence_period_unit=opt("occurrence_period_unit"),
+            trigger_event=opt("trigger_event"),
+            minimum_interval_value=opt("minimum_interval_value"),
+            minimum_interval_unit=opt("minimum_interval_unit"),
+            test_reference=opt("test_reference"),
+            metrology_reference=opt("metrology_reference"),
+            procedure_reference=opt("procedure_reference"),
+            acceptance_criteria=opt("acceptance_criteria"),
+            emt=opt("emt"),
+            control_method=opt("control_method"),
+            control_equipment_type=opt("control_equipment_type"),
+            usage_instructions=opt("usage_instructions"),
+            needs_validation=bool(opt("needs_validation", 0)),
+            validation_note=opt("validation_note"),
+            check_template_id=opt("check_template_id"),
+            initial_periodicity_months=opt("initial_periodicity_months"),
+            nominal_periodicity_months=opt("nominal_periodicity_months"),
+            transition_mode=opt("transition_mode"),
+            frequency_phase=opt("frequency_phase"),
+        )
+
+    def all(self) -> list[MetrologyPlanRecord]:
+        con = _get_db()
+        try:
+            rows = con.execute("SELECT * FROM qualite_metrology_plan ORDER BY id").fetchall()
+            return [self._row(r) for r in rows]
+        finally:
+            con.close()
+
+    def for_equipment(self, equipment_id: int) -> list[MetrologyPlanRecord]:
+        con = _get_db()
+        rows = con.execute(
+            "SELECT * FROM qualite_metrology_plan WHERE equipment_id=? ORDER BY control_type, id",
+            [equipment_id],
+        ).fetchall()
+        con.close()
+        return [self._row(r) for r in rows]
+
+    def get(self, uid: int) -> Optional[MetrologyPlanRecord]:
+        con = _get_db()
+        row = con.execute("SELECT * FROM qualite_metrology_plan WHERE id=?", [uid]).fetchone()
+        con.close()
+        return self._row(row) if row else None
+
+    def create(self, equipment_id: int, data: MetrologyPlanCreateSchema) -> MetrologyPlanRecord:
+        con = _get_db()
+        cur = con.execute(
+            """INSERT INTO qualite_metrology_plan
+               (equipment_id,control_type,periodicity_months,mode,reference,
+                intermediate_check,intermediate_description,default_provider,active)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            [equipment_id, data.control_type, data.periodicity_months, data.mode, data.reference,
+             1 if data.intermediate_check else 0, data.intermediate_description, data.default_provider,
+             1 if data.active else 0],
+        )
+        if data.active:
+            con.execute(
+                "UPDATE qualite_equipment SET metrology_required=1 WHERE id=?",
+                [equipment_id],
+            )
+        con.commit(); uid = cur.lastrowid; con.close()
+        return self.get(uid)
+
+    def create_from_reference(self, equipment_id: int, source: sqlite3.Row, links: list[sqlite3.Row]) -> MetrologyPlanRecord:
+        """Copie figée d'une règle de référentiel. Ne modifie aucun plan existant.
+
+        Une fréquence évolutive démarre en phase initiale. Le passage à la
+        phase nominale n'est jamais déduit de la date de création du matériel.
+        """
+        keys = set(source.keys())
+        frequency_mode = source["frequency_mode"]
+        if frequency_mode == "staged_calendar":
+            months = source["initial_periodicity_months"] if "initial_periodicity_months" in keys else 12
+            phase = "initial"
+        elif frequency_mode == "calendar":
+            months = source["periodicity_months"]
+            phase = None
+        else:
+            months = None
+            phase = None
+        legacy_reference = source["procedure_reference"] or source["metrology_reference"] or source["test_reference"]
+
+        def opt(name):
+            return source[name] if name in keys else None
+
+        con = _get_db()
+        try:
+            cur = con.execute(
+                """INSERT INTO qualite_metrology_plan
+                   (equipment_id, control_type, periodicity_months, mode, reference,
+                    intermediate_check, intermediate_description, default_provider, active,
+                    reference_rule_id, frequency_text, frequency_mode, interval_value, interval_unit,
+                    occurrences, occurrence_period_unit, trigger_event,
+                    minimum_interval_value, minimum_interval_unit,
+                    test_reference, metrology_reference, procedure_reference,
+                    acceptance_criteria, emt, control_method, control_equipment_type,
+                    usage_instructions, needs_validation, validation_note, check_template_id,
+                    initial_periodicity_months, nominal_periodicity_months, transition_mode,
+                    frequency_phase)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                [
+                    equipment_id, source["control_type"], months, source["mode"], legacy_reference,
+                    1 if source["control_type"] == "Vérification intermédiaire" else 0,
+                    None, None, 1,
+                    source["id"], source["frequency_text"], frequency_mode,
+                    source["interval_value"], source["interval_unit"],
+                    source["occurrences"], source["occurrence_period_unit"], source["trigger_event"],
+                    source["minimum_interval_value"], source["minimum_interval_unit"],
+                    source["test_reference"], source["metrology_reference"], source["procedure_reference"],
+                    source["acceptance_criteria"], source["emt"], source["control_method"],
+                    source["control_equipment_type"], source["usage_instructions"],
+                    source["needs_validation"] or 0, source["validation_note"],
+                    opt("check_template_id"),
+                    opt("initial_periodicity_months"), opt("nominal_periodicity_months"),
+                    opt("transition_mode"), phase,
+                ],
+            )
+            plan_id = cur.lastrowid
+            for link in links:
+                con.execute(
+                    """INSERT INTO qualite_metrology_control_link
+                       (plan_id, equipment_id, control_equipment_type)
+                       VALUES (?,?,?)""",
+                    [plan_id, link["equipment_id"], link["control_equipment_type"]],
+                )
+            con.execute(
+                "UPDATE qualite_equipment SET metrology_required=1 WHERE id=?",
+                [equipment_id],
+            )
+            con.commit()
+        finally:
+            con.close()
+        return self.get(plan_id)
+
+    def update(self, uid: int, data: MetrologyPlanUpdateSchema) -> Optional[MetrologyPlanRecord]:
+        fields = data.model_dump(exclude_unset=True)
+        if not fields:
+            return self.get(uid)
+        if "intermediate_check" in fields:
+            fields["intermediate_check"] = 1 if fields["intermediate_check"] else 0
+        if "active" in fields:
+            fields["active"] = 1 if fields["active"] else 0
+        fields["updated_at"] = now_iso()
+        sets = ", ".join(f"{k}=?" for k in fields)
+        con = _get_db()
+        existing = con.execute(
+            "SELECT equipment_id, active FROM qualite_metrology_plan WHERE id=?",
+            [uid],
+        ).fetchone()
+        if existing is None:
+            con.close()
+            return None
+        con.execute(f"UPDATE qualite_metrology_plan SET {sets} WHERE id=?", list(fields.values()) + [uid])
+        stays_active = fields["active"] if "active" in fields else existing["active"]
+        if stays_active:
+            con.execute(
+                "UPDATE qualite_equipment SET metrology_required=1 WHERE id=?",
+                [existing["equipment_id"]],
+            )
+        con.commit(); con.close()
+        return self.get(uid)
+
+    def delete(self, uid: int) -> bool:
+        from app.services.equipment_retention import MetrologyPlanInUseError, plan_operation_count
+
+        con = _get_db()
+        try:
+            exists = con.execute("SELECT 1 FROM qualite_metrology_plan WHERE id=?", [uid]).fetchone()
+            if not exists:
+                return False
+            used = plan_operation_count(con, uid)
+            if used:
+                raise MetrologyPlanInUseError(used)
+            con.execute("DELETE FROM qualite_metrology_plan WHERE id=?", [uid])
+            con.commit()
+            return True
+        finally:
+            con.close()
+
+
+class MetrologyDocumentRepository:
+    def _row(self, r: sqlite3.Row) -> MetrologyDocumentRecord:
+        return MetrologyDocumentRecord(
+            uid=r["id"],
+            metrology_id=r["metrology_id"],
+            document_kind=r["document_kind"] or "",
+            file_name=r["file_name"] or "",
+            stored_path=r["stored_path"] or "",
+            content_type=r["content_type"] or "",
+            created_at=r["created_at"] or "",
+            created_by=r["created_by"],
+        )
+
+    def for_operation(self, metrology_id: int) -> list[MetrologyDocumentRecord]:
+        con = _get_db()
+        rows = con.execute(
+            "SELECT * FROM qualite_metrology_documents WHERE metrology_id=? ORDER BY id",
+            [metrology_id],
+        ).fetchall()
+        con.close()
+        return [self._row(r) for r in rows]
+
+    def get(self, uid: int) -> Optional[MetrologyDocumentRecord]:
+        con = _get_db()
+        row = con.execute("SELECT * FROM qualite_metrology_documents WHERE id=?", [uid]).fetchone()
+        con.close()
+        return self._row(row) if row else None
+
+    def create(self, metrology_id: int, data: MetrologyDocumentCreateSchema) -> MetrologyDocumentRecord:
+        con = _get_db()
+        cur = con.execute(
+            """INSERT INTO qualite_metrology_documents
+               (metrology_id,document_kind,file_name,stored_path,content_type,created_by)
+               VALUES (?,?,?,?,?,?)""",
+            [metrology_id, data.document_kind or "", data.file_name, data.stored_path,
+             data.content_type or "", data.created_by],
+        )
+        con.commit(); uid = cur.lastrowid; con.close()
+        return self.get(uid)
+
+    def delete(self, uid: int) -> bool:
+        con = _get_db()
+        con.execute("DELETE FROM qualite_metrology_documents WHERE id=?", [uid])
         con.commit(); con.close()
         return True
 
@@ -276,7 +753,7 @@ class ProcedureRepository:
         return self.get(uid)
 
     def update(self, uid: int, data: ProcedureUpdateSchema) -> Optional[ProcedureRecord]:
-        fields = {k: v for k, v in data.model_dump(exclude_none=True).items()}
+        fields = data.model_dump(exclude_unset=True)
         if not fields: return self.get(uid)
         fields["updated_at"] = datetime.now().isoformat()
         sets = ", ".join(f"{k}=?" for k in fields)
@@ -337,7 +814,7 @@ class StandardRepository:
         return self.get(uid)
 
     def update(self, uid: int, data: StandardUpdateSchema) -> Optional[StandardRecord]:
-        fields = {k: v for k, v in data.model_dump(exclude_none=True).items()}
+        fields = data.model_dump(exclude_unset=True)
         if not fields: return self.get(uid)
         fields["updated_at"] = datetime.now().isoformat()
         sets = ", ".join(f"{k}=?" for k in fields)
@@ -419,7 +896,7 @@ class NcRepository:
         return self.get(uid)
 
     def update(self, uid: int, data: NcUpdateSchema) -> Optional[NcRecord]:
-        fields = {k: v for k, v in data.model_dump(exclude_none=True).items()}
+        fields = data.model_dump(exclude_unset=True)
         if not fields: return self.get(uid)
         if fields.get("status") in ("Clôturée", "Vérifiée") and "closure_date" not in fields:
             fields["closure_date"] = _today()
@@ -446,14 +923,36 @@ def get_stats() -> dict:
         eq_total  = con.execute("SELECT COUNT(*) FROM qualite_equipment").fetchone()[0]
         eq_active = con.execute("SELECT COUNT(*) FROM qualite_equipment WHERE status='En service'").fetchone()[0]
         eq_hs     = con.execute("SELECT COUNT(*) FROM qualite_equipment WHERE status='Hors service'").fetchone()[0]
-        limit     = (date.today() + timedelta(days=60)).isoformat()
-        metro_due = con.execute(
-            "SELECT COUNT(*) FROM qualite_metrology WHERE status='Valide' AND valid_until IS NOT NULL AND valid_until<=?",
-            [limit]
-        ).fetchone()[0]
+        metro_due = count_due(con, days=60)
+        metro_result_missing = count_situation(con, SITUATION_RESULT_MISSING)
         proc_total = con.execute("SELECT COUNT(*) FROM qualite_procedures").fetchone()[0]
         proc_rev   = con.execute("SELECT COUNT(*) FROM qualite_procedures WHERE status='En révision'").fetchone()[0]
         std_total  = con.execute("SELECT COUNT(*) FROM qualite_standards").fetchone()[0]
+        normes_total = 0
+        editions_total = 0
+        normes_a_suivre = 0
+        editions_a_confirmer = 0
+        has_normes = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'qualite_normes'"
+        ).fetchone()
+        if has_normes:
+            normes_total = con.execute("SELECT COUNT(*) FROM qualite_normes").fetchone()[0]
+            editions_total = con.execute("SELECT COUNT(*) FROM qualite_norme_editions").fetchone()[0]
+            normes_a_suivre = con.execute(
+                """
+                SELECT COUNT(*) FROM qualite_normes n
+                WHERE EXISTS (
+                    SELECT 1 FROM qualite_norme_editions e
+                    WHERE e.norme_id = n.id AND e.lifecycle = 'a_confirmer'
+                )
+                OR NOT EXISTS (
+                    SELECT 1 FROM qualite_norme_editions e WHERE e.norme_id = n.id
+                )
+                """
+            ).fetchone()[0]
+            editions_a_confirmer = con.execute(
+                "SELECT COUNT(*) FROM qualite_norme_editions WHERE lifecycle = 'a_confirmer'"
+            ).fetchone()[0]
         nc_open    = con.execute("SELECT COUNT(*) FROM qualite_nc WHERE status IN ('Ouverte','En cours')").fetchone()[0]
         nc_late    = con.execute(
             "SELECT COUNT(*) FROM qualite_nc WHERE status IN ('Ouverte','En cours') AND due_date IS NOT NULL AND due_date<?",
@@ -464,6 +963,12 @@ def get_stats() -> dict:
     return {
         "equipment_total": eq_total, "equipment_active": eq_active,
         "equipment_hs": eq_hs, "metrology_due": metro_due,
+        "metrology_result_missing": metro_result_missing,
         "procedures_total": proc_total, "procedures_revision": proc_rev,
-        "standards_total": std_total, "nc_open": nc_open, "nc_late": nc_late,
+        "standards_total": std_total,
+        "normes_total": normes_total,
+        "editions_total": editions_total,
+        "normes_a_suivre": normes_a_suivre,
+        "editions_a_confirmer": editions_a_confirmer,
+        "nc_open": nc_open, "nc_late": nc_late,
     }

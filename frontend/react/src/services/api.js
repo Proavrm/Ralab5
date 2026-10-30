@@ -696,6 +696,11 @@ export const qualiteApi = {
       return api.postForm('/qualite/qsse/fnc-analysis/presentations?' + new URLSearchParams(params), form)
     },
     deleteFncAnalysisPresentation: (documentId) => api.delete(`/qualite/qsse/fnc-analysis/presentations/${Number(documentId)}`),
+    meetings: (params = {}) => api.get('/qualite/qsse/meetings?' + new URLSearchParams(params)),
+    createMeeting: (data) => api.post('/qualite/qsse/meetings', data),
+    getMeeting: (id) => api.get(`/qualite/qsse/meetings/${Number(id)}`),
+    updateMeeting: (id, data) => api.patch(`/qualite/qsse/meetings/${Number(id)}`, data),
+    deleteMeeting: (id) => api.delete(`/qualite/qsse/meetings/${Number(id)}`),
       analysisStats: (params = {}) => api.get('/qualite/qsse/analysis-stats?' + new URLSearchParams(params)),
     rexDraft: (recordId) => api.get(`/qualite/qsse/records/${Number(recordId)}/rex-draft`),
     generateRexDraft: (recordId) => api.post(`/qualite/qsse/records/${Number(recordId)}/rex-draft/generate`, {}),
@@ -716,9 +721,30 @@ export const qualiteApi = {
       },
   },
   equipment:  {
-      list:   () => api.get('/qualite/equipment'),
+      list:   (params = {}) => {
+          const query = new URLSearchParams(
+              Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '')
+          ).toString()
+          return api.get(`/qualite/equipment${query ? `?${query}` : ''}`)
+      },
+      get:    (id) => api.get(`/qualite/equipment/${Number(id)}`),
+      usability: (id) => api.get(`/qualite/equipment/${Number(id)}/usability`),
       create: (d) => api.post('/qualite/equipment', d),
-      update: (id, d) => api.put(`/qualite/equipment/${id}`, d),
+      update: (id, d) => api.put(`/qualite/equipment/${Number(id)}`, d),
+      delete: (id) => api.delete(`/qualite/equipment/${Number(id)}`),
+      typeCatalog: () => api.get('/qualite/equipment/type-catalog'),
+      typeSuggestions: () => api.get('/qualite/equipment/type-suggestions'),
+      qualify: (payload) => api.post('/qualite/equipment/qualify', payload),
+      applyTypeSuggestions: (ids) => api.post('/qualite/equipment/apply-type-suggestions', { ids }),
+      inventoryPreview: () => api.post('/qualite/equipment/inventory-preview', {}),
+      inventoryApply: (payload) => api.post('/qualite/equipment/inventory-apply', payload),
+      inventoryRollback: () => api.post('/qualite/equipment/inventory-rollback', {}),
+      typeQualification: () => api.post('/qualite/equipment/type-qualification', {}),
+      parkClosure: (siteScope = 'SP') => api.get(`/qualite/equipment/park-closure?site_scope=${encodeURIComponent(siteScope)}`),
+      applyTypeGroup: (payload) => api.post('/qualite/equipment/type-qualification/apply', payload),
+  },
+  equipmentCandidates: {
+      list: (role, onDate = '') => api.get(`/qualite/equipment-candidates?role=${encodeURIComponent(role)}${onDate ? `&on_date=${encodeURIComponent(onDate)}` : ''}`),
   },
   equipmentOptions: {
       list: (params = {}) => {
@@ -730,8 +756,81 @@ export const qualiteApi = {
       },
   },
   metrology:  {
-      list:   () => api.get('/qualite/metrology'),
-      create: (d) => api.post('/qualite/metrology', d),
+      forEquipment: (equipmentId) => api.get(`/qualite/equipment/${Number(equipmentId)}/metrology`),
+      alerts: (days = 60) => api.get(`/qualite/metrology/alerts?days=${Number(days)}`),
+      status: (params = {}) => {
+          const query = new URLSearchParams(
+              Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '')
+          ).toString()
+          return api.get(`/qualite/metrology/status${query ? `?${query}` : ''}`)
+      },
+      get: (id) => api.get(`/qualite/metrology/${Number(id)}`),
+      create: (equipmentId, data) => api.post(`/qualite/equipment/${Number(equipmentId)}/metrology`, data),
+      update: (id, data) => api.put(`/qualite/metrology/${Number(id)}`, data),
+      delete: (id) => api.delete(`/qualite/metrology/${Number(id)}`),
+      documents: (operationId) => api.get(`/qualite/metrology/${Number(operationId)}/documents`),
+      addDocument: (operationId, data) => api.post(`/qualite/metrology/${Number(operationId)}/documents`, data),
+      uploadDocument: (operationId, file, documentKind = 'certificat') => {
+          const form = new FormData()
+          form.append('file', file)
+          const kind = encodeURIComponent(documentKind || 'certificat')
+          return api.postForm(`/qualite/metrology/${Number(operationId)}/documents/upload?document_kind=${kind}`, form)
+      },
+      deleteDocument: (documentId) => api.delete(`/qualite/metrology/documents/${Number(documentId)}`),
+  },
+  metrologyPlans: {
+      list: (equipmentId) => api.get(`/qualite/equipment/${Number(equipmentId)}/metrology-plans`),
+      create: (equipmentId, data) => api.post(`/qualite/equipment/${Number(equipmentId)}/metrology-plans`, data),
+      update: (id, data) => api.put(`/qualite/metrology-plans/${Number(id)}`, data),
+      changePhase: (id, data) => api.post(`/qualite/metrology-plans/${Number(id)}/phase`, data),
+      delete: (id) => api.delete(`/qualite/metrology-plans/${Number(id)}`),
+      applyReference: (equipmentId, referenceRuleId) => api.post(
+          `/qualite/equipment/${Number(equipmentId)}/metrology-plans/from-reference`,
+          { reference_rule_id: Number(referenceRuleId) },
+      ),
+  },
+  metrologyReferences: {
+      list: (params = {}) => {
+          const query = new URLSearchParams(
+              Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '')
+          ).toString()
+          return api.get(`/qualite/metrology/references${query ? `?${query}` : ''}`)
+      },
+      create: (data) => api.post('/qualite/metrology/references', data),
+      update: (id, data) => api.put(`/qualite/metrology/references/${Number(id)}`, data),
+      deactivate: (id) => api.post(`/qualite/metrology/references/${Number(id)}/deactivate`),
+      parseFrequency: (frequencyText) => api.post('/qualite/metrology/references/parse', { frequency_text: frequencyText }),
+      previewImport: (file) => {
+          const form = new FormData()
+          form.append('file', file)
+          return api.postForm('/qualite/metrology/reference-import/preview', form)
+      },
+  },
+  metrologyChecks: {
+      templates: (params = {}) => {
+          const query = new URLSearchParams(
+              Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '')
+          ).toString()
+          return api.get(`/qualite/metrology/check-templates${query ? `?${query}` : ''}`)
+      },
+      createTemplate: (data) => api.post('/qualite/metrology/check-templates', data),
+      updateTemplate: (id, data) => api.put(`/qualite/metrology/check-templates/${Number(id)}`, data),
+      newVersion: (id) => api.post(`/qualite/metrology/check-templates/${Number(id)}/versions`),
+      validateTemplate: (id, acknowledgements = []) => api.post(`/qualite/metrology/check-templates/${Number(id)}/validate`, { acknowledgements }),
+      previewTemplate: (file) => {
+          const form = new FormData()
+          form.append('file', file)
+          return api.postForm('/qualite/metrology/check-templates/preview', form)
+      },
+      list: (equipmentId) => api.get(`/qualite/equipment/${Number(equipmentId)}/metrology-checks`),
+      open: () => api.get('/qualite/metrology/checks/open'),
+      compatible: (equipmentId, planId) => api.get(`/qualite/equipment/${Number(equipmentId)}/compatible-templates${planId ? `?plan_id=${Number(planId)}` : ''}`),
+      start: (equipmentId, data) => api.post(`/qualite/equipment/${Number(equipmentId)}/metrology-checks`, data),
+      newConstatVersion: (id) => api.post(`/qualite/metrology/checks/${Number(id)}/constat-version`),
+      get: (id) => api.get(`/qualite/metrology/checks/${Number(id)}`),
+      save: (id, data) => api.put(`/qualite/metrology/checks/${Number(id)}`, data),
+      finalize: (id) => api.post(`/qualite/metrology/checks/${Number(id)}/finalize`),
+      validate: (id) => api.post(`/qualite/metrology/checks/${Number(id)}/validate`),
   },
   procedures: {
       list:   () => api.get('/qualite/procedures'),
@@ -740,6 +839,51 @@ export const qualiteApi = {
   standards:  {
       list:   () => api.get('/qualite/standards'),
       create: (d) => api.post('/qualite/standards', d),
+  },
+  normes: {
+      list: (params = {}) => {
+          const query = new URLSearchParams(
+              Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '')
+          ).toString()
+          return api.get(`/qualite/normes${query ? `?${query}` : ''}`)
+      },
+      get: (id) => api.get(`/qualite/normes/${Number(id)}`),
+      familles: () => api.get('/qualite/normes/familles'),
+      setFamilles: (id, codes) => api.put(`/qualite/normes/${Number(id)}/familles`, { codes }),
+      setReferenceEdition: (id, editionId) => api.put(`/qualite/normes/${Number(id)}/edition-reference`, { edition_id: editionId }),
+      inventoryPreview: () => api.get('/qualite/normes/documents/inventaire'),
+      applyInventoryFamilies: () => api.post('/qualite/normes/familles/depuis-inventaire', {}),
+      applyInventoryDocuments: () => api.post('/qualite/normes/documents/depuis-inventaire', {}),
+      conformity: () => api.get('/qualite/normes/conformite'),
+      updateEssaiApplication: (id, data) => api.put(`/qualite/normes/essais/${Number(id)}`, data),
+      doublons: () => api.get('/qualite/normes/doublons'),
+      dossier: () => api.get('/qualite/normes/dossier'),
+      createDocument: (id, data) => api.post(`/qualite/normes/${Number(id)}/documents`, data),
+      registerDocumentPath: (id, data) => api.post(`/qualite/normes/${Number(id)}/documents/chemin`, data),
+      setStatus: (id, officialStatus) => api.put(`/qualite/normes/${Number(id)}/statut`, { official_status: officialStatus }),
+      setDocumentStatus: (id, documentId, verificationStatus) => api.put(`/qualite/normes/${Number(id)}/documents/${Number(documentId)}/statut`, { verification_status: verificationStatus }),
+      updateDocument: (id, documentId, data) => api.put(`/qualite/normes/${Number(id)}/documents/${Number(documentId)}`, data),
+      create: (data) => api.post('/qualite/normes', data),
+      update: (id, data) => api.put(`/qualite/normes/${Number(id)}`, data),
+      createEdition: (id, data) => api.post(`/qualite/normes/${Number(id)}/editions`, data),
+      updateEdition: (id, editionId, data) => api.put(`/qualite/normes/${Number(id)}/editions/${Number(editionId)}`, data),
+      createAlias: (id, data) => api.post(`/qualite/normes/${Number(id)}/aliases`, data),
+      deleteAlias: (id, aliasId) => api.delete(`/qualite/normes/${Number(id)}/aliases/${Number(aliasId)}`),
+      previewExcel: (file) => {
+          const form = new FormData()
+          form.append('file', file)
+          return api.postForm('/qualite/normes/import-excel/preview', form)
+      },
+      uploadAddress: (file) => {
+          const form = new FormData()
+          form.append('file', file)
+          return api.postForm('/qualite/normes/import-adresse', form)
+      },
+      planExcel: (file) => {
+          const form = new FormData()
+          form.append('file', file)
+          return api.postForm('/qualite/normes/import-excel/plan', form)
+      },
   },
   nc:         {
       list:   () => api.get('/qualite/nc'),
