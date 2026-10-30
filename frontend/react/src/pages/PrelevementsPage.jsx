@@ -189,10 +189,11 @@ export default function PrelevementsPage() {
   const isAdmin = hasRole(user, ['admin'])
   const responsibleProfile = findResponsibleLaboProfileByUser(user)
   const technicianProfile = responsibleProfile ? null : findTechnicianProfileByUser(user)
+  const personTechnicianProfile = technicianProfile?.kind === 'person' ? technicianProfile : null
   const serviceCode = normalizeCode(user?.service_code || user?.service || '')
   const defaultLaboCode = normalizeCode(
     responsibleProfile?.laboCode
-      || technicianProfile?.defaultLaboCodes?.[0]
+      || personTechnicianProfile?.defaultLaboCodes?.[0]
       || (catalogLabCodes.includes(normalizeLaboCode(serviceCode)) ? normalizeLaboCode(serviceCode) : '')
   )
   const effectiveLaboCode = isAdmin ? requestedLaboCode : defaultLaboCode

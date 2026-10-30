@@ -4,6 +4,9 @@ import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import Card, { CardBody, CardHeader, CardTitle } from '@/components/ui/Card'
 import { cn, formatDate } from '@/lib/utils'
 import { echantillonsApi, essaisApi, interventionsApi, planningApi } from '@/services/api'
+import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
+import { orgRegionLabel } from '@/lib/laboratoireOrgCatalog'
+import { resolveLabCodesForScope } from '@/lib/userOrgScope'
 import {
   Activity,
   ArrowRight,
@@ -47,6 +50,19 @@ const TONE_DOTS = {
 const CLOSED_INTERVENTION_STATUSES = new Set(['realisee', 'annulee'])
 const FINISHED_ESSAI_STATUSES = new Set(['fini', 'termine'])
 const DAY_MS = 24 * 60 * 60 * 1000
+const NON_LAB_SERVICE_CODES = new Set(['RST', 'ARS', 'RA', 'ETUDES', 'CONSULTATION', 'LABO', 'ADMIN'])
+
+function comparableLabCode(value) {
+  const text = String(value || '').trim().toUpperCase()
+  if (!text || NON_LAB_SERVICE_CODES.has(text)) return ''
+  if (text === 'AUV') return 'PDC'
+  return text
+}
+
+function labCodesForRegionScope(regionCode, orgRegions) {
+  return [...new Set(resolveLabCodesForScope(regionCode, orgRegions).map(comparableLabCode).filter(Boolean))]
+}
+
 const ROLE_CHECKLISTS = {
   terrain: {
     planning: [
@@ -505,6 +521,7 @@ export default function TechnicianDashboardPage() {
   const { slug } = useParams()
 
   const profile = getTechnicianProfileBySlug(slug)
+  const { orgRegions } = useLaboratoireCatalog()
 
   const interventionsQuery = useQuery({
     queryKey: ['technician-dashboard', slug, 'interventions'],
@@ -560,30 +577,49 @@ export default function TechnicianDashboardPage() {
     return allEssais.filter((row) => matchesTechnicianProfile(profile, row.operator))
   }, [allEssais, profile])
 
+  const regionLabCodes = useMemo(() => {
+    if (profile?.kind !== 'post' || !profile.scopeRegionCode) return []
+    return labCodesForRegionScope(profile.scopeRegionCode, orgRegions)
+  }, [orgRegions, profile])
+
   const uniqueLabos = useMemo(() => {
+    if (profile?.kind === 'post') return regionLabCodes
+
     const labels = [
-      ...assignedInterventions.map((row) => row.laboCode),
-      ...assignedEssais.map((row) => row.laboCode),
-      ...(profile?.defaultLaboCodes || []),
+      ...assignedInterventions.map((row) => comparableLabCode(row.laboCode)),
+      ...assignedEssais.map((row) => comparableLabCode(row.laboCode)),
+      ...(profile?.defaultLaboCodes || []).map(comparableLabCode),
     ].filter(Boolean)
 
     return [...new Set(labels)]
-  }, [assignedEssais, assignedInterventions, profile])
+  }, [assignedEssais, assignedInterventions, profile, regionLabCodes])
 
   const labScopeInterventions = useMemo(() => {
+    if (profile?.kind === 'post') {
+      if (!uniqueLabos.length) return []
+      return allInterventions.filter((row) => uniqueLabos.includes(comparableLabCode(row.laboCode)))
+    }
     if (!uniqueLabos.length) return allInterventions
-    return allInterventions.filter((row) => uniqueLabos.includes(row.laboCode))
-  }, [allInterventions, uniqueLabos])
+    return allInterventions.filter((row) => uniqueLabos.includes(comparableLabCode(row.laboCode)))
+  }, [allInterventions, profile, uniqueLabos])
 
   const labScopeEssais = useMemo(() => {
+    if (profile?.kind === 'post') {
+      if (!uniqueLabos.length) return []
+      return allEssais.filter((row) => uniqueLabos.includes(comparableLabCode(row.laboCode)))
+    }
     if (!uniqueLabos.length) return allEssais
-    return allEssais.filter((row) => uniqueLabos.includes(row.laboCode))
-  }, [allEssais, uniqueLabos])
+    return allEssais.filter((row) => uniqueLabos.includes(comparableLabCode(row.laboCode)))
+  }, [allEssais, profile, uniqueLabos])
 
   const labScopeEchantillons = useMemo(() => {
+    if (profile?.kind === 'post') {
+      if (!uniqueLabos.length) return []
+      return allEchantillons.filter((row) => uniqueLabos.includes(comparableLabCode(row.laboCode)))
+    }
     if (!uniqueLabos.length) return allEchantillons
-    return allEchantillons.filter((row) => uniqueLabos.includes(row.laboCode))
-  }, [allEchantillons, uniqueLabos])
+    return allEchantillons.filter((row) => uniqueLabos.includes(comparableLabCode(row.laboCode)))
+  }, [allEchantillons, profile, uniqueLabos])
 
   const visibleInterventions = profile?.workstream === 'coordination' ? labScopeInterventions : assignedInterventions
   const visibleEssais = profile?.workstream === 'coordination' ? labScopeEssais : assignedEssais
@@ -667,8 +703,14 @@ export default function TechnicianDashboardPage() {
     return rows.slice(0, 6)
   }, [labScopeEchantillons])
 
+  const planningForView = useMemo(() => {
+    if (profile?.kind !== 'post') return allPlanning
+    if (!uniqueLabos.length) return []
+    return allPlanning.filter((row) => uniqueLabos.includes(comparableLabCode(row.laboLabel)))
+  }, [allPlanning, profile, uniqueLabos])
+
   const urgentPlanning = useMemo(
-    () => [...allPlanning]
+    () => [...planningForView]
       .filter((row) => row.urgency === 'late' || row.urgency === 'soon')
       .sort((left, right) => {
         const rankDiff = planningRank(left.urgency) - planningRank(right.urgency)
@@ -676,17 +718,17 @@ export default function TechnicianDashboardPage() {
         return compareAsc(left.deadline || left.start, right.deadline || right.start)
       })
       .slice(0, 6),
-    [allPlanning]
+    [planningForView]
   )
 
   const preparationFlow = useMemo(() => {
     if (urgentPlanning.length > 0) return urgentPlanning
 
-    return [...allPlanning]
+    return [...planningForView]
       .filter((row) => isWithinNextDays(row.deadline || row.start, 7))
       .sort((left, right) => compareAsc(left.deadline || left.start, right.deadline || right.start))
       .slice(0, 6)
-  }, [allPlanning, urgentPlanning])
+  }, [planningForView, urgentPlanning])
 
   const coordinationFlow = useMemo(
     () => [...labScopeInterventions]
@@ -1005,6 +1047,11 @@ export default function TechnicianDashboardPage() {
               {item}
             </span>
           ))}
+          {profile.scopeRegionCode ? (
+            <span className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-medium backdrop-blur-sm">
+              Région {orgRegionLabel(profile.scopeRegionCode, orgRegions)}
+            </span>
+          ) : null}
           {uniqueLabos.map((code) => (
             <span key={code} className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-medium backdrop-blur-sm">
               Labo {code}

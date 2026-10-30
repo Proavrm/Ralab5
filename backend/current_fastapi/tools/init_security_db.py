@@ -192,6 +192,7 @@ def seed_roles(connection: sqlite3.Connection) -> None:
         ("admin", "Administrateur"),
         ("labo", "Laboratoire"),
         ("etudes", "Études"),
+        ("exploitation", "Exploitation"),
         ("consult", "Consultation"),
     ]
 
@@ -251,6 +252,12 @@ def seed_role_permissions(connection: sqlite3.Connection) -> None:
         ("etudes", "view_etudes"),
         ("etudes", "sharepoint_ro"),
 
+        ("exploitation", "view_dashboard"),
+        ("exploitation", "view_demandes"),
+        ("exploitation", "view_planning"),
+        ("exploitation", "view_etudes"),
+        ("exploitation", "sharepoint_ro"),
+
         ("consult", "view_dashboard"),
         ("consult", "view_demandes"),
     ]
@@ -302,6 +309,22 @@ def seed_employment_levels(connection: sqlite3.Connection) -> None:
         ("technicien_laboratoire", "Technicien laboratoire", 90),
         ("operateur_laboratoire", "Opérateur laboratoire", 100),
         ("aide_operateur_laboratoire", "Aide opérateur laboratoire", 110),
+        ("chef_section_etudes_principal", "Chef de section études principal", 120),
+        ("chef_section_etudes", "Chef de section études", 130),
+        ("technicien_etudes_principal", "Technicien études principal", 140),
+        ("technicien_etudes_confirme", "Technicien études confirmé", 150),
+        ("technicien_etudes", "Technicien études", 160),
+        ("operateur_etudes", "Opérateur études", 170),
+        ("aide_operateur_etudes", "Aide opérateur études", 180),
+        ("chef_section_exploitation_principal", "Chef de section exploitation principal", 190),
+        ("chef_section_exploitation", "Chef de section exploitation", 200),
+        ("technicien_exploitation_principal", "Technicien exploitation principal", 210),
+        ("technicien_exploitation_confirme", "Technicien exploitation confirmé", 220),
+        ("technicien_exploitation", "Technicien exploitation", 230),
+        ("operateur_exploitation", "Opérateur exploitation", 240),
+        ("aide_operateur_exploitation", "Aide opérateur exploitation", 250),
+        ("responsable_agence_etudes", "Responsable Agence Etudes", 125),
+        ("responsable_grand_travaux", "Responsable Grand travaux", 195),
     ]
 
     connection.executemany(
@@ -327,11 +350,8 @@ def seed_users(connection: sqlite3.Connection) -> None:
     rows = [
         ("marco@nge.fr", "Marco Costa Pereira", "admin", "rst", "referent_scientifique_technique", 1),
         ("mcostapereira@nge.fr", "ResponsableScientifique et Technique", "admin", "rst", "referent_scientifique_technique", 1),
-        ("labo@nge.fr", "Utilisateur Laboratoire", "labo", "labo", None, 1),
         ("cchadeyras@guintoli.fr", "Christelle CHADEYRAS", "labo", "AUV", "chef_section_laboratoire", 1),
         ("slhopital@guintoli.fr", "Sylvain LHOPITAL", "labo", "SP", "chef_section_laboratoire", 1),
-        ("etudes@nge.fr", "Utilisateur Études", "etudes", "etudes", None, 1),
-        ("consult@nge.fr", "Utilisateur Consultation", "consult", "consultation", None, 1),
     ]
 
     connection.executemany(

@@ -61,32 +61,20 @@ const RAW_TECHNICIAN_PROFILES = [
       'Signaler les blocages de paillasse et les manques de rattachement.',
     ],
   },
+]
+
+const RAW_TECHNICIAN_POST_VIEWS = [
   {
-    slug: 'baptiste-defay',
-    displayName: 'Baptiste DEFAY',
-    roleLabel: 'Technicien laborantin / alternant',
-    workstream: 'lab',
-    summary: 'Vue de montee en charge labo pour preparation des essais, reception et cloture de production.',
-    tone: 'amber',
-    aliases: ['baptiste', 'defay'],
-    defaultLaboCodes: ['SP'],
-    mission: 'Monter en charge sur la production labo avec une vision claire des series a lancer et a fermer.',
-    focusAreas: ['Series a lancer', 'Cloture production', 'Reception labo'],
-    responsibilities: [
-      'Verifier les echantillons en attente de prise en charge.',
-      'Lancer ou reprendre les series de laboratoire attribuees.',
-      'Boucler proprement les essais et resultats de fin de chaine.',
-    ],
-  },
-  {
-    slug: 'clara-rigo',
-    displayName: 'Clara RIGO',
-    roleLabel: 'Adjointe technique / alternante',
+    slug: 'referent-scientifique-technique-adjoint',
+    employmentLevelCode: 'referent_scientifique_technique_adjoint',
+    kind: 'post',
+    scopeRegionCode: 'ARS',
+    displayName: 'Référent scientifique et technique adjoint',
+    roleLabel: 'Référent scientifique et technique adjoint',
     workstream: 'coordination',
     summary: 'Pilotage preparation G3, calculs, dimensionnement Alyze/Taleron et redaction de notes techniques.',
     tone: 'green',
-    aliases: ['clara', 'rigo'],
-    defaultLaboCodes: ['SP'],
+    defaultLaboCodes: [],
     mission: 'Faire le lien entre preparation, terrain et labo pour produire calculs, notes et avis dans le bon tempo.',
     focusAreas: ['Preparation G3', 'Dimensionnement', 'Notes techniques et avis'],
     responsibilities: [
@@ -106,11 +94,28 @@ function buildMatchTerms(profile) {
 
 export const TECHNICIAN_PROFILES = RAW_TECHNICIAN_PROFILES.map((profile) => ({
   ...profile,
+  kind: 'person',
   matchTerms: buildMatchTerms(profile),
 }))
 
+export const TECHNICIAN_POST_VIEWS = RAW_TECHNICIAN_POST_VIEWS.map((profile) => ({
+  ...profile,
+  kind: 'post',
+  matchTerms: [],
+}))
+
+export function listTechnicianDashboardEntries() {
+  return [...TECHNICIAN_POST_VIEWS, ...TECHNICIAN_PROFILES]
+}
+
+export function getTechnicianPostByEmploymentLevel(employmentLevelCode) {
+  const code = String(employmentLevelCode || '').trim().toLowerCase()
+  if (!code) return null
+  return TECHNICIAN_POST_VIEWS.find((profile) => profile.employmentLevelCode === code) || null
+}
+
 export function getTechnicianProfileBySlug(slug) {
-  return TECHNICIAN_PROFILES.find((profile) => profile.slug === slug) || null
+  return listTechnicianDashboardEntries().find((profile) => profile.slug === slug) || null
 }
 
 export function getTechnicianHomeRoute(profileOrSlug) {
@@ -128,6 +133,9 @@ export function findTechnicianProfileByName(value) {
 }
 
 export function findTechnicianProfileByUser(user) {
+  const postView = getTechnicianPostByEmploymentLevel(user?.employment_level_code)
+  if (postView) return postView
+
   const emailPrefix = String(user?.email || '').split('@')[0]
   return findTechnicianProfileByName(user?.display_name || '') || findTechnicianProfileByName(emailPrefix)
 }

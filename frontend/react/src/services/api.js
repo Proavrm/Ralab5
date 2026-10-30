@@ -260,6 +260,7 @@ export const authApi = {
   login:    (credentials) => api.post('/auth/login', credentials),
   hint:     ()            => publicGet('/auth/hint'),
   users:    ()            => publicGet('/auth/users'),
+  authorizations: ()      => api.get('/auth/authorizations'),
 }
 
 // ── Affaires ──────────────────────────────────────────────────────────────────
@@ -754,6 +755,14 @@ export const adminApi = {
     createCompetencyAssessment: (email, d) => api.post(`/admin/users/${encodeURIComponent(email)}/competency-assessments`, d),
     deleteCompetencyAssessment: (email, assessmentId) => api.delete(`/admin/users/${encodeURIComponent(email)}/competency-assessments/${assessmentId}`),
     toggleActive: (email, active) => api.patch(`/admin/users/${encodeURIComponent(email)}/active`, { is_active: active }),
+    authorizations: (email) => api.get(`/admin/users/${encodeURIComponent(email)}/authorizations`),
+    updateAuthorizations: (email, grants) => api.put(`/admin/users/${encodeURIComponent(email)}/authorizations`, { grants }),
+  },
+  authorizations: {
+    access: () => api.get('/admin/authorizations/access'),
+    matrix: () => api.get('/admin/authorizations/matrix'),
+    updateMatrix: (posts) => api.put('/admin/authorizations/matrix', { posts }),
+    resetMatrix: () => api.delete('/admin/authorizations/matrix'),
   },
   roles: {
     list:   () => api.get('/admin/roles'),

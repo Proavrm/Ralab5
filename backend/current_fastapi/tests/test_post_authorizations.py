@@ -1,0 +1,88 @@
+from app.services.post_authorizations import is_authorization_grantor, resolve_authorizations
+
+
+def test_adjoint_sees_own_region_and_can_prepare_g3():
+    resolved = resolve_authorizations("referent_scientifique_technique_adjoint", "crigo@guintoli.fr", [])
+    cells = {(cell["module_code"], cell["action_code"]): cell for cell in resolved["cells"]}
+
+    assert resolved["scope_code"] == "own_region"
+    assert cells[("g3_calculs", "validate")]["allowed"] is True
+    assert cells[("g3_calculs", "sign")]["allowed"] is False
+    assert cells[("admin", "view")]["allowed"] is False
+
+
+def test_referent_can_open_admin_of_his_scope():
+    resolved = resolve_authorizations("referent_scientifique_technique", "quelquun@example.fr", [])
+    cells = {(cell["module_code"], cell["action_code"]): cell for cell in resolved["cells"]}
+
+    assert cells[("admin", "view")]["allowed"] is True
+    assert cells[("admin", "update")]["allowed"] is True
+    assert cells[("admin", "create")]["allowed"] is False
+
+
+def test_technician_can_modify_quality():
+    resolved = resolve_authorizations("technicien_laboratoire", "jdechevre@guintoli.fr", [])
+    cells = {(cell["module_code"], cell["action_code"]): cell for cell in resolved["cells"]}
+
+    assert cells[("qualite", "view")]["allowed"] is True
+    assert cells[("qualite", "update")]["allowed"] is True
+    assert cells[("qualite", "validate")]["allowed"] is False
+
+
+def test_user_exception_overrides_the_post():
+    resolved = resolve_authorizations(
+        "aide_operateur_laboratoire",
+        "aide@example.fr",
+        [{"module_code": "qualite", "action_code": "view", "allowed": True}],
+    )
+    cells = {(cell["module_code"], cell["action_code"]): cell for cell in resolved["cells"]}
+
+    assert cells[("qualite", "view")]["from_post"] is False
+    assert cells[("qualite", "view")]["allowed"] is True
+    assert cells[("qualite", "view")]["override"] is True
+
+
+def test_etudes_and_exploitation_posts_are_in_the_matrix():
+    from app.services.post_authorizations import matrix_payload
+
+    codes = {post["code"] for post in matrix_payload()["posts"]}
+    assert "technicien_etudes" in codes
+    assert "operateur_etudes" in codes
+    assert "technicien_exploitation" in codes
+    assert "operateur_exploitation" in codes
+
+    etudes = resolve_authorizations("technicien_etudes", "etudes@example.fr", [])
+    exploitation = resolve_authorizations("technicien_exploitation", "exploit@example.fr", [])
+    etudes_cells = {(cell["module_code"], cell["action_code"]): cell["allowed"] for cell in etudes["cells"]}
+    exploitation_cells = {(cell["module_code"], cell["action_code"]): cell["allowed"] for cell in exploitation["cells"]}
+
+    assert etudes_cells[("referentiels", "update")] is True
+    assert exploitation_cells[("referentiels", "update")] is False
+    assert exploitation_cells[("g3_calculs", "update")] is True
+    assert etudes["scope_code"] == "own_region"
+    assert exploitation["scope_code"] == "own_region"
+
+
+def test_saved_post_replaces_the_code_default():
+    saved = {
+        "operateur_laboratoire": {
+            "scope": "own_lab",
+            "grants": {"laboratoire": {"view", "create", "update"}},
+        }
+    }
+    resolved = resolve_authorizations("operateur_laboratoire", "operateur@example.fr", [], saved)
+    cells = {(cell["module_code"], cell["action_code"]): cell["allowed"] for cell in resolved["cells"]}
+
+    assert resolved["scope_code"] == "own_lab"
+    assert cells[("laboratoire", "update")] is True
+    assert cells[("pilotage", "view")] is False
+
+
+def test_designated_administrators_keep_full_control():
+    assert is_authorization_grantor("marcovrm@gmail.com") is True
+    assert is_authorization_grantor("mcostapereira@nge.fr") is True
+    assert is_authorization_grantor("marco@nge.fr") is False
+
+    resolved = resolve_authorizations("referent_scientifique_technique", "marcovrm@gmail.com", [])
+    assert resolved["full_control"] is True
+    assert all(cell["allowed"] for cell in resolved["cells"])

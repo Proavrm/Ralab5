@@ -23,6 +23,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 from app.repositories.security_repository import SecurityRepository
+from app.services.post_authorizations import resolve_authorizations
 
 router = APIRouter()
 security = HTTPBearer(auto_error=False)
@@ -579,6 +580,40 @@ def login(body: LoginRequest, request: Request):
             permissions=permissions,
         ),
     )
+
+
+@router.get("/authorizations", summary="Autorisations effectives de l'utilisateur connecté")
+def my_authorizations(current=Depends(get_current_user)):
+    user = _sec_repo.get_user_by_email(current["sub"])
+    if not user:
+        raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
+    overrides = [
+        {
+            "module_code": item["module_code"],
+            "action_code": item["action_code"],
+            "allowed": bool(item["allowed"]),
+        }
+        for item in _sec_repo.list_user_authorization_overrides(user["email"])
+    ]
+    resolved = resolve_authorizations(
+        user["employment_level_code"],
+        user["email"],
+        overrides,
+        _sec_repo.saved_post_authorizations(),
+    )
+    return {
+        "full_control": resolved["full_control"],
+        "scope_code": resolved["scope_code"],
+        "scope_label": resolved["scope_label"],
+        "cells": [
+            {
+                "module_code": cell["module_code"],
+                "action_code": cell["action_code"],
+                "allowed": cell["allowed"],
+            }
+            for cell in resolved["cells"]
+        ],
+    }
 
 
 # ── GET /api/auth/me ──────────────────────────────────────────────────────────

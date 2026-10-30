@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import sqlite3
 
 
@@ -16,7 +17,47 @@ EMPLOYMENT_LEVELS = (
     ("technicien_laboratoire", "Technicien laboratoire", 90),
     ("operateur_laboratoire", "Opérateur laboratoire", 100),
     ("aide_operateur_laboratoire", "Aide opérateur laboratoire", 110),
+    ("chef_section_etudes_principal", "Chef de section études principal", 120),
+    ("chef_section_etudes", "Chef de section études", 130),
+    ("technicien_etudes_principal", "Technicien études principal", 140),
+    ("technicien_etudes_confirme", "Technicien études confirmé", 150),
+    ("technicien_etudes", "Technicien études", 160),
+    ("operateur_etudes", "Opérateur études", 170),
+    ("aide_operateur_etudes", "Aide opérateur études", 180),
+    ("chef_section_exploitation_principal", "Chef de section exploitation principal", 190),
+    ("chef_section_exploitation", "Chef de section exploitation", 200),
+    ("technicien_exploitation_principal", "Technicien exploitation principal", 210),
+    ("technicien_exploitation_confirme", "Technicien exploitation confirmé", 220),
+    ("technicien_exploitation", "Technicien exploitation", 230),
+    ("operateur_exploitation", "Opérateur exploitation", 240),
+    ("aide_operateur_exploitation", "Aide opérateur exploitation", 250),
+    ("responsable_agence_etudes", "Responsable Agence Etudes", 125),
+    ("responsable_grand_travaux", "Responsable Grand travaux", 195),
 )
+
+
+APPROVED_EMAIL_DOMAINS = ("nge.fr", "guintoli.fr")
+_EMAIL_LOCAL_PART = re.compile(r"^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$")
+
+
+class InvalidUserEmail(ValueError):
+    pass
+
+
+class UserEmailAlreadyExists(ValueError):
+    pass
+
+
+def normalize_approved_user_email(email: str) -> str:
+    normalized = str(email or "").strip().lower()
+    if normalized.count("@") != 1 or any(character.isspace() for character in normalized):
+        raise InvalidUserEmail("Email professionnel invalide.")
+    local_part, domain = normalized.split("@")
+    if domain not in APPROVED_EMAIL_DOMAINS:
+        raise InvalidUserEmail("Seuls les emails @nge.fr et @guintoli.fr sont acceptés.")
+    if ".." in local_part or not _EMAIL_LOCAL_PART.match(local_part):
+        raise InvalidUserEmail("Email professionnel invalide.")
+    return normalized
 
 
 class SecurityRepository:
@@ -120,6 +161,37 @@ class SecurityRepository:
         )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_user_profile_details_agency_name ON user_profile_details(agency_name)"
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_authorization_overrides (
+                user_email TEXT NOT NULL,
+                module_code TEXT NOT NULL,
+                action_code TEXT NOT NULL,
+                allowed INTEGER NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_email, module_code, action_code)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS post_authorization_scopes (
+                employment_level_code TEXT PRIMARY KEY,
+                scope_code TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS post_authorization_grants (
+                employment_level_code TEXT NOT NULL,
+                module_code TEXT NOT NULL,
+                action_code TEXT NOT NULL,
+                PRIMARY KEY (employment_level_code, module_code, action_code)
+            )
+            """
         )
         connection.commit()
 
@@ -253,6 +325,93 @@ class SecurityRepository:
 
         with self._connect() as connection:
             return connection.execute(query, (email,)).fetchone()
+
+    def saved_post_authorizations(self) -> dict[str, dict] | None:
+        with self._connect() as connection:
+            scopes = connection.execute(
+                "SELECT employment_level_code, scope_code FROM post_authorization_scopes"
+            ).fetchall()
+            if not scopes:
+                return None
+            grants = connection.execute(
+                """
+                SELECT employment_level_code, module_code, action_code
+                FROM post_authorization_grants
+                """
+            ).fetchall()
+
+        saved: dict[str, dict] = {}
+        for row in scopes:
+            saved[row["employment_level_code"]] = {
+                "scope": row["scope_code"],
+                "grants": {},
+            }
+        for row in grants:
+            post = saved.get(row["employment_level_code"])
+            if post is None:
+                continue
+            post["grants"].setdefault(row["module_code"], set()).add(row["action_code"])
+        return saved
+
+    def replace_post_authorizations(self, posts: list[dict]) -> None:
+        with self._connect() as connection:
+            connection.execute("DELETE FROM post_authorization_grants")
+            connection.execute("DELETE FROM post_authorization_scopes")
+            for post in posts:
+                connection.execute(
+                    """
+                    INSERT INTO post_authorization_scopes (employment_level_code, scope_code)
+                    VALUES (?, ?)
+                    """,
+                    (post["code"], post["scope_code"]),
+                )
+                for module_code, actions in post["grants"].items():
+                    for action_code in actions:
+                        connection.execute(
+                            """
+                            INSERT INTO post_authorization_grants (
+                                employment_level_code, module_code, action_code
+                            )
+                            VALUES (?, ?, ?)
+                            """,
+                            (post["code"], module_code, action_code),
+                        )
+            connection.commit()
+
+    def clear_post_authorizations(self) -> None:
+        with self._connect() as connection:
+            connection.execute("DELETE FROM post_authorization_grants")
+            connection.execute("DELETE FROM post_authorization_scopes")
+            connection.commit()
+
+    def list_user_authorization_overrides(self, email: str) -> list[sqlite3.Row]:
+        query = """
+            SELECT user_email, module_code, action_code, allowed
+            FROM user_authorization_overrides
+            WHERE lower(user_email) = lower(?)
+            ORDER BY module_code, action_code
+        """
+        with self._connect() as connection:
+            return connection.execute(query, (email.strip(),)).fetchall()
+
+    def replace_user_authorization_overrides(self, email: str, grants: list[tuple[str, str, bool]]) -> None:
+        normalized_email = email.strip().lower()
+        with self._connect() as connection:
+            connection.execute(
+                "DELETE FROM user_authorization_overrides WHERE lower(user_email) = lower(?)",
+                (normalized_email,),
+            )
+            connection.executemany(
+                """
+                INSERT INTO user_authorization_overrides (user_email, module_code, action_code, allowed)
+                VALUES (?, ?, ?, ?)
+                """,
+                [
+                    (normalized_email, module_code, action_code, 1 if allowed else 0)
+                    for module_code, action_code, allowed in grants
+                ],
+            )
+            connection.commit()
 
     def get_employment_level(self, employment_level_code: str) -> sqlite3.Row | None:
         query = """
@@ -532,6 +691,64 @@ class SecurityRepository:
                 ),
             )
             connection.commit()
+
+    def rename_user_email(self, current_email: str, new_email: str) -> str:
+        old = current_email.strip().lower()
+        new = normalize_approved_user_email(new_email)
+        if not old:
+            raise InvalidUserEmail("Email professionnel invalide.")
+        if old == new:
+            return old
+
+        with self._connect() as connection:
+            current = connection.execute(
+                "SELECT email FROM users WHERE lower(email) = lower(?)",
+                (old,),
+            ).fetchone()
+            if current is None:
+                raise InvalidUserEmail("Utilisateur introuvable.")
+            taken = connection.execute(
+                "SELECT email FROM users WHERE lower(email) = lower(?)",
+                (new,),
+            ).fetchone()
+            if taken is not None:
+                raise UserEmailAlreadyExists("Cet email est déjà utilisé.")
+
+            linked_tables = []
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall():
+                table_name = row["name"]
+                if table_name.startswith("sqlite_"):
+                    continue
+                columns = connection.execute(f'PRAGMA table_info("{table_name}")').fetchall()
+                if any(column["name"] == "user_email" for column in columns):
+                    linked_tables.append(table_name)
+
+            connection.execute("PRAGMA foreign_keys = OFF")
+            try:
+                connection.execute("BEGIN")
+                for table_name in linked_tables:
+                    connection.execute(
+                        f'UPDATE "{table_name}" SET user_email = ? WHERE lower(user_email) = lower(?)',
+                        (new, old),
+                    )
+                connection.execute(
+                    """
+                    UPDATE users
+                    SET email = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE lower(email) = lower(?)
+                    """,
+                    (new, old),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                connection.execute("PRAGMA foreign_keys = ON")
+
+        return new
 
     def set_user_active(self, email: str, is_active: bool) -> None:
         query = """

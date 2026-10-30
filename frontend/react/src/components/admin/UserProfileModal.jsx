@@ -5,6 +5,7 @@ import Modal from '@/components/ui/Modal'
 import Button from '@/components/ui/Button'
 import Input, { Select, Textarea } from '@/components/ui/Input'
 import { adminApi } from '@/services/api'
+import { approvedUserEmailError } from '@/lib/userEmail'
 import CompetencyRstCodeEditor from '@/components/admin/CompetencyRstCodeEditor'
 import { cn, formatDate } from '@/lib/utils'
 import { normalizeLaboCode } from '@/lib/labGeo'
@@ -71,6 +72,7 @@ function emptyProfile(email = '') {
 function buildBaseForm(user) {
   if (!user) {
     return {
+      email: '',
       display_name: '',
       role_code: 'labo',
       service_code: '',
@@ -80,6 +82,7 @@ function buildBaseForm(user) {
   }
 
   return {
+    email: user.email || '',
     display_name: user.display_name || '',
     role_code: user.role_code || 'labo',
     service_code: user.service_code || '',
@@ -392,7 +395,7 @@ function AssociatedLaboratoirePanel({ serviceCode, labs, orgRegions, detail, det
   )
 }
 
-export default function UserProfileModal({ open, onClose, user, employmentLevels = [] }) {
+export default function UserProfileModal({ open, onClose, user, onEmailChange, employmentLevels = [] }) {
   const queryClient = useQueryClient()
   const email = user?.email || ''
   const [activeTab, setActiveTab] = useState('fiche')
@@ -579,17 +582,25 @@ export default function UserProfileModal({ open, onClose, user, employmentLevels
   const saveProfileMutation = useMutation({
     mutationFn: async (mode) => {
       if (!email) return null
+      let savedEmail = email
       if (mode === 'fiche') {
-        await adminApi.users.update(email, {
+        const nextEmail = String(baseForm.email || '').trim().toLowerCase()
+        if (nextEmail !== email) {
+          const emailError = approvedUserEmailError(nextEmail)
+          if (emailError) throw new Error(emailError)
+        }
+        const updated = await adminApi.users.update(email, {
+          email: nextEmail,
           display_name: baseForm.display_name,
           role_code: baseForm.role_code,
           service_code: baseForm.service_code,
           employment_level_code: baseForm.employment_level_code || null,
           is_active: baseForm.is_active,
         })
+        savedEmail = updated?.email || nextEmail
       }
 
-      await adminApi.users.updateProfile(email, {
+      await adminApi.users.updateProfile(savedEmail, {
         phone: profileForm.phone,
         agency_name: profileForm.agency_name,
         location_name: profileForm.location_name,
@@ -612,10 +623,13 @@ export default function UserProfileModal({ open, onClose, user, employmentLevels
         signature_offset_x: clampNumber(profileForm.signature_offset_x, -160, 160, 0),
         signature_offset_y: clampNumber(profileForm.signature_offset_y, -120, 120, 0),
       })
+      return savedEmail
     },
-    onSuccess: async () => {
+    onSuccess: async (savedEmail) => {
+      if (savedEmail && savedEmail !== email) onEmailChange?.(savedEmail)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-user-profile', savedEmail || email] }),
         queryClient.invalidateQueries({ queryKey: ['admin-user-profile', email] }),
         queryClient.invalidateQueries({ queryKey: ['admin-labs'] }),
         queryClient.invalidateQueries({ queryKey: ['admin-lab-detail'] }),
@@ -839,8 +853,12 @@ export default function UserProfileModal({ open, onClose, user, employmentLevels
                 <FieldGroup label="Nom affiché">
                   <Input value={baseForm.display_name} onChange={(event) => setBaseForm((current) => ({ ...current, display_name: event.target.value }))} />
                 </FieldGroup>
-                <FieldGroup label="Email professionnel">
-                  <Input value={email} readOnly className="text-text-muted" />
+                <FieldGroup label="Email professionnel" hint="Domaines acceptés : nge.fr et guintoli.fr.">
+                  <Input
+                    type="email"
+                    value={baseForm.email}
+                    onChange={(event) => setBaseForm((current) => ({ ...current, email: event.target.value }))}
+                  />
                 </FieldGroup>
                 <FieldGroup label="Téléphone">
                   <Input value={profileForm.phone} onChange={(event) => setProfileForm((current) => ({ ...current, phone: event.target.value }))} placeholder="06 00 00 00 00" />
@@ -947,7 +965,7 @@ export default function UserProfileModal({ open, onClose, user, employmentLevels
               <div className="mt-5 flex items-center justify-end gap-2">
                 {saveProfileMutation.error ? <p className="mr-auto text-xs text-danger">{saveProfileMutation.error.message}</p> : null}
                 <Button variant="secondary" onClick={onClose}>Fermer</Button>
-                <Button variant="primary" onClick={() => saveProfileMutation.mutate('fiche')} disabled={saveProfileMutation.isPending || !baseForm.display_name}>
+                <Button variant="primary" onClick={() => saveProfileMutation.mutate('fiche')} disabled={saveProfileMutation.isPending || !baseForm.display_name || !String(baseForm.email || '').trim()}>
                   {saveProfileMutation.isPending ? 'Enregistrement…' : 'Enregistrer la fiche'}
                 </Button>
               </div>

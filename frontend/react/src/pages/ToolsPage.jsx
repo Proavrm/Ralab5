@@ -12,7 +12,7 @@ import Button from '@/components/ui/Button'
 import PreviewAccessZone from '@/components/tools/PreviewAccessZone'
 import { RefreshCw } from 'lucide-react'
 import { RESPONSIBLE_LAB_PROFILES, getResponsibleLaboHomeRoute } from '@/lib/responsibleLaboProfiles'
-import { TECHNICIAN_PROFILES, getTechnicianHomeRoute } from '@/lib/technicianProfiles'
+import { listTechnicianDashboardEntries, getTechnicianHomeRoute } from '@/lib/technicianProfiles'
 import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
 
 function Card({ icon, title, desc, children, headerRight }) {
@@ -1038,9 +1038,9 @@ export default function ToolsPage() {
                 <div className="rounded-xl border border-border p-4">
                   <p className="text-xs font-semibold uppercase tracking-[0.08em] text-text-muted">Techniciens</p>
                   <div className="mt-3 flex flex-col gap-2">
-                    {TECHNICIAN_PROFILES.map((profile) => (
+                    {listTechnicianDashboardEntries().map((profile) => (
                       <Button key={profile.slug} variant="ghost" onClick={() => navigate(getTechnicianHomeRoute(profile))}>
-                        {profile.workstream === 'terrain' ? '🚚' : profile.workstream === 'coordination' ? '📝' : '🧫'} {profile.displayName}
+                        {profile.workstream === 'terrain' ? '🚚' : profile.workstream === 'coordination' ? '📝' : '🧫'} {profile.kind === 'post' ? profile.roleLabel : profile.displayName}
                       </Button>
                     ))}
                   </div>

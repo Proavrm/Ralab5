@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Outlet, NavLink, useLocation } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@/hooks/useAuth'
+import { authApi } from '@/services/api'
 import {
     Archive,
     BookOpen,
@@ -30,6 +32,25 @@ import {
 import { getUserHomeConfig } from '@/lib/userHome'
 import { getRegionalRstShortLabel, isRegionalRstUser } from '@/lib/userOrgScope'
 import { hasPermission } from '@/lib/permissions'
+
+const SECTION_MODULE = {
+    Pilotage: 'pilotage',
+    'Affaires RST': 'affaires_rst',
+    'Affaires NGE & études': 'referentiels',
+    G3: 'g3_calculs',
+    Calculs: 'g3_calculs',
+    Laboratoire: 'laboratoire',
+    'Qualité': 'qualite',
+    Administration: 'admin',
+}
+
+function moduleViewAllowed(authorizations, moduleCode) {
+    if (!authorizations) return null
+    if (authorizations.full_control) return true
+    return (authorizations.cells || []).some((cell) => (
+        cell.module_code === moduleCode && cell.action_code === 'view' && cell.allowed
+    ))
+}
 import {
     findResponsibleLaboProfileByUser,
     getResponsibleLaboHomeRoute,
@@ -143,6 +164,12 @@ function SidebarNavItem({ item }) {
 
 export default function AppLayout() {
     const { user, logout } = useAuth()
+    const authorizationsQuery = useQuery({
+        queryKey: ['my-authorizations', user?.email],
+        queryFn: () => authApi.authorizations(),
+        enabled: !!user?.email,
+    })
+    const authorizations = authorizationsQuery.data
     const location = useLocation()
     const [sidebarOpen, setSidebarOpen] = useState(() => {
         if (typeof window === 'undefined') {
@@ -182,7 +209,10 @@ export default function AppLayout() {
                 label: ownTechnicianProfile.displayName,
             }
             : null
-    const canBrowseUserDashboards = hasPermission(user, 'manage_users')
+    const adminModuleVisible = moduleViewAllowed(authorizations, 'admin')
+    const canBrowseUserDashboards = adminModuleVisible === null
+        ? hasPermission(user, 'manage_users')
+        : adminModuleVisible
     const dashboardCatalogLink = canBrowseUserDashboards
         ? {
             to: '/tools#dashboards-metier',
@@ -264,10 +294,16 @@ export default function AppLayout() {
     ]
 
     const visibleNav = nav
-        .map((group) => ({
-            ...group,
-            items: group.items.filter((item) => !item.permission || hasPermission(user, item.permission)),
-        }))
+        .map((group) => {
+            const moduleCode = SECTION_MODULE[group.section]
+            const allowed = moduleCode ? moduleViewAllowed(authorizations, moduleCode) : null
+            if (allowed === false) return { ...group, items: [] }
+            if (allowed === true) return group
+            return {
+                ...group,
+                items: group.items.filter((item) => !item.permission || hasPermission(user, item.permission)),
+            }
+        })
         .filter((group) => group.items.length > 0)
 
     useEffect(() => {

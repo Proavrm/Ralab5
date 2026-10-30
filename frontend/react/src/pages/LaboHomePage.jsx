@@ -483,10 +483,11 @@ export default function LaboHomePage() {
   const isAdmin = hasRole(user, ['admin'])
   const responsibleProfile = findResponsibleLaboProfileByUser(user)
   const technicianProfile = responsibleProfile ? null : findTechnicianProfileByUser(user)
+  const personTechnicianProfile = technicianProfile?.kind === 'person' ? technicianProfile : null
   const serviceCode = normalizeCode(user?.service_code || user?.service || '')
   const defaultLaboCode = normalizeCode(
     responsibleProfile?.laboCode
-      || technicianProfile?.defaultLaboCodes?.[0]
+      || personTechnicianProfile?.defaultLaboCodes?.[0]
       || (catalogLabCodes.includes(normalizeLaboCode(serviceCode)) ? normalizeLaboCode(serviceCode) : '')
   )
   const effectiveLaboCode = isAdmin ? requestedLaboCode : defaultLaboCode
@@ -752,14 +753,14 @@ export default function LaboHomePage() {
   const technicianScopedEssais = useMemo(() => {
     if (isAdmin) return essaisToLaunch
 
-    if (technicianProfile) {
-      const matched = openEssais.filter((row) => matchesTechnicianProfile(technicianProfile, row.operator, row.reference, row.label, row.chantier))
+    if (personTechnicianProfile) {
+      const matched = openEssais.filter((row) => matchesTechnicianProfile(personTechnicianProfile, row.operator, row.reference, row.label, row.chantier))
       return matched.length > 0 ? matched : essaisToLaunch
     }
 
     const matched = openEssais.filter((row) => matchesUserAssignment(user, [row.operator, row.reference, row.label, row.chantier]))
     return matched.length > 0 ? matched : essaisToLaunch
-  }, [essaisToLaunch, isAdmin, openEssais, technicianProfile, user])
+  }, [essaisToLaunch, isAdmin, openEssais, personTechnicianProfile, user])
 
   const technicianActivityRows = useMemo(() => {
     const essaiRows = technicianScopedEssais.slice(0, 4).map((row) => buildEssaiEntry(row, {
@@ -770,8 +771,8 @@ export default function LaboHomePage() {
     }))
 
     const interventionRows = openInterventions
-      .filter((row) => technicianProfile
-        ? matchesTechnicianProfile(technicianProfile, row.technicien, row.geotechnicien, row.reference, row.subject)
+      .filter((row) => personTechnicianProfile
+        ? matchesTechnicianProfile(personTechnicianProfile, row.technicien, row.geotechnicien, row.reference, row.subject)
         : matchesUserAssignment(user, [row.technicien, row.geotechnicien, row.reference, row.subject]))
       .slice(0, 2)
       .map((row) => buildInterventionEntry(row, {
@@ -782,7 +783,7 @@ export default function LaboHomePage() {
       }))
 
     return [...essaiRows, ...interventionRows].slice(0, 6)
-  }, [openInterventions, technicianProfile, technicianScopedEssais, user])
+  }, [openInterventions, personTechnicianProfile, technicianScopedEssais, user])
 
   const searchResults = useMemo(() => {
     const normalizedSearch = normalizeText(search)

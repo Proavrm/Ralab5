@@ -145,7 +145,7 @@ export function SectionCard({ title, subtitle, chip, actions, children, technica
 export function FicheTopbar({ backLabel, onBack, eyebrow, title, subtitle, children }) {
   return (
     <div
-      className="sticky top-0 z-10 border-b border-[#dbe1ea]"
+      className="sticky top-0 z-10 shrink-0 border-b border-[#dbe1ea]"
       style={{ background: 'rgba(255,255,255,0.96)', boxShadow: '0 6px 24px rgba(0,49,112,0.08)', backdropFilter: 'blur(12px)' }}
     >
       <div style={{ height: '1px', background: 'linear-gradient(90deg, #003170 0%, #003170 70%, #ffcc00 70%, #ffcc00 100%)' }} />
@@ -267,10 +267,10 @@ export function AffaireHero({ affaire, badgeLabel = 'RaLab 5 · Affaire RST' }) 
   )
 }
 
-export function FichePageShell({ children }) {
+export function FichePageShell({ children, className }) {
   return (
     <div
-      className="fiche-page-shell flex flex-col h-full overflow-x-hidden"
+      className={cn('fiche-page-shell flex flex-col h-full min-h-0 overflow-x-hidden', className)}
       style={{
         background: PAGE_BG,
         marginTop: 'calc(var(--app-main-pt, 1.5rem) * -1)',

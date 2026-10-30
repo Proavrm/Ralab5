@@ -36,7 +36,22 @@ from app.services.laboratoire_code_service import rename_laboratoire_code, delet
 from app.repositories.org_repository import OrgRepository
 from app.repositories.competency_repository import CompetencyRepository
 from app.services.competency_rst_mapping import RST_CODE_SET, rst_code_catalog_payload, rst_code_label
-from app.repositories.security_repository import SecurityRepository
+from app.repositories.security_repository import (
+    InvalidUserEmail,
+    SecurityRepository,
+    UserEmailAlreadyExists,
+    normalize_approved_user_email,
+)
+from app.services.post_authorizations import (
+    ACTION_CODES,
+    MODULE_CODES,
+    POST_LABELS,
+    SCOPES,
+    catalog_payload,
+    is_authorization_grantor,
+    matrix_payload,
+    resolve_authorizations,
+)
 
 router = APIRouter()
 _repo = SecurityRepository()
@@ -69,6 +84,7 @@ class UserCreateSchema(BaseModel):
 
 
 class UserUpdateSchema(BaseModel):
+    email:        Optional[str] = None
     display_name: Optional[str] = None
     role_code:    Optional[str] = None
     service_code: Optional[str] = None
@@ -78,6 +94,36 @@ class UserUpdateSchema(BaseModel):
 
 class ActivePatchSchema(BaseModel):
     is_active: bool
+
+
+class AuthorizationGrantSchema(BaseModel):
+    module_code: str
+    action_code: str
+    allowed: bool
+
+
+class UserAuthorizationUpdateSchema(BaseModel):
+    grants: list[AuthorizationGrantSchema] = []
+
+
+class PostAuthorizationColumnSchema(BaseModel):
+    code: str
+    scope_code: str
+    grants: dict[str, list[str]] = {}
+
+
+class PostAuthorizationUpdateSchema(BaseModel):
+    posts: list[PostAuthorizationColumnSchema]
+
+
+def _require_authorization_grantor(current: dict) -> dict:
+    email = str(current.get("sub") or "").strip().lower()
+    if not is_authorization_grantor(email):
+        raise HTTPException(
+            status_code=403,
+            detail="Seul l'administrateur désigné peut modifier les autorisations par utilisateur.",
+        )
+    return current
 
 
 class RoleOut(BaseModel):
@@ -311,6 +357,133 @@ def get_user(email: str, _=AdminUser):
     return _build_user_out(row)
 
 
+@router.get("/authorizations/access", summary="Savoir si l'appelant peut accorder des autorisations")
+def authorization_access(current=AdminUser):
+    return {"can_edit": is_authorization_grantor(current.get("sub"))}
+
+
+@router.get("/authorizations/catalog", summary="Catalogue des modules et actions")
+def authorization_catalog(current=AdminUser):
+    _require_authorization_grantor(current)
+    return catalog_payload()
+
+
+def _saved_post_authorizations() -> dict | None:
+    return _repo.saved_post_authorizations()
+
+
+def _validated_post_columns(posts: list[PostAuthorizationColumnSchema]) -> list[dict]:
+    known_posts = {code for code, _label in POST_LABELS}
+    seen: set[str] = set()
+    cleaned: list[dict] = []
+    for post in posts:
+        code = post.code.strip()
+        if code not in known_posts:
+            raise HTTPException(400, f"Poste inconnu: {code}.")
+        if code in seen:
+            raise HTTPException(400, f"Poste en double: {code}.")
+        seen.add(code)
+        if post.scope_code not in SCOPES:
+            raise HTTPException(400, f"Périmètre inconnu: {post.scope_code}.")
+        grants: dict[str, list[str]] = {}
+        for module_code, actions in post.grants.items():
+            if module_code not in MODULE_CODES:
+                raise HTTPException(400, f"Module inconnu: {module_code}.")
+            clean_actions: list[str] = []
+            for action_code in actions:
+                if action_code not in ACTION_CODES:
+                    raise HTTPException(400, f"Action inconnue: {action_code}.")
+                if action_code not in clean_actions:
+                    clean_actions.append(action_code)
+            if clean_actions:
+                grants[module_code] = clean_actions
+        cleaned.append({
+            "code": code,
+            "scope_code": post.scope_code,
+            "grants": grants,
+        })
+    missing = known_posts - seen
+    if missing:
+        raise HTTPException(400, "La matrice doit inclure tous les postes.")
+    return cleaned
+
+
+@router.get("/authorizations/matrix", summary="Matrice des autorisations par poste")
+def authorization_matrix(_=AdminUser):
+    return matrix_payload(_saved_post_authorizations())
+
+
+@router.put("/authorizations/matrix", summary="Enregistrer la matrice des autorisations par poste")
+def update_authorization_matrix(body: PostAuthorizationUpdateSchema, current=AdminUser):
+    _require_authorization_grantor(current)
+    posts = _validated_post_columns(body.posts)
+    _repo.replace_post_authorizations(posts)
+    return matrix_payload(_saved_post_authorizations())
+
+
+@router.delete("/authorizations/matrix", summary="Revenir au modèle initial des postes")
+def reset_authorization_matrix(current=AdminUser):
+    _require_authorization_grantor(current)
+    _repo.clear_post_authorizations()
+    return matrix_payload(None)
+
+
+@router.get("/users/{email}/authorizations", summary="Autorisations effectives d'un utilisateur")
+def get_user_authorizations(email: str, current=AdminUser):
+    _require_authorization_grantor(current)
+    row = _repo.get_user_by_email(email)
+    if not row:
+        raise HTTPException(404, f"Utilizador '{email}' não encontrado.")
+    overrides = [
+        {
+            "module_code": item["module_code"],
+            "action_code": item["action_code"],
+            "allowed": bool(item["allowed"]),
+        }
+        for item in _repo.list_user_authorization_overrides(email)
+    ]
+    resolved = resolve_authorizations(
+        row["employment_level_code"],
+        row["email"],
+        overrides,
+        _saved_post_authorizations(),
+    )
+    return {
+        "email": row["email"],
+        "display_name": row["display_name"],
+        "employment_level_code": row["employment_level_code"] or "",
+        "employment_level_label": row["employment_level_label"] or "",
+        **catalog_payload(),
+        **resolved,
+    }
+
+
+@router.put("/users/{email}/authorizations", summary="Remplacer les exceptions d'autorisation")
+def update_user_authorizations(email: str, body: UserAuthorizationUpdateSchema, current=AdminUser):
+    _require_authorization_grantor(current)
+    row = _repo.get_user_by_email(email)
+    if not row:
+        raise HTTPException(404, f"Utilizador '{email}' não encontrado.")
+    if is_authorization_grantor(row["email"]):
+        raise HTTPException(400, "Le contrôle total de cet administrateur ne se modifie pas ici.")
+
+    grants: list[tuple[str, str, bool]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in body.grants:
+        module_code = item.module_code.strip()
+        action_code = item.action_code.strip()
+        if module_code not in MODULE_CODES or action_code not in ACTION_CODES:
+            raise HTTPException(400, f"Autorisation inconnue: {module_code}/{action_code}.")
+        key = (module_code, action_code)
+        if key in seen:
+            raise HTTPException(400, f"Autorisation en double: {module_code}/{action_code}.")
+        seen.add(key)
+        grants.append((module_code, action_code, item.allowed))
+
+    _repo.replace_user_authorization_overrides(email, grants)
+    return get_user_authorizations(email, current)
+
+
 @router.post("/users", response_model=UserOut, status_code=201, summary="Criar utilizador")
 def create_user(body: UserCreateSchema, _=AdminUser):
     # Verificar se o role existe
@@ -320,19 +493,24 @@ def create_user(body: UserCreateSchema, _=AdminUser):
     if body.employment_level_code and not _repo.get_employment_level(body.employment_level_code):
         raise HTTPException(400, f"Niveau '{body.employment_level_code}' non reconnu.")
 
+    try:
+        normalized_email = normalize_approved_user_email(body.email)
+    except InvalidUserEmail as error:
+        raise HTTPException(400, str(error)) from error
+
     # Verificar duplicado
-    if _repo.get_user_by_email(body.email.strip().lower()):
-        raise HTTPException(409, f"Utilizador '{body.email}' já existe.")
+    if _repo.get_user_by_email(normalized_email):
+        raise HTTPException(409, f"Utilizador '{normalized_email}' já existe.")
 
     _repo.upsert_user(
-        email=body.email,
+        email=normalized_email,
         display_name=body.display_name,
         role_code=body.role_code,
         service_code=body.service_code,
         is_active=body.is_active,
         employment_level_code=body.employment_level_code,
     )
-    row = _repo.get_user_by_email(body.email.strip().lower())
+    row = _repo.get_user_by_email(normalized_email)
     return _build_user_out(row)
 
 
@@ -341,6 +519,24 @@ def update_user(email: str, body: UserUpdateSchema, _=AdminUser):
     row = _repo.get_user_by_email(email)
     if not row:
         raise HTTPException(404, f"Utilizador '{email}' não encontrado.")
+
+    target_email = email.strip().lower()
+    if body.email is not None:
+        submitted_email = body.email.strip().lower()
+        keep_existing_grantor = submitted_email == target_email and is_authorization_grantor(submitted_email)
+        if not keep_existing_grantor:
+            try:
+                submitted_email = normalize_approved_user_email(submitted_email)
+            except InvalidUserEmail as error:
+                raise HTTPException(400, str(error)) from error
+            if submitted_email != target_email:
+                try:
+                    target_email = _repo.rename_user_email(target_email, submitted_email)
+                except UserEmailAlreadyExists as error:
+                    raise HTTPException(409, str(error)) from error
+                except InvalidUserEmail as error:
+                    raise HTTPException(400, str(error)) from error
+                row = _repo.get_user_by_email(target_email)
 
     # Se mudar o role, verificar que existe
     new_role = body.role_code or row["role_code"]
@@ -354,14 +550,14 @@ def update_user(email: str, body: UserUpdateSchema, _=AdminUser):
             raise HTTPException(400, f"Niveau '{employment_level_code}' non reconnu.")
 
     _repo.upsert_user(
-        email=email,
+        email=target_email,
         display_name=body.display_name or row["display_name"],
         role_code=new_role,
         service_code=body.service_code or row["service_code"],
         is_active=body.is_active if body.is_active is not None else bool(row["is_active"]),
         employment_level_code=employment_level_code,
     )
-    updated = _repo.get_user_by_email(email.strip().lower())
+    updated = _repo.get_user_by_email(target_email)
     return _build_user_out(updated)
 
 
