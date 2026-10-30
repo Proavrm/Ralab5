@@ -1,20 +1,21 @@
 /**
- * Affiche la fiche calcul Alizé (HTML annexe) en lecture seule.
+ * Affiche la fiche calcul Alizé : le même PDF que l'export, en lecture seule.
  */
 import { useEffect, useState } from 'react'
 import { getTokenFromStorage } from '@/services/api'
 
 export default function AlizeFicheEmbed({ calculId, className = '' }) {
-  const [html, setHtml] = useState('')
+  const [url, setUrl] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     let cancelled = false
+    let objectUrl = ''
     async function load() {
       setLoading(true)
       setError('')
-      setHtml('')
+      setUrl('')
       if (!calculId) {
         setLoading(false)
         return
@@ -23,13 +24,14 @@ export default function AlizeFicheEmbed({ calculId, className = '' }) {
         const headers = {}
         const token = getTokenFromStorage()
         if (token) headers.Authorization = `Bearer ${token}`
-        const res = await fetch(`/api/calculs/calculations/${calculId}/fiche`, {
+        const res = await fetch(`/api/calculs/calculations/${calculId}/fiche.pdf?inline=1`, {
           headers,
           credentials: 'same-origin',
         })
         if (!res.ok) throw new Error(`Fiche ${res.status}`)
-        const text = await res.text()
-        if (!cancelled) setHtml(text)
+        const blob = await res.blob()
+        objectUrl = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }))
+        if (!cancelled) setUrl(objectUrl)
       } catch (err) {
         if (!cancelled) setError(err?.message || 'Fiche indisponible')
       } finally {
@@ -37,7 +39,10 @@ export default function AlizeFicheEmbed({ calculId, className = '' }) {
       }
     }
     load()
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
   }, [calculId])
 
   if (loading) {
@@ -46,14 +51,13 @@ export default function AlizeFicheEmbed({ calculId, className = '' }) {
   if (error) {
     return <div className="rounded border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700">{error}</div>
   }
-  if (!html) return null
+  if (!url) return null
 
   return (
     <iframe
       title={`Fiche calcul ${calculId}`}
-      srcDoc={html}
+      src={url}
       className={`w-full min-h-[720px] rounded-lg border border-[#d0d7e2] bg-white shadow-sm ${className}`}
-      sandbox="allow-same-origin"
     />
   )
 }

@@ -159,6 +159,22 @@ export default function PreviewAccessZone() {
         >
           Instructions preview
         </Button>
+
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => navigate('/mockups/devis')}
+        >
+          Mockup Devis
+        </Button>
+
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => navigate('/mockups/laboratoires-admin')}
+        >
+          Mockup Labos admin
+        </Button>
       </div>
     </Card>
   )

@@ -335,8 +335,8 @@ export default function PreparationDossierPanel({
             {essais.map((item) => (
               <BoardRow
                 key={item.uid || item.id}
-                title={item.type_essai || item.essai_code || `Essai #${item.uid || item.id}`}
-                subtitle={[item.intervention_reference, item.echantillon_reference].filter(Boolean).join(' · ') || '—'}
+                title={item.reference || item.type_essai || item.essai_code || `Essai #${item.uid || item.id}`}
+                subtitle={[item.type_essai || item.essai_code, item.echantillon_reference || item.intervention_reference].filter(Boolean).join(' · ') || '—'}
                 meta={[item.statut, item.resultat_principal ? `${item.resultat_principal} ${item.resultat_unite || ''}`.trim() : ''].filter(Boolean).join(' · ')}
                 onOpen={() => navigate(buildPathWithReturnTo(`/essais/${item.uid || item.id}`, returnTo))}
                 actions={(

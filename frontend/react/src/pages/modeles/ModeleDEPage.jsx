@@ -11,16 +11,9 @@ import {
 } from '@/lib/de/runtime'
 import { getFeuilleValidationInfo } from '@/lib/essaiValidation'
 import { normalizePositionCodes } from '@/lib/positionCodes'
+import { equipmentNoLongerUsable } from '@/components/essais/TrialEquipmentSelect'
 import { feuillesTerrainApi, qualiteApi } from '@/services/api'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
-
-function normalizeSearchText(value) {
-  return String(value || '')
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-}
 
 function resolveFeuilleUid(paramsUid, searchParams) {
   const fromPath = String(paramsUid || '').trim()
@@ -80,8 +73,17 @@ export default function ModeleDEPage() {
       try {
         setLoading(true)
         setError('')
-        if (!uid) {
-          throw new Error('Identifiant feuille DE manquant.')
+        if (!uid || uid === 'new') {
+          const empty = toDeDraft({})
+          if (cancelled) return
+          setFeuilleData(null)
+          setFeuilleRef('Brouillon non enregistré')
+          setFeuillePayload({})
+          setDraft(empty)
+          setSavedDraftSnapshot(JSON.stringify(empty))
+          setSelectedFeuilleUid('')
+          setLoading(false)
+          return
         }
         const data = await feuillesTerrainApi.get(uid)
         if (cancelled) return
@@ -125,69 +127,27 @@ export default function ModeleDEPage() {
     return () => { cancelled = true }
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      setEquipmentLoading(true)
-      setEquipmentError('')
-      try {
-        const rows = await qualiteApi.equipmentOptions.list({ usage: 'gammadensimetre_de' })
-        const usageRows = Array.isArray(rows) ? rows : []
-        const gammaTerms = ['gamma', 'gammadens', 'densim', 'densimetre', 'pqi', 'troxler', 'nucleaire']
-        const equipmentRows = await qualiteApi.equipment.list().catch(() => [])
-        const terrainRows = (Array.isArray(equipmentRows) ? equipmentRows : [])
-          .filter((item) => String(item?.category || '').trim() === 'Terrain')
-          .filter((item) => String(item?.status || '').trim() === 'En service')
-          .filter((item) => {
-            const searchable = normalizeSearchText([
-              item?.code,
-              item?.label,
-              item?.domain,
-              item?.serial_number,
-              item?.notes,
-            ].filter(Boolean).join(' '))
-            return gammaTerms.some((term) => searchable.includes(term))
-          })
-          .map((item) => {
-            const code = String(item?.code || '').trim()
-            const label = String(item?.label || '').trim()
-            const serial = String(item?.serial_number || '').trim()
-            return {
-              value: code || label || String(item?.uid || ''),
-              label: code && label ? `${code} - ${label}${serial ? ` (${serial})` : ''}` : label || code || String(item?.uid || ''),
-              equipment_id: item?.uid || null,
-              calibration_date: item?.last_metrology || '',
-              last_metrology: item?.last_metrology || '',
-            }
-          })
-        const mergedByValue = new Map()
-        for (const item of [...usageRows, ...terrainRows]) {
-          const key = String(item?.value || '').trim().toUpperCase()
-          if (!key) continue
-          const current = mergedByValue.get(key)
-          if (!current) {
-            mergedByValue.set(key, item)
-            continue
-          }
-          const currentCalib = String(current?.calibration_date || current?.last_metrology || '').trim()
-          const nextCalib = String(item?.calibration_date || item?.last_metrology || '').trim()
-          if (!currentCalib && nextCalib) mergedByValue.set(key, { ...current, ...item })
-        }
-        if (!cancelled) setEquipmentOptions(Array.from(mergedByValue.values()))
-      } catch (e) {
-        if (!cancelled) {
-          setEquipmentOptions([])
-          setEquipmentError(e?.message || 'Chargement des équipements impossible.')
-        }
-      } finally {
-        if (!cancelled) setEquipmentLoading(false)
-      }
-    })()
-    return () => { cancelled = true }
-  }, [])
 
   async function handleSave() {
+    if (!uid || uid === 'new') {
+      setResult({ type: 'err', msg: "Feuille vide : elle n'est pas liée à une intervention, l'enregistrement n'est pas possible." })
+      return
+    }
     const runtimeValues = buildDeRuntimePayload(draft)
+    const snapshot = runtimeValues?.meta?.equipment_snapshot
+    if (snapshot?.equipment_id) {
+      try {
+        const rows = await qualiteApi.equipmentCandidates.list('gammadensimetre')
+        const current = (Array.isArray(rows) ? rows : []).find((item) => item.equipment_id === snapshot.equipment_id)
+        if (equipmentNoLongerUsable(snapshot, current)) {
+          const keep = window.confirm("Le matériel sélectionné n'est plus utilisable actuellement. Enregistrer en conservant la situation figée lors de l'essai ?")
+          if (!keep) return
+        }
+      } catch {
+        setResult({ type: 'err', msg: "Impossible de vérifier l'utilisabilité actuelle du gammadensimètre." })
+        return
+      }
+    }
     try {
       const nextPayload = {
         ...(feuillePayload && typeof feuillePayload === 'object' ? feuillePayload : {}),

@@ -141,6 +141,26 @@
     margin: 6mm;
   }
 
+  body.rapport-dossier-export {
+    width: 210mm !important;
+    max-width: 210mm !important;
+  }
+
+  html.rapport-dossier-export,
+  body.rapport-dossier-export,
+  html.rapport-dossier-export #root,
+  body.rapport-dossier-export #root,
+  body.rapport-dossier-export .app-shell,
+  body.rapport-dossier-export .app-main {
+    width: 210mm !important;
+    max-width: 210mm !important;
+  }
+
+  body.rapport-dossier-export {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
   /* FMT : marges nulles (sinon débordement → 5e page fantôme) */
   html.rapport-fmt-active,
   html:has(body.rapport-fmt-active) {

@@ -1,9 +1,18 @@
 import { useNavigate } from "react-router-dom";
+import { printRapportDossier } from "@/lib/rapportDossierExport";
 
-export default function RapportToolbar({ reportReference = "", feuilleTarget = "" }) {
+export default function RapportToolbar({
+    reportReference = "",
+    feuilleTarget = "",
+    dossierPrint = false,
+}) {
     const navigate = useNavigate();
 
     function handlePrint() {
+        if (dossierPrint) {
+            printRapportDossier();
+            return;
+        }
         window.print();
     }
 
@@ -30,8 +39,22 @@ export default function RapportToolbar({ reportReference = "", feuilleTarget = "
             {feuilleTarget ? (
                 <button type="button" onClick={handleOpenFeuille}>Feuille essai</button>
             ) : null}
-            <button type="button" onClick={handlePrint}>Imprimer</button>
-            <button type="button" disabled title="Bientôt disponible">Exporter PDF</button>
+            <button
+                type="button"
+                onClick={handlePrint}
+                title={dossierPrint ? "Imprime le résumé et toutes les annexes d’essais" : "Imprimer"}
+            >
+                Imprimer
+            </button>
+            <button
+                type="button"
+                onClick={handlePrint}
+                title={dossierPrint
+                    ? "Ouvre la boîte d’impression du navigateur — résumé TV + annexes, sans menu RaLab"
+                    : "Export PDF via dialogue d’impression du navigateur"}
+            >
+                Exporter PDF
+            </button>
             <button type="button" disabled title="Bientôt disponible">Envoyer en relecture</button>
             <button type="button" onClick={handleValidate} className="rapport-toolbar-btn-primary">Valider</button>
             <button type="button" disabled title="Bientôt disponible">Préparer mail</button>

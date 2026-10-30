@@ -208,6 +208,13 @@ def _raw_status_for_state(kind: str, state: Optional[str], current: Optional[str
             "Termine": "Termine",
             "Annule": "Annule",
         },
+        "reunion_fnc": {
+            "A planifier": "A planifier",
+            "Planifie": "Planifie",
+            "En cours": "En cours",
+            "Termine": "Termine",
+            "Annule": "Annule",
+        },
     }
     kind_map = mapping.get(kind)
     return kind_map.get(canonical) if kind_map else current
@@ -850,6 +857,70 @@ def _load_essai_items(conn: sqlite3.Connection) -> list[dict]:
     return items
 
 
+def _load_reunion_fnc_items() -> list[dict]:
+    """Réunions QSSE/FNC (qsse.db) → kind reunion_fnc dans le feed planning."""
+    try:
+        from app.core.database import connect_qsse_db, ensure_qsse_schema
+
+        ensure_qsse_schema()
+    except Exception:
+        return []
+
+    items: list[dict] = []
+    try:
+        with connect_qsse_db() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, reference, title, meeting_type, statut,
+                       date_debut, date_fin, lieu, labo_code, organisateur,
+                       ordre_du_jour, source_year
+                FROM qsse_meetings
+                WHERE COALESCE(statut, '') != 'Annule'
+                ORDER BY date_debut ASC, id ASC
+                """
+            ).fetchall()
+    except Exception:
+        return []
+
+    type_labels = {
+        "exploitation": "Exploitation",
+        "codir": "CODIR",
+        "autre": "Autre",
+    }
+    for row in rows:
+        meeting_type = str(row["meeting_type"] or "exploitation").strip().lower()
+        type_label = type_labels.get(meeting_type, meeting_type or "FNC")
+        organisateur = str(row["organisateur"] or "").strip()
+        lieu = str(row["lieu"] or "").strip()
+        subtitle_parts = [f"QSSE · {type_label}"]
+        if organisateur:
+            subtitle_parts.append(organisateur)
+        if lieu:
+            subtitle_parts.append(lieu)
+        ref = str(row["reference"] or "").strip() or f"FNC-REU-{int(row['id'])}"
+        title = str(row["title"] or "").strip() or "Réunion exploitation FNC"
+        items.append(
+            _build_item(
+                uid=int(row["id"]),
+                kind="reunion_fnc",
+                kind_label="Réunion FNC",
+                ref=ref,
+                tit=title,
+                subtitle=" · ".join(subtitle_parts),
+                raw_stat=str(row["statut"] or "Planifie").strip() or "Planifie",
+                start=_iso_from_value(row["date_debut"]),
+                ech=_iso_from_value(row["date_fin"] or row["date_debut"]),
+                labo_code=str(row["labo_code"] or "").strip() or None,
+                route=f"/qualite/qsse/planning?meeting={int(row['id'])}",
+                views=["organiser", "analyser"],
+                open_label="Ouvrir réunion QSSE",
+                type_intervention=meeting_type,
+                observations=str(row["ordre_du_jour"] or "").strip(),
+            )
+        )
+    return items
+
+
 def _load_all_items() -> list[dict]:
     with _conn() as conn:
         items = []
@@ -861,6 +932,7 @@ def _load_all_items() -> list[dict]:
         items.extend(_load_echantillon_items(conn))
         items.extend(_load_essai_items(conn))
         enrich_planning_items_with_mission_status(conn, items)
+    items.extend(_load_reunion_fnc_items())
     items.sort(key=lambda item: (item.get("ech") or item.get("start") or "9999-12-31", item["ref"]))
     return items
 
@@ -1018,6 +1090,39 @@ def _patch_essai_item(uid: int, body: PlanningPatchIn) -> dict:
     return _get_item("essai", uid)
 
 
+def _patch_reunion_fnc_item(uid: int, body: PlanningPatchIn) -> dict:
+    from app.core.database import connect_qsse_db, ensure_qsse_schema
+
+    ensure_qsse_schema()
+    with connect_qsse_db() as conn:
+        row = conn.execute(
+            "SELECT statut, date_debut, date_fin FROM qsse_meetings WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, f"Réunion FNC #{uid} introuvable")
+        fields: dict[str, object] = {"updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        if body.stat is not None:
+            fields["statut"] = _raw_status_for_state("reunion_fnc", body.stat, row["statut"] or "Planifie")
+        if body.start is not None:
+            _parse_iso(body.start)
+            fields["date_debut"] = body.start or ""
+            if not body.ech and not row["date_fin"]:
+                fields["date_fin"] = body.start or ""
+        if body.ech is not None:
+            _parse_iso(body.ech)
+            fields["date_fin"] = body.ech or ""
+        clause = ", ".join(f"{key} = ?" for key in fields)
+        cur = conn.execute(
+            f"UPDATE qsse_meetings SET {clause} WHERE id = ?",
+            list(fields.values()) + [uid],
+        )
+        if not cur.rowcount:
+            raise HTTPException(404, f"Réunion FNC #{uid} introuvable")
+        conn.commit()
+    return _get_item("reunion_fnc", uid)
+
+
 @router.get("/demandes", response_model=list[PlanningDemandeOut])
 def get_planning_demandes():
     return [_to_out(r) for r in _repo.all()]
@@ -1057,6 +1162,7 @@ def patch_planning_item(kind: str, uid: int, body: PlanningPatchIn):
         "prelevement": _patch_prelevement_item,
         "echantillon": _patch_echantillon_item,
         "essai": _patch_essai_item,
+        "reunion_fnc": _patch_reunion_fnc_item,
     }
     handler = handlers.get(normalized_kind)
     if not handler:

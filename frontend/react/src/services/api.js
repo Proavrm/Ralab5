@@ -448,11 +448,17 @@ export const calculsApi = {
   get: (id) => api.get(`/calculs/calculations/${id}`),
   create: (data) => api.post('/calculs/calculations', data),
   update: (id, data) => api.patch(`/calculs/calculations/${id}`, data),
+  remove: (id) => api.delete(`/calculs/calculations/${id}`),
   duplicate: (id) => api.post(`/calculs/calculations/${id}/duplicate`, {}),
   updateAlize: (id, data) => api.patch(`/calculs/calculations/${id}/alize`, data),
   runReglementaire: (id) => api.post(`/calculs/calculations/${id}/alize/run-reglementaire`, {}),
   runMecanique: (id) => api.post(`/calculs/calculations/${id}/alize/run-mecanique`, {}),
   runComplet: (id) => api.post(`/calculs/calculations/${id}/alize/run-complet`, {}),
+  specialLoadPresets: () => api.get('/calculs/special-load-presets'),
+  runSpecialLoad: (id) => api.post(`/calculs/calculations/${id}/alize/run-special-load`, {}),
+  runSpecialMatrix: (id, data) => api.post(`/calculs/calculations/${id}/alize/run-special-matrix`, data),
+  runSpecialDamage: (id) => api.post(`/calculs/calculations/${id}/alize/run-special-damage`, {}),
+  runSpecialFatigueMatrix: (id, data) => api.post(`/calculs/calculations/${id}/alize/run-special-fatigue-matrix`, data),
   searchReferences: (params = {}) => api.get('/calculs/references/alize' + buildQueryString(params)),
   getReference: (refId) => api.get(`/calculs/references/alize/${refId}`),
   catalogs: () => api.get('/calculs/catalogs/alize'),
@@ -463,7 +469,7 @@ export const calculsApi = {
     const headers = {}
     const token = getToken()
     if (token) headers.Authorization = `Bearer ${token}`
-    const res = await fetch(`${BASE_URL}/calculs/calculations/${id}/fiche`, {
+    const res = await fetch(`${BASE_URL}/calculs/calculations/${id}/fiche.pdf?inline=1`, {
       method: 'GET',
       headers,
       credentials: 'same-origin',
@@ -475,10 +481,37 @@ export const calculsApi = {
     }
     if (res.status === 401) handleUnauthorized()
     if (!res.ok) throw new Error(`Erreur fiche ${res.status}`)
-    const html = await res.text()
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
+    const blob = await res.blob()
+    const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }))
     window.open(url, '_blank', 'noopener,noreferrer')
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  },
+  async downloadFichesPdf(ids) {
+    const headers = {}
+    const token = getToken()
+    if (token) headers.Authorization = `Bearer ${token}`
+    const selected = (ids || []).map((id) => Number(id)).filter((id) => Number.isFinite(id))
+    if (!selected.length) throw new Error('Aucun calcul sélectionné')
+    const res = await fetch(`${BASE_URL}/calculs/fiches.pdf?ids=${selected.join(',')}`, {
+      method: 'GET',
+      headers,
+      credentials: 'same-origin',
+      redirect: 'manual',
+    })
+    if (isCloudflareAccessRedirect(res)) {
+      redirectToCloudflareAccess()
+      throw new Error('Session Cloudflare Access requise. Rechargez la page.')
+    }
+    if (res.status === 401) handleUnauthorized()
+    if (!res.ok) throw new Error(`Erreur PDF ${res.status}`)
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filenameFromContentDisposition(res.headers.get('Content-Disposition'), 'fiches-alize.pdf')
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 60_000)
   },
   async downloadFichePdf(id) {

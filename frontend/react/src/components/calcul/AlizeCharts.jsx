@@ -149,16 +149,16 @@ export function AlizeCriteriaChart({ criteria = [] }) {
   }
 
   return (
-    <div className="h-[260px] w-full">
-      <ResponsiveContainer width="100%" height="100%">
+    <div className="w-full min-w-0">
+      <ResponsiveContainer width="100%" height={240} minWidth={0}>
         <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e5e9f0" />
           <XAxis dataKey="name" tick={{ fontSize: 11 }} />
           <YAxis tick={{ fontSize: 11 }} unit="%" />
           <Tooltip formatter={(v) => [`${v} %`, 'Consommation']} />
           <Bar dataKey="consommation" name="Consommation %" radius={[4, 4, 0, 0]}>
-            {data.map((entry) => (
-              <Cell key={entry.name} fill={entry.color} />
+            {data.map((entry, index) => (
+              <Cell key={`${entry.name}-${index}`} fill={entry.color} />
             ))}
           </Bar>
         </BarChart>

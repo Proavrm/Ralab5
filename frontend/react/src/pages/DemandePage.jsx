@@ -14,6 +14,7 @@ import InterventionTypeModal, { applyInterventionTypeToPath } from '@/components
 import Input, { Select } from '@/components/ui/Input'
 import Modal from '@/components/ui/Modal'
 import { buildLocationTarget, buildPathWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
+import { buildEssaiOpenPath } from '@/lib/essaiFeuilleRoutes'
 import { formatDate } from '@/lib/utils'
 import { useAuth } from '@/hooks/useAuth'
 import { hasRole } from '@/lib/permissions'
@@ -431,7 +432,7 @@ function openRelatedObject(navigate, item, detailReturnTo) {
       navigate(buildPathWithReturnTo(`/modeles/pmt?essai_id=${item.pmt_essai_id}`, detailReturnTo))
       return
     }
-    navigate(buildPathWithReturnTo(`/essais/${item.uid}`, detailReturnTo))
+    navigate(buildEssaiOpenPath(item, detailReturnTo) || buildPathWithReturnTo(`/essais/${item.uid}`, detailReturnTo))
   }
 }
 
@@ -1779,12 +1780,14 @@ export default function DemandePage() {
             )}
 
             <SectionCard
-              title="Essais retenus en préparation"
-              subtitle="Tableau informatif — décisions prises en préparation"
+              title="Essais de la demande"
+              subtitle="Ouvrir les essais créés — la préparation sert au cadrage"
             >
               <PreparationEssaisTable
                 preparation={preparation}
                 preparationHref={preparationEditHref}
+                essais={nav?.essais || []}
+                returnTo={detailReturnTo}
               />
             </SectionCard>
           </div>

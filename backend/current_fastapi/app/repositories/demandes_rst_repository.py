@@ -10,6 +10,7 @@ from datetime import date, datetime
 from typing import Optional
 
 from app.core.database import get_db_path
+from app.core.essai_reference import build_essai_reference_from_row
 from app.models.demande_rst import DemandeRstRecord, DemandeRstResponseSchema
 
 
@@ -192,10 +193,13 @@ class DemandesRstRepository:
                     ech.designation AS echantillon_designation,
                     ech.intervention_id AS echantillon_intervention_id,
                     i.reference AS intervention_reference,
-                    i.sujet AS intervention_subject
+                    i.sujet AS intervention_subject,
+                    d.reference AS demande_reference,
+                    COALESCE(ech.labo_code, d.labo_code) AS labo_code
                 FROM essais es
                 LEFT JOIN echantillons ech ON ech.id = es.echantillon_id
                 LEFT JOIN interventions i ON i.id = es.intervention_id
+                LEFT JOIN demandes d ON d.id = COALESCE(ech.demande_id, i.demande_id)
                 WHERE (ech.demande_id = ? OR i.demande_id = ?)
                 ORDER BY es.id ASC
                 """,
@@ -340,6 +344,8 @@ class DemandesRstRepository:
         interventions_data = _rows(interventions)
         echantillons_data = _rows(echantillons)
         essais_data = _rows(essais)
+        for item in essais_data:
+            item['reference'] = build_essai_reference_from_row(item)
         prelevements_data = _rows(prelevements)
         plans_implantation_data = _rows(plans_implantation)
         nivellements_data = _rows(nivellements)
@@ -431,11 +437,12 @@ class DemandesRstRepository:
             result_value = ''
             if item.get('resultat_principal') is not None and item.get('resultat_principal') != '':
                 result_value = f"{item.get('resultat_principal')}{(' ' + item.get('resultat_unite')) if item.get('resultat_unite') else ''}"
+            reference = item.get('reference') or build_essai_reference_from_row(item)
             return {
                 'kind': 'essai',
                 'category': 'essai',
                 'uid': item['uid'],
-                'reference': item.get('reference') or f"ESSAI-{str(item['uid']).zfill(4)}",
+                'reference': reference,
                 'title': _pick_text(item.get('type_essai'), item.get('essai_code'), 'Essai'),
                 'subtitle': _pick_text(item.get('echantillon_designation'), item.get('echantillon_reference')),
                 'date': item.get('date_debut') or item.get('date_fin') or '',

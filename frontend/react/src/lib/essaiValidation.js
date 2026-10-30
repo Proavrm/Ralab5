@@ -118,7 +118,13 @@ export function buildEssaiTarget(report) {
     const sourceUid = String(report?.sourceUid || '').trim()
     const pointUid = String(report?.pointUid || '').trim()
     const pmtEssaiId = String(report?.pmtEssaiId || report?.sourceId || '').trim()
+    const echantillonId = String(report?.echantillonId || report?.echantillon_id || '').trim()
 
+    if (type === 'TV') {
+        const echId = echantillonId || sourceUid || String(report?.id || '').replace(/^TV[-:]?/i, '')
+        if (!echId) return ''
+        return `/echantillons/${encodeURIComponent(echId)}`
+    }
     if (type === 'SC' && sourceUid) {
         const params = new URLSearchParams()
         params.set('source_family', 'terrain')
@@ -129,6 +135,18 @@ export function buildEssaiTarget(report) {
     }
     if (type === 'DE' && sourceUid) {
         return `/modeles/de/${encodeURIComponent(sourceUid)}`
+    }
+    if (type === 'PLD' && sourceUid) {
+        return `/modeles/pld/${encodeURIComponent(sourceUid)}`
+    }
+    if (type === 'PL' && sourceUid) {
+        return `/modeles/pl/${encodeURIComponent(sourceUid)}`
+    }
+    if (type === 'DF' && sourceUid) {
+        return `/modeles/df/${encodeURIComponent(sourceUid)}`
+    }
+    if (type === 'FWD' && sourceUid) {
+        return `/modeles/fwd/${encodeURIComponent(sourceUid)}`
     }
     if (type === 'PMT' && pmtEssaiId) {
         const params = new URLSearchParams()
@@ -143,6 +161,10 @@ export function buildEssaiTarget(report) {
     }
     if (type === 'VC' && sourceUid) {
         return `/feuilles-terrain/vc/${encodeURIComponent(sourceUid)}`
+    }
+    // Feuilles labo dédiées (TX, PH, MO, CA, WE, …)
+    if (sourceUid && /^\d+$/.test(sourceUid) && type && type !== 'RPT') {
+        return `/modeles/${encodeURIComponent(type.toLowerCase())}/${encodeURIComponent(sourceUid)}`
     }
     return ''
 }

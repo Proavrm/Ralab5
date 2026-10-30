@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <title>Export PDF TV</title>
+</head>
+<body>
+  <p style="font-family: sans-serif; padding: 16px;">Chargement du dossier TV pour export PDF…</p>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var token = params.get('token');
+      var target = params.get('target') || '/rapports/tv/view?echantillon_id=516';
+      if (token) {
+        localStorage.setItem('ralab_token', token);
+        localStorage.setItem('ralab_user', JSON.stringify({
+          email: 'labo@nge.fr',
+          role: 'labo',
+          nom: 'COSTA PEREIRA',
+          prenom: 'Marco',
+        }));
+      }
+      window.setTimeout(function () {
+        window.location.replace(target);
+      }, 800);
+    })();
+  </script>
+</body>
+</html>

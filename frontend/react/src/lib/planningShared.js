@@ -24,6 +24,7 @@ export const KIND_COLORS = {
   intervention: '#1d9e75',
   essai: '#854f0b',
   demande: '#4A7DB5',
+  reunion_fnc: '#534ab7',
 }
 
 export function itemKey(item) {
@@ -243,6 +244,7 @@ export const ORGANISER_KIND_FILTERS = [
   { id: 'prelevement', label: 'Prélèvements' },
   { id: 'echantillon', label: 'Échantillons' },
   { id: 'essai', label: 'Essais' },
+  { id: 'reunion_fnc', label: 'Réunions FNC' },
 ]
 
 function organiserSearchHaystack(item) {

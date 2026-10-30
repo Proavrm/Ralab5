@@ -32,6 +32,12 @@ function SummaryCard({ title, value, hint, onClick, muted }) {
   )
 }
 
+function confirmDeleteCalcul(item) {
+  const ref = item?.reference || `#${item?.id}`
+  const name = item?.nom_calcul || 'Sans nom'
+  return window.confirm(`Supprimer le calcul ${ref} — ${name} ?`)
+}
+
 function parseOptionalInt(value) {
   if (value == null || value === '') return null
   const n = Number(value)
@@ -50,6 +56,9 @@ function DemandeCalculsView({ demandeId, affaireId, missionId, returnTo }) {
   const [statut, setStatut] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
   const [showAll, setShowAll] = useState(false)
+  const [deletingId, setDeletingId] = useState(null)
+  const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const [exporting, setExporting] = useState(false)
 
   const demandeRef = items.find((item) => item.demande_ref)?.demande_ref || ''
   const affaireRef = items.find((item) => item.affaire_ref)?.affaire_ref || ''
@@ -104,6 +113,62 @@ function DemandeCalculsView({ demandeId, affaireId, missionId, returnTo }) {
       return
     }
     setError(`${TYPE_LABELS[item.type_calcul] || item.type_calcul} : disponible en phase suivante`)
+  }
+
+  async function removeItem(item) {
+    if (!confirmDeleteCalcul(item)) return
+    setDeletingId(item.id)
+    setError('')
+    try {
+      await calculsApi.remove(item.id)
+      setSelectedIds((prev) => {
+        const next = new Set(prev)
+        next.delete(item.id)
+        return next
+      })
+      await load()
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Suppression impossible'))
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  function toggleSelected(id) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  async function exportSelected() {
+    const ids = visibleItems
+      .filter((item) => item.type_calcul === 'alize' && selectedIds.has(item.id))
+      .map((item) => item.id)
+    if (!ids.length) {
+      setError('Sélectionnez au moins un calcul Alizé.')
+      return
+    }
+    setExporting(true)
+    setError('')
+    try {
+      await calculsApi.downloadFichesPdf(ids)
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Export PDF impossible'))
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  async function exportOne(item) {
+    setError('')
+    try {
+      await calculsApi.downloadFichePdf(item.id)
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Export PDF impossible'))
+    }
   }
 
   async function createCalcul() {
@@ -196,6 +261,9 @@ function DemandeCalculsView({ demandeId, affaireId, missionId, returnTo }) {
               >
                 {showAll ? 'Voir les acceptés' : 'Toutes les variantes'}
               </button>
+              <Button size="sm" variant="primary" disabled={exporting || selectedIds.size === 0} onClick={exportSelected}>
+                {exporting ? 'Export…' : `Exporter la sélection (${selectedIds.size})`}
+              </Button>
               <Select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="min-w-[120px]">
                 <option value="">Tous types</option>
                 <option value="alize">Alizé</option>
@@ -231,6 +299,7 @@ function DemandeCalculsView({ demandeId, affaireId, missionId, returnTo }) {
               <table className="w-full min-w-[640px] text-left text-[13px]">
                 <thead className="text-[11px] uppercase tracking-wide text-text-muted">
                   <tr>
+                    <th className="pb-2 pr-3 font-semibold"> </th>
                     <th className="pb-2 pr-3 font-semibold">Nom</th>
                     <th className="pb-2 pr-3 font-semibold">Type</th>
                     <th className="pb-2 pr-3 font-semibold">Statut</th>
@@ -240,6 +309,16 @@ function DemandeCalculsView({ demandeId, affaireId, missionId, returnTo }) {
                 <tbody>
                   {visibleItems.map((item) => (
                     <tr key={item.id} className="border-t border-[#eef1f6]">
+                      <td className="py-2.5 pr-3">
+                        {item.type_calcul === 'alize' ? (
+                          <input
+                            type="checkbox"
+                            aria-label={`Sélectionner ${item.reference || item.nom_calcul || item.id}`}
+                            checked={selectedIds.has(item.id)}
+                            onChange={() => toggleSelected(item.id)}
+                          />
+                        ) : null}
+                      </td>
                       <td className="py-2.5 pr-3">
                         <button
                           type="button"
@@ -253,7 +332,15 @@ function DemandeCalculsView({ demandeId, affaireId, missionId, returnTo }) {
                       <td className="py-2.5 pr-3">{TYPE_LABELS[item.type_calcul] || item.type_calcul}</td>
                       <td className="py-2.5 pr-3">{item.statut}</td>
                       <td className="py-2.5">
-                        <Button size="sm" onClick={() => openItem(item)}>Ouvrir</Button>
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" onClick={() => openItem(item)}>Ouvrir</Button>
+                          {item.type_calcul === 'alize' ? (
+                            <Button size="sm" onClick={() => exportOne(item)}>PDF</Button>
+                          ) : null}
+                          <Button size="sm" disabled={deletingId === item.id} onClick={() => removeItem(item)}>
+                            {deletingId === item.id ? '…' : 'Supprimer'}
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -268,6 +355,7 @@ function DemandeCalculsView({ demandeId, affaireId, missionId, returnTo }) {
 }
 
 function GenericCalculsView({
+  variant = 'hub',
   typeFilter,
   contextAffaireId,
   contextMissionId,
@@ -282,13 +370,13 @@ function GenericCalculsView({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
+  const [deletingId, setDeletingId] = useState(null)
+  const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const [exporting, setExporting] = useState(false)
   const [newName, setNewName] = useState('')
   const [linkDemandeLabel, setLinkDemandeLabel] = useState('')
   const [linkDemandeId, setLinkDemandeId] = useState(null)
   const [linkAffaireId, setLinkAffaireId] = useState(contextAffaireId)
-  const [refSearch, setRefSearch] = useState('')
-  const [refs, setRefs] = useState([])
-  const [imitatingId, setImitatingId] = useState(null)
 
   useEffect(() => {
     setLinkAffaireId(contextAffaireId)
@@ -303,6 +391,53 @@ function GenericCalculsView({
     }),
     [typeFilter, statut, search, contextAffaireId],
   )
+
+  const demandeGroups = useMemo(() => {
+    const map = new Map()
+    for (const item of items) {
+      const key = item.demande_id != null ? `d:${item.demande_id}` : 'none'
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          demande_id: item.demande_id ?? null,
+          demande_ref: item.demande_ref || '',
+          affaire_rst_id: item.affaire_rst_id ?? null,
+          affaire_ref: item.affaire_ref || '',
+          items: [],
+        })
+      }
+      const group = map.get(key)
+      group.items.push(item)
+      if (!group.demande_ref && item.demande_ref) group.demande_ref = item.demande_ref
+      if (!group.affaire_ref && item.affaire_ref) group.affaire_ref = item.affaire_ref
+      if (group.affaire_rst_id == null && item.affaire_rst_id != null) {
+        group.affaire_rst_id = item.affaire_rst_id
+      }
+    }
+    return [...map.values()]
+      .map((group) => {
+        const accepted = group.items.filter((i) => i.a_retenir).length
+        const updated = group.items
+          .map((i) => i.updated_at || '')
+          .filter(Boolean)
+          .sort()
+          .at(-1) || ''
+        const avisCounts = { Conforme: 0, Limite: 0, 'Non conforme': 0, Indicatif: 0 }
+        for (const i of group.items) {
+          const a = String(i.avis || 'Indicatif').trim() || 'Indicatif'
+          if (avisCounts[a] != null) avisCounts[a] += 1
+          else avisCounts.Indicatif += 1
+        }
+        return { ...group, accepted, updated, avisCounts, count: group.items.length }
+      })
+      .sort((a, b) => {
+        const ra = a.demande_ref || ''
+        const rb = b.demande_ref || ''
+        if (!ra && rb) return 1
+        if (ra && !rb) return -1
+        return rb.localeCompare(ra, 'fr') || String(b.updated).localeCompare(String(a.updated))
+      })
+  }, [items])
 
   async function load() {
     setLoading(true)
@@ -325,10 +460,6 @@ function GenericCalculsView({
     load()
   }, [query.type_calcul, query.statut, query.search, query.affaire_rst_id])
 
-  useEffect(() => {
-    searchRefs()
-  }, [])
-
   function buildLinkPayload(extraName) {
     return {
       type_calcul: 'alize',
@@ -343,65 +474,124 @@ function GenericCalculsView({
     setCreating(true)
     setError('')
     try {
+      if (!linkDemandeId) {
+        setError('Sélectionnez une demande pour créer le calcul.')
+        return
+      }
       const created = await calculsApi.create(buildLinkPayload())
-      navigate(`/calculs/alize/${created.id}`)
+      const calcId = created?.id ?? created?.uid
+      if (!calcId) throw new Error('Identifiant calcul manquant dans la réponse API.')
+      const params = new URLSearchParams({ demande_id: String(linkDemandeId) })
+      if (linkAffaireId || contextAffaireId) {
+        params.set('affaire_rst_id', String(linkAffaireId || contextAffaireId))
+      }
+      navigate(buildPathWithReturnTo(`/calculs/alize/${calcId}`, `/calculs?${params}`))
     } catch (err) {
       setError(getApiErrorMessage(err, 'Création impossible'))
+    } finally {
       setCreating(false)
     }
   }
 
-  async function searchRefs() {
-    try {
-      const rows = await calculsApi.searchReferences({ search: refSearch.trim(), limit: 40 })
-      setRefs(Array.isArray(rows) ? rows : [])
-    } catch (err) {
-      setError(getApiErrorMessage(err, 'Recherche références impossible'))
-    }
-  }
-
-  async function imitateFromRef(ref) {
-    setImitatingId(ref.id)
-    setError('')
-    try {
-      const created = await calculsApi.createFromReference(ref.id, {
-        nom_calcul: newName.trim() || undefined,
-        affaire_rst_id: linkAffaireId || contextAffaireId || undefined,
-        demande_id: linkDemandeId || undefined,
-      })
-      if (contextMissionId) {
-        await calculsApi.update(created.id, { mission_id: contextMissionId })
-      }
-      navigate(`/calculs/alize/${created.id}`)
-    } catch (err) {
-      setError(getApiErrorMessage(err, 'Imitation impossible'))
-      setImitatingId(null)
-    }
-  }
-
   function setType(type) {
+    if (type === 'alize') {
+      const next = new URLSearchParams(searchParams)
+      next.delete('type')
+      const qs = next.toString()
+      navigate(qs ? `/calculs/alize?${qs}` : '/calculs/alize')
+      return
+    }
     const next = new URLSearchParams(searchParams)
     if (type) next.set('type', type)
     else next.delete('type')
     setSearchParams(next)
   }
 
-  function openItem(item) {
-    if (item.type_calcul === 'alize') {
-      navigate(`/calculs/alize/${item.id}`)
+  function openAlizeCalcul(item) {
+    if (!item?.id) return
+    navigate(buildPathWithReturnTo(`/calculs/alize/${item.id}`, '/calculs/alize'))
+  }
+
+  async function removeItem(item) {
+    if (!confirmDeleteCalcul(item)) return
+    setDeletingId(item.id)
+    setError('')
+    try {
+      await calculsApi.remove(item.id)
+      setSelectedIds((prev) => {
+        const next = new Set(prev)
+        next.delete(item.id)
+        return next
+      })
+      await load()
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Suppression impossible'))
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  function toggleSelected(id) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  async function exportSelected() {
+    const ids = items.filter((item) => selectedIds.has(item.id)).map((item) => item.id)
+    if (!ids.length) {
+      setError('Sélectionnez au moins un calcul Alizé.')
       return
     }
-    setError(`${TYPE_LABELS[item.type_calcul] || item.type_calcul} : disponible en phase suivante`)
+    setExporting(true)
+    setError('')
+    try {
+      await calculsApi.downloadFichesPdf(ids)
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Export PDF impossible'))
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  function openDemandeGroup(group) {
+    if (!group.demande_id) {
+      const next = new URLSearchParams(searchParams)
+      next.set('sans_demande', '1')
+      next.delete('demande_id')
+      navigate(`/calculs?${next}`)
+      return
+    }
+    const params = new URLSearchParams({ demande_id: String(group.demande_id) })
+    if (group.affaire_rst_id) params.set('affaire_rst_id', String(group.affaire_rst_id))
+    const listHref = `/calculs?${params}`
+
+    const alizeItems = group.items.filter((item) => item.type_calcul === 'alize')
+    const preferred = alizeItems.find((item) => item.a_retenir)
+      || [...alizeItems].sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0]
+      || group.items[0]
+
+    if (preferred?.type_calcul === 'alize' && preferred.id) {
+      navigate(buildPathWithReturnTo(`/calculs/alize/${preferred.id}`, listHref))
+      return
+    }
+    // Fallback : vue demande (Gel/Talren ou cas sans Alizé)
+    navigate(listHref)
   }
 
   return (
     <FichePageShell>
       <FicheTopbar
-        backLabel="← Accueil"
-        onBack={() => navigate('/dashboard')}
-        eyebrow="Calculs"
-        title="Dimensionnement"
-        subtitle="Alizé · Gel-Dégel · Talren — module indépendant"
+        backLabel={variant === 'alize' ? '← Hub Calculs' : '← Accueil'}
+        onBack={() => navigate(variant === 'alize' ? '/calculs' : '/dashboard')}
+        eyebrow={variant === 'alize' ? 'Alizé' : 'Calculs'}
+        title={variant === 'alize' ? 'Calculs de chaussée' : 'Dimensionnement'}
+        subtitle={variant === 'alize'
+          ? 'Une fiche par calcul Alizé'
+          : 'Alizé · Gel-Dégel · Talren — accès par demande'}
       />
 
       <FicheMain>
@@ -411,120 +601,102 @@ function GenericCalculsView({
           </div>
         ) : null}
 
-        <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
-          <SummaryCard title="Total" value={summary?.total ?? '—'} muted />
-          <SummaryCard title="Alizé" value={summary?.alize ?? '—'} onClick={() => setType('alize')} hint="Phase 1" />
-          <SummaryCard title="Gel-Dégel" value={summary?.gel_degel ?? '—'} muted hint="Phase 2" />
-          <SummaryCard title="Talren" value={summary?.talren ?? '—'} muted hint="Phase 3" />
-          <SummaryCard title="En cours" value={summary?.variantes_en_cours ?? '—'} muted />
-          <SummaryCard title="À vérifier" value={summary?.a_verifier ?? '—'} muted />
-          <SummaryCard title="Validés" value={summary?.valides ?? '—'} muted />
-        </div>
+        {contextAffaireId ? (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#c5d4ea] bg-[#eef4fb] px-3.5 py-2.5">
+            <div className="text-[13px] text-[#172033]">
+              Filtré sur l’affaire <strong>#{contextAffaireId}</strong>
+              {items.find((i) => i.affaire_ref)?.affaire_ref
+                ? ` · ${items.find((i) => i.affaire_ref)?.affaire_ref}`
+                : ''}
+              {' · '}
+              {items.length} calcul(s)
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="primary" disabled={creating} onClick={createAlize}>
+                {creating ? 'Création…' : '+ Calcul Alizé'}
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  const next = new URLSearchParams(searchParams)
+                  next.delete('affaire_rst_id')
+                  next.delete('affaire_id')
+                  setSearchParams(next)
+                }}
+              >
+                Voir tous les calculs
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
-        <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <div>
-            <SectionCard title="Nouveau calcul Alizé">
-              <p className="mb-3 text-[13px] text-text-muted">
-                Crée une fiche Alizé (brouillon), éventuellement liée à une demande / affaire / G3.
-              </p>
+        {variant === 'alize' ? (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#dbe1ea] bg-white px-4 py-3">
+            <div>
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Fiches Alizé</div>
+              <div className="mt-1 text-[28px] font-black tabular-nums text-[#003170]">{items.length}</div>
+            </div>
+            <Button size="sm" onClick={() => navigate('/calculs')}>Tous les types</Button>
+          </div>
+        ) : (
+          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
+            <SummaryCard title="Total" value={summary?.total ?? '—'} muted />
+            <SummaryCard title="Alizé" value={summary?.alize ?? '—'} onClick={() => setType('alize')} hint="Ouvrir la liste" />
+            <SummaryCard title="Gel-Dégel" value={summary?.gel_degel ?? '—'} muted hint="Phase 2" />
+            <SummaryCard title="Talren" value={summary?.talren ?? '—'} muted hint="Phase 3" />
+            <SummaryCard title="En cours" value={summary?.variantes_en_cours ?? '—'} muted />
+            <SummaryCard title="À vérifier" value={summary?.a_verifier ?? '—'} muted />
+            <SummaryCard title="Validés" value={summary?.valides ?? '—'} muted />
+          </div>
+        )}
+
+        <SectionCard title="Nouveau calcul Alizé" subtitle="Toujours rattaché à une demande">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-[220px] flex-1">
+              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-text-muted">Nom</label>
               <Input
-                className="mb-2"
                 placeholder="Nom du calcul (optionnel)"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
               />
-              <div className="mb-2">
-                <DemandeReferencePicker
-                  value={linkDemandeLabel}
-                  onChange={setLinkDemandeLabel}
-                  onSelect={(row) => {
-                    setLinkDemandeLabel(row.reference)
-                    setLinkDemandeId(Number(row.uid) || null)
-                    setLinkAffaireId(row.affaire_rst_id != null ? Number(row.affaire_rst_id) : linkAffaireId)
-                  }}
-                  placeholder="Lier à une demande…"
-                />
-              </div>
-              <Button size="sm" variant="primary" disabled={creating} onClick={createAlize}>
-                {creating ? 'Création…' : 'Créer un Alizé'}
-              </Button>
-            </SectionCard>
+            </div>
+            <div className="min-w-[260px] flex-1">
+              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-text-muted">Demande</label>
+              <DemandeReferencePicker
+                value={linkDemandeLabel}
+                onChange={(value) => {
+                  setLinkDemandeLabel(value)
+                  setLinkDemandeId(null)
+                }}
+                onSelect={(row) => {
+                  setLinkDemandeLabel(row.reference)
+                  setLinkDemandeId(Number(row.uid) || Number(row.id) || null)
+                  setLinkAffaireId(row.affaire_rst_id != null ? Number(row.affaire_rst_id) : linkAffaireId)
+                }}
+                placeholder="Rechercher une demande…"
+              />
+            </div>
+            <Button size="sm" variant="primary" disabled={creating || !linkDemandeId} onClick={createAlize}>
+              {creating ? 'Création…' : 'Créer un Alizé'}
+            </Button>
           </div>
-
-          <div className="lg:col-span-2">
-            <SectionCard title="Références historiques Alizé">
-              <p className="mb-3 text-[13px] text-text-muted">
-                Utilisez une étude Excel pour <strong>imiter</strong> un Alizé (trafic, PF, couches, résultats)
-                et travailler avant d&apos;avoir le calcul réel.
-              </p>
-              <div className="mb-3 flex flex-wrap gap-2">
-                <Input
-                  className="min-w-[220px] flex-1"
-                  placeholder="Projet, structure, plateforme…"
-                  value={refSearch}
-                  onChange={(e) => setRefSearch(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && searchRefs()}
-                />
-                <Button size="sm" onClick={searchRefs}>Rechercher</Button>
-              </div>
-              {refs.length === 0 ? (
-                <p className="text-[13px] text-text-muted">
-                  Importez d&apos;abord le Excel de compilation pour peupler les références.
-                </p>
-              ) : (
-                <div className="max-h-56 overflow-auto">
-                  <table className="w-full text-left text-[12px]">
-                    <thead className="sticky top-0 bg-white text-text-muted">
-                      <tr>
-                        <th className="py-1 pr-2 font-semibold">Projet</th>
-                        <th className="py-1 pr-2 font-semibold">Structure</th>
-                        <th className="py-1 pr-2 font-semibold">PF</th>
-                        <th className="py-1 pr-2 font-semibold">NE / CAM</th>
-                        <th className="py-1 font-semibold">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {refs.map((r) => (
-                        <tr key={r.id} className="border-t border-[#eef1f6]">
-                          <td className="py-1.5 pr-2">{r.projet || r.document || '—'}</td>
-                          <td className="py-1.5 pr-2">{r.structure || '—'}</td>
-                          <td className="py-1.5 pr-2">{r.plateforme || '—'}</td>
-                          <td className="py-1.5 pr-2 text-text-muted">
-                            {r.NE ?? '—'} / {r.CAM ?? '—'}
-                          </td>
-                          <td className="py-1.5">
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              disabled={imitatingId === r.id}
-                              onClick={() => imitateFromRef(r)}
-                            >
-                              {imitatingId === r.id ? '…' : 'Imiter'}
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </SectionCard>
-          </div>
-        </div>
+        </SectionCard>
 
         <SectionCard
-          title="Liste des calculs"
+          title={variant === 'alize' ? 'Fiches Alizé' : 'Demandes avec calculs'}
           actions={(
             <div className="flex flex-wrap items-center gap-2">
-              <Select value={typeFilter} onChange={(e) => setType(e.target.value)} className="min-w-[120px]">
-                <option value="">Tous types</option>
-                <option value="alize">Alizé</option>
-                <option value="gel_degel">Gel-Dégel</option>
-                <option value="talren">Talren</option>
-              </Select>
+              {variant === 'alize' ? null : (
+                <Select value={typeFilter} onChange={(e) => setType(e.target.value)} className="min-w-[120px]">
+                  <option value="">Tous types</option>
+                  <option value="alize">Alizé</option>
+                  <option value="gel_degel">Gel-Dégel</option>
+                  <option value="talren">Talren</option>
+                </Select>
+              )}
               <Input
                 className="w-[180px]"
-                placeholder="Filtrer…"
+                placeholder="Filtrer demande / affaire…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -536,42 +708,125 @@ function GenericCalculsView({
                 <option value="À vérifier">À vérifier</option>
                 <option value="Validé">Validé</option>
               </Select>
+              {variant === 'alize' ? (
+                <Button size="sm" variant="primary" disabled={exporting || selectedIds.size === 0} onClick={exportSelected}>
+                  {exporting ? 'Export…' : `Exporter la sélection (${selectedIds.size})`}
+                </Button>
+              ) : null}
               <Button size="sm" onClick={load} disabled={loading}>Actualiser</Button>
             </div>
           )}
         >
           {loading ? (
             <p className="text-[13px] text-text-muted">Chargement…</p>
-          ) : items.length === 0 ? (
-            <p className="text-[13px] text-text-muted">Aucun calcul pour ces filtres.</p>
+          ) : variant === 'alize' ? (
+            items.length === 0 ? (
+              <p className="text-[13px] text-text-muted">Aucun calcul Alizé pour ces filtres.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-left text-[13px]">
+                  <thead className="text-[11px] uppercase tracking-wide text-text-muted">
+                    <tr>
+                      <th className="pb-2 pr-3 font-semibold"> </th>
+                      <th className="pb-2 pr-3 font-semibold">Calcul</th>
+                      <th className="pb-2 pr-3 font-semibold">Demande</th>
+                      <th className="pb-2 pr-3 font-semibold">Affaire</th>
+                      <th className="pb-2 pr-3 font-semibold">Statut</th>
+                      <th className="pb-2 pr-3 font-semibold">Maj</th>
+                      <th className="pb-2 font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((item) => (
+                      <tr
+                        key={item.id}
+                        className="cursor-pointer border-t border-[#eef1f6] hover:bg-[#f8fafc]"
+                        onClick={() => openAlizeCalcul(item)}
+                      >
+                        <td className="py-2.5 pr-3" onClick={(event) => event.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Sélectionner ${item.reference || item.nom_calcul || item.id}`}
+                            checked={selectedIds.has(item.id)}
+                            onChange={() => toggleSelected(item.id)}
+                          />
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-semibold text-[#003170]">{item.nom_calcul || item.reference || `#${item.id}`}</div>
+                          <div className="text-[11px] text-text-muted">{item.reference || '—'}</div>
+                        </td>
+                        <td className="py-2.5 pr-3 text-text-muted">{item.demande_ref || '—'}</td>
+                        <td className="py-2.5 pr-3 text-text-muted">{item.affaire_ref || '—'}</td>
+                        <td className="py-2.5 pr-3">{item.statut || '—'}</td>
+                        <td className="py-2.5 text-text-muted">{String(item.updated_at || '').slice(0, 10) || '—'}</td>
+                        <td className="py-2.5">
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              size="sm"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                calculsApi.downloadFichePdf(item.id).catch((err) => {
+                                  setError(getApiErrorMessage(err, 'Export PDF impossible'))
+                                })
+                              }}
+                            >
+                              PDF
+                            </Button>
+                            <Button
+                              size="sm"
+                              disabled={deletingId === item.id}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                removeItem(item)
+                              }}
+                            >
+                              {deletingId === item.id ? '…' : 'Supprimer'}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : demandeGroups.length === 0 ? (
+            <p className="text-[13px] text-text-muted">Aucune demande avec calculs pour ces filtres.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[720px] text-left text-[13px]">
                 <thead className="text-[11px] uppercase tracking-wide text-text-muted">
                   <tr>
-                    <th className="pb-2 pr-3 font-semibold">Référence</th>
-                    <th className="pb-2 pr-3 font-semibold">Type</th>
-                    <th className="pb-2 pr-3 font-semibold">Nom</th>
-                    <th className="pb-2 pr-3 font-semibold">Affaire / Demande</th>
-                    <th className="pb-2 pr-3 font-semibold">Statut</th>
+                    <th className="pb-2 pr-3 font-semibold">Demande</th>
+                    <th className="pb-2 pr-3 font-semibold">Affaire</th>
+                    <th className="pb-2 pr-3 font-semibold">Calculs</th>
+                    <th className="pb-2 pr-3 font-semibold">Acceptés</th>
+                    <th className="pb-2 pr-3 font-semibold">Avis</th>
                     <th className="pb-2 font-semibold">Maj</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((item) => (
+                  {demandeGroups.map((group) => (
                     <tr
-                      key={item.id}
+                      key={group.key}
                       className="cursor-pointer border-t border-[#eef1f6] hover:bg-[#f8fafc]"
-                      onClick={() => openItem(item)}
+                      onClick={() => openDemandeGroup(group)}
                     >
-                      <td className="py-2.5 pr-3 font-semibold text-[#003170]">{item.reference}</td>
-                      <td className="py-2.5 pr-3">{TYPE_LABELS[item.type_calcul] || item.type_calcul}</td>
-                      <td className="py-2.5 pr-3">{item.nom_calcul}</td>
-                      <td className="py-2.5 pr-3 text-text-muted">
-                        {[item.affaire_ref, item.demande_ref].filter(Boolean).join(' · ') || '—'}
+                      <td className="py-2.5 pr-3 font-semibold text-[#003170]">
+                        {group.demande_ref || (group.demande_id ? `#${group.demande_id}` : 'Sans demande')}
                       </td>
-                      <td className="py-2.5 pr-3">{item.statut}</td>
-                      <td className="py-2.5 text-text-muted">{(item.updated_at || '').slice(0, 10)}</td>
+                      <td className="py-2.5 pr-3 text-text-muted">{group.affaire_ref || '—'}</td>
+                      <td className="py-2.5 pr-3 tabular-nums">{group.count}</td>
+                      <td className="py-2.5 pr-3 tabular-nums">{group.accepted}</td>
+                      <td className="py-2.5 pr-3 text-[11px] text-text-muted">
+                        {[
+                          group.avisCounts.Conforme ? `${group.avisCounts.Conforme} conf.` : null,
+                          group.avisCounts.Limite ? `${group.avisCounts.Limite} lim.` : null,
+                          group.avisCounts['Non conforme'] ? `${group.avisCounts['Non conforme']} NC` : null,
+                          group.avisCounts.Indicatif ? `${group.avisCounts.Indicatif} ind.` : null,
+                        ].filter(Boolean).join(' · ') || '—'}
+                      </td>
+                      <td className="py-2.5 text-text-muted">{String(group.updated || '').slice(0, 10) || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -584,13 +839,124 @@ function GenericCalculsView({
   )
 }
 
-export default function CalculsPage() {
+function SansDemandeCalculsView() {
+  const navigate = useNavigate()
+  const [items, setItems] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [deletingId, setDeletingId] = useState(null)
+
+  async function load() {
+    setLoading(true)
+    setError('')
+    try {
+      const list = await calculsApi.list({ sans_demande: true })
+      setItems(Array.isArray(list) ? list : [])
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Impossible de charger les calculs'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  function openItem(item) {
+    if (item.type_calcul === 'alize') {
+      navigate(buildPathWithReturnTo(`/calculs/alize/${item.id}`, '/calculs?sans_demande=1'))
+      return
+    }
+    setError(`${TYPE_LABELS[item.type_calcul] || item.type_calcul} : disponible en phase suivante`)
+  }
+
+  async function removeItem(item) {
+    if (!confirmDeleteCalcul(item)) return
+    setDeletingId(item.id)
+    setError('')
+    try {
+      await calculsApi.remove(item.id)
+      await load()
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Suppression impossible'))
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  return (
+    <FichePageShell>
+      <FicheTopbar
+        backLabel="← Hub Calculs"
+        onBack={() => navigate('/calculs')}
+        eyebrow="Calculs"
+        title="Sans demande"
+        subtitle={`${items.length} calcul${items.length === 1 ? '' : 's'}`}
+      />
+      <FicheMain>
+        {error ? (
+          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">
+            {error}
+          </div>
+        ) : null}
+        <SectionCard title="Calculs sans demande">
+          {loading ? (
+            <p className="text-[13px] text-text-muted">Chargement…</p>
+          ) : items.length === 0 ? (
+            <p className="text-[13px] text-text-muted">Aucun calcul sans demande.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-left text-[13px]">
+                <thead className="text-[11px] uppercase tracking-wide text-text-muted">
+                  <tr>
+                    <th className="pb-2 pr-3 font-semibold">Nom</th>
+                    <th className="pb-2 pr-3 font-semibold">Type</th>
+                    <th className="pb-2 pr-3 font-semibold">Statut</th>
+                    <th className="pb-2 font-semibold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((item) => (
+                    <tr key={item.id} className="border-t border-[#eef1f6]">
+                      <td className="py-2.5 pr-3">
+                        <div className="font-semibold text-[#003170]">{item.nom_calcul || item.reference || `#${item.id}`}</div>
+                        <div className="text-[11px] text-text-muted">{item.reference || '—'}</div>
+                      </td>
+                      <td className="py-2.5 pr-3">{TYPE_LABELS[item.type_calcul] || item.type_calcul}</td>
+                      <td className="py-2.5 pr-3">{item.statut || '—'}</td>
+                      <td className="py-2.5">
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" onClick={() => openItem(item)}>Ouvrir</Button>
+                          <Button size="sm" disabled={deletingId === item.id} onClick={() => removeItem(item)}>
+                            {deletingId === item.id ? '…' : 'Supprimer'}
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </SectionCard>
+      </FicheMain>
+    </FichePageShell>
+  )
+}
+
+export default function CalculsPage({ variant = 'hub' }) {
   const [searchParams, setSearchParams] = useSearchParams()
-  const typeFilter = searchParams.get('type') || ''
+  const typeFilter = variant === 'alize' ? 'alize' : (searchParams.get('type') || '')
   const contextAffaireId = parseOptionalInt(searchParams.get('affaire_rst_id') || searchParams.get('affaire_id'))
   const contextDemandeId = parseOptionalInt(searchParams.get('demande_id'))
   const contextMissionId = parseOptionalInt(searchParams.get('mission_id'))
   const returnTo = resolveReturnTo(searchParams, '')
+  const sansDemande = searchParams.get('sans_demande') === '1'
+
+  if (sansDemande && !contextDemandeId) {
+    return <SansDemandeCalculsView />
+  }
 
   if (contextDemandeId) {
     return (
@@ -605,6 +971,7 @@ export default function CalculsPage() {
 
   return (
     <GenericCalculsView
+      variant={variant}
       typeFilter={typeFilter}
       contextAffaireId={contextAffaireId}
       contextMissionId={contextMissionId}

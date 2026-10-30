@@ -4,6 +4,8 @@ import sqlite3
 from datetime import date, datetime
 from typing import Any
 
+from app.core.essai_reference import build_essai_reference_from_row
+
 ACTIVE_STATUSES = ("OPEN", "ACKED", "IN_PROGRESS")
 
 
@@ -227,16 +229,18 @@ def sync_intervention_assignment(conn: sqlite3.Connection, intervention_row: sql
 
 
 def sync_essai_assignment(conn: sqlite3.Connection, essai_row: sqlite3.Row) -> None:
+    payload = dict(essai_row)
+    reference = _clean(payload.get("reference")) or build_essai_reference_from_row(payload)
     upsert_task_assignment(
         conn,
         module_type="ESSAI",
-        object_uid=int(essai_row["id"]),
-        object_reference=_clean(essai_row["reference"]),
-        assignee=_clean(essai_row["operateur"]),
+        object_uid=int(payload["id"]),
+        object_reference=reference,
+        assignee=_clean(payload.get("operateur")),
         assignment_role_code="ESSAI_OPERATOR",
-        due_date=_clean(essai_row["date_fin"] or essai_row["date_debut"]),
-        demande_id=int(essai_row["demande_id"]) if essai_row["demande_id"] is not None else None,
-        affaire_rst_id=int(essai_row["affaire_rst_id"]) if essai_row["affaire_rst_id"] is not None else None,
+        due_date=_clean(payload.get("date_fin") or payload.get("date_debut")),
+        demande_id=int(payload["demande_id"]) if payload.get("demande_id") is not None else None,
+        affaire_rst_id=int(payload["affaire_rst_id"]) if payload.get("affaire_rst_id") is not None else None,
     )
 
 
@@ -271,12 +275,16 @@ def sync_open_operational_assignments(conn: sqlite3.Connection) -> None:
         """
         SELECT
             e.id,
-            COALESCE(NULLIF(e.essai_code, ''), NULLIF(e.type_essai, ''), 'ESSAI-' || e.id) AS reference,
+            e.essai_code,
             e.operateur,
             e.date_debut,
             e.date_fin,
             d.id AS demande_id,
-            d.affaire_rst_id
+            d.reference AS demande_reference,
+            d.affaire_rst_id,
+            ech.reference AS echantillon_reference,
+            i.reference AS intervention_reference,
+            COALESCE(ech.labo_code, d.labo_code) AS labo_code
         FROM essais e
         LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
         LEFT JOIN interventions i ON i.id = e.intervention_id

@@ -329,8 +329,6 @@ export default function RapportPMTPage() {
     const { essaiId = "modele" } = useParams();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
-    const isEmbed = String(searchParams.get("embed") || "").trim() === "1";
-    const hideToolbar = String(searchParams.get("hide_toolbar") || "").trim() === "1";
     const returnTo = String(searchParams.get("return_to") || "").trim();
     const feuilleUidFromQuery = String(searchParams.get("feuille_uid") || "").trim();
     const { loading, error, source } = useReportSourcePMT(essaiId, searchParams);
@@ -514,8 +512,6 @@ export default function RapportPMTPage() {
 
     return (
         <RapportPageShell
-            embedded={isEmbed}
-            hideToolbar={hideToolbar}
             managementHeader={managementHeader}
             toolbar={<RapportToolbar reportReference={toolbarReference} />}
         >

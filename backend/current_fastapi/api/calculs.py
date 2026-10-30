@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from typing import Optional
+from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response
 
 from app.core.api_security import current_request_user_label
 from app.models.calculs import (
@@ -13,7 +14,9 @@ from app.models.calculs import (
     AlizePayloadUpdateSchema,
     CalculationCreateSchema,
     CalculationUpdateSchema,
+    SpecialLoadMatrixSchema,
 )
+from app.services.alize_special_load_presets import GRID_SUGGESTIONS, special_load_presets
 from app.repositories.calculs_repository import CalculsRepository
 
 router = APIRouter()
@@ -37,6 +40,7 @@ def list_calculations(
     mission_id: Optional[int] = None,
     statut: Optional[str] = None,
     search: Optional[str] = None,
+    sans_demande: bool = False,
 ):
     return _repo.list_calculations(
         type_calcul=type_calcul,
@@ -45,6 +49,7 @@ def list_calculations(
         mission_id=mission_id,
         statut=statut,
         search=search,
+        sans_demande=sans_demande,
     )
 
 
@@ -66,15 +71,28 @@ def get_calculation(calculation_id: int):
 
 @router.patch("/calculations/{calculation_id}")
 def update_calculation(calculation_id: int, body: CalculationUpdateSchema):
-    row = _repo.update(calculation_id, body, user_name=_user())
+    try:
+        row = _repo.update(calculation_id, body, user_name=_user())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     if not row:
         raise HTTPException(404, f"Calcul #{calculation_id} introuvable")
     return row
 
 
+@router.delete("/calculations/{calculation_id}", status_code=204)
+def delete_calculation(calculation_id: int):
+    if not _repo.delete(calculation_id):
+        raise HTTPException(404, f"Calcul #{calculation_id} introuvable")
+    return Response(status_code=204)
+
+
 @router.post("/calculations/{calculation_id}/duplicate", status_code=201)
 def duplicate_calculation(calculation_id: int):
-    row = _repo.duplicate(calculation_id, user_name=_user())
+    try:
+        row = _repo.duplicate(calculation_id, user_name=_user())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     if not row:
         raise HTTPException(404, f"Calcul #{calculation_id} introuvable")
     return row
@@ -112,6 +130,72 @@ def run_alize_mecanique(calculation_id: int):
     return row
 
 
+@router.get("/special-load-presets")
+def get_special_load_presets():
+    """Scénarios de saisie. Ce ne sont pas des constantes du solveur."""
+    return {"presets": special_load_presets(), "grid": GRID_SUGGESTIONS}
+
+
+@router.post("/calculations/{calculation_id}/alize/run-special-load")
+def run_alize_special_load(calculation_id: int):
+    """Sollicitations mécaniques d'une charge spéciale multiroues. Pas d'admissible routier."""
+    try:
+        row = _repo.run_special_load(calculation_id, user_name=_user())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not row:
+        raise HTTPException(404, f"Calcul Alizé #{calculation_id} introuvable")
+    return row
+
+
+@router.post("/calculations/{calculation_id}/alize/run-special-damage")
+def run_alize_special_damage(calculation_id: int):
+    """Dommage spatial de Miner. Pas de critère εz routier, pas de verdict de conformité."""
+    try:
+        row = _repo.run_special_damage(calculation_id, user_name=_user())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not row:
+        raise HTTPException(404, f"Calcul Alizé #{calculation_id} introuvable")
+    return row
+
+
+@router.post("/calculations/{calculation_id}/alize/run-special-fatigue-matrix")
+def run_alize_special_fatigue_matrix(calculation_id: int, body: SpecialLoadMatrixSchema):
+    """Matrice d'épaisseurs avec dommage. La mécanique n'est pas relancée pour chaque f."""
+    try:
+        row = _repo.run_special_fatigue_matrix(
+            calculation_id,
+            gb_cm=body.gb_cm,
+            gnt_cm=body.gnt_cm,
+            variants=body.variants,
+            user_name=_user(),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not row:
+        raise HTTPException(404, f"Calcul Alizé #{calculation_id} introuvable")
+    return row
+
+
+@router.post("/calculations/{calculation_id}/alize/run-special-matrix")
+def run_alize_special_matrix(calculation_id: int, body: SpecialLoadMatrixSchema):
+    """Matrice d'épaisseurs. Résultat mécanique uniquement."""
+    try:
+        row = _repo.run_special_matrix(
+            calculation_id,
+            gb_cm=body.gb_cm,
+            gnt_cm=body.gnt_cm,
+            variants=body.variants,
+            user_name=_user(),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not row:
+        raise HTTPException(404, f"Calcul Alizé #{calculation_id} introuvable")
+    return row
+
+
 @router.post("/calculations/{calculation_id}/alize/run-complet")
 def run_alize_complet(calculation_id: int):
     """Etape 1 + 2 : VA réglementaires puis sollicitations mécaniques."""
@@ -137,19 +221,12 @@ def apply_reference(calculation_id: int, body: AlizeFromReferenceSchema):
     return row
 
 
-@router.get("/calculations/{calculation_id}/fiche", response_class=HTMLResponse)
-def get_fiche(calculation_id: int):
-    html = _repo.build_fiche_html(calculation_id)
-    if not html:
-        raise HTTPException(404, f"Calcul #{calculation_id} introuvable")
-    return HTMLResponse(html)
-
-
-@router.get("/calculations/{calculation_id}/fiche.pdf")
-def get_fiche_pdf(calculation_id: int):
+def _alize_fiche_response(calculation_id: int, *, inline: bool) -> Response:
     detail = _repo.get(calculation_id)
     if not detail:
         raise HTTPException(404, f"Calcul #{calculation_id} introuvable")
+    if (detail.type_calcul or "") not in {"", "alize"}:
+        raise HTTPException(400, f"Le calcul #{calculation_id} n'est pas une fiche Alizé")
     pdf = _repo.build_fiche_pdf(calculation_id)
     if not pdf:
         raise HTTPException(404, f"Calcul #{calculation_id} introuvable")
@@ -157,20 +234,64 @@ def get_fiche_pdf(calculation_id: int):
 
     basename = build_fiche_export_basename(detail)
     filename = f"{basename}.pdf"
-    from urllib.parse import quote
-
-    ascii_name = "".join(ch if 32 <= ord(ch) < 127 and ch not in '\\/"' else "-" for ch in basename).strip("-.") or f"calcul_{calculation_id}"
-    ascii_filename = f"{ascii_name}.pdf"
-    encoded = quote(filename)
+    ascii_name = "".join(
+        ch if 32 <= ord(ch) < 127 and ch not in '\\/"' else "-" for ch in basename
+    ).strip("-.") or f"calcul_{calculation_id}"
+    disposition = "inline" if inline else "attachment"
     return Response(
         content=pdf,
         media_type="application/pdf",
         headers={
             "Content-Disposition": (
-                f'attachment; filename="{ascii_filename}"; '
-                f"filename*=UTF-8''{encoded}"
+                f'{disposition}; filename="{ascii_name}.pdf"; '
+                f"filename*=UTF-8''{quote(filename)}"
             )
         },
+    )
+
+
+@router.get("/calculations/{calculation_id}/fiche")
+def get_fiche(calculation_id: int):
+    """Visualisation : le même PDF NGE que l'export, sans réécrire le calcul."""
+    return _alize_fiche_response(calculation_id, inline=True)
+
+
+@router.get("/calculations/{calculation_id}/fiche.pdf")
+def get_fiche_pdf(calculation_id: int, inline: int = 0):
+    return _alize_fiche_response(calculation_id, inline=bool(inline))
+
+
+@router.get("/fiches.pdf")
+def get_fiches_pdf(ids: str = Query(..., description="Identifiants séparés par des virgules")):
+    """Export groupé en lecture seule. Indépendant du statut et de l'indicateur retenu."""
+    parsed: list[int] = []
+    for part in str(ids or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if not part.isdigit():
+            raise HTTPException(400, f"Identifiant invalide : {part}")
+        parsed.append(int(part))
+    if not parsed:
+        raise HTTPException(400, "Aucun calcul sélectionné")
+    if len(parsed) > 40:
+        raise HTTPException(400, "Sélection trop longue")
+    details = []
+    for calculation_id in parsed:
+        detail = _repo.get(calculation_id)
+        if not detail:
+            raise HTTPException(404, f"Calcul #{calculation_id} introuvable")
+        if (detail.type_calcul or "") not in {"", "alize"}:
+            raise HTTPException(400, f"Le calcul #{calculation_id} n'est pas une fiche Alizé")
+        details.append(detail)
+    from app.services.alize_fiche_export import build_fiches_pdf_bytes
+
+    pdf = build_fiches_pdf_bytes(details)
+    filename = "fiches-alize.pdf"
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
@@ -199,13 +320,16 @@ def create_calculation_from_reference(
     affaire_rst_id: Optional[int] = None,
     demande_id: Optional[int] = None,
 ):
-    row = _repo.create_from_reference(
-        ref_etude_id,
-        nom_calcul=nom_calcul or "",
-        affaire_rst_id=affaire_rst_id,
-        demande_id=demande_id,
-        user_name=_user(),
-    )
+    try:
+        row = _repo.create_from_reference(
+            ref_etude_id,
+            nom_calcul=nom_calcul or "",
+            affaire_rst_id=affaire_rst_id,
+            demande_id=demande_id,
+            user_name=_user(),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     if not row:
         raise HTTPException(404, f"Référence Alizé #{ref_etude_id} introuvable")
     return row

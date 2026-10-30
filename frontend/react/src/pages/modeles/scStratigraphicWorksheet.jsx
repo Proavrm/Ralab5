@@ -8,6 +8,7 @@ import Input from "@/components/ui/Input"
 import { WorksheetMain, WorksheetPageShell, WorksheetTopbar } from "@/components/layout/FicheLayout"
 import { navigateWithReturnTo } from "@/lib/detailNavigation"
 import { buildScAffaireDemandeLine, buildScInterventionTitle } from "@/lib/sc/pointInheritance"
+import { TrialEquipmentSelect } from "@/components/essais/TrialEquipmentSelect"
 import { renderTerrainSelectOptionExtras } from "@/lib/terrainEssaiSelectOptions"
 import { formatDate } from "@/lib/utils"
 import { getFeuilleTypeConfig } from "@/pages/terrain/feuilleTypeRegistry"
@@ -510,6 +511,7 @@ function scBuildPointForm(point = null, codeFeuille = '') {
         diametre: point?.diametre || '',
         equipement: point?.equipement || '',
         equipment_id: point?.equipment_id ?? '',
+        equipment_snapshot: point?.equipment_snapshot || null,
         type_ouvrage: point?.type_ouvrage || '',
         partie_ouvrage: point?.partie_ouvrage || '',
         document_reference: point?.document_reference || '',
@@ -577,6 +579,7 @@ function scToPointPayload(form, codeFeuille = '') {
         diametre: form.diametre || '',
         equipement: form.equipement || '',
         equipment_id: scParseNumber(form.equipment_id),
+        equipment_snapshot: form.equipment_snapshot || null,
         type_ouvrage: form.type_ouvrage || '',
         partie_ouvrage: form.partie_ouvrage || '',
         document_reference: form.document_reference || '',
@@ -1487,13 +1490,17 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
         setPointField('profondeur_finale_m', rawValue)
     }
 
-    function handleEquipementChange(rawValue) {
-        const value = String(rawValue ?? '')
-        const selected = equipmentOptions.find((item) => String(item?.value) === value)
-        const procede = scResolveProcedeFromEquipment(selected)
+    function handleEquipementChange(choice) {
+        const value = String(choice?.code || '')
+        const procede = scResolveProcedeFromEquipment(choice ? {
+            domain: choice.domain,
+            equipment_label: choice.label,
+            label: choice.summary,
+        } : null)
         const patch = {
             equipement: value,
-            equipment_id: selected?.equipment_id ? String(selected.equipment_id) : '',
+            equipment_id: choice?.equipment_id ? String(choice.equipment_id) : '',
+            equipment_snapshot: choice?.snapshot || null,
             ...(procede ? { procede } : {}),
         }
         if (typeof patchPointForm === 'function') {
@@ -1502,6 +1509,7 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
         }
         setPointField('equipement', value)
         setPointField('equipment_id', patch.equipment_id)
+        setPointField('equipment_snapshot', patch.equipment_snapshot)
         if (procede) setPointField('procede', procede)
     }
 
@@ -2402,15 +2410,13 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
                                 <ScField label="Sondeur"><Input value={pointForm.sondeur} onChange={(event) => setPointField('sondeur', event.target.value)} /></ScField>
                                 <ScField label="Procédé de sondage"><Input value={pointForm.procede} onChange={(event) => setPointField('procede', event.target.value)} /></ScField>
                                 <ScField label="Équipement utilisé">
-                                    <ScSelect
-                                        value={pointForm.equipement}
-                                        onChange={handleEquipementChange}
-                                        disabled={equipmentLoading}
-                                    >
-                                        <option value="">{equipmentLoading ? 'Chargement des équipements...' : 'Sélectionner un équipement'}</option>
-                                        {renderTerrainSelectOptionExtras(equipmentOptions, pointForm.equipement)}
-                                    </ScSelect>
-                                    {equipmentError ? <div className="mt-1 text-[11px] text-red-600">{equipmentError}</div> : null}
+                                    <TrialEquipmentSelect
+                                        role="sondage"
+                                        value={pointForm.equipement || ''}
+                                        snapshot={pointForm.equipment_snapshot || null}
+                                        onSelect={handleEquipementChange}
+                                        placeholder="Sélectionner un équipement"
+                                    />
                                 </ScField>
                                 <ScField label="Diamètre de couronne (cm)"><Input value={pointForm.diametre} onChange={(event) => setPointField('diametre', event.target.value)} /></ScField>
                                 <ScField label="Type et nom de l'ouvrage"><Input value={pointForm.type_ouvrage} onChange={(event) => setPointField('type_ouvrage', event.target.value)} placeholder="Hérité du chantier (modifiable)" /></ScField>

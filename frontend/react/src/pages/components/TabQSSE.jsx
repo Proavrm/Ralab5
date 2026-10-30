@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { qualiteApi } from '@/services/api'
 import './TabQSSE.css'
 import QsseAnalysisDashboard from './QsseAnalysisDashboard'
+import QsseMeetingsPanel from './QsseMeetingsPanel'
 
 const WORKFLOW_STEPS = ['Remontée info', 'Qualification', 'FNC / FAE / BP', 'Action', 'Validation', 'REX']
 
@@ -1854,6 +1855,30 @@ export default function TabQSSE({
     }
   }, [detailOpen, view])
 
+  if (effectiveWorkspaceMode === 'planning') {
+    return (
+      <div ref={rootRef} className="qsse-page">
+        <section className="qsse-left" style={{ width: '100%', maxWidth: 'none' }}>
+          <div className="qsse-toolbar">
+            <button type="button" className="btn" onClick={() => navigate(registerHref)}>
+              Retour registre QSSE
+            </button>
+            <button type="button" className="btn" onClick={() => navigate(analysisHref)}>
+              Analyse QSSE
+            </button>
+            <button type="button" className="btn" onClick={() => navigate('/planning')}>
+              Planning général
+            </button>
+            <div className="toolbar-right">
+              <span className="toolbar-count">Planning réunions FNC / exploitation</span>
+            </div>
+          </div>
+          <QsseMeetingsPanel />
+        </section>
+      </div>
+    )
+  }
+
   return (
     <div ref={rootRef} className="qsse-page">
       <section className="qsse-left">
@@ -1884,6 +1909,7 @@ export default function TabQSSE({
             <div className="segmented">
               <button className={effectiveWorkspaceMode === 'register' ? 'active' : ''} onClick={() => setWorkspaceMode('register')}>Registre</button>
               <button className={effectiveWorkspaceMode === 'analysis' ? 'active' : ''} onClick={() => setWorkspaceMode('analysis')}>Analyse QSSE</button>
+              <button className={effectiveWorkspaceMode === 'planning' ? 'active' : ''} onClick={() => setWorkspaceMode('planning')}>Planning QSSE</button>
             </div>
           )}
 

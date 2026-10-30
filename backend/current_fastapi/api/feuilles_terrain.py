@@ -41,6 +41,7 @@ class PointTerrainPayload(BaseModel):
     arret_sondage: str = ''
     equipement: str = ''
     equipment_id: Optional[int] = None
+    equipment_snapshot: Optional[dict[str, Any]] = None
     ouvrage: str = ''
     notes: str = ''
     carotte_annotations: list[dict[str, Any]] = Field(default_factory=list)
@@ -185,6 +186,14 @@ def _default_feuille_label(code_feuille: str) -> str:
         return 'Sondage à la pelle'
     if normalized == 'VC':
         return 'Feuille de visite chantier'
+    if normalized == 'PLD':
+        return 'Portances dynaplaque'
+    if normalized == 'PL':
+        return 'Portances à la plaque'
+    if normalized == 'DF':
+        return 'Déflexions'
+    if normalized == 'FWD':
+        return 'FWD / déflexions lourdes'
     return normalized or 'Feuille terrain'
 
 
@@ -412,6 +421,7 @@ def _build_point_payload(point_row: sqlite3.Row, feuille_row: sqlite3.Row) -> di
         'arret_sondage': payload.get('arret_sondage') or '',
         'equipement': payload.get('equipement') or '',
         'equipment_id': payload.get('equipment_id'),
+        'equipment_snapshot': payload.get('equipment_snapshot') if isinstance(payload.get('equipment_snapshot'), dict) else None,
         'sondeur': payload.get('sondeur') or '',
         'procede': payload.get('procede') or '',
         'diametre': payload.get('diametre') or '',
@@ -1329,6 +1339,7 @@ def create_point_terrain(uid: int, body: PointTerrainPayload):
             'arret_sondage': body.arret_sondage,
             'equipement': body.equipement,
             'equipment_id': body.equipment_id,
+            'equipment_snapshot': body.equipment_snapshot if 'equipment_snapshot' in body.model_fields_set else None,
             'ouvrage': body.ouvrage,
             'notes': body.notes,
             'carotte_annotations': body.carotte_annotations,
@@ -1390,6 +1401,7 @@ def update_point_terrain(uid: int, point_uid: int, body: PointTerrainPayload):
             'arret_sondage': body.arret_sondage,
             'equipement': body.equipement,
             'equipment_id': body.equipment_id,
+            **({'equipment_snapshot': body.equipment_snapshot} if 'equipment_snapshot' in body.model_fields_set else {}),
             'ouvrage': body.ouvrage,
             'notes': body.notes,
             'carotte_annotations': body.carotte_annotations,

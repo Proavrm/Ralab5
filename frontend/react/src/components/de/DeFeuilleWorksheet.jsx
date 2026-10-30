@@ -13,6 +13,7 @@ import {
   TERRAIN_PRODUCT_SELECT_OPTIONS,
   renderTerrainSelectOptionExtras,
 } from '@/lib/terrainEssaiSelectOptions'
+import { TrialEquipmentSelect } from '@/components/essais/TrialEquipmentSelect'
 import { hasPositionCode, normalizePositionCodes, togglePositionCode } from '@/lib/positionCodes'
 import { computeDeSummary } from '@/services/modelWorkLocalStore'
 
@@ -176,11 +177,17 @@ export default function DeFeuilleWorksheet({
     meta?.criteria_void_max,
   )
 
-  const handleGammadensimetreChange = (value) => {
-    const selected = equipmentOptions.find((option) => String(option.value) === String(value))
-    onMetaChange('gammadensimetre', value)
-    if (selected?.calibration_date || selected?.last_metrology) {
-      onMetaChange('date_dernier_calibrage', selected.calibration_date || selected.last_metrology)
+  const handleGammadensimetreChange = (choice) => {
+    const previous = String(meta.date_dernier_calibrage || '').trim()
+    const next = String(choice?.calibration_date || '').trim()
+    onMetaChange('gammadensimetre', choice?.code || '')
+    onMetaChange('equipment_id', choice?.equipment_id || null)
+    onMetaChange('equipment_snapshot', choice?.snapshot || null)
+    onMetaChange('date_dernier_calibrage', next)
+    if (previous && next && previous !== next) {
+      onMetaChange('equipment_notice', 'Le changement de gammadensimètre modifie la date de calibrage utilisée.')
+    } else {
+      onMetaChange('equipment_notice', choice?.notice || '')
     }
   }
 
@@ -214,11 +221,14 @@ export default function DeFeuilleWorksheet({
       <Card title="Matériel" description="Données pratiques de mesure et matériel utilisé.">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <Field label="Gammadensimètre" tone="manual">
-            <Select value={meta.gammadensimetre || ''} onChange={handleGammadensimetreChange} readOnly={equipmentLoading}>
-              <option value="">{equipmentLoading ? 'Chargement des équipements...' : 'Sélectionner un équipement'}</option>
-              {renderTerrainSelectOptionExtras(equipmentOptions, meta.gammadensimetre)}
-            </Select>
-            {equipmentError ? <div className="mt-1 text-[11px] text-red-600">{equipmentError}</div> : null}
+            <TrialEquipmentSelect
+              role="gammadensimetre"
+              value={meta.gammadensimetre || ''}
+              snapshot={meta.equipment_snapshot || null}
+              onSelect={handleGammadensimetreChange}
+              placeholder="Sélectionner un gammadensimètre"
+            />
+            {meta.equipment_notice ? <div className="mt-1 text-[11px] text-[#854f0b]">{meta.equipment_notice}</div> : null}
           </Field>
           <Field label="Date dernier calibrage" tone="manual"><Input value={toFrenchDateDisplay(meta.date_dernier_calibrage)} onChange={(event) => onMetaChange('date_dernier_calibrage', event.target.value)} placeholder="jj/mm/aaaa" /></Field>
           <Field label="Profondeur mesure" tone="manual"><Input value={meta.profondeur_mesure || ''} onChange={(event) => onMetaChange('profondeur_mesure', event.target.value)} /></Field>

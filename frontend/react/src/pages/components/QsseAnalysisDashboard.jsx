@@ -127,7 +127,7 @@ function fitIntoBox(boxWidth, boxHeight, imageWidth, imageHeight) {
 }
 
 function buildExportFileName(year) {
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
+  const stamp = new Date().toISOString().slice(0, 16).replace(/\D/g, '')
   const scope = year ? String(year) : 'ALL'
   return `QSSE_analyse_${scope}_${stamp}.pptx`
 }

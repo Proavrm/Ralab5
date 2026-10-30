@@ -383,8 +383,6 @@ export default function RapportDEPage() {
     const { essaiId = "modele" } = useParams();
     const [searchParams] = useSearchParams();
     const mode = String(searchParams.get("mode") || "").trim().toLowerCase();
-    const isEmbed = String(searchParams.get("embed") || "").trim() === "1";
-    const hideToolbar = String(searchParams.get("hide_toolbar") || "").trim() === "1";
     const isWorkMode = mode === "work";
     const { loading, error, source } = useReportSourceDE(essaiId, searchParams);
     useReportAutoPrint(searchParams, !loading && !error);
@@ -507,8 +505,6 @@ export default function RapportDEPage() {
     
     return (
         <RapportPageShell
-            embedded={isEmbed}
-            hideToolbar={hideToolbar}
             managementHeader={managementHeader}
             toolbar={<RapportToolbar reportReference={toolbarReference} />}
         >

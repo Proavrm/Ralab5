@@ -15,12 +15,19 @@ export default function RapportConclusionBlock({
     name = "",
     functionName = "",
     comments = "",
+    conclusionTitle = "4/ CONCLUSIONS",
+    commentsTitle = "6/ COMMENTAIRES",
 }) {
+    const conclusionHeading = String(conclusionTitle || "4/ CONCLUSIONS");
+    const commentsHeading = String(commentsTitle || "6/ COMMENTAIRES");
+    const [conclusionPrefix, ...conclusionRest] = conclusionHeading.split(" ");
+    const [commentsPrefix, ...commentsRest] = commentsHeading.split(" ");
+
     return (
         <section className="rapport-final-block">
             <div className="rapport-conclusion-comments">
                 <div className="rapport-conclusion-block">
-                    <h2>4/ <span>CONCLUSIONS</span></h2>
+                    <h2>{conclusionPrefix} <span>{conclusionRest.join(" ") || "CONCLUSIONS"}</span></h2>
                     <div className="rapport-conclusion-lines">
                         <strong>{valueOrEmpty(controlLabel)}</strong>
                         <strong>{valueOrEmpty(conformityLabel)}</strong>
@@ -28,7 +35,7 @@ export default function RapportConclusionBlock({
                 </div>
 
                 <div className="rapport-comments-block">
-                    <h2>6/ <span>COMMENTAIRES</span></h2>
+                    <h2>{commentsPrefix} <span>{commentsRest.join(" ") || "COMMENTAIRES"}</span></h2>
                     <div>{valueOrEmpty(comments)}</div>
                 </div>
             </div>

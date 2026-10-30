@@ -95,10 +95,124 @@
 
 .rapport-de-paper-stack {
     width: 100%;
-    max-width: 230mm;
+    max-width: 210mm;
     display: flex;
     flex-direction: column;
     gap: 8px;
+}
+
+.rapport-dossier-stack {
+    gap: 16px;
+    width: 210mm;
+    max-width: 210mm;
+    margin: 0 auto;
+}
+
+/* Export PDF navigateur / Playwright — styles visuels sans @media print (évite orientation paysage) */
+html.rapport-dossier-export,
+body.rapport-dossier-export {
+    width: 210mm !important;
+    max-width: 210mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    zoom: 1 !important;
+}
+
+body.rapport-dossier-export .app-shell,
+body.rapport-dossier-export .app-main {
+    zoom: 1 !important;
+}
+
+body.rapport-dossier-export .app-shell[data-density='compact'] .app-main {
+    zoom: 1 !important;
+}
+
+body.rapport-dossier-export #root,
+body.rapport-dossier-export .app-shell,
+body.rapport-dossier-export .app-main,
+body.rapport-dossier-export .rapport-page-shell,
+body.rapport-dossier-export .rapport-page-shell-inner,
+body.rapport-dossier-export .rapport-work-block,
+body.rapport-dossier-export .rapport-paper-frame {
+    width: 210mm !important;
+    max-width: 210mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+}
+
+body.rapport-dossier-export .rapport-toolbar-frame,
+body.rapport-dossier-export .rapport-work-block-header,
+body.rapport-dossier-export .rapport-de-inline-alert,
+body.rapport-dossier-export .no-print {
+    display: none !important;
+}
+
+body.rapport-dossier-export .rapport-page-shell {
+    min-height: auto;
+    padding: 0;
+}
+
+body.rapport-dossier-export .rapport-dossier-stack > .rapport-page {
+    width: 210mm !important;
+    height: 297mm !important;
+    min-height: 297mm !important;
+    max-width: 210mm !important;
+    margin: 0 !important;
+    padding: 8mm !important;
+    box-sizing: border-box !important;
+    box-shadow: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    position: relative !important;
+}
+
+body.rapport-dossier-export .rapport-dossier-stack > .rapport-page .rapport-print-frame {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    display: flex !important;
+    flex-direction: column !important;
+}
+
+body.rapport-dossier-export .rapport-dossier-annex .rapport-print-frame,
+body.rapport-dossier-export .rapport-annex-frame {
+    min-height: 0 !important;
+    height: 100% !important;
+}
+
+body.rapport-dossier-export .rapport-dossier-annex .rapport-final-block,
+body.rapport-dossier-export .rapport-annex-frame > .rapport-final-block,
+body.rapport-dossier-export .rapport-print-frame > .rapport-final-block {
+    margin-top: auto !important;
+}
+
+body.rapport-dossier-export .rapport-document-footer {
+    right: 2mm !important;
+    bottom: 42mm !important;
+}
+
+body.rapport-dossier-export .app-sidebar,
+body.rapport-dossier-export .app-sidebar-panel,
+body.rapport-dossier-export .app-chrome-stripe,
+body.rapport-dossier-export .app-topbar {
+    display: none !important;
+}
+
+body.rapport-dossier-export .app-shell {
+    display: block !important;
+}
+
+body.rapport-dossier-export .app-main {
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
 }
 
 .rapport-de-inline-alert {
@@ -120,7 +234,79 @@
 }
 
 @media print {
+    @page dossier-a4-portrait {
+        size: 210mm 297mm;
+        margin: 0;
+    }
+
+    body.rapport-dossier-export .rapport-dossier-stack > .rapport-page {
+        page: dossier-a4-portrait;
+    }
+
+    @page {
+        size: 210mm 297mm;
+        margin: 0;
+    }
+
+    html.rapport-dossier-export,
+    body.rapport-dossier-export,
+    html.rapport-dossier-export #root,
+    body.rapport-dossier-export #root,
+    body.rapport-dossier-export .app-shell,
+    body.rapport-dossier-export .app-main,
+    body.rapport-dossier-export .rapport-page-shell,
+    body.rapport-dossier-export .rapport-page-shell-inner,
+    body.rapport-dossier-export .rapport-work-block,
+    body.rapport-dossier-export .rapport-paper-frame {
+        width: 210mm !important;
+        max-width: 210mm !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
     .rapport-de-inline-alert {
         display: none;
+    }
+
+    .rapport-dossier-stack {
+        gap: 0;
+        width: 210mm !important;
+        max-width: 210mm !important;
+    }
+
+    .rapport-dossier-stack > .rapport-page {
+        width: 210mm !important;
+        height: 297mm !important;
+        min-height: 297mm !important;
+        max-width: 210mm !important;
+        page-break-after: always;
+        break-after: page;
+    }
+
+    .rapport-dossier-stack > .rapport-page:last-child {
+        page-break-after: auto;
+        break-after: auto;
+    }
+
+    /* Force les sauts même si body.rapport-fmt-active désactive les breaks globaux */
+    body.rapport-fmt-active .rapport-dossier-stack > .rapport-page {
+        min-height: 297mm !important;
+        page-break-after: always !important;
+        break-after: page !important;
+        page-break-before: auto !important;
+        break-before: auto !important;
+    }
+
+    body.rapport-fmt-active .rapport-dossier-stack > .rapport-page:last-child {
+        page-break-after: auto !important;
+        break-after: auto !important;
+    }
+
+    .rapport-dossier-stack > .rapport-dossier-annex.rapport-page {
+        min-height: 297mm !important;
+    }
+
+    .rapport-dossier-annex .rapport-print-frame {
+        min-height: calc(297mm - var(--rapport-page-margin-vertical)) !important;
     }
 }

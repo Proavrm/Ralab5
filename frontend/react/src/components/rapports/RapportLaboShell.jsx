@@ -1,0 +1,144 @@
+import { useEffect, useState } from 'react'
+import { useParams, useSearchParams } from 'react-router-dom'
+import RapportConclusionBlock from '@/components/rapports/RapportConclusionBlock'
+import RapportFooter from '@/components/rapports/RapportFooter'
+import RapportHeader from '@/components/rapports/RapportHeader'
+import RapportToolbar from '@/components/rapports/RapportToolbar'
+import RapportPageShell from '@/components/rapports/RapportPageShell'
+import { parseRes } from '@/components/essais/essaiFormUi'
+import { essaisApi } from '@/services/api'
+import { resolveReturnTo } from '@/lib/detailNavigation'
+import { buildLaboratoryHeaderLine, buildRapportSiteTitle } from '@/lib/rapportLabHeader'
+import { useReportAutoPrint } from '@/lib/reportAutoPrint'
+import '@/styles/rapport-nge.css'
+import '@/styles/rapport-de.css'
+
+export function valueOrEmpty(value) {
+  if (value == null || String(value).trim() === '') return ''
+  return String(value)
+}
+
+export function formatDateFr(value) {
+  const raw = String(value || '').trim()
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`
+  return raw
+}
+
+export function formatNumber(value) {
+  if (value == null || value === '') return ''
+  const num = Number(String(value).replace(',', '.'))
+  if (!Number.isFinite(num)) return String(value)
+  return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 }).format(num)
+}
+
+export default function RapportLaboShell({
+  code,
+  subtitle,
+  standardLabel,
+  documentCode,
+  children,
+}) {
+  const params = useParams()
+  const [searchParams] = useSearchParams()
+  const essaiId = String(params.essaiId || searchParams.get('essai_id') || searchParams.get('source_uid') || '').trim()
+  const returnTo = resolveReturnTo(searchParams, essaiId ? `/modeles/${code.toLowerCase()}/${encodeURIComponent(essaiId)}` : `/modeles/${code.toLowerCase()}`)
+  const [essai, setEssai] = useState(null)
+  const [res, setRes] = useState({})
+  const [labs, setLabs] = useState([])
+  const [loading, setLoading] = useState(Boolean(essaiId && /^\d+$/.test(essaiId)))
+  const [error, setError] = useState('')
+
+  useReportAutoPrint(searchParams)
+
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      if (!essaiId || !/^\d+$/.test(essaiId)) {
+        setLoading(false)
+        return
+      }
+      setLoading(true)
+      try {
+        const [loaded, labsRaw] = await Promise.all([
+          essaisApi.get(essaiId),
+          fetch('/api/admin/labs', {
+            headers: {
+              Authorization: `Bearer ${localStorage.getItem('ralab_token') || ''}`,
+            },
+          }).then(async (response) => {
+            if (!response.ok) return []
+            const payload = await response.json()
+            return payload?.laboratoires || payload || []
+          }).catch(() => []),
+        ])
+        if (cancelled) return
+        setEssai(loaded)
+        setRes(parseRes(loaded?.resultats))
+        setLabs(Array.isArray(labsRaw) ? labsRaw : [])
+      } catch (err) {
+        if (cancelled) return
+        setError(err?.message || `Impossible de charger le rapport ${code}.`)
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    load()
+    return () => { cancelled = true }
+  }, [essaiId, code])
+
+  const siteTitle = buildRapportSiteTitle({
+    chantier: essai?.chantier,
+    localisation: essai?.localisation || essai?.echantillon_localisation,
+    designation: essai?.designation,
+    reference: essai?.ech_ref || essai?.echantillon_reference,
+  })
+  const laboratory = buildLaboratoryHeaderLine(essai?.labo_code || 'AUV', labs)
+  const comments = valueOrEmpty(essai?.observations || res?.observations)
+  const operateur = valueOrEmpty(essai?.operateur)
+  const resolvedStandardLabel = typeof standardLabel === 'function'
+    ? standardLabel({ essai, res })
+    : standardLabel
+
+  return (
+    <RapportPageShell
+      toolbar={(
+        <RapportToolbar
+          reportReference={essaiId ? `${code}-${essaiId}` : code}
+          feuilleTarget={returnTo}
+        />
+      )}
+    >
+      <div className="rapport-de-paper-stack">
+        {loading ? <div className="rapport-de-inline-alert">Chargement du rapport {code}…</div> : null}
+        {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
+        <main className="rapport-page rapport-page-a4 rapport-de-page" id={`rapport-${code.toLowerCase()}-printable`}>
+          <div className="rapport-print-frame rapport-de-frame rapport-annex-frame">
+            <RapportHeader
+              reportTypeLabel={`${code} n°`}
+              reportNumber={essai?.reference || essai?.ech_ref || essaiId}
+              chronoNumber={essai?.reference || essai?.ech_ref || essaiId}
+              affaireNumber={essai?.affaire_ref || essai?.affaire_reference || essai?.demande_ref}
+              editionDate={formatDateFr(essai?.date_fin || essai?.date_debut)}
+              siteTitle={siteTitle}
+              laboratory={laboratory}
+              subtitle={subtitle}
+              standardLabel={resolvedStandardLabel}
+            />
+            <div className="rapport-annex-body">
+              {typeof children === 'function' ? children({ essai, res }) : children}
+            </div>
+            <RapportConclusionBlock
+              controlLabel="Contrôle"
+              conformityLabel="Résultats transmis"
+              name={operateur}
+              functionName="Technicien laboratoire"
+              comments={comments}
+            />
+            <RapportFooter documentCode={documentCode} />
+          </div>
+        </main>
+      </div>
+    </RapportPageShell>
+  )
+}

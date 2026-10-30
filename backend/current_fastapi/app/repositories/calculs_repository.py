@@ -20,10 +20,80 @@ from app.models.calculs import (
 )
 from app.services.alize_reglementaire import run_reglementaire_payload
 from app.services.alize_mecanique import run_complet_payload, run_mecanique_payload
+from app.services.alize_special_fatigue import (
+    run_special_damage_payload,
+    run_special_fatigue_matrix_payload,
+)
+from app.services.alize_special_load import run_special_load_payload, run_special_matrix_payload
+from app.services.alize_coherence import calculation_input_signature, fatigue_input_signature, reconcile_result_status
+from app.services.alize_input_policy import sanitize_materiaux
+from app.services.alize_gel import (
+    mark_gel_results_stale,
+    merge_gel_json,
+    persistable_gel_inputs,
+    split_legacy_gel,
+)
+
+
+_PF_CATALOG_DEFAULTS = (
+    ("PF1", 20.0),
+    ("PF2", 50.0),
+    ("PF2+", 80.0),
+    ("PF2QS", 80.0),
+    ("PF3", 120.0),
+    ("PF4", 200.0),
+)
+
+
+def _pf_catalog_key(label: object) -> str:
+    key = str(label or "").upper().replace(" ", "").replace("PLUS", "+")
+    if key in {"PF2+", "PF2PLUS"}:
+        return "PF2+"
+    return key
+
+
+def _merge_pf_catalog(rows: list[dict]) -> list[dict]:
+    """Ajoute les classes PF normatives absentes de l'historique, dont PF2+ = 80 MPa."""
+    merged = list(rows)
+    seen = {_pf_catalog_key(item.get("classe")) for item in merged}
+    for classe, module in _PF_CATALOG_DEFAULTS:
+        key = _pf_catalog_key(classe)
+        if key in seen:
+            continue
+        merged.append({"classe": classe, "module": module, "usage_count": 0})
+        seen.add(key)
+    return merged
 
 
 def _now() -> str:
     return datetime.utcnow().isoformat(timespec="seconds")
+
+
+def _same_calcul_id(value: Any, calculation_id: int) -> bool:
+    try:
+        return int(value) == int(calculation_id)
+    except (TypeError, ValueError):
+        return False
+
+
+def _strip_calcul_id(node: Any, calculation_id: int) -> bool:
+    """Retire cet id des listes calcul_ids. L'avis reste."""
+    changed = False
+    if isinstance(node, dict):
+        ids = node.get("calcul_ids")
+        if isinstance(ids, list):
+            kept = [item for item in ids if not _same_calcul_id(item, calculation_id)]
+            if len(kept) != len(ids):
+                node["calcul_ids"] = kept
+                changed = True
+        for value in node.values():
+            if _strip_calcul_id(value, calculation_id):
+                changed = True
+    elif isinstance(node, list):
+        for item in node:
+            if _strip_calcul_id(item, calculation_id):
+                changed = True
+    return changed
 
 
 def _json_loads(raw: Any, default: Any = None):
@@ -63,6 +133,12 @@ def _avis_from_results_and_statuts(results: Any, criteria_statuts: list[str] | N
         return "Conforme"
 
     payload = results if isinstance(results, dict) else {}
+    status = str(payload.get("result_status") or "").strip().lower()
+    if status in {"stale", "invalid"}:
+        return "À recalculer"
+    if status == "legacy":
+        return "Indicatif"
+
     try:
         adm_t = payload.get("epsT_adm")
         calc_t = payload.get("epsT_calc")
@@ -87,6 +163,69 @@ def _avis_from_results_and_statuts(results: Any, criteria_statuts: list[str] | N
 
 def _json_dumps(value: Any) -> str:
     return json.dumps(value or {}, ensure_ascii=False)
+
+
+def _layer_meta_payload(layer: AlizeLayerSchema) -> dict[str, Any]:
+    meta = dict(layer.meta or {})
+    if layer.fonction_structurale:
+        meta["fonction_structurale"] = layer.fonction_structurale
+    for field in ("e10", "e_theta", "e15", "ratio_E10_E15", "theta_eq", "eps6", "b", "kc", "sn"):
+        value = getattr(layer, field, None)
+        existing = meta.get(field)
+        if isinstance(existing, dict):
+            if value not in (None, ""):
+                existing = dict(existing)
+                existing["value"] = value
+                meta[field] = existing
+            continue
+        if value not in (None, ""):
+            meta[field] = value
+    return meta
+
+
+def _reconcile_loaded_alize(alize: dict[str, Any]) -> dict[str, Any]:
+    gel_inputs, results = split_legacy_gel(alize.get("gel") or {}, alize.get("results") or {})
+    alize["gel"] = persistable_gel_inputs(gel_inputs)
+    alize["params"] = sanitize_materiaux(alize.get("params") or {}, alize.get("layers") or [])
+    signature = calculation_input_signature(
+        traffic=alize.get("traffic") or {},
+        platform=alize.get("platform") or {},
+        params=alize.get("params") or {},
+        layers=alize.get("layers") or [],
+    )
+    fat_sig = fatigue_input_signature(
+        traffic=alize.get("traffic") or {},
+        platform=alize.get("platform") or {},
+        params=alize.get("params") or {},
+        layers=alize.get("layers") or [],
+    )
+    results = reconcile_result_status(
+        results,
+        current_signature=signature,
+        fatigue_signature=fat_sig,
+    )
+    try:
+        from app.services.alize_input_policy import validate_fatigue_inputs
+
+        fat_info = validate_fatigue_inputs(
+            layers=alize.get("layers") or [],
+            params=alize.get("params") or {},
+            traffic=alize.get("traffic") or {},
+            platform=alize.get("platform") or {},
+        )
+        results["fatigue_missing_inputs"] = fat_info.get("missing_inputs") or []
+        results["fatigue_calculable"] = bool(fat_info.get("fatigue_calculable"))
+        if not results.get("fatigue_input_signature"):
+            results["fatigue_status"] = "non_calculable" if not fat_info.get("fatigue_calculable") else (
+                results.get("fatigue_status") or "legacy"
+            )
+    except Exception:
+        pass
+    alize["results"] = mark_gel_results_stale(results, alize["gel"], layers=alize.get("layers"))
+    gel_res = (alize["results"] or {}).get("gel") if isinstance((alize["results"] or {}).get("gel"), dict) else {}
+    if gel_res.get("result_status"):
+        alize["results"]["gel_status"] = gel_res.get("result_status")
+    return alize
 
 
 def _criterion_status(adm: float | None, calc: float | None, sens: str) -> tuple[float | None, float | None, str]:
@@ -179,6 +318,7 @@ class CalculsRepository:
         mission_id: int | None = None,
         statut: str | None = None,
         search: str | None = None,
+        sans_demande: bool = False,
     ) -> list[CalculationListItemSchema]:
         sql = """
             SELECT c.*,
@@ -198,7 +338,9 @@ class CalculsRepository:
         if affaire_rst_id is not None:
             sql += " AND c.affaire_rst_id = ?"
             params.append(affaire_rst_id)
-        if demande_id is not None:
+        if sans_demande:
+            sql += " AND c.demande_id IS NULL"
+        elif demande_id is not None:
             sql += " AND c.demande_id = ?"
             params.append(demande_id)
         if mission_id is not None:
@@ -268,12 +410,28 @@ class CalculsRepository:
             for cid in ids
         }
 
+    def _affaire_of_demande(self, conn, demande_id: int) -> int:
+        """L'affaire du calcul est l'affaire de sa demande."""
+        row = conn.execute(
+            "SELECT affaire_rst_id FROM demandes WHERE id = ?",
+            (int(demande_id),),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Demande introuvable.")
+        affaire_id = row["affaire_rst_id"]
+        if affaire_id is None:
+            raise ValueError("La demande n'est liée à aucune affaire.")
+        return int(affaire_id)
+
     def create(self, body: CalculationCreateSchema, *, user_name: str = "") -> CalculationDetailSchema:
         type_calcul = (body.type_calcul or "alize").strip().lower()
         if type_calcul not in {"alize", "gel_degel", "talren"}:
             raise ValueError("type_calcul invalide")
+        if body.demande_id is None:
+            raise ValueError("Un calcul est lié à une demande.")
         now = _now()
         with self._connect() as conn:
+            affaire_id = self._affaire_of_demande(conn, body.demande_id)
             ref = self._next_reference(conn, type_calcul)
             cur = conn.execute(
                 """
@@ -287,8 +445,8 @@ class CalculsRepository:
                     ref,
                     type_calcul,
                     body.nom_calcul or f"Calcul {type_calcul}",
-                    body.affaire_rst_id,
-                    body.demande_id,
+                    affaire_id,
+                    int(body.demande_id),
                     body.mission_id,
                     body.campaign_id,
                     body.intervention_id,
@@ -325,9 +483,15 @@ class CalculsRepository:
             "commentaire": "Valeurs par défaut RaLab (à ajuster)",
         }
         platform = {
-            "classe": "PF2",
-            "module_pf": 50,
-            "poisson": 0.35,
+            "arase": {"E": 50, "module": 50, "module_source": "catalogue_accepte", "materiau": "PF2"},
+            "plateforme": {
+                "classe_plateforme_visee": "PF2",
+                "classe_plateforme": None,
+                "EV2_objectif": None,
+                "module_plateforme_calcul": None,
+            },
+            "module_source": "catalogue_accepte",
+            "poisson": None,
             "source": "Défaut catalogue",
             "commentaire": "",
         }
@@ -348,9 +512,9 @@ class CalculsRepository:
             (_json_dumps(traffic), _json_dumps(platform), _json_dumps(params), now, calculation_id),
         )
         default_layers = [
-            ("Roulement", "BBSG3", "bitumineux", "", 5, 7000, 0.35),
-            ("Assise", "GB4", "bitumineux", "", 8, 11000, 0.35),
-            ("Plateforme", "PF2", "plateforme", "PF2", None, 50, 0.35),
+            ("Roulement", "BBSG3", "bitumineux", "", 5, 7000, None),
+            ("Assise", "GB4", "bitumineux", "", 8, 11000, None),
+            ("Plateforme", "PF2", "plateforme", "PF2", None, 50, None),
         ]
         for i, (fonction, materiau, famille, classe, ep, module, poisson) in enumerate(default_layers, start=1):
             conn.execute(
@@ -460,6 +624,18 @@ class CalculsRepository:
                 LIMIT 40
                 """
             ).fetchall()
+            try:
+                prop_rows = conn.execute(
+                    """
+                    SELECT material_id, material_code, property_name, value, unit,
+                           source_type, source_reference, source_version, status
+                    FROM alize_material_properties
+                    WHERE TRIM(COALESCE(valid_to, '')) = ''
+                    ORDER BY material_code, property_name
+                    """
+                ).fetchall()
+            except Exception:
+                prop_rows = []
 
         materials = []
         seen_ids: set[str] = set()
@@ -483,7 +659,7 @@ class CalculsRepository:
                     "code": code or mid,
                     "label": entry.get("label") or code or mid,
                     "famille": famille,
-                    "poisson": entry.get("poisson") if entry.get("poisson") is not None else 0.35,
+                    "poisson": entry.get("poisson") if entry.get("poisson") not in (None, "") else None,
                     "usage_count": int(entry.get("usage_count") or 0),
                 }
             )
@@ -536,7 +712,7 @@ class CalculsRepository:
                     "label": label,
                     "famille": row["famille"] or self._guess_famille(label),
                     "module": row["module"],
-                    "epaisseur_typique": 8 if "GB" in label.upper() else None,
+                    "epaisseur_typique": None,
                     "eps6": row["eps6"],
                     "source": "ftp" if is_ftp else "labo",
                     "ftp_url": row["document"] or "",
@@ -545,35 +721,44 @@ class CalculsRepository:
                 }
             )
 
-        # 3) Compléments standards NF (si absents)
-        for code, famille, module, ep in (
-            ("BBSG2", "bitumineux", 7000, 5),
-            ("BBSG3", "bitumineux", 7000, 5),
-            ("BBME2", "bitumineux", 11000, 6),
-            ("BBME3", "bitumineux", 11000, 6),
-            ("GB3", "bitumineux", 9000, 10),
-            ("GB4", "bitumineux", 11000, 8),
-            ("EME2", "bitumineux", 14000, 8),
-            ("GNT", "GNT/Sols", None, 20),
-            ("PF1", "plateforme", 20, None),
-            ("PF2", "plateforme", 50, None),
-            ("PF2qs", "plateforme", 80, None),
-            ("PF3", "plateforme", 120, None),
-            ("PF4", "plateforme", 200, None),
-        ):
-            if any(m.get("code") == code and m.get("source") in {"biblio", "catalogue_standard", "excel_couches"} for m in materials):
+        # 3) Catalogue DB (jamais appliqué en silence par le moteur)
+        by_code: dict[str, dict] = {}
+        for row in prop_rows:
+            code = (row["material_code"] or "").strip()
+            if not code:
                 continue
-            _push_material(
+            entry = by_code.setdefault(
+                code,
                 {
-                    "id": f"nf::{code}",
+                    "id": row["material_id"] or f"catalog::{code}",
                     "code": code,
                     "label": code,
-                    "famille": famille,
-                    "module": module,
-                    "epaisseur_typique": ep,
-                    "source": "catalogue_standard",
-                }
+                    "famille": "plateforme" if code.upper().startswith("PF") else "bitumineux",
+                    "source": "catalog" if str(row["source_type"] or "").startswith("catalog") else (row["source_type"] or "catalog"),
+                    "source_reference": row["source_reference"] or "",
+                    "status": row["status"] or "to_confirm",
+                },
             )
+            name = row["property_name"]
+            prop_rec = {
+                "value": row["value"],
+                "unit": row["unit"] or "",
+                "source_type": row["source_type"] or "catalog",
+                "source_reference": row["source_reference"] or "",
+                "source_version": row["source_version"] or "",
+                "status": row["status"] or "to_confirm",
+            }
+            entry.setdefault("properties", {})[name] = prop_rec
+            if name == "e":
+                entry["e"] = row["value"]
+                entry["e15"] = row["value"]
+            else:
+                entry[name] = row["value"]
+        catalog_by_code = {code: dict(entry) for code, entry in by_code.items()}
+        for code, entry in by_code.items():
+            if any(m.get("code") == code and m.get("source") in {"biblio", "catalogue_standard", "excel_couches", "catalog"} for m in materials):
+                continue
+            _push_material(entry)
 
         # Tri : FTP / labo d'abord pour les formulations, puis biblio
         def _mat_sort_key(m: dict) -> tuple:
@@ -605,6 +790,7 @@ class CalculsRepository:
 
         return {
             "materials": materials,
+            "catalog_by_code": catalog_by_code,
             "material_families": [
                 {"id": "bitumineux", "label": "Matériaux bitumineux"},
                 {"id": "MTLH", "label": "MTLH (liés hydrauliques)"},
@@ -644,15 +830,17 @@ class CalculsRepository:
                 {"id": "collé", "label": "Collé", "color": "#22c55e"},
                 {"id": "semi-collé", "label": "Semi-collé", "color": "#f59e0b"},
                 {"id": "glissant", "label": "Glissant", "color": "#ef4444"},
+                {"id": "géotextile", "label": "Géotextile", "color": "#0ea5e9"},
+                {"id": "aucune", "label": "Aucune (granulaires)", "color": "#94a3b8"},
             ],
-            "plateformes": [
+            "plateformes": _merge_pf_catalog([
                 {
                     "classe": r["classe"],
                     "module": r["module_avg"],
                     "usage_count": int(r["usage_count"] or 0),
                 }
                 for r in pfs
-            ],
+            ]),
             "structure_templates": structure_templates,
             "cam_presets": [0.2, 0.3, 0.5, 0.8, 1.0, 1.3],
             "risque_presets": [2, 5, 12, 25, 30, 50],
@@ -662,9 +850,11 @@ class CalculsRepository:
                 {"critere": "contrainte_sigmaT", "label": "σt", "unite": "MPa", "sens_verification": "inferieur_ou_egal"},
             ],
             "defaults": {
-                "poisson": 0.35,
+                "poisson": None,
                 "temperature": 15,
                 "frequence": 10,
+                "temperature_note": "Valeur informative — non utilisée dans le calcul actuel",
+                "frequence_note": "Valeur informative — non utilisée dans le calcul actuel",
                 "bibliotheque": "NF P98-086 2019",
                 "charge_type": "jumelage_fr",
                 "norme": "NF P98-086",
@@ -723,11 +913,19 @@ class CalculsRepository:
         updates["updated_at"] = _now()
         with self._connect() as conn:
             exists = conn.execute(
-                "SELECT id, general_json FROM calculations WHERE id = ?",
+                "SELECT id, general_json, demande_id FROM calculations WHERE id = ?",
                 (calculation_id,),
             ).fetchone()
             if not exists:
                 return None
+            if "demande_id" in updates or "affaire_rst_id" in updates:
+                if "demande_id" in updates and updates["demande_id"] is None:
+                    raise ValueError("Un calcul est lié à une demande.")
+                demande_id = updates["demande_id"] if "demande_id" in updates else exists["demande_id"]
+                if demande_id is None:
+                    raise ValueError("Un calcul est lié à une demande.")
+                updates["demande_id"] = int(demande_id)
+                updates["affaire_rst_id"] = self._affaire_of_demande(conn, int(demande_id))
             if merge_general:
                 current = _json_loads(exists["general_json"])
                 if isinstance(incoming_general, dict):
@@ -747,6 +945,56 @@ class CalculsRepository:
             )
             conn.commit()
         return self.get(calculation_id)
+
+    def _unlink_calcul_from_avis(self, conn, calculation_id: int) -> None:
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        if "avis_instances" not in tables:
+            return
+        rows = conn.execute(
+            "SELECT id, linked_calcul_ids_json, contents_json FROM avis_instances"
+        ).fetchall()
+        now = _now()
+        for row in rows:
+            linked = _json_loads(row["linked_calcul_ids_json"], [])
+            contents = _json_loads(row["contents_json"], {})
+            new_linked = linked
+            changed = False
+            if isinstance(linked, list):
+                new_linked = [item for item in linked if not _same_calcul_id(item, calculation_id)]
+                changed = len(new_linked) != len(linked)
+            if _strip_calcul_id(contents, calculation_id):
+                changed = True
+            if not changed:
+                continue
+            conn.execute(
+                """
+                UPDATE avis_instances
+                SET linked_calcul_ids_json = ?, contents_json = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    _json_dumps(new_linked if isinstance(new_linked, list) else []),
+                    _json_dumps(contents if isinstance(contents, dict) else {}),
+                    now,
+                    int(row["id"]),
+                ),
+            )
+
+    def delete(self, calculation_id: int) -> bool:
+        with self._connect() as conn:
+            exists = conn.execute(
+                "SELECT id FROM calculations WHERE id = ?",
+                (int(calculation_id),),
+            ).fetchone()
+            if not exists:
+                return False
+            self._unlink_calcul_from_avis(conn, int(calculation_id))
+            conn.execute("DELETE FROM calculations WHERE id = ?", (int(calculation_id),))
+            conn.commit()
+        return True
 
     def duplicate(self, calculation_id: int, *, user_name: str = "") -> CalculationDetailSchema | None:
         src = self.get(calculation_id)
@@ -816,10 +1064,42 @@ class CalculsRepository:
                 "gel": "gel_json",
             }
             payload = body.model_dump(exclude_unset=True)
+            existing_row = conn.execute(
+                "SELECT gel_json, results_json FROM alize_projects WHERE calculation_id = ?",
+                (calculation_id,),
+            ).fetchone()
+            existing_gel = _json_loads(existing_row["gel_json"] if existing_row else "{}")
+            existing_results = _json_loads(existing_row["results_json"] if existing_row else "{}")
+            merged_gel = existing_gel
+            results_to_write = existing_results
             for key, col in mapping.items():
                 if key in payload and payload[key] is not None:
+                    value = payload[key]
+                    if key == "gel":
+                        value = merge_gel_json(existing_gel, payload[key])
+                        merged_gel = value
+                    elif key == "results":
+                        results_to_write = value
                     sets.append(f"{col} = ?")
-                    params.append(_json_dumps(payload[key]))
+                    params.append(_json_dumps(value))
+            if "gel" in payload and payload.get("gel") is not None:
+                if body.layers is not None:
+                    layers_for_sig = [layer.model_dump() for layer in body.layers]
+                else:
+                    layers_for_sig = (detail.alize or {}).get("layers") or []
+                results_to_write = mark_gel_results_stale(
+                    results_to_write,
+                    merged_gel,
+                    layers=layers_for_sig,
+                )
+                if "results" not in payload or payload.get("results") is None:
+                    sets.append("results_json = ?")
+                    params.append(_json_dumps(results_to_write))
+                else:
+                    for i, col_name in enumerate(list(sets)):
+                        if col_name == "results_json = ?":
+                            params[i] = _json_dumps(results_to_write)
+                            break
             if sets:
                 sets.append("updated_at = ?")
                 params.append(now)
@@ -835,8 +1115,8 @@ class CalculsRepository:
                             calculation_id, ordre, fonction, materiau, famille, classe, formulation,
                             epaisseur, unite, module, poisson, temperature_calcul, frequence, bibliotheque, assise,
                             interface_sup, interface_inf, lie, from_library, modified_manually,
-                            justification, commentaire, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            justification, commentaire, meta_json, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             calculation_id,
@@ -851,7 +1131,7 @@ class CalculsRepository:
                             layer.module,
                             layer.poisson,
                             layer.temperature_calcul,
-                            layer.frequence if layer.frequence is not None else 10,
+                            layer.frequence,
                             layer.bibliotheque or "NF P98-086 2019",
                             1 if layer.assise else 0,
                             layer.interface_sup,
@@ -861,6 +1141,7 @@ class CalculsRepository:
                             1 if layer.modified_manually else 0,
                             layer.justification,
                             layer.commentaire,
+                            _json_dumps(_layer_meta_payload(layer)),
                             now,
                             now,
                         ),
@@ -910,6 +1191,12 @@ class CalculsRepository:
             conn.execute(
                 "UPDATE calculations SET updated_at = ? WHERE id = ?",
                 (now, calculation_id),
+            )
+            conn.commit()
+            loaded = self._load_alize(conn, calculation_id)
+            conn.execute(
+                "UPDATE alize_projects SET results_json = ?, updated_at = ? WHERE calculation_id = ?",
+                (_json_dumps(loaded.get("results") or {}), now, calculation_id),
             )
             conn.commit()
         return self.get(calculation_id)
@@ -981,6 +1268,119 @@ class CalculsRepository:
             )
         return updated
 
+    def _store_special_result(
+        self,
+        calculation_id: int,
+        key: str,
+        outcome: dict,
+        *,
+        user_name: str,
+        notice: str = "Résultat mécanique uniquement",
+    ):
+        detail = self.get(calculation_id)
+        if not detail:
+            return None
+        alize = detail.alize or {}
+        results = dict(alize.get("results") or {})
+        results[key] = outcome
+        results["special_load_notice"] = notice
+        updated = self.update_alize(
+            calculation_id,
+            AlizePayloadUpdateSchema(results=results),
+            user_name=user_name,
+        )
+        if updated and updated.statut in {"Brouillon", "Données incomplètes", "Prêt pour calcul"}:
+            updated = self.update(
+                calculation_id,
+                CalculationUpdateSchema(statut="À vérifier"),
+                user_name=user_name,
+            )
+        return updated
+
+    def run_special_load(self, calculation_id: int, *, user_name: str = "") -> CalculationDetailSchema | None:
+        detail = self.get(calculation_id)
+        if not detail or detail.type_calcul != "alize":
+            return None
+        alize = detail.alize or {}
+        outcome = run_special_load_payload(
+            layers=alize.get("layers") or [],
+            platform=alize.get("platform") or {},
+            params=alize.get("params") or {},
+        )
+        if not outcome.get("ok"):
+            raise ValueError("; ".join(outcome.get("warnings") or ["Calcul de charge spéciale impossible"]))
+        return self._store_special_result(calculation_id, "special_load", outcome, user_name=user_name)
+
+    def run_special_matrix(
+        self,
+        calculation_id: int,
+        *,
+        gb_cm: list[float] | None = None,
+        gnt_cm: list[float] | None = None,
+        variants: list[list[float]] | None = None,
+        user_name: str = "",
+    ) -> CalculationDetailSchema | None:
+        detail = self.get(calculation_id)
+        if not detail or detail.type_calcul != "alize":
+            return None
+        alize = detail.alize or {}
+        outcome = run_special_matrix_payload(
+            layers=alize.get("layers") or [],
+            platform=alize.get("platform") or {},
+            params=alize.get("params") or {},
+            gb_cm=gb_cm,
+            gnt_cm=gnt_cm,
+            variants=variants,
+        )
+        return self._store_special_result(calculation_id, "special_load_matrix", outcome, user_name=user_name)
+
+    def run_special_damage(self, calculation_id: int, *, user_name: str = "") -> CalculationDetailSchema | None:
+        detail = self.get(calculation_id)
+        if not detail or detail.type_calcul != "alize":
+            return None
+        alize = detail.alize or {}
+        outcome = run_special_damage_payload(
+            layers=alize.get("layers") or [],
+            platform=alize.get("platform") or {},
+            params=alize.get("params") or {},
+        )
+        return self._store_special_result(
+            calculation_id,
+            "special_fatigue",
+            outcome,
+            user_name=user_name,
+            notice=outcome.get("message") or "Résultat dépendant des hypothèses de fatigue et de répartition.",
+        )
+
+    def run_special_fatigue_matrix(
+        self,
+        calculation_id: int,
+        *,
+        gb_cm: list[float] | None = None,
+        gnt_cm: list[float] | None = None,
+        variants: list[list[float]] | None = None,
+        user_name: str = "",
+    ) -> CalculationDetailSchema | None:
+        detail = self.get(calculation_id)
+        if not detail or detail.type_calcul != "alize":
+            return None
+        alize = detail.alize or {}
+        outcome = run_special_fatigue_matrix_payload(
+            layers=alize.get("layers") or [],
+            platform=alize.get("platform") or {},
+            params=alize.get("params") or {},
+            gb_cm=gb_cm,
+            gnt_cm=gnt_cm,
+            variants=variants,
+        )
+        return self._store_special_result(
+            calculation_id,
+            "special_fatigue_matrix",
+            outcome,
+            user_name=user_name,
+            notice=outcome.get("message") or "Résultat dépendant des hypothèses de fatigue et de répartition.",
+        )
+
     def run_complet(self, calculation_id: int, *, user_name: str = "") -> CalculationDetailSchema | None:
         detail = self.get(calculation_id)
         if not detail or detail.type_calcul != "alize":
@@ -992,6 +1392,7 @@ class CalculsRepository:
             params=alize.get("params") or {},
             layers=alize.get("layers") or [],
             criteria=alize.get("criteria") or [],
+            gel=alize.get("gel") or {},
         )
         if not outcome.get("ok"):
             raise ValueError("; ".join(outcome.get("warnings") or ["Calcul complet impossible"]))
@@ -1002,6 +1403,7 @@ class CalculsRepository:
                 params=outcome["params"],
                 results=outcome["results"],
                 criteria=[AlizeCriterionSchema(**c) for c in outcome["criteria"]],
+                gel=outcome.get("gel") or alize.get("gel") or {},
             ),
             user_name=user_name,
         )
@@ -1080,8 +1482,14 @@ class CalculsRepository:
             "origin": "imitation_ref_excel",
         }
         platform = {
-            "classe": etude.get("plateforme") or "",
-            "module_pf": etude.get("module_pf_MPa"),
+            "arase": {
+                "E": etude.get("module_pf_MPa"),
+                "module": etude.get("module_pf_MPa"),
+                "module_source": "document",
+            },
+            "plateforme": {
+                "classe_plateforme_visee": etude.get("plateforme") or "",
+            },
             "source": etude.get("document") or "",
             "commentaire": source_note,
             "origin": "imitation_ref_excel",
@@ -1354,7 +1762,7 @@ class CalculsRepository:
             "SELECT * FROM alize_criteria WHERE calculation_id = ? ORDER BY id",
             (calculation_id,),
         ).fetchall()
-        return {
+        alize = {
             "traffic": _json_loads(proj["traffic_json"] if proj else "{}"),
             "platform": _json_loads(proj["platform_json"] if proj else "{}"),
             "params": _json_loads(proj["params_json"] if proj else "{}"),
@@ -1374,7 +1782,7 @@ class CalculsRepository:
                     "module": r["module"],
                     "poisson": r["poisson"],
                     "temperature_calcul": r["temperature_calcul"],
-                    "frequence": r["frequence"] if "frequence" in r.keys() else 10,
+                    "frequence": r["frequence"] if "frequence" in r.keys() else None,
                     "bibliotheque": (r["bibliotheque"] if "bibliotheque" in r.keys() else "") or "NF P98-086 2019",
                     "assise": bool(r["assise"]) if "assise" in r.keys() else False,
                     "interface_sup": r["interface_sup"] or "",
@@ -1384,6 +1792,7 @@ class CalculsRepository:
                     "modified_manually": bool(r["modified_manually"]),
                     "justification": r["justification"] or "",
                     "commentaire": r["commentaire"] or "",
+                    "meta": _json_loads(r["meta_json"] if "meta_json" in r.keys() else "{}"),
                 }
                 for r in layers
             ],
@@ -1406,6 +1815,17 @@ class CalculsRepository:
                 for r in criteria
             ],
         }
+        for layer in alize["layers"]:
+            meta = layer.get("meta") or {}
+            layer["fonction_structurale"] = meta.get("fonction_structurale") or ""
+            for field in ("e10", "e_theta", "e15", "ratio_E10_E15", "theta_eq", "eps6", "b", "kc", "sn"):
+                raw = meta.get(field)
+                if isinstance(raw, dict):
+                    if layer.get(field) in (None, ""):
+                        layer[field] = raw.get("value")
+                elif raw not in (None, "") and layer.get(field) in (None, ""):
+                    layer[field] = raw
+        return _reconcile_loaded_alize(alize)
 
     def _detail_from_row(self, row, *, alize=None) -> CalculationDetailSchema:
         return CalculationDetailSchema(
@@ -1455,7 +1875,17 @@ class CalculsRepository:
         missing = []
         if not (traffic.get("ne_retenu") or traffic.get("ne_calcule") or traffic.get("mja_pl")):
             missing.append("Trafic / NE")
-        if not (platform.get("classe") or platform.get("module_pf")):
+        arase = platform.get("arase") if isinstance(platform.get("arase"), dict) else {}
+        pf = platform.get("plateforme") if isinstance(platform.get("plateforme"), dict) else {}
+        if not (
+            arase.get("E")
+            or arase.get("module")
+            or platform.get("module_pf")
+            or pf.get("classe_plateforme_visee")
+            or pf.get("classe_visee")
+            or platform.get("classe_visee")
+            or platform.get("classe")
+        ):
             missing.append("Plateforme")
         if not layers:
             missing.append("Structure (couches)")

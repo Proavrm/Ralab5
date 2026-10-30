@@ -618,6 +618,30 @@ CREATE TABLE IF NOT EXISTS qsse_analysis_documents (
 );
 
 CREATE INDEX IF NOT EXISTS idx_qsse_analysis_documents_scope ON qsse_analysis_documents(analysis_code, source_year);
+
+CREATE TABLE IF NOT EXISTS qsse_meetings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reference TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    meeting_type TEXT NOT NULL DEFAULT 'exploitation',
+    statut TEXT NOT NULL DEFAULT 'Planifie',
+    date_debut TEXT NOT NULL DEFAULT '',
+    date_fin TEXT NOT NULL DEFAULT '',
+    lieu TEXT NOT NULL DEFAULT '',
+    labo_code TEXT NOT NULL DEFAULT '',
+    organisateur TEXT NOT NULL DEFAULT '',
+    participants_json TEXT NOT NULL DEFAULT '[]',
+    ordre_du_jour TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    qsse_analysis_document_id INTEGER,
+    source_year INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_qsse_meetings_date_debut ON qsse_meetings(date_debut);
+CREATE INDEX IF NOT EXISTS idx_qsse_meetings_type_statut ON qsse_meetings(meeting_type, statut);
+CREATE INDEX IF NOT EXISTS idx_qsse_meetings_source_year ON qsse_meetings(source_year);
 """
 
 WORK_INBOX_DDL = """
@@ -1210,6 +1234,27 @@ CREATE TABLE IF NOT EXISTS alize_criteria (
 );
 
 CREATE INDEX IF NOT EXISTS idx_alize_criteria_calc ON alize_criteria(calculation_id);
+
+CREATE TABLE IF NOT EXISTS alize_material_properties (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    material_id TEXT NOT NULL,
+    material_code TEXT NOT NULL DEFAULT '',
+    property_name TEXT NOT NULL,
+    value REAL,
+    unit TEXT NOT NULL DEFAULT '',
+    source_type TEXT NOT NULL DEFAULT 'catalog',
+    source_reference TEXT NOT NULL DEFAULT '',
+    source_version TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'to_confirm',
+    valid_from TEXT NOT NULL DEFAULT '',
+    valid_to TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_alize_material_properties
+    ON alize_material_properties(material_id, property_name, source_version, valid_from);
+CREATE INDEX IF NOT EXISTS idx_alize_material_properties_code
+    ON alize_material_properties(material_code, property_name);
 
 CREATE TABLE IF NOT EXISTS ref_alize_etudes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1993,6 +2038,65 @@ def _ensure_pmt_essais_harmonized_schema(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
 
 
+def _seed_alize_material_properties(conn: sqlite3.Connection) -> None:
+    """Catalogue réutilisable. Le moteur ne lit pas cette table au calcul."""
+    from app.services.alize_material_catalog import (
+        CATALOG_FATIGUE_SEED,
+        PF_CONVENTIONAL_E_SEED,
+        UNITS,
+    )
+
+    def _put(material_id: str, code: str, name: str, value: object, *, source_type: str, reference: str, status: str, version: str) -> None:
+        if value in (None, ""):
+            return
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO alize_material_properties (
+                material_id, material_code, property_name, value, unit,
+                source_type, source_reference, source_version, status, valid_from, valid_to
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '')
+            """,
+            (
+                material_id,
+                code,
+                name,
+                float(value),
+                UNITS.get(name, ""),
+                source_type,
+                reference,
+                version,
+                status,
+            ),
+        )
+
+    for row in CATALOG_FATIGUE_SEED:
+        code = str(row["code"])
+        mid = f"catalog::{code}"
+        for name in ("e", "e10", "e15", "ratio_E10_E15", "eps6", "b", "kc", "sn", "epaisseur_typique"):
+            _put(
+                mid,
+                code,
+                name,
+                row.get(name),
+                source_type="catalog",
+                reference="catalogue typique RaLab (à confirmer — pas une FTP)",
+                status="to_confirm",
+                version="catalog_v1",
+            )
+    for row in PF_CONVENTIONAL_E_SEED:
+        code = str(row["code"])
+        _put(
+            f"normative::{code}",
+            code,
+            "e",
+            row.get("e"),
+            source_type="normative",
+            reference="GTR / Cerema — E conventionnel de classe PF",
+            status="normative",
+            version="gtr_cerema",
+        )
+
+
 def ensure_ralab5_schema(db_path: Path | None = None) -> Path:
     path = db_path or get_db_path()
     with connect_db(path) as conn:
@@ -2007,6 +2111,7 @@ def ensure_ralab5_schema(db_path: Path | None = None) -> Path:
         conn.executescript(QUALITE_DDL)
         conn.executescript(G3_DDL)
         conn.executescript(CALCULS_DDL)
+        _seed_alize_material_properties(conn)
         conn.executescript(AVIS_TECHNIQUE_DDL)
         conn.executescript(AFFAIRE_CONTACTS_DDL)
         _ensure_column(conn, "g3_documents", "uploaded_at", "TEXT")
@@ -2240,6 +2345,7 @@ def ensure_ralab5_schema(db_path: Path | None = None) -> Path:
         _ensure_column(conn, "alize_layers", "frequence", "REAL")
         _ensure_column(conn, "alize_layers", "bibliotheque", "TEXT NOT NULL DEFAULT 'NF P98-086 2019'")
         _ensure_column(conn, "alize_layers", "assise", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "alize_layers", "meta_json", "TEXT NOT NULL DEFAULT '{}'")
 
         conn.execute("CREATE INDEX IF NOT EXISTS idx_echantillons_prelevement_id ON echantillons(prelevement_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_echantillons_intervention_id ON echantillons(intervention_id)")
@@ -2280,6 +2386,12 @@ def ensure_ralab5_schema(db_path: Path | None = None) -> Path:
         _ensure_column(conn, "laboratoires", "notes", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "laboratoires", "agence_code", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "qualite_equipment", "labo_code", "TEXT NOT NULL DEFAULT ''")
+        from app.services.metrology_migration import apply_metrology_phase1
+        apply_metrology_phase1(conn)
+        from app.services.norme_referentiel_migration import apply_norme_referentiel_schema
+        apply_norme_referentiel_schema(conn)
+        from app.services.equipment_inventory_reprise import apply_equipment_reprise_schema
+        apply_equipment_reprise_schema(conn)
 
         for code, nom, region, agence in DEFAULT_LABS:
             conn.execute(
@@ -2307,10 +2419,45 @@ def ensure_ralab4_schema(db_path: Path | None = None) -> Path:
     return ensure_ralab5_schema(db_path)
 
 
+def _seed_qsse_default_meetings(conn) -> None:
+    """Seed MVP: prochaine Réunion exploitation FNC (10/12/2026)."""
+    reference = "FNC-REU-2026-12"
+    existing = conn.execute(
+        "SELECT id FROM qsse_meetings WHERE reference = ? LIMIT 1",
+        (reference,),
+    ).fetchone()
+    if existing:
+        return
+    conn.execute(
+        """
+        INSERT INTO qsse_meetings (
+            reference, title, meeting_type, statut,
+            date_debut, date_fin, lieu, labo_code, organisateur,
+            ordre_du_jour, notes, source_year
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            reference,
+            "Réunion exploitation FNC",
+            "exploitation",
+            "Planifie",
+            "2026-12-10",
+            "2026-12-10",
+            "",
+            "",
+            "QSSE",
+            "Revue FNC ouvertes, coûts, REX, plan d'actions exploitation",
+            "Prochaine réunion exploitation FNC — créée automatiquement (MVP planning QSSE).",
+            2026,
+        ),
+    )
+
+
 def ensure_qsse_schema(db_path: Path | None = None) -> Path:
     path = db_path or get_qsse_db_path()
     with connect_qsse_db(path) as conn:
         conn.executescript(QSSE_IMPORT_DDL)
+        _seed_qsse_default_meetings(conn)
         conn.commit()
     return path
 

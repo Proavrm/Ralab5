@@ -233,7 +233,10 @@ export default function ModelePMTPage() {
     })
   }
 
+  const blankSheet = searchParams.get('vierge') === '1'
+
   useEffect(() => {
+    if (blankSheet) return
     if (models.length > 0) return
     const seeded = upsertModelDefinitionPMT(createModelPayload('2025-SP-PMT0001'))
     setSelectedModelId(String(seeded.id))
@@ -241,7 +244,7 @@ export default function ModelePMTPage() {
     setDraft(normalizePmtRuntimeValues(seeded.values || createDefaultPmtDraft()))
     setResult({ type: 'ok', message: 'Feuille PMT initiale créée.' })
     setRevision((v) => v + 1)
-  }, [models.length])
+  }, [models.length, blankSheet])
 
   useEffect(() => {
     let cancelled = false
@@ -260,7 +263,7 @@ export default function ModelePMTPage() {
           })
           .filter((item) => item.essaiId && item.reference)
         setPmtEssaiOptions(mapped)
-        if (!String(selectedEssaiRef || '').trim() && mapped.length > 0) {
+        if (!blankSheet && !String(selectedEssaiRef || '').trim() && mapped.length > 0) {
           setSelectedEssaiRef(String(mapped[0].reference))
         }
       } catch {
@@ -271,6 +274,16 @@ export default function ModelePMTPage() {
   }, [])
 
   useEffect(() => {
+    if (blankSheet) {
+      const nextDraft = createDefaultPmtDraft()
+      setReference('')
+      setDraft(nextDraft)
+      setSelectedEssaiRef('')
+      setSelectedEssaiId('')
+      setPmtValidationMeta({ statut: '', validationComment: '', correctionReasons: [] })
+      setSavedSnapshot(JSON.stringify({ reference: '', draft: nextDraft }))
+      return
+    }
     if (!selectedModel) return
     setSelectedModelId(String(selectedModel.id))
     setReference(cleanModelReference(selectedModel.reference))
@@ -281,7 +294,7 @@ export default function ModelePMTPage() {
     setSelectedEssaiId('')
     setPmtValidationMeta({ statut: '', validationComment: '', correctionReasons: [] })
     setSavedSnapshot(JSON.stringify({ reference: String(nextReference || ''), draft: nextDraft }))
-  }, [selectedModel?.id])
+  }, [selectedModel?.id, blankSheet])
 
   useEffect(() => {
     if (autoOpenDone.current || !pmtEssaiOptions.length) return

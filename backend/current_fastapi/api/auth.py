@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
+from app.core.responsible_labo import with_responsible_labo_permissions
 from app.repositories.security_repository import SecurityRepository
 from app.services.post_authorizations import resolve_authorizations
 
@@ -157,7 +158,8 @@ def _session_role_and_permissions(user: dict) -> tuple[str, list[str]]:
     role_code = user["role_code"]
     if AUTH_MODE == AUTH_MODE_ACCESS_KEY and PRESENTATION_ADMIN_ROLE:
         role_code = PRESENTATION_ADMIN_ROLE
-    return role_code, _sec_repo.get_permissions_for_role(role_code)
+    permissions = _sec_repo.get_permissions_for_role(role_code)
+    return role_code, with_responsible_labo_permissions(user, permissions)
 
 
 def _create_token(email: str, role_code: str, permissions: list[str]) -> str:
@@ -629,6 +631,7 @@ def me(current=Depends(get_current_user)):
 
     role_code = current.get("role") or user["role_code"]
     permissions = current.get("permissions") or _sec_repo.get_permissions_for_role(role_code)
+    permissions = with_responsible_labo_permissions(user, permissions)
     return UserSchema(
         email=user["email"],
         display_name=user["display_name"],

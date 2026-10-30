@@ -1414,8 +1414,6 @@ function ScPrintPage({
 function RapportSCPage() {
     const { essaiId = 'modele' } = useParams()
     const [searchParams] = useSearchParams()
-    const isEmbed = String(searchParams.get('embed') || '').trim() === '1'
-    const hideToolbar = String(searchParams.get('hide_toolbar') || '').trim() === '1'
     const { loading, error, source } = useReportSource(essaiId, searchParams)
     useReportAutoPrint(searchParams, !loading && !error)
 
@@ -1441,8 +1439,6 @@ function RapportSCPage() {
 
     return (
         <RapportPageShell
-            embedded={isEmbed}
-            hideToolbar={hideToolbar}
             toolbar={<RapportToolbar reportReference={toolbarReference} />}
         >
             <style>{SC_PRINT_STYLES}</style>

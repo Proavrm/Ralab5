@@ -38,7 +38,35 @@ const STAT_CLS = {
 }
 const PRIO_CLS = {
   'Basse':'bg-[#f1efe8] text-[#5f5e5a]','Normale':'bg-[#e6f1fb] text-[#185fa5]',
+
   'Haute':'bg-[#faeeda] text-[#854f0b]','Critique':'bg-[#fcebeb] text-[#a32d2d]',
+}
+
+/** Clé de tri: année + numéro de demande (ignore le code labo SP/AUV/RST…). */
+function demandeSortKey(demande) {
+  const ref = String(demande?.reference || '').trim().toUpperCase()
+  const match = ref.match(/^(\d{4})-[A-Z]+-D(\d+)$/)
+  if (match) {
+    return Number(match[1]) * 1_000_000 + Number(match[2])
+  }
+  const year = Number(demande?.annee)
+  const numero = Number(demande?.numero)
+  if (Number.isFinite(year) && Number.isFinite(numero)) {
+    return year * 1_000_000 + numero
+  }
+  if (Number.isFinite(numero)) return numero
+  return 0
+}
+
+function compareDemandes(a, b, sortCol, sortAsc) {
+  if (sortCol === 'reference' || sortCol === 'numero') {
+    const diff = demandeSortKey(a) - demandeSortKey(b)
+    if (diff !== 0) return sortAsc ? diff : -diff
+  }
+  const va = String(a[sortCol] ?? '').toLowerCase()
+  const vb = String(b[sortCol] ?? '').toLowerCase()
+  const cmp = va.localeCompare(vb, 'fr', { numeric: true, sensitivity: 'base' })
+  return sortAsc ? cmp : -cmp
 }
 
 function Badge({ s, map }) {
@@ -378,7 +406,7 @@ export default function DemandesPage() {
   const [labo,      setLabo]      = useState('')
   const [mission,   setMission]   = useState('')
   const [aRevoir,   setARevoir]   = useState(false)
-  const [sortCol,   setSortCol]   = useState('date_reception')
+  const [sortCol,   setSortCol]   = useState('numero')
   const [sortAsc,   setSortAsc]   = useState(false)
   const [selected,  setSelected]  = useState(null)
   const [modalOpen, setModalOpen] = useState(false)
@@ -461,11 +489,7 @@ export default function DemandesPage() {
     deleteMutation.mutate(selected.uid)
   }
 
-  const sorted = [...demandes].sort((a, b) => {
-    const va = String(a[sortCol] ?? '').toLowerCase()
-    const vb = String(b[sortCol] ?? '').toLowerCase()
-    return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va)
-  })
+  const sorted = [...demandes].sort((a, b) => compareDemandes(a, b, sortCol, sortAsc))
 
   const { widths, getColProps } = useResizableColumns([130, 120, 170, 240, 100, 110, 120, 150, 110, 105, 105, 150])
 

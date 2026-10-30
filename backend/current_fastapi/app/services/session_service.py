@@ -1,5 +1,6 @@
 import os
 
+from app.core.responsible_labo import with_responsible_labo_permissions
 from app.models.session_context import SessionContext
 from app.models.user_profile import UserProfile
 from app.repositories.security_repository import SecurityRepository
@@ -26,7 +27,10 @@ class SessionService:
         if int(user_row["is_active"]) != 1:
             raise ValueError(f"Utilisateur inactif : {normalized_email}")
 
-        permissions = self._security_repository.get_permissions_for_role(user_row["role_code"])
+        permissions = with_responsible_labo_permissions(
+            user_row,
+            self._security_repository.get_permissions_for_role(user_row["role_code"]),
+        )
         sharepoint_context = self._security_repository.get_sharepoint_context(user_row["service_code"])
 
         user = UserProfile(
@@ -65,7 +69,10 @@ class SessionService:
 
         users: list[UserProfile] = []
         for row in rows:
-            permissions = self._security_repository.get_permissions_for_role(row["role_code"])
+            permissions = with_responsible_labo_permissions(
+                row,
+                self._security_repository.get_permissions_for_role(row["role_code"]),
+            )
             users.append(
                 UserProfile(
                     email=row["email"],

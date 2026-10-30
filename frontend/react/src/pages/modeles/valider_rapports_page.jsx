@@ -170,6 +170,7 @@ function normalizeReport(rawReport) {
         sourceId: String(rawReport.source_id || rawReport.essai_id || rawReport.essai_uid || ""),
         pointUid: String(rawReport.point_uid || rawReport.point_id || ""),
         pmtEssaiId: String(rawReport.pmt_essai_id || rawReport.pmt_id || ""),
+        echantillonId: String(rawReport.echantillon_id || rawReport.echantillonId || ""),
         essaiReference: String(rawReport.essai_reference || rawReport.reference_essai || rawReport.reference || "")
     };
 }
@@ -488,6 +489,20 @@ function buildReportTarget(report) {
     const pmtEssaiId = String(report?.pmtEssaiId || "").trim();
     const essaiReference = String(report?.essaiReference || "").trim();
     const pointUid = String(report?.pointUid || "").trim();
+    const echantillonId = String(report?.echantillonId || report?.echantillon_id || "").trim();
+
+    if (type === "TV") {
+        const echId = echantillonId || sourceUid || sourceId || (uid.includes(":") ? uid.split(":").pop() : "") || id.replace(/^TV[-:]?/i, "");
+        if (!echId) return "";
+        const params = new URLSearchParams();
+        params.set("mode", "work");
+        params.set("source_kind", "echantillon");
+        params.set("source_family", "echantillon");
+        params.set("source_uid", echId);
+        params.set("echantillon_id", echId);
+        appendValidationIframeParams(params);
+        return `/rapports/tv/view?${params.toString()}`;
+    }
 
     if (type === "DE") {
         if (sourceUid) {
@@ -557,6 +572,21 @@ function buildReportTarget(report) {
         appendValidationIframeParams(params);
         return `/rapports/vc/${encodeURIComponent(feuilleUid)}?${params.toString()}`;
     }
+
+    // Labo + terrain essais (WE, GR, TX, PH, … DF, PLD, …) — pattern /rapports/{code}/view?essai_id=
+    const essaiUid = sourceUid || sourceId || (uid.toUpperCase().startsWith("ESSAI:") ? uid.split(":").pop() : "") || "";
+    if (essaiUid && /^\d+$/.test(essaiUid)) {
+        const params = new URLSearchParams();
+        params.set("mode", "work");
+        params.set("source_kind", "essai");
+        params.set("source_family", "essai");
+        params.set("source_uid", essaiUid);
+        params.set("essai_id", essaiUid);
+        appendValidationIframeParams(params);
+        const codePath = type.toLowerCase();
+        return `/rapports/${encodeURIComponent(codePath)}/view?${params.toString()}`;
+    }
+
     const fallback = sourceId || uid || id;
     return fallback ? `/rapports/${encodeURIComponent(type.toLowerCase())}/${encodeURIComponent(fallback)}` : "";
 }
@@ -648,20 +678,10 @@ function SidebarButton({ label, icon, active, onClick }) {
 
 function ReaderToolbar({ onNextReport }) {
     return (
-        <div className="vrp-reader-toolbar">
-            <div className="vrp-toolbar-group">
-                <div className="vrp-toolbar-counter">Rapport réel intégré</div>
-            </div>
-
-            <div className="vrp-toolbar-mode">Mode lecture contrôlée</div>
-
-            <div className="vrp-toolbar-group">
-                <button type="button" onClick={onNextReport} className="vrp-next-button">
-                    Suivant
-                    <Icon name="next" size={16} />
-                </button>
-            </div>
-        </div>
+        <button type="button" onClick={onNextReport} className="vrp-next-button">
+            Suivant
+            <Icon name="next" size={14} />
+        </button>
     );
 }
 
@@ -1664,19 +1684,21 @@ export default function ValiderRapportsPage() {
                                         <h2>{selectedReport.id}</h2>
                                         <StatusPill status={selectedReport.status} />
                                     </div>
-                                    <p>{selectedReport.title} · {selectedReport.affair} · {selectedReport.client}</p>
+                                    <p title={`${selectedReport.title} · ${selectedReport.affair} · ${selectedReport.client}`}>
+                                        {selectedReport.title} · {selectedReport.affair} · {selectedReport.client}
+                                    </p>
                                 </>
                             )}
                         </div>
                         <div className="vrp-main-head-actions">
-                            <SessionUserChip user={sessionUser} />
+                            <SessionUserChip user={sessionUser} compact />
                             {selectedFeuilleTarget ? (
                                 <button
                                     type="button"
                                     className="vrp-full-report-button vrp-full-report-button-essai"
                                     onClick={() => openEssaiFeuille(selectedReport)}
                                 >
-                                    Ouvrir feuille essai
+                                    Feuille
                                 </button>
                             ) : null}
                             {!selectedNeedsEssaiCorrection ? (
@@ -1689,20 +1711,17 @@ export default function ValiderRapportsPage() {
                                         navigate(target);
                                     }}
                                 >
-                                    Ouvrir rapport
+                                    Rapport
                                 </button>
+                            ) : null}
+                            {selectedReport ? (
+                                <ReaderToolbar onNextReport={selectNextReport} />
                             ) : null}
                         </div>
                     </header>
 
                     <ErrorBanner message={errorMessage} usingFallback={usingFallback} onRetry={loadReports} />
                     <SuccessBanner message={successMessage} onDismiss={() => setSuccessMessage("")} />
-
-                    {selectedReport && (
-                        <ReaderToolbar
-                            onNextReport={selectNextReport}
-                        />
-                    )}
 
                     <div className="vrp-reader-area">
                         {listBusy && !selectedReport ? <LoadingState /> : null}
@@ -2057,6 +2076,11 @@ const styles = `
     white-space: nowrap;
 }
 
+.vrp-main-head .vrp-status-pill {
+    padding: 2px 7px;
+    font-size: 10px;
+}
+
 .vrp-status-warning {
     border-color: #fde68a;
     background: #fef3c7;
@@ -2099,8 +2123,9 @@ const styles = `
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    padding: 16px 20px;
+    gap: 10px;
+    min-height: 42px;
+    padding: 4px 10px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.12);
     background:
         radial-gradient(circle at top left, rgba(255, 204, 0, 0.14), transparent 34%),
@@ -2110,12 +2135,13 @@ const styles = `
 
 .vrp-main-title-block {
     min-width: 0;
+    flex: 1 1 auto;
 }
 
 .vrp-title-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
 }
 
@@ -2123,7 +2149,7 @@ const styles = `
     overflow: hidden;
     margin: 0;
     color: white;
-    font-size: 19px;
+    font-size: 14px;
     font-weight: 900;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2131,33 +2157,38 @@ const styles = `
 
 .vrp-main-title-block p {
     overflow: hidden;
-    margin: 4px 0 0;
+    margin: 0;
     color: #94a3b8;
-    font-size: 14px;
+    font-size: 11px;
+    line-height: 1.2;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 .vrp-main-type-chip {
-    padding: 6px 10px;
-    border-radius: 14px;
+    padding: 2px 7px;
+    border-radius: 8px;
     background: var(--vrp-nge-yellow);
     color: var(--vrp-nge);
-    font-size: 13px;
+    font-size: 11px;
     font-weight: 900;
+    line-height: 1.2;
 }
 
 .vrp-full-report-button,
 .vrp-next-button {
     border: none;
-    border-radius: 14px;
+    border-radius: 8px;
     cursor: pointer;
     font-weight: 900;
+    font-size: 11px;
+    line-height: 1.2;
+    white-space: nowrap;
 }
 
 .vrp-full-report-button {
-    padding: 10px 16px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 5px 9px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
     background: rgba(255, 255, 255, 0.06);
     color: white;
 }
@@ -2262,14 +2293,7 @@ const styles = `
 }
 
 .vrp-reader-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 16px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    background: var(--vrp-nge-dark);
-    color: white;
+    display: none;
 }
 
 .vrp-toolbar-group {
@@ -2278,37 +2302,16 @@ const styles = `
     gap: 8px;
 }
 
-.vrp-toolbar-counter {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 36px;
-    padding: 8px 12px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.05);
-    color: white;
-    font-size: 14px;
-    font-weight: 900;
-}
-
+.vrp-toolbar-counter,
 .vrp-toolbar-mode {
-    padding: 7px 12px;
-    border: 1px solid rgba(255, 204, 0, 0.45);
-    border-radius: 999px;
-    background: rgba(255, 204, 0, 0.12);
-    color: #fff8df;
-    font-size: 12px;
-    font-weight: 900;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    display: none;
 }
 
 .vrp-next-button {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    padding: 10px 14px;
+    gap: 5px;
+    padding: 5px 10px;
     background: var(--vrp-nge-yellow);
     color: var(--vrp-nge);
 }
@@ -2598,9 +2601,9 @@ const styles = `
 
 .vrp-main-head-actions {
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 10px;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
     flex-shrink: 0;
 }
 
@@ -2616,9 +2619,12 @@ const styles = `
 }
 
 .vrp-session-user-compact {
-    margin-top: 10px;
-    max-width: 100%;
-    padding: 7px 9px;
+    max-width: 180px;
+    gap: 6px;
+    padding: 2px 6px 2px 2px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
 }
 
 .vrp-session-user-avatar {
@@ -2636,9 +2642,9 @@ const styles = `
 }
 
 .vrp-session-user-compact .vrp-session-user-avatar {
-    width: 30px;
-    height: 30px;
-    font-size: 11px;
+    width: 24px;
+    height: 24px;
+    font-size: 10px;
 }
 
 .vrp-session-user-text {
@@ -2653,12 +2659,24 @@ const styles = `
     text-transform: uppercase;
 }
 
+.vrp-session-user-compact .vrp-session-user-kicker {
+    display: none;
+}
+
 .vrp-session-user-name {
     color: #0f172a;
     font-size: 12px;
     font-weight: 800;
     line-height: 1.25;
     word-break: break-word;
+}
+
+.vrp-session-user-compact .vrp-session-user-name {
+    overflow: hidden;
+    color: #e2e8f0;
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .vrp-correction-modal {

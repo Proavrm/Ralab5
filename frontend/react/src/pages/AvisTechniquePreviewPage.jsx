@@ -244,13 +244,11 @@ function resolveCalculIds(content, calculs) {
     ? content.calcul_ids.map(Number).filter((n) => Number.isFinite(n))
     : []
   if (explicit.length) return explicit
+  if (content?.auto_from_binding && Array.isArray(content?.calcul_ids)) return []
   const list = Array.isArray(calculs) ? calculs : []
   const forPrint = list.filter((c) => c.pour_impression || c.a_retenir || c.general?.pour_impression || c.general?.a_retenir)
   if (forPrint.length) return forPrint.map((c) => Number(c.id)).filter(Number.isFinite)
-  // Fallback métier : série CAM1 (20 cas) si présente
-  const cam1 = list.filter((c) => /CAM\s*1|CAM1/i.test(String(c.nom_calcul || '')))
-  if (cam1.length) return cam1.map((c) => Number(c.id)).filter(Number.isFinite)
-  return list.filter((c) => c.type_calcul === 'alize').map((c) => Number(c.id)).filter(Number.isFinite)
+  return []
 }
 
 function PreviewCalculFiches({ content, calculs }) {

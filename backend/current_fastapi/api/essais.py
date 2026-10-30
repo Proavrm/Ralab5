@@ -20,6 +20,7 @@ import re, sqlite3
 from datetime import date, datetime
 from typing import Optional
 from app.core.database import ensure_ralab4_schema, get_db_path
+from app.core.essai_reference import build_essai_reference_from_row
 from app.services.work_assignment_service import sync_essai_assignment
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -470,6 +471,8 @@ def _compute_result_summary(
 
     if code == "WE" or "teneur en eau" in typ:
         w = _to_float(r.get("w_moyen"))
+        if w is None and isinstance(r.get("draft"), dict):
+            w = _to_float(r["draft"].get("w_moyen"))
         if w is not None:
             return round(w, 2), "%", f"w = {w:.2f} %"
         return None, "", ""
@@ -971,25 +974,9 @@ def _row(row) -> dict:
     else:
         data["date_display"] = date_reception_labo or date_prelevement or data.get("date") or ""
 
-    # Essais reference fallback
+    # Essais reference : YYYY-LABO-{CODE}{id:04d} (même famille que DE / SC / feuilles)
     if ("echantillon_id" in data or "type_essai" in data) and not data.get("reference"):
-        essai_code = str(data.get("essai_code") or data.get("code_essai") or "").upper().strip()
-        if essai_code == "DE":
-            intervention_ref = str(
-                data.get("intervention_ref")
-                or data.get("intervention_reference")
-                or data.get("intervention_reelle_reference")
-                or ""
-            ).strip()
-            year = datetime.now().year
-            labo = "SP"
-            match = re.match(r"^(\d{4})-([A-Z]+)-I\d+$", intervention_ref)
-            if match:
-                year = int(match.group(1))
-                labo = match.group(2)
-            data["reference"] = f"{year}-{labo}-DE{int(data['uid']):04d}"
-        else:
-            data["reference"] = f"ESSAI-{data['uid']:04d}"
+        data["reference"] = build_essai_reference_from_row(data)
 
     data["intervention_reelle_id"] = data.get("intervention_id") or data.get("intervention_reelle_id") or None
     if data.get("intervention_reelle_reference") and not data.get("intervention_reference"):
@@ -1147,6 +1134,8 @@ def list_echantillons(
             a.client AS client,
             a.chantier AS chantier,
             a.site AS site,
+            a.affaire_nge AS affaire_nge,
+            (SELECT dp.finalite FROM demande_preparations dp WHERE dp.demande_id = d.id LIMIT 1) AS destination,
             COALESCE((SELECT COUNT(*) FROM essais es WHERE es.echantillon_id = ech.id), 0) AS essai_count,
             p.reference AS prelevement_reference,
             i.reference AS intervention_reelle_reference,
@@ -1211,6 +1200,8 @@ def get_echantillon(uid: int):
                 a.client AS client,
                 a.chantier AS chantier,
                 a.site AS site,
+                a.affaire_nge AS affaire_nge,
+                (SELECT dp.finalite FROM demande_preparations dp WHERE dp.demande_id = d.id LIMIT 1) AS destination,
                 COALESCE((SELECT COUNT(*) FROM essais es WHERE es.echantillon_id = ech.id), 0) AS essai_count,
                 p.reference AS prelevement_reference,
                 i.reference AS intervention_reelle_reference,
@@ -1361,6 +1352,8 @@ def list_essais(
             ech.reference AS ech_ref,
             ech.reference AS echantillon_reference,
             ech.designation,
+            ech.localisation AS localisation,
+            ech.localisation AS echantillon_localisation,
             i.id AS intervention_id,
             i.reference AS intervention_ref,
             i.reference AS intervention_reference,
@@ -1376,7 +1369,9 @@ def list_essais(
             a.reference AS affaire_reference,
             a.client AS client,
             a.chantier AS chantier,
-            a.site AS site
+            a.site AS site,
+            a.affaire_nge AS affaire_nge,
+            (SELECT dp.finalite FROM demande_preparations dp WHERE dp.demande_id = d.id LIMIT 1) AS destination
         FROM essais e
         LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
         LEFT JOIN interventions i ON i.id = e.intervention_id
@@ -1466,6 +1461,10 @@ def get_essai(uid: int):
                 ech.reference AS ech_ref,
                 ech.reference AS echantillon_reference,
                 ech.designation,
+                ech.localisation AS localisation,
+                ech.localisation AS echantillon_localisation,
+                ech.localisation AS localisation,
+                ech.localisation AS echantillon_localisation,
                 i.id AS intervention_id,
                 i.reference AS intervention_ref,
                 i.reference AS intervention_reference,
@@ -1481,7 +1480,9 @@ def get_essai(uid: int):
                 a.reference AS affaire_reference,
                 a.client AS client,
                 a.chantier AS chantier,
-                a.site AS site
+                a.site AS site,
+                a.affaire_nge AS affaire_nge,
+                (SELECT dp.finalite FROM demande_preparations dp WHERE dp.demande_id = d.id LIMIT 1) AS destination
             FROM essais e
             LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
             LEFT JOIN interventions i ON i.id = e.intervention_id
@@ -1559,12 +1560,16 @@ def create_essai(body: EssaiCreate):
             """
             SELECT
                 e.id,
-                COALESCE(NULLIF(e.essai_code, ''), NULLIF(e.type_essai, ''), 'ESSAI-' || e.id) AS reference,
+                e.essai_code,
                 e.operateur,
                 e.date_debut,
                 e.date_fin,
                 d.id AS demande_id,
-                d.affaire_rst_id
+                d.reference AS demande_reference,
+                d.affaire_rst_id,
+                ech.reference AS echantillon_reference,
+                i.reference AS intervention_reference,
+                COALESCE(ech.labo_code, d.labo_code) AS labo_code
             FROM essais e
             LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
             LEFT JOIN interventions i ON i.id = e.intervention_id
@@ -1574,7 +1579,9 @@ def create_essai(body: EssaiCreate):
             (uid,),
         ).fetchone()
         if assignment_row:
-            sync_essai_assignment(conn, assignment_row)
+            payload = dict(assignment_row)
+            payload["reference"] = build_essai_reference_from_row(payload)
+            sync_essai_assignment(conn, payload)
     return get_essai(int(uid))
 
 
@@ -1630,12 +1637,16 @@ def update_essai(uid: int, body: EssaiUpdate):
             """
             SELECT
                 e.id,
-                COALESCE(NULLIF(e.essai_code, ''), NULLIF(e.type_essai, ''), 'ESSAI-' || e.id) AS reference,
+                e.essai_code,
                 e.operateur,
                 e.date_debut,
                 e.date_fin,
                 d.id AS demande_id,
-                d.affaire_rst_id
+                d.reference AS demande_reference,
+                d.affaire_rst_id,
+                ech.reference AS echantillon_reference,
+                i.reference AS intervention_reference,
+                COALESCE(ech.labo_code, d.labo_code) AS labo_code
             FROM essais e
             LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
             LEFT JOIN interventions i ON i.id = e.intervention_id
@@ -1645,7 +1656,9 @@ def update_essai(uid: int, body: EssaiUpdate):
             (uid,),
         ).fetchone()
         if assignment_row:
-            sync_essai_assignment(conn, assignment_row)
+            payload = dict(assignment_row)
+            payload["reference"] = build_essai_reference_from_row(payload)
+            sync_essai_assignment(conn, payload)
     return get_essai(uid)
 
 

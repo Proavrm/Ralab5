@@ -75,8 +75,6 @@ export default function RapportVisiteChantierPage() {
   const [searchParams] = useSearchParams()
   const feuilleUid = String(routeFeuilleUid || searchParams.get('feuille_uid') || '').trim()
   const isPreview = !feuilleUid
-  const isEmbed = String(searchParams.get('embed') || '').trim() === '1'
-  const hideToolbar = String(searchParams.get('hide_toolbar') || '').trim() === '1'
   useReportAutoPrint(searchParams)
 
   const { data: feuille, isLoading, error } = useQuery({
@@ -189,8 +187,6 @@ export default function RapportVisiteChantierPage() {
 
   return (
     <RapportPageShell
-      embedded={isEmbed}
-      hideToolbar={hideToolbar}
       toolbar={(
         <RapportToolbar
           reportReference={document.meta.reference || `VC-${feuilleUid || 'view'}`}

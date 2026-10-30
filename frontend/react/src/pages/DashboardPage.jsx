@@ -829,9 +829,9 @@ export default function DashboardPage() {
     queryFn: () => qualiteApi.procedures.list(),
   })
 
-  const qualiteStandardsQuery = useQuery({
-    queryKey: ['qualite-standards-dashboard'],
-    queryFn: () => qualiteApi.standards.list(),
+  const qualiteNormesWatchQuery = useQuery({
+    queryKey: ['qualite-normes-attention'],
+    queryFn: () => qualiteApi.normes.list({ attention: true }),
   })
 
   const qualiteNcQuery = useQuery({
@@ -879,7 +879,7 @@ export default function DashboardPage() {
   const passations = passationsQuery.data || []
   const interventions = interventionsQuery.data || []
   const qualiteProcedures = qualiteProceduresQuery.data || []
-  const qualiteStandards = qualiteStandardsQuery.data || []
+  const qualiteNormesWatch = qualiteNormesWatchQuery.data || []
   const qualiteNc = qualiteNcQuery.data || []
   const qualiteStats = qualiteStatsQuery.data
   const metrologyAlerts = metrologyAlertsQuery.data || []
@@ -923,7 +923,9 @@ export default function DashboardPage() {
   const metrologyDue = qualiteStats?.metrology_due ?? 0
   const equipmentHs = qualiteStats?.equipment_hs ?? 0
   const proceduresRevision = qualiteStats?.procedures_revision ?? 0
-  const standardsTotal = qualiteStats?.standards_total ?? 0
+  const normesTotal = qualiteStats?.normes_total ?? 0
+  const editionsTotal = qualiteStats?.editions_total ?? 0
+  const normesASuivre = qualiteStats?.normes_a_suivre ?? 0
   const equipmentActive = qualiteStats?.equipment_active ?? 0
 
   const urgentPlanning = [...planning]
@@ -979,8 +981,7 @@ export default function DashboardPage() {
   const proceduresUnderWatch = qualiteProcedures.filter(
     (item) => item.review_due || item.status !== 'En vigueur'
   ).length
-  const standardsWatch = qualiteStandards.filter((item) => item.status !== 'En vigueur').length
-  const documentsUnderWatch = proceduresUnderWatch + standardsWatch
+  const documentsUnderWatch = proceduresUnderWatch + normesASuivre
 
   const priorityQualityNc = [...qualiteNc]
     .filter((item) => ['Ouverte', 'En cours'].includes(item.status))
@@ -1014,16 +1015,14 @@ export default function DashboardPage() {
         tone: getQualityDocumentTone({ status: item.status, reviewDue: item.review_due }),
         rank: getQualityDocumentRank({ status: item.status, reviewDue: item.review_due }),
       })),
-    ...qualiteStandards
-      .filter((item) => item.status !== 'En vigueur')
-      .map((item) => ({
-        key: `standard-${item.uid}`,
-        title: `${item.code} · ${item.title}`,
+    ...qualiteNormesWatch.map((item) => ({
+        key: `norme-${item.uid}`,
+        title: `${item.canonical_code} · ${item.title}`,
         subtitle: [item.technical_family || 'Sans famille', item.issuer || 'Organisme non renseigné'].filter(Boolean).join(' - '),
-        meta: item.issue_date ? `Publication ${formatDate(item.issue_date)}` : 'Date non renseignée',
-        statusLabel: item.status,
-        tone: getQualityDocumentTone({ status: item.status, reviewDue: false }),
-        rank: getQualityDocumentRank({ status: item.status, reviewDue: false }),
+        meta: item.latest_edition?.issue_date ? `Publication ${formatDate(item.latest_edition.issue_date)}` : 'Édition à confirmer',
+        statusLabel: 'À confirmer',
+        tone: 'amber',
+        rank: 1,
       })),
   ]
     .sort((left, right) => {
@@ -1058,7 +1057,7 @@ export default function DashboardPage() {
     metrologyAlertsQuery.error ? 'Métrologie' : null,
     qualiteEquipmentQuery.error ? 'Équipements qualité' : null,
     qualiteProceduresQuery.error ? 'Procédures' : null,
-    qualiteStandardsQuery.error ? 'Normes' : null,
+    qualiteNormesWatchQuery.error ? 'Normes' : null,
     qualiteNcQuery.error ? 'Non-conformités' : null,
   ].filter(Boolean)
 
@@ -1401,9 +1400,9 @@ export default function DashboardPage() {
     {
       key: 'standards-watch',
       label: 'Normes à suivre',
-      value: qualiteStandardsQuery.isLoading ? '…' : standardsWatch,
-      tone: standardsWatch > 0 ? 'amber' : 'green',
-      help: qualiteStandardsQuery.isLoading ? 'Chargement...' : `${standardsTotal} référencées`,
+      value: qualiteStatsQuery.isLoading ? '…' : normesASuivre,
+      tone: normesASuivre > 0 ? 'amber' : 'green',
+      help: qualiteStatsQuery.isLoading ? 'Chargement...' : `${normesTotal} normes · ${editionsTotal} éditions`,
     },
   ]
 
@@ -1422,7 +1421,7 @@ export default function DashboardPage() {
         ? `${pluralize(equipmentHs, 'équipement hors service', 'équipements hors service')}`
         : `${pluralize(metrologyDue, 'échéance métrologie', 'échéances métrologie')}`
     qualityHeadlineTone = overdueMetrologyCount > 0 || equipmentHs > 0 ? 'red' : 'amber'
-  } else if (!qualiteProceduresQuery.isLoading && !qualiteStandardsQuery.isLoading && documentsUnderWatch > 0) {
+  } else if (!qualiteProceduresQuery.isLoading && !qualiteStatsQuery.isLoading && documentsUnderWatch > 0) {
     qualityHeadline = `${pluralize(documentsUnderWatch, 'document à revoir', 'documents à revoir')}`
     qualityHeadlineTone = 'amber'
   }
@@ -1447,7 +1446,7 @@ export default function DashboardPage() {
                 : 'Métrologie stable',
         }
       : null,
-    !qualiteProceduresQuery.isLoading && !qualiteStandardsQuery.isLoading
+    !qualiteProceduresQuery.isLoading && !qualiteStatsQuery.isLoading
       ? {
           key: 'quality-docs',
           tone: documentsUnderWatch > 0 ? 'amber' : 'green',
@@ -2349,7 +2348,7 @@ export default function DashboardPage() {
               <div className="flex flex-col gap-2">
                 <SubsectionHeader title="Documents & référentiels" actionLabel="Voir qualité" onAction={() => navigate('/qualite')} />
                 {qualityDocumentItems.length === 0 ? (
-                  <ListFallback loading={qualiteProceduresQuery.isLoading || qualiteStandardsQuery.isLoading} label="Documentation stable." />
+                  <ListFallback loading={qualiteProceduresQuery.isLoading || qualiteNormesWatchQuery.isLoading} label="Documentation stable." />
                 ) : (
                   qualityDocumentItems.map((item) => (
                     <ListRow

@@ -93,3 +93,16 @@ export function findResponsibleLaboProfileByUser(user) {
     || (displayName && profile.matchTerms.some((term) => displayName.includes(term)))
   ) || null
 }
+
+export const RESPONSIBLE_LABO_EMPLOYMENT_LEVELS = [
+  'chef_section_laboratoire',
+  'chef_section_laboratoire_principal',
+]
+
+export const RESPONSIBLE_LABO_EXTRA_PERMISSIONS = ['view_etudes', 'view_tools']
+
+export function isResponsibleLaboUser(user) {
+  const employmentLevel = String(user?.employment_level_code || '').trim().toLowerCase()
+  if (RESPONSIBLE_LABO_EMPLOYMENT_LEVELS.includes(employmentLevel)) return true
+  return Boolean(findResponsibleLaboProfileByUser(user))
+}

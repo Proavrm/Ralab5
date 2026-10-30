@@ -16,6 +16,7 @@ import {
     upsertRapportModelDefinitionDE,
     upsertModelDefinitionDE,
 } from '@/services/modelWorkLocalStore'
+import { TrialEquipmentSelect } from '@/components/essais/TrialEquipmentSelect'
 import Button from '@/components/ui/Button'
 import PhotoCropModal from '@/components/ui/PhotoCropModal'
 import Input from '@/components/ui/Input'
@@ -378,16 +379,17 @@ function renderDeView({
         onMetaChange(key, value)
     }
     
-    const handleGammadensimetreChange = (value) => {
+    const handleGammadensimetreChange = (choice) => {
         if (isApproved) return
-    
-        const selected = equipmentOptions.find((option) => String(option.value) === String(value))
-    
-        onMetaChange('gammadensimetre', value)
-    
-        if (selected?.calibration_date || selected?.last_metrology) {
-            onMetaChange('date_dernier_calibrage', selected.calibration_date || selected.last_metrology)
-        }
+        const previous = String(meta.date_dernier_calibrage || '').trim()
+        const next = String(choice?.calibration_date || '').trim()
+        onMetaChange('gammadensimetre', choice?.code || '')
+        onMetaChange('equipment_id', choice?.equipment_id || null)
+        onMetaChange('equipment_snapshot', choice?.snapshot || null)
+        onMetaChange('date_dernier_calibrage', next)
+        onMetaChange('equipment_notice', previous && next && previous !== next
+            ? 'Le changement de gammadensimètre modifie la date de calibrage utilisée.'
+            : (choice?.notice || ''))
     }
 
     const handleRowChange = (index, key, value) => {
@@ -467,22 +469,15 @@ function renderDeView({
             <Card title="Matériel" description="Données pratiques de mesure et matériel utilisé.">
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <Field label="Gammadensimètre" tone="manual">
-                        <Select
+                        <TrialEquipmentSelect
+                            role="gammadensimetre"
                             value={meta.gammadensimetre || ''}
-                            onChange={handleGammadensimetreChange}
-                            readOnly={isApproved || equipmentLoading}
-                        >
-                            <option value="">
-                                {equipmentLoading ? 'Chargement des équipements...' : 'Sélectionner un équipement'}
-                            </option>
-                            {renderTerrainSelectOptionExtras(equipmentOptions, meta.gammadensimetre)}
-                        </Select>
-
-                        {equipmentError ? (
-                            <div className="mt-1 text-[11px] text-red-600">
-                                {equipmentError}
-                            </div>
-                        ) : null}
+                            snapshot={meta.equipment_snapshot || null}
+                            disabled={isApproved}
+                            onSelect={handleGammadensimetreChange}
+                            placeholder="Sélectionner un gammadensimètre"
+                        />
+                        {meta.equipment_notice ? <div className="mt-1 text-[11px] text-[#854f0b]">{meta.equipment_notice}</div> : null}
                     </Field>
                     <Field label="Date dernier calibrage" tone="manual">
                         <Input
@@ -736,94 +731,6 @@ export default function ModeleBasePage() {
         const meta = deDraft?.meta && typeof deDraft.meta === 'object' ? deDraft.meta : {}
         return Object.keys(meta).length > 0
     }, [code, reference, source, deDraft])
-    useEffect(() => {
-        let cancelled = false
-    
-        async function loadEquipmentOptions() {
-            if (code !== 'DE') {
-                setEquipmentOptions([])
-                setEquipmentError('')
-                setEquipmentLoading(false)
-                return
-            }
-    
-            setEquipmentLoading(true)
-            setEquipmentError('')
-    
-            try {
-                const rows = await qualiteApi.equipmentOptions.list({
-                    usage: 'gammadensimetre_de',
-                })
-                const usageRows = Array.isArray(rows) ? rows : []
-                const gammaTerms = ['gamma', 'gammadens', 'densim', 'densimetre', 'pqi', 'troxler', 'nucleaire']
-                const equipmentRows = await qualiteApi.equipment.list().catch(() => [])
-                const terrainRows = (Array.isArray(equipmentRows) ? equipmentRows : [])
-                    .filter((item) => String(item?.category || '').trim() === 'Terrain')
-                    .filter((item) => String(item?.status || '').trim() === 'En service')
-                    .filter((item) => {
-                        const searchable = normalizeSearchText(
-                            [
-                                item?.code,
-                                item?.label,
-                                item?.domain,
-                                item?.serial_number,
-                                item?.notes,
-                            ].filter(Boolean).join(' ')
-                        )
-                        return gammaTerms.some((term) => searchable.includes(term))
-                    })
-                    .map((item) => {
-                        const code = String(item?.code || '').trim()
-                        const label = String(item?.label || '').trim()
-                        const serial = String(item?.serial_number || '').trim()
-                        return {
-                            value: code || label || String(item?.uid || ''),
-                            label: code && label ? `${code} - ${label}${serial ? ` (${serial})` : ''}` : label || code || String(item?.uid || ''),
-                            equipment_id: item?.uid || null,
-                            calibration_date: item?.last_metrology || '',
-                            last_metrology: item?.last_metrology || '',
-                        }
-                    })
-
-                const mergedByValue = new Map()
-                for (const item of [...usageRows, ...terrainRows]) {
-                    const key = String(item?.value || '').trim().toUpperCase()
-                    if (!key) continue
-                    const current = mergedByValue.get(key)
-                    if (!current) {
-                        mergedByValue.set(key, item)
-                        continue
-                    }
-                    const currentCalib = String(current?.calibration_date || current?.last_metrology || '').trim()
-                    const nextCalib = String(item?.calibration_date || item?.last_metrology || '').trim()
-                    // Keep the most complete duplicate (prefer one carrying metrology date).
-                    if (!currentCalib && nextCalib) {
-                        mergedByValue.set(key, { ...current, ...item })
-                    }
-                }
-                const normalizedRows = Array.from(mergedByValue.values())
-
-                if (!cancelled) {
-                    setEquipmentOptions(normalizedRows)
-                }
-            } catch (error) {
-                if (!cancelled) {
-                    setEquipmentOptions([])
-                    setEquipmentError(error?.message || 'Chargement des équipements impossible.')
-                }
-            } finally {
-                if (!cancelled) {
-                    setEquipmentLoading(false)
-                }
-            }
-        }
-    
-        loadEquipmentOptions()
-    
-        return () => {
-            cancelled = true
-        }
-    }, [code])
     const selectedRapportModel = useMemo(
         () => getRapportModelDefinitionDEById(selectedRapportModelId) || rapportModels[0] || null,
         [selectedRapportModelId, rapportModels]

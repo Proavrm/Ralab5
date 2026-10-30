@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Feuille ID — Identification GTR</title>
+  <style>
+    :root {
+      --nge: #003170;
+      --nge-dark: #00224f;
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #dbe1ea;
+      --text: #172033;
+      --text-m: #69758a;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at top right, rgba(255,204,0,0.18), transparent 32%),
+        linear-gradient(180deg, #f8fafc 0%, #f3f6fb 42%, #eef3fa 100%);
+      min-height: 100vh;
+    }
+    .topbar {
+      position: sticky; top: 0; z-index: 10;
+      background: rgba(255,255,255,0.96);
+      border-bottom: 1px solid var(--border);
+      box-shadow: 0 6px 24px rgba(0,49,112,0.08);
+      backdrop-filter: blur(12px);
+    }
+    .topbar-stripe {
+      height: 1px;
+      background: linear-gradient(90deg, #003170 0%, #003170 70%, #ffcc00 70%, #ffcc00 100%);
+    }
+    .topbar-inner {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      padding: 6px 24px;
+    }
+    .ghost {
+      border: 0; background: transparent; color: var(--text-m);
+      font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 12px; cursor: default;
+    }
+    .title-block { flex: 1; min-width: 220px; }
+    .eyebrow { color: #8a95a8; font-size: 9px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .title { font-size: 13px; font-weight: 800; }
+    .subtitle { font-size: 11px; font-weight: 700; color: var(--text-m); }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      font-size: 12px; font-weight: 500; padding: 6px 12px; border-radius: 4px;
+    }
+    .btn-primary { background: var(--nge); color: #fff; border-color: var(--nge); }
+    .badge {
+      display: inline-block; border-radius: 999px; padding: 2px 10px;
+      font-size: 11px; font-weight: 600; background: #eaf3de; color: #3b6d11;
+    }
+    .main { width: 100%; max-width: 1400px; margin: 0 auto; padding: 16px 28px 40px; display: flex; flex-direction: column; gap: 16px; }
+    .card { overflow: hidden; border: 1px solid var(--border); background: var(--surface); border-radius: 10px; }
+    .card-head { border-bottom: 1px solid var(--border); background: var(--bg); padding: 10px 16px; }
+    .card-head span { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-m); }
+    .card-body { padding: 16px; }
+    .meta { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px; }
+    .ref { font-family: ui-monospace, Consolas, monospace; font-size: 18px; font-weight: 700; color: var(--nge); }
+    .meta-line { margin-top: 4px; font-size: 12px; color: var(--text-m); }
+    .meta-line b { color: var(--text); font-family: ui-monospace, Consolas, monospace; font-weight: 500; }
+    .hero { text-align: right; }
+    .hero-value { font-size: 26px; font-weight: 700; line-height: 1; color: var(--nge); }
+    .hero-label { font-size: 11px; color: var(--text-m); margin-top: 4px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .grid-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+    .sum { border-radius: 12px; border: 1px solid; padding: 16px; }
+    .sum.sand { border-color: #e6cf9b; background: #fff7ea; color: #854f0b; }
+    .sum.green { border-color: #b5d88a; background: #eaf3de; color: #3b6d11; }
+    .sum.blue { border-color: #90bfe8; background: #e6f1fb; color: #185fa5; }
+    .sum-eye { font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; opacity: .8; }
+    .sum-code { margin-top: 8px; font-size: 32px; font-weight: 700; line-height: 1; }
+    .sum-sub { margin-top: 4px; font-size: 11px; opacity: .8; }
+    .note { margin-bottom: 12px; font-size: 11px; font-style: italic; color: var(--text-m); }
+    .metric { border-radius: 10px; border: 1px solid var(--border); background: var(--bg); padding: 10px 12px; }
+    .metric-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .metric-lab { font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-m); }
+    .chip { border-radius: 999px; background: var(--surface); padding: 2px 6px; font-size: 9px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-m); }
+    .metric-val { margin-top: 4px; font-size: 16px; font-weight: 600; line-height: 1; }
+    .hydric { display: flex; overflow: hidden; border-radius: 10px; border: 1px solid var(--border); margin-top: 12px; }
+    .hydric div { flex: 1; padding: 8px 6px; text-align: center; font-size: 11px; font-weight: 600; background: var(--bg); color: var(--text-m); }
+    .hydric .on { background: #3b6d11; color: #fff; }
+    .hydric small { display: block; font-size: 9px; font-weight: 500; }
+    .class-card { display: flex; flex-direction: column; min-height: 220px; border-radius: 12px; border: 1px solid; padding: 16px; }
+    .class-card.sand { border-color: #e6cf9b; background: #fff7ea; color: #854f0b; }
+    .class-card.green { border-color: #b5d88a; background: #eaf3de; color: #3b6d11; }
+    .class-card.blue { border-color: #90bfe8; background: #e6f1fb; color: #185fa5; }
+    .class-eye { font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; opacity: .8; }
+    .class-code { margin-top: 12px; font-size: 34px; font-weight: 700; line-height: 1; }
+    .class-det { margin-top: 8px; font-size: 12px; font-weight: 500; opacity: .9; }
+    .class-card ol { margin-top: 12px; padding-left: 16px; font-size: 11px; line-height: 1.45; opacity: .9; }
+    .class-card li { margin: 4px 0; }
+    textarea {
+      width: 100%; resize: vertical; border: 1px solid var(--border); background: var(--bg);
+      border-radius: 4px; padding: 8px 12px; font: 14px/1.4 system-ui, sans-serif; color: var(--text);
+    }
+    .gr-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .gr-table th { text-align: left; font-size: 11px; font-weight: 500; color: var(--text-m); padding: 8px 8px; border-bottom: 1px solid var(--border); background: var(--bg); }
+    .gr-table th.num, .gr-table td.num { text-align: right; }
+    .gr-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    .gr-table td.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 700; }
+    .gr-table td.num { font-weight: 600; }
+    .gr-table td.role { font-size: 11px; color: var(--text-m); }
+    .fg label { font-size: 11px; font-weight: 500; color: var(--text-m); }
+    .sample { font-size: 11px; color: var(--text-m); }
+    @media (max-width: 980px) {
+      .grid-3, .grid-5 { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-stripe"></div>
+    <div class="topbar-inner">
+      <span class="ghost">← Retour</span>
+      <div class="title-block">
+        <div class="eyebrow">Laboratoire</div>
+        <div class="title">Identification GTR</div>
+        <div class="subtitle">DEM-2026-014 · ECH-0042</div>
+      </div>
+      <span class="badge">Terminé</span>
+      <span class="btn">Échantillon</span>
+      <span class="btn">Imprimer / Rapport</span>
+      <span class="btn btn-primary">Modifier</span>
+    </div>
+  </header>
+
+  <main class="main">
+    <p class="sample">Mockup HTML de la feuille ID réelle — valeurs d’exemple A2 (h).</p>
+
+    <section class="card">
+      <div class="meta">
+        <div>
+          <div class="ref">ESSAI-0148</div>
+          <div class="meta-line">Échantillon : <b>ECH-0042</b> — Sols de plateforme</div>
+          <div class="meta-line">Identification GTR — NF P 11-300</div>
+          <div class="meta-line">Opérateur : M. Rossi</div>
+          <div class="meta-line">Dates : 12-08-2026 → 18-08-2026</div>
+        </div>
+        <div class="hero">
+          <div class="hero-value">A2h · F2 (h) · saCl</div>
+          <div class="hero-label">GTR 1992 · EN 16907 · ISO 14688</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="grid-3">
+      <div class="sum sand">
+        <div class="sum-eye">GTR 1992</div>
+        <div class="sum-code">A2h</div>
+        <div class="sum-sub">NF P 11-300:1992</div>
+      </div>
+      <div class="sum green">
+        <div class="sum-eye">GTR 2022</div>
+        <div class="sum-code">F2 (h)</div>
+        <div class="sum-sub">NF P 11-300:2022 / EN 16907-2</div>
+      </div>
+      <div class="sum blue">
+        <div class="sum-eye">Eurocode 7</div>
+        <div class="sum-code">saCl</div>
+        <div class="sum-sub">ISO 14688-2 · USCS CL</div>
+      </div>
+    </div>
+
+    <section class="card">
+      <div class="card-head"><span>Granulométrie GTR — coupures utiles (feuille GR)</span></div>
+      <div class="card-body">
+        <p class="note">Courbe tracée avec tous les tamis de la feuille GR. Le tableau ne retient que les coupures utiles au classement GTR.</p>
+        <svg viewBox="0 0 840 420" width="100%" role="img" aria-label="Courbe granulométrique GTR">
+<rect x="58" y="28" width="696" height="330" fill="#fff" stroke="#d0d7e2"/>
+<rect x="78.6" y="28" width="277.9" height="330" fill="#003170" opacity="0.035"/>
+<rect x="356.5" y="28" width="277.9" height="330" fill="#003170" opacity="0.018"/>
+<line x1="58" y1="358.0" x2="754" y2="358.0" stroke="#d0d7e2" stroke-width="1"/>
+<text x="50" y="361.5" text-anchor="end" font-size="10" fill="#69758a">0</text>
+<line x1="58" y1="325.0" x2="754" y2="325.0" stroke="#e6ebf2" stroke-width="0.8"/>
+<text x="50" y="328.5" text-anchor="end" font-size="10" fill="#69758a">10</text>
+<line x1="58" y1="292.0" x2="754" y2="292.0" stroke="#e6ebf2" stroke-width="0.8"/>
+<text x="50" y="295.5" text-anchor="end" font-size="10" fill="#69758a">20</text>
+<line x1="58" y1="259.0" x2="754" y2="259.0" stroke="#e6ebf2" stroke-width="0.8"/>
+<text x="50" y="262.5" text-anchor="end" font-size="10" fill="#69758a">30</text>
+<line x1="58" y1="226.0" x2="754" y2="226.0" stroke="#e6ebf2" stroke-width="0.8"/>
+<text x="50" y="229.5" text-anchor="end" font-size="10" fill="#69758a">40</text>
+<line x1="58" y1="193.0" x2="754" y2="193.0" stroke="#d0d7e2" stroke-width="0.8"/>
+<text x="50" y="196.5" text-anchor="end" font-size="10" fill="#69758a">50</text>
+<line x1="58" y1="160.0" x2="754" y2="160.0" stroke="#e6ebf2" stroke-width="0.8"/>
+<text x="50" y="163.5" text-anchor="end" font-size="10" fill="#69758a">60</text>
+<line x1="58" y1="127.0" x2="754" y2="127.0" stroke="#e6ebf2" stroke-width="0.8"/>
+<text x="50" y="130.5" text-anchor="end" font-size="10" fill="#69758a">70</text>
+<line x1="58" y1="94.0" x2="754" y2="94.0" stroke="#e6ebf2" stroke-width="0.8"/>
+<text x="50" y="97.5" text-anchor="end" font-size="10" fill="#69758a">80</text>
+<line x1="58" y1="61.0" x2="754" y2="61.0" stroke="#e6ebf2" stroke-width="0.8"/>
+<text x="50" y="64.5" text-anchor="end" font-size="10" fill="#69758a">90</text>
+<line x1="58" y1="28.0" x2="754" y2="28.0" stroke="#d0d7e2" stroke-width="1"/>
+<text x="50" y="31.5" text-anchor="end" font-size="10" fill="#69758a">100</text>
+<line x1="97.9" y1="28" x2="97.9" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="192.7" y1="28" x2="192.7" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="217.5" y1="28" x2="217.5" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="252.5" y1="28" x2="252.5" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="277.4" y1="28" x2="277.4" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="391.5" y1="28" x2="391.5" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="416.3" y1="28" x2="416.3" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="451.3" y1="28" x2="451.3" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="476.1" y1="28" x2="476.1" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="590.2" y1="28" x2="590.2" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="615.1" y1="28" x2="615.1" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="650.1" y1="28" x2="650.1" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="674.9" y1="28" x2="674.9" y2="358" stroke="#e6ebf2" stroke-width="0.7"/>
+<line x1="78.6" y1="28" x2="78.6" y2="358" stroke="#d0d7e2" stroke-width="0.9"/>
+<text x="78.6" y="374" text-anchor="middle" font-size="10" fill="#69758a">0,08</text>
+<line x1="157.7" y1="28" x2="157.7" y2="358" stroke="#d0d7e2" stroke-width="0.9"/>
+<text x="157.7" y="374" text-anchor="middle" font-size="10" fill="#69758a">0.2</text>
+<line x1="236.8" y1="28" x2="236.8" y2="358" stroke="#d0d7e2" stroke-width="0.9"/>
+<text x="236.8" y="374" text-anchor="middle" font-size="10" fill="#69758a">0.5</text>
+<line x1="296.6" y1="28" x2="296.6" y2="358" stroke="#d0d7e2" stroke-width="0.9"/>
+<text x="296.6" y="374" text-anchor="middle" font-size="10" fill="#69758a">1</text>
+<line x1="356.5" y1="28" x2="356.5" y2="358" stroke="#d0d7e2" stroke-width="0.9"/>
+<text x="356.5" y="374" text-anchor="middle" font-size="10" fill="#69758a">2</text>
+<line x1="435.6" y1="28" x2="435.6" y2="358" stroke="#d0d7e2" stroke-width="0.9"/>
+<text x="435.6" y="374" text-anchor="middle" font-size="10" fill="#69758a">5</text>
+<line x1="495.4" y1="28" x2="495.4" y2="358" stroke="#d0d7e2" stroke-width="0.9"/>
+<text x="495.4" y="374" text-anchor="middle" font-size="10" fill="#69758a">10</text>
+<line x1="555.2" y1="28" x2="555.2" y2="358" stroke="#d0d7e2" stroke-width="0.9"/>
+<text x="555.2" y="374" text-anchor="middle" font-size="10" fill="#69758a">20</text>
+<line x1="634.3" y1="28" x2="634.3" y2="358" stroke="#d0d7e2" stroke-width="0.9"/>
+<text x="634.3" y="374" text-anchor="middle" font-size="10" fill="#69758a">50</text>
+<line x1="694.2" y1="28" x2="694.2" y2="358" stroke="#d0d7e2" stroke-width="0.9"/>
+<text x="694.2" y="374" text-anchor="middle" font-size="10" fill="#69758a">100</text>
+<line x1="754.0" y1="28" x2="754.0" y2="358" stroke="#d0d7e2" stroke-width="0.9"/>
+<text x="754.0" y="374" text-anchor="middle" font-size="10" fill="#69758a">200</text>
+<line x1="58" y1="242.5" x2="754" y2="242.5" stroke="#003170" stroke-width="1.1" stroke-dasharray="4 4" opacity="0.55"/>
+<text x="762" y="246.0" font-size="9" fill="#003170">35 %  A / B</text>
+<line x1="58" y1="318.4" x2="754" y2="318.4" stroke="#003170" stroke-width="0.8" stroke-dasharray="4 4" opacity="0.28"/>
+<text x="762" y="321.9" font-size="9" fill="#003170" opacity="0.55">12 %</text>
+<line x1="58" y1="341.5" x2="754" y2="341.5" stroke="#003170" stroke-width="0.8" stroke-dasharray="4 4" opacity="0.28"/>
+<text x="762" y="345.0" font-size="9" fill="#003170" opacity="0.55">5 %  D</text>
+<line x1="78.6" y1="28" x2="78.6" y2="358" stroke="#003170" stroke-width="1.2" stroke-dasharray="5 3" opacity="0.45"/>
+<polygon points="78.6,358.0 78.6,205.5 85.2,203.9 91.8,202.3 98.4,200.8 105.0,199.2 111.6,197.6 118.2,196.0 124.8,194.4 131.4,192.8 137.9,191.2 144.5,189.6 151.1,188.0 157.7,186.4 164.3,183.9 170.9,181.4 177.5,179.0 184.1,176.5 190.7,174.0 197.3,171.6 203.9,169.1 210.4,166.6 217.0,164.1 223.6,161.7 230.2,159.2 236.8,156.7 241.8,153.1 246.8,149.6 251.8,146.0 256.8,142.4 261.7,138.8 266.7,135.2 271.7,131.7 276.7,128.1 281.7,124.5 286.7,121.0 291.7,117.4 296.6,113.8 301.6,109.1 306.6,104.5 311.6,99.8 316.6,95.1 321.6,90.4 326.6,85.8 331.5,81.1 336.5,76.4 341.5,71.7 346.5,67.1 351.5,62.4 356.5,57.7 363.1,56.3 369.7,54.9 376.3,53.6 382.8,52.2 389.4,50.8 396.0,49.4 402.6,48.1 409.2,46.7 415.8,45.3 422.4,43.9 429.0,42.6 435.6,41.2 440.6,40.4 445.5,39.6 450.5,38.7 455.5,37.9 460.5,37.1 465.5,36.3 470.5,35.4 475.5,34.6 480.4,33.8 485.4,32.9 490.4,32.1 495.4,31.3 500.4,31.0 505.4,30.8 510.4,30.5 515.4,30.2 520.3,29.9 525.3,29.6 530.3,29.4 535.3,29.1 540.3,28.8 545.3,28.6 550.3,28.3 555.2,28.0 555.2,358.0" fill="#003170" opacity="0.10"/>
+<polyline points="78.6,205.5 85.2,203.9 91.8,202.3 98.4,200.8 105.0,199.2 111.6,197.6 118.2,196.0 124.8,194.4 131.4,192.8 137.9,191.2 144.5,189.6 151.1,188.0 157.7,186.4 164.3,183.9 170.9,181.4 177.5,179.0 184.1,176.5 190.7,174.0 197.3,171.6 203.9,169.1 210.4,166.6 217.0,164.1 223.6,161.7 230.2,159.2 236.8,156.7 241.8,153.1 246.8,149.6 251.8,146.0 256.8,142.4 261.7,138.8 266.7,135.2 271.7,131.7 276.7,128.1 281.7,124.5 286.7,121.0 291.7,117.4 296.6,113.8 301.6,109.1 306.6,104.5 311.6,99.8 316.6,95.1 321.6,90.4 326.6,85.8 331.5,81.1 336.5,76.4 341.5,71.7 346.5,67.1 351.5,62.4 356.5,57.7 363.1,56.3 369.7,54.9 376.3,53.6 382.8,52.2 389.4,50.8 396.0,49.4 402.6,48.1 409.2,46.7 415.8,45.3 422.4,43.9 429.0,42.6 435.6,41.2 440.6,40.4 445.5,39.6 450.5,38.7 455.5,37.9 460.5,37.1 465.5,36.3 470.5,35.4 475.5,34.6 480.4,33.8 485.4,32.9 490.4,32.1 495.4,31.3 500.4,31.0 505.4,30.8 510.4,30.5 515.4,30.2 520.3,29.9 525.3,29.6 530.3,29.4 535.3,29.1 540.3,28.8 545.3,28.6 550.3,28.3 555.2,28.0" fill="none" stroke="#003170" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="78.6" cy="205.5" r="5.5" fill="#fff" stroke="#003170" stroke-width="2"/>
+<circle cx="157.7" cy="186.4" r="3.2" fill="#fff" stroke="#003170" stroke-width="1.4"/>
+<circle cx="236.8" cy="156.7" r="3.2" fill="#fff" stroke="#003170" stroke-width="1.4"/>
+<circle cx="296.6" cy="113.8" r="3.2" fill="#fff" stroke="#003170" stroke-width="1.4"/>
+<circle cx="356.5" cy="57.7" r="5.5" fill="#fff" stroke="#003170" stroke-width="2"/>
+<circle cx="435.6" cy="41.2" r="3.2" fill="#fff" stroke="#003170" stroke-width="1.4"/>
+<circle cx="495.4" cy="31.3" r="3.2" fill="#fff" stroke="#003170" stroke-width="1.4"/>
+<circle cx="555.2" cy="28.0" r="5.5" fill="#fff" stroke="#003170" stroke-width="2"/>
+<text x="217.5" y="406" text-anchor="middle" font-size="10" fill="#69758a" letter-spacing="0.12em">SABLES</text>
+<text x="495.4" y="406" text-anchor="middle" font-size="10" fill="#69758a" letter-spacing="0.12em">GRAVES</text>
+<text x="406" y="419" text-anchor="middle" font-size="11" fill="#172033">Ouverture de tamis (mm) — échelle logarithmique</text>
+<text x="16" y="193" text-anchor="middle" font-size="11" fill="#172033" transform="rotate(-90 16 193)">Passant (%)</text>
+<text x="84.6" y="42" font-size="10" fill="#003170">80 µm</text>
+</svg>
+        <table class="gr-table">
+          <thead>
+            <tr>
+              <th>Tamis</th>
+              <th class="num">Passant</th>
+              <th>Rôle GTR / Eurocode</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono">Dmax</td>
+              <td class="num">20 mm</td>
+              <td class="role">≤ 50 mm → A / B / D1 · &gt; 50 mm → C / D2 · &gt; 250 mm → D3</td>
+            </tr>
+            <tr>
+              <td class="mono">80 µm</td>
+              <td class="num">46.2 %</td>
+              <td class="role">&gt; 35 % → A · ≤ 35 % → B · ≤ 12 % → B1/B2/B5 · ≤ 5 % → D</td>
+            </tr>
+            <tr>
+              <td class="mono">2 mm</td>
+              <td class="num">91.0 %</td>
+              <td class="role">Sables / graves (ISO 14688-2)</td>
+            </tr>
+            <tr>
+              <td class="mono">20 mm</td>
+              <td class="num">98.5 %</td>
+              <td class="role">Fraction grave (ISO 14688-2)</td>
+            </tr>
+            <tr>
+              <td class="mono">50 mm</td>
+              <td class="num">100 %</td>
+              <td class="role">Fraction 0/50 (famille C)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><span>Valeurs issues des essais du même échantillon</span></div>
+      <div class="card-body">
+        <p class="note">L’identification GTR lit les feuilles sœurs : WE (Wn), GR, LCP (wL, wP, Ip), VBS, PN (wOPN) et ES. Elle ne les remplace pas.</p>
+        <div class="grid-5">
+          <div class="metric"><div class="metric-top"><span class="metric-lab">Wn</span><span class="chip">WE</span></div><div class="metric-val">18.4 %</div></div>
+          <div class="metric"><div class="metric-top"><span class="metric-lab">wL</span><span class="chip">LCP</span></div><div class="metric-val">42.0 %</div></div>
+          <div class="metric"><div class="metric-top"><span class="metric-lab">wP</span><span class="chip">LCP</span></div><div class="metric-val">24.0 %</div></div>
+          <div class="metric"><div class="metric-top"><span class="metric-lab">Ip</span><span class="chip">LCP</span></div><div class="metric-val">18.0 %</div></div>
+          <div class="metric"><div class="metric-top"><span class="metric-lab">VBS</span><span class="chip">VBS</span></div><div class="metric-val">4.1</div></div>
+          <div class="metric"><div class="metric-top"><span class="metric-lab">wOPN</span><span class="chip">PN</span></div><div class="metric-val">16.2 %</div></div>
+          <div class="metric"><div class="metric-top"><span class="metric-lab">ES</span><span class="chip">ES</span></div><div class="metric-val">28</div></div>
+          <div class="metric"><div class="metric-top"><span class="metric-lab">État hydrique</span></div><div class="metric-val">h — humide</div></div>
+        </div>
+        <div class="hydric">
+          <div>ts<small>très sec</small></div>
+          <div>s<small>sec</small></div>
+          <div>m<small>moyen</small></div>
+          <div class="on">h<small>humide</small></div>
+          <div>th<small>très humide</small></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="grid-3">
+      <article class="class-card sand">
+        <div class="class-eye">GTR ancienne · NF P 11-300:1992</div>
+        <div class="class-code">A2h</div>
+        <div class="class-det">Classe A2 · humide</div>
+        <ol>
+          <li>Dmax = 20 mm ≤ 50 mm</li>
+          <li>P80 = 46.2 % &gt; 35 % → sols fins, famille A</li>
+          <li>2,5 &lt; VBS = 4.1 ≤ 6 → A2</li>
+          <li>État hydrique par wnat − wOPN = 2.2 % → h</li>
+        </ol>
+      </article>
+      <article class="class-card green">
+        <div class="class-eye">GTR nouvelle · NF P 11-300:2022 / EN 16907-2</div>
+        <div class="class-code">F2 (h)</div>
+        <div class="class-det">Nature F · sensibilité 2</div>
+        <ol>
+          <li>NF P 11-300:2022 / EN 16907-2 : A2 → F2</li>
+          <li>État hydrique repris de la GTR 1992 : h (humide)</li>
+        </ol>
+      </article>
+      <article class="class-card blue">
+        <div class="class-eye">Eurocode 7 · ISO 14688-2</div>
+        <div class="class-code">saCl</div>
+        <div class="class-det">argile sableuse · USCS CL</div>
+        <ol>
+          <li>Fines (&lt; 63/80 µm) = 46.2 % · sables = 44.8 % · graves = 9.0 %</li>
+          <li>Fines ≥ 35 % → sol fin (ISO 14688-2)</li>
+          <li>Ip = 18 ≥ droite A (16.1) → argile</li>
+          <li>Sables ≥ 15 % → préfixe sa</li>
+        </ol>
+      </article>
+    </div>
+
+    <section class="card">
+      <div class="card-head"><span>Commentaire</span></div>
+      <div class="card-body">
+        <div class="fg">
+          <label>Commentaire</label>
+          <textarea rows="3">Sol fin A2 en état humide. Correspondance EN 16907-2 : F2 (h). Désignation unifiée ISO 14688-2 : saCl.</textarea>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

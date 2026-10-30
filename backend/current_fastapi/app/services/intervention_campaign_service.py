@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from app.core.database import ensure_ralab4_schema, get_db_path
+from app.core.essai_reference import build_essai_reference_from_row
 
 DB_PATH = get_db_path()
 GENERIC_WORKFLOW_LABEL = "Campagne -> Preparation -> Intervention -> Essai / Prelevement -> Restitution"
@@ -150,15 +151,32 @@ def _intervention_nav_item(conn: sqlite3.Connection, intervention: sqlite3.Row) 
 def _load_essais_for_intervention(conn, intervention_id: int) -> list[sqlite3.Row]:
     if not _table_exists(conn, "essais"):
         return []
-    return conn.execute(
+    rows = conn.execute(
         """
-        SELECT id, printf('ESSAI-%04d', id) AS reference, statut, date_debut
-        FROM essais
-        WHERE intervention_id=?
-        ORDER BY COALESCE(date_debut, created_at) DESC, id DESC
+        SELECT
+            e.id,
+            e.essai_code,
+            e.statut,
+            e.date_debut,
+            i.reference AS intervention_reference,
+            d.reference AS demande_reference,
+            ech.reference AS echantillon_reference,
+            COALESCE(ech.labo_code, d.labo_code) AS labo_code
+        FROM essais e
+        LEFT JOIN interventions i ON i.id = e.intervention_id
+        LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
+        LEFT JOIN demandes d ON d.id = COALESCE(ech.demande_id, i.demande_id)
+        WHERE e.intervention_id=?
+        ORDER BY COALESCE(e.date_debut, e.created_at) DESC, e.id DESC
         """,
         (intervention_id,),
     ).fetchall()
+    enriched = []
+    for row in rows:
+        payload = dict(row)
+        payload["reference"] = build_essai_reference_from_row(payload)
+        enriched.append(payload)
+    return enriched
 
 
 def _campagne_to_dict(conn, demande: sqlite3.Row, campagne: sqlite3.Row) -> dict[str, Any]:

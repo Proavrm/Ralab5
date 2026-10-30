@@ -70,10 +70,20 @@ class AlizeLayerSchema(BaseModel):
     epaisseur: Optional[float] = None
     unite: str = "cm"
     module: Optional[float] = None
+    e10: Optional[float] = None
+    e_theta: Optional[float] = None
+    e15: Optional[float] = None
+    ratio_E10_E15: Optional[float] = None
+    theta_eq: Optional[float] = None
+    eps6: Optional[float] = None
+    b: Optional[float] = None
+    kc: Optional[float] = None
+    sn: Optional[float] = None
     poisson: Optional[float] = None
     temperature_calcul: Optional[float] = None
     frequence: Optional[float] = None
     bibliotheque: str = "NF P98-086 2019"
+    fonction_structurale: str = ""
     assise: bool = False
     interface_sup: str = ""
     interface_inf: str = ""
@@ -82,6 +92,7 @@ class AlizeLayerSchema(BaseModel):
     modified_manually: bool = False
     justification: str = ""
     commentaire: str = ""
+    meta: Optional[dict[str, Any]] = None
 
 
 class AlizeCriterionSchema(BaseModel):
@@ -98,6 +109,12 @@ class AlizeCriterionSchema(BaseModel):
     sens_verification: str = "inferieur_ou_egal"
     statut: str = "Non renseigné"
     commentaire: str = ""
+
+
+class SpecialLoadMatrixSchema(BaseModel):
+    gb_cm: list[float] = []
+    gnt_cm: list[float] = []
+    variants: list[list[float]] = []
 
 
 class AlizePayloadUpdateSchema(BaseModel):

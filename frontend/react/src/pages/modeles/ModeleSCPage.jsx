@@ -176,60 +176,6 @@ export default function ModeleSCPage() {
         setNewCoucheRow(null)
     }, [activePoint, isDraftPoint, data, interventionData])
 
-    useEffect(() => {
-        let cancelled = false
-        ;(async () => {
-            setEquipmentLoading(true)
-            setEquipmentError("")
-            try {
-                const rows = await qualiteApi.equipmentOptions.list({ usage: "sondage_carotte_sc" })
-                const usageRows = Array.isArray(rows) ? rows : []
-                const carotteTerms = ["carotte", "carotier", "carottage", "foreuse", "couronne", "sondage", "sondeuse", "perceuse"]
-                const equipmentRows = await qualiteApi.equipment.list().catch(() => [])
-                const terrainRows = (Array.isArray(equipmentRows) ? equipmentRows : [])
-                    .filter((item) => String(item?.category || "").trim() === "Terrain")
-                    .filter((item) => String(item?.status || "").trim() === "En service")
-                    .filter((item) => {
-                        const searchable = normalizeSearchText([
-                            item?.code,
-                            item?.label,
-                            item?.domain,
-                            item?.serial_number,
-                            item?.notes,
-                        ].filter(Boolean).join(" "))
-                        return carotteTerms.some((term) => searchable.includes(term))
-                    })
-                    .map((item) => {
-                        const code = String(item?.code || "").trim()
-                        const label = String(item?.label || "").trim()
-                        const serial = String(item?.serial_number || "").trim()
-                        return {
-                            value: code || label || String(item?.uid || ""),
-                            label: code && label ? `${code} - ${label}${serial ? ` (${serial})` : ""}` : label || code || String(item?.uid || ""),
-                            equipment_id: item?.uid || null,
-                            domain: String(item?.domain || "").trim(),
-                            equipment_label: label,
-                        }
-                    })
-                const mergedByValue = new Map()
-                for (const item of [...usageRows, ...terrainRows]) {
-                    const key = String(item?.value || "").trim().toUpperCase()
-                    if (!key) continue
-                    if (!mergedByValue.has(key)) mergedByValue.set(key, item)
-                }
-                if (!cancelled) setEquipmentOptions(Array.from(mergedByValue.values()))
-            } catch (error) {
-                if (!cancelled) {
-                    setEquipmentOptions([])
-                    setEquipmentError(error?.message || "Chargement des équipements impossible.")
-                }
-            } finally {
-                if (!cancelled) setEquipmentLoading(false)
-            }
-        })()
-        return () => { cancelled = true }
-    }, [])
-
     function setCoucheField(key, value) {
         if (key === "__reset__") {
             setCoucheFormState(value)

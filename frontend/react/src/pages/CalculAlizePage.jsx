@@ -7,11 +7,33 @@ import { FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/component
 import DemandeReferencePicker from '@/components/demande/DemandeReferencePicker'
 import {
   AlizeCriteriaChart,
-  AlizeResultsCompareChart,
 } from '@/components/calcul/AlizeCharts'
 import AlizeStructureEditor from '@/components/calcul/AlizeStructureEditor'
+import SpecialLoadEditor from '@/components/calcul/SpecialLoadEditor'
+import SpecialLoadPlot from '@/components/calcul/SpecialLoadPlot'
+import SpecialLoadResults from '@/components/calcul/SpecialLoadResults'
+import {
+  AlertsPanel,
+  GelPanel,
+  IdentificationStrip,
+  LoadSketch,
+  MaterialSourceRecap,
+  MechanicalResults,
+  ResultGovernanceBanner,
+  StructureLevels,
+  TrafficBoard,
+} from '@/components/calcul/DimensionnementPanels'
 import { buildPathWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
+import { persistableGel } from '@/lib/gelGovernance'
+import { collectBlockingGaps } from '@/lib/alizeMissingInputs'
 import { calculsApi, getApiErrorMessage } from '@/services/api'
+
+function pf2PlusFamily(value) {
+  const key = String(value || '').toUpperCase().replace(/\s+/g, '').replace('PLUS', '+')
+  if (key === 'PF2+' || key === 'PF2PLUS') return 'PF2+'
+  if (key === 'PF2QS') return 'PF2QS'
+  return ''
+}
 
 const STATUTS = [
   'Brouillon',
@@ -31,7 +53,10 @@ const CHARGE_TYPES = [
   { id: 'jumelage_fr', label: 'Jumelage standard FR (NF P98-086)' },
   { id: 'autre_jumelage', label: 'Autre jumelage' },
   { id: 'roue_isolee', label: 'Roue isolée' },
+  { id: 'charge_speciale', label: 'Charge spéciale multiroues' },
 ]
+
+const TRAITEMENT_PF_NOTE = 'Traitement prévu au chiffrage : 6 %, env. 45 kg/m². Dosage et performances définitifs à confirmer par étude de traitement.'
 
 function emptyLayer(ordre = 1) {
   return {
@@ -44,9 +69,9 @@ function emptyLayer(ordre = 1) {
     epaisseur: null,
     unite: 'cm',
     module: null,
-    poisson: 0.35,
-    temperature_calcul: 15,
-    frequence: 10,
+    poisson: null,
+    temperature_calcul: null,
+    frequence: null,
     bibliotheque: 'NF P98-086 2019',
     assise: ordre > 1,
     interface_sup: '',
@@ -59,11 +84,14 @@ function emptyLayer(ordre = 1) {
   }
 }
 
-function Field({ label, children, hint }) {
+function Field({ label, children, hint, missing = false }) {
   return (
-    <label className="block">
-      <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-text-muted">{label}</span>
+    <label className={`block ${missing ? 'rounded border border-red-400 bg-red-50 p-2' : ''}`}>
+      <span className={`mb-1 block text-[11px] font-semibold uppercase tracking-wide ${missing ? 'text-red-800' : 'text-text-muted'}`}>
+        {label}{missing ? ' — manquant' : ''}
+      </span>
       {children}
+      {missing ? <span className="mt-0.5 block text-[11px] font-bold text-red-700">À renseigner ici pour pouvoir calculer.</span> : null}
       {hint ? <span className="mt-0.5 block text-[10px] text-text-muted">{hint}</span> : null}
     </label>
   )
@@ -75,34 +103,66 @@ function numOrNull(value) {
   return Number.isFinite(n) ? n : null
 }
 
+function classeTraficFromMja(mjaPl) {
+  const mja = numOrNull(mjaPl)
+  if (mja == null || mja < 0) return null
+  // Classes catalogue / pratique courante (MJA PL / j / sens, voie la plus chargée)
+  if (mja < 25) return 'T5'
+  if (mja < 50) return 'T4'
+  if (mja < 150) return 'T3'
+  if (mja < 300) return 'T2'
+  if (mja < 750) return 'T1'
+  if (mja < 2000) return 'T0'
+  if (mja < 5000) return 'TS'
+  return 'Texp'
+}
+
 function estimateTrafficStats(traffic) {
   const mja = numOrNull(traffic.mja_pl)
   const growthPct = numOrNull(traffic.croissance_pct)
   const years = numOrNull(traffic.duree_ans)
   const cam = numOrNull(traffic.cam)
   const mode = traffic.progression || 'geometrique'
+  const periods = Array.isArray(traffic.periodes) ? traffic.periodes : []
+  let mjaExact = null
+  if (periods.length) {
+    const total = periods.reduce((sum, period) => {
+      const pl = numOrNull(period?.pl_par_jour)
+      const jours = numOrNull(period?.jours)
+      const mois = numOrNull(period?.mois)
+      const days = jours != null ? jours : (mois != null ? mois * 30 : null)
+      if (pl == null || days == null) return sum
+      return sum + pl * days
+    }, 0)
+    mjaExact = total / 365
+  }
+  const mjaWork = mja != null ? mja : (mjaExact != null ? Math.round(mjaExact) : null)
   let npl = null
-  if (mja != null && years != null && years > 0) {
+  if (mjaWork != null && years != null && years > 0) {
     const tau = (growthPct || 0) / 100
-    if (mode === 'arithmetique') {
-      npl = mja * 365 * years * (1 + ((years - 1) * tau) / 2)
+    if (mode === 'nulle') {
+      npl = mjaWork * 365 * years
+    } else if (mode === 'arithmetique') {
+      npl = mjaWork * 365 * years * (1 + ((years - 1) * tau) / 2)
     } else if (!tau) {
-      npl = mja * 365 * years
+      npl = mjaWork * 365 * years
     } else {
-      npl = mja * 365 * ((Math.pow(1 + tau, years) - 1) / tau)
+      npl = mjaWork * 365 * ((Math.pow(1 + tau, years) - 1) / tau)
     }
   }
+  const camBitume = numOrNull(traffic.cam_bitumineux)
+  const camSol = numOrNull(traffic.cam_sol)
   const ne = npl != null && cam != null ? npl * cam : null
+  const neBitume = npl != null && (camBitume != null || cam != null) ? npl * (camBitume ?? cam) : null
+  const neSol = npl != null && (camSol != null || cam != null) ? npl * (camSol ?? cam) : null
   return {
     npl: npl != null ? Math.round(npl) : null,
     ne: ne != null ? Math.round(ne) : null,
+    neBitume: neBitume != null ? Math.round(neBitume) : null,
+    neSol: neSol != null ? Math.round(neSol) : null,
+    mjaExact,
+    classe: classeTraficFromMja(mjaWork),
   }
-}
-
-function formatUdef(v) {
-  if (v == null || v === '') return '—'
-  const n = Number(v)
-  return Number.isFinite(n) ? `${n.toFixed(1)} µdéf` : String(v)
 }
 
 function avisFromResults(results, criteria) {
@@ -149,7 +209,7 @@ function sortVariantsByAvis(items) {
   })
 }
 
-function Chip({ active, children, onClick }) {
+function Chip({ active, missing = false, children, onClick }) {
   return (
     <button
       type="button"
@@ -157,10 +217,12 @@ function Chip({ active, children, onClick }) {
       className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
         active
           ? 'border-[#003170] bg-[#003170] text-white'
-          : 'border-[#dbe1ea] bg-white text-[#003170] hover:border-[#003170]/40'
+          : missing
+            ? 'border-red-500 bg-red-50 text-red-800 ring-1 ring-red-400'
+            : 'border-[#dbe1ea] bg-white text-[#003170] hover:border-[#003170]/40'
       }`}
     >
-      {children}
+      {children}{missing && !active ? ' — manquant' : ''}
     </button>
   )
 }
@@ -352,17 +414,22 @@ export default function CalculAlizePage() {
     nom_sortie: '',
   })
   const [demandePicker, setDemandePicker] = useState('')
+  const [affaireRef, setAffaireRef] = useState('')
   const [traffic, setTraffic] = useState({})
   const [platform, setPlatform] = useState({})
   const [params, setParams] = useState({})
   const [results, setResults] = useState({})
   const [layers, setLayers] = useState([])
   const [criteria, setCriteria] = useState([])
+  const [gel, setGel] = useState({})
   const [refSearch, setRefSearch] = useState('')
   const [refs, setRefs] = useState([])
   const [applyingRef, setApplyingRef] = useState(false)
   const [catalogs, setCatalogs] = useState(null)
   const [runningCalcul, setRunningCalcul] = useState(false)
+  const [runningSpecial, setRunningSpecial] = useState(false)
+  const [specialPresets, setSpecialPresets] = useState([])
+  const [gridSuggestions, setGridSuggestions] = useState({})
   const engineRef = useRef({})
   const autoArmedRef = useRef(false)
   const skipAutoOnceRef = useRef(false)
@@ -379,11 +446,52 @@ export default function CalculAlizePage() {
   }
 
   function engineFingerprintOf(payload) {
+    const gel = payload.gel || {}
+    const params = payload.params || {}
+    const traffic = payload.traffic || {}
+    const platform = payload.platform || {}
     return JSON.stringify({
       layers: payload.layers,
-      traffic: payload.traffic,
-      platform: payload.platform,
-      params: payload.params,
+      traffic: {
+        mja_pl: traffic.mja_pl,
+        duree_ans: traffic.duree_ans,
+        croissance_pct: traffic.croissance_pct,
+        cam: traffic.cam,
+        risque: traffic.risque,
+      },
+      platform: {
+        classe: platform.classe,
+        poisson: platform.poisson,
+        ev2: platform.ev2,
+        module_source: platform.module_source,
+        arase: platform.arase,
+        plateforme: platform.plateforme,
+        couche_de_forme: platform.couche_de_forme,
+        module_plateforme_calcul: platform.module_plateforme_calcul,
+      },
+      params: {
+        charge_pression: params.charge_pression,
+        charge_rayon: params.charge_rayon,
+        charge_entraxe: params.charge_entraxe,
+        sensibilite: {
+          enabled: params.sensibilite?.enabled,
+          eeq_retenu_mpa: params.sensibilite?.eeq_retenu_mpa,
+          eeq_values_mpa: params.sensibilite?.eeq_values_mpa,
+          layer_match: params.sensibilite?.layer_match,
+        },
+      },
+      gel: {
+        ir: gel.ir,
+        an: gel.an,
+        hn_m: gel.hn_m,
+        qg: gel.qg,
+        qm: gel.qm,
+        ia_etude: gel.ia_etude,
+        sol_a_assumed: gel.sol_a_assumed,
+        methode_conformite_retenue: gel.methode_conformite_retenue ?? null,
+        methode_conformite_justification: gel.methode_conformite_justification || '',
+        thermal_layers: (gel.thermal_layers || []).filter((layer) => !layer?.inferred),
+      },
     })
   }
 
@@ -410,6 +518,7 @@ export default function CalculAlizePage() {
       nom_sortie: String(general.nom_sortie || '').trim() || suggestedNomSortie(row, nomCalcul),
     })
     setDemandePicker(row.demande_ref || '')
+    setAffaireRef(row.affaire_ref || '')
     const alize = row.alize || {}
     setTraffic(alize.traffic || {})
     setPlatform(alize.platform || {})
@@ -417,6 +526,7 @@ export default function CalculAlizePage() {
     setResults(alize.results || {})
     setLayers(Array.isArray(alize.layers) && alize.layers.length ? alize.layers : [emptyLayer(1)])
     setCriteria(Array.isArray(alize.criteria) ? alize.criteria : [])
+    setGel(persistableGel(alize.gel && typeof alize.gel === 'object' ? alize.gel : {}))
   }
 
   async function loadSiblings(demandeId) {
@@ -459,6 +569,15 @@ export default function CalculAlizePage() {
     calculsApi.catalogs()
       .then((data) => setCatalogs(data || null))
       .catch(() => setCatalogs(null))
+    calculsApi.specialLoadPresets()
+      .then((data) => {
+        setSpecialPresets(data?.presets || [])
+        setGridSuggestions(data?.grid || {})
+      })
+      .catch(() => {
+        setSpecialPresets([])
+        setGridSuggestions({})
+      })
   }, [])
 
   engineRef.current = {
@@ -470,14 +589,19 @@ export default function CalculAlizePage() {
     results,
     layers,
     criteria,
+    gel,
   }
 
   const engineFingerprint = useMemo(
-    () => engineFingerprintOf({ layers, traffic, platform, params }),
-    [layers, traffic, platform, params],
+    () => engineFingerprintOf({ layers, traffic, platform, params, gel }),
+    [layers, traffic, platform, params, gel],
   )
 
   const trafficEstimate = useMemo(() => estimateTrafficStats(traffic), [traffic])
+  const blockingGaps = useMemo(
+    () => collectBlockingGaps({ layers, traffic, platform, params }),
+    [layers, traffic, platform, params],
+  )
   const plateformes = catalogs?.plateformes || []
   const structureTemplates = catalogs?.structure_templates || []
   const camPresets = catalogs?.cam_presets || []
@@ -487,13 +611,15 @@ export default function CalculAlizePage() {
   const structureLabel = useMemo(() => {
     const finite = layers.filter((l) => {
       const code = String(l.materiau || '').toUpperCase()
-      return l.epaisseur != null && l.epaisseur !== '' && !code.startsWith('PF')
+      const fn = String(l.fonction || '').toLowerCase()
+      const fam = String(l.famille || '').toLowerCase()
+      return l.epaisseur != null && l.epaisseur !== '' && !code.startsWith('PF') && fn !== 'arase' && !fam.includes('arase')
     })
     const parts = finite.map((l) => `${l.epaisseur} ${l.materiau || '?'}`.trim())
-    const pf = platform.classe || layers.find((l) => String(l.materiau || '').toUpperCase().startsWith('PF'))?.materiau
-    const ePf = platform.module_pf
+    const pf = platform.classe_visee || platform.plateforme?.classe_plateforme_visee || platform.plateforme?.classe_visee || platform.classe
+    const ePf = platform.arase?.E ?? platform.arase?.module ?? platform.module_pf
     if (!parts.length) return meta.nom_calcul || 'Structure'
-    return `${parts.join(' + ')}${pf ? ` sur ${pf}` : ''}${ePf ? ` — E = ${ePf} MPa` : ''}`
+    return `${parts.join(' + ')}${ePf ? ` sur arase E = ${ePf} MPa` : ''}${pf ? ` (PF visée ${pf})` : ''}`
   }, [layers, platform, meta.nom_calcul])
 
   const backHref = useMemo(() => {
@@ -521,11 +647,12 @@ export default function CalculAlizePage() {
     }))
     setLayers(nextLayers.length ? nextLayers : [emptyLayer(1)])
     if (tpl.plateforme) {
-      const pf = plateformes.find((p) => p.classe === tpl.plateforme)
       setPlatform({
         ...platform,
-        classe: tpl.plateforme,
-        module_pf: pf?.module != null ? Math.round(Number(pf.module)) : platform.module_pf,
+        plateforme: {
+          ...(platform.plateforme || {}),
+          classe_plateforme_visee: tpl.plateforme,
+        },
         source: 'Structure type Excel',
       })
     }
@@ -572,6 +699,7 @@ export default function CalculAlizePage() {
     const resultsSnap = snap.results || {}
     const layersSnap = snap.layers || []
     const criteriaSnap = snap.criteria || []
+    const gelSnap = snap.gel || {}
     await calculsApi.update(calcId, {
       nom_calcul: metaSnap.nom_calcul,
       statut: metaSnap.statut,
@@ -612,6 +740,7 @@ export default function CalculAlizePage() {
         marge: numOrNull(c.marge),
         consommation: numOrNull(c.consommation),
       })),
+      gel: persistableGel(gelSnap),
     })
     if (metaSnap.demande_id) await loadSiblings(metaSnap.demande_id)
   }
@@ -633,6 +762,18 @@ export default function CalculAlizePage() {
     }
   }
 
+  async function removeCalcul() {
+    const ref = detail?.reference || `#${calcId}`
+    const name = meta.nom_calcul || 'Sans nom'
+    if (!window.confirm(`Supprimer le calcul ${ref} — ${name} ?`)) return
+    try {
+      await calculsApi.remove(calcId)
+      navigate(backHref)
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Suppression impossible'))
+    }
+  }
+
   async function duplicate() {
     try {
       const copy = await calculsApi.duplicate(calcId)
@@ -644,7 +785,6 @@ export default function CalculAlizePage() {
 
   async function openFiche() {
     try {
-      await persistDraft()
       await calculsApi.openFiche(calcId)
     } catch (err) {
       setError(getApiErrorMessage(err, 'Fiche impossible'))
@@ -653,7 +793,6 @@ export default function CalculAlizePage() {
 
   async function downloadPdf() {
     try {
-      await persistDraft()
       await calculsApi.downloadFichePdf(calcId)
       setInfo('PDF téléchargé')
     } catch (err) {
@@ -711,6 +850,10 @@ export default function CalculAlizePage() {
       return undefined
     }
     if (engineFingerprint === lastEngineFpRef.current) return undefined
+    if ((params.charge_type || '') === 'charge_speciale') {
+      lastEngineFpRef.current = engineFingerprint
+      return undefined
+    }
 
     const timer = setTimeout(() => {
       void runComplet({ auto: true })
@@ -744,7 +887,138 @@ export default function CalculAlizePage() {
     }
   }
 
-  const busy = saving || runningCalcul
+  function applyLoireStructure(gbCm, gntCm, options = {}) {
+    const gb = Number(gbCm) || 12
+    const gnt = Number(gntCm) || 8
+    const bituminous = layers.filter((layer) => !`${layer.materiau || ''} ${layer.famille || ''}`.toLowerCase().includes('gnt'))
+    const gntLayer = layers.find((layer) => `${layer.materiau || ''} ${layer.famille || ''}`.toLowerCase().includes('gnt'))
+    if (!options.skeleton && bituminous.length >= 2 && gntLayer) {
+      let seen = 0
+      setLayers(layers.map((layer) => {
+        const blob = `${layer.materiau || ''} ${layer.famille || ''}`.toLowerCase()
+        if (blob.includes('gnt')) return { ...layer, epaisseur: gnt }
+        if (seen < 2) {
+          seen += 1
+          return { ...layer, epaisseur: gb }
+        }
+        return layer
+      }))
+      return
+    }
+    setLayers([
+      {
+        ordre: 1, fonction: 'Assise', materiau: 'GB-Perf', famille: 'bitumineux',
+        epaisseur: gb, unite: 'cm', module: 15808, poisson: 0.35, interface_inf: 'a_definir',
+      },
+      {
+        ordre: 2, fonction: 'Assise', materiau: 'GB-Perf', famille: 'bitumineux',
+        epaisseur: gb, unite: 'cm', module: 15808, poisson: 0.35, interface_inf: 'a_definir',
+      },
+      {
+        ordre: 3, fonction: 'Réglage', materiau: 'GNT 0/20', famille: 'GNT',
+        epaisseur: gnt, unite: 'cm', module: null, poisson: null, interface_inf: 'a_definir',
+        meta: { module_statut: '' },
+      },
+    ])
+    setPlatform({
+      ...platform,
+      support_designation: 'PF traitée grave ciment — E calcul',
+      module_source: 'explicit',
+      poisson: platform.poisson ?? '',
+      arase: { ...(platform.arase || {}), E: 200, module: 200, module_source: 'explicit' },
+      plateforme: {
+        ...(platform.plateforme || {}),
+        type_support: 'grave_ciment',
+        module_plateforme_calcul: 200,
+        statut_module: 'predimensionnement',
+        objectif_mpa: 200,
+        commentaire_traitement: TRAITEMENT_PF_NOTE,
+      },
+    })
+    setParams({
+      ...params,
+      charge_type: 'charge_speciale',
+      fatigue_special: {
+        eps6: 125,
+        b: -0.0903996,
+        sn: 0.1483,
+        e10: 18000,
+        e_theta: 15808,
+        kc: 1.7,
+        kc_source: 'hypothese',
+        kc_source_detail: 'Peq = 536,84 kN, famille GB, Peq >= 200 kN : Kc = 1,70.',
+        risque: 5,
+        sh_mode: 'SH_SAISI',
+        sh: 0.025,
+        sh_source: 'Assise bitumineuse totale, h >= 0,15 m : Sh = 0,025 m.',
+        statuts: {
+          eps6: 'donnee_dossier',
+          b: 'donnee_dossier',
+          sn: 'donnee_dossier',
+          e10: 'donnee_dossier',
+          e_theta: 'donnee_dossier',
+        },
+        b_note: '1/b = -11,062',
+      },
+      traffic_special: {
+        annual_rotations: 192000,
+        duration_years: [10, 20],
+        croissance_pct: 0,
+        alpha_route: 1,
+        alpha_route_statut: 'ENVELOPPE TRAJECTOIRE UNIQUE',
+        rotation_note: '192 000 rotations/an : trafic global. alpha_route = 1,00 : enveloppe sur une trajectoire critique, pas une donnée confirmée de trajectoire unique. Cycle : 1 passage chargé + 1 passage à vide.',
+      },
+      cycle_special: {
+        definition: 'explicite',
+        passages: {
+          av_charge: '',
+          ar_charge: '',
+          complet_charge: 1,
+          av_vide: '',
+          ar_vide: '',
+          complet_vide: 1,
+        },
+      },
+    })
+  }
+
+  async function runSpecialLoad() {
+    setRunningSpecial(true)
+    setError('')
+    try {
+      await persistDraft()
+      const row = await calculsApi.runSpecialLoad(calcId)
+      skipAutoOnceRef.current = true
+      hydrateFromDetail(row)
+      const special = row?.alize?.results?.special_load
+      setInfo(special
+        ? `Charge spéciale — εt ${special.eps_t?.udef ?? '—'} µdef · εz ${special.eps_z?.udef ?? '—'} µdef · résultat mécanique uniquement`
+        : 'Charge spéciale calculée')
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Calcul de charge spéciale impossible'))
+    } finally {
+      setRunningSpecial(false)
+    }
+  }
+
+  async function runSpecialMatrix(gbCm, gntCm, variants) {
+    setRunningSpecial(true)
+    setError('')
+    try {
+      await persistDraft()
+      const body = variants?.length ? { variants } : { gb_cm: gbCm, gnt_cm: gntCm }
+      const row = await calculsApi.runSpecialMatrix(calcId, body)
+      skipAutoOnceRef.current = true
+      hydrateFromDetail(row)
+      setInfo('Matrice mécanique calculée — résultat mécanique uniquement')
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Matrice impossible'))
+    } finally {
+      setRunningSpecial(false)
+    }
+  }
+
+  const busy = saving || runningCalcul || runningSpecial
   const title = useMemo(() => detail?.reference || `Calcul #${calcId}`, [detail, calcId])
 
   if (loading) {
@@ -777,7 +1051,8 @@ export default function CalculAlizePage() {
             />
           ) : null}
           <Button size="sm" onClick={duplicate}>Dupliquer</Button>
-          <Button size="sm" onClick={openFiche}>Fiche</Button>
+          <Button size="sm" disabled={busy} onClick={removeCalcul}>Supprimer</Button>
+          <Button size="sm" onClick={openFiche}>Voir</Button>
           <Button size="sm" onClick={downloadPdf}>PDF</Button>
           <Button size="sm" variant="primary" disabled={busy} onClick={() => runComplet()} title="Recalcule aussi automatiquement après chaque modification">
             {runningCalcul ? 'Calcul…' : 'Calculer'}
@@ -792,25 +1067,47 @@ export default function CalculAlizePage() {
         {error ? (
           <div className="rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-[12px] text-red-700">{error}</div>
         ) : null}
+        {blockingGaps.layerGaps.length || blockingGaps.trafficFields.length || blockingGaps.platformFields.length || blockingGaps.chargeFields.length ? (
+          <div className="rounded border border-red-400 bg-red-50 px-2.5 py-1.5 text-[12px] text-red-800">
+            <div className="font-bold">Il manque une saisie pour calculer. Le champ est marqué à l'endroit où il se remplit.</div>
+            <ul className="mt-1 list-disc pl-4">
+              {blockingGaps.layerGaps.map((gap) => (
+                <li key={`gap-${gap.index}`}>{gap.materiau} — {gap.fields.map((item) => item.label).join(', ')}</li>
+              ))}
+              {blockingGaps.trafficFields.map((item) => (
+                <li key={`tr-${item.field}`}>Trafic — {item.label}</li>
+              ))}
+              {blockingGaps.platformFields.map((item) => (
+                <li key={`pf-${item.field}`}>Plateforme — {item.label}</li>
+              ))}
+              {blockingGaps.chargeFields.map((item) => (
+                <li key={`ch-${item.field}`}>Chargement — {item.label}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {info ? (
           <div className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[12px] text-emerald-800">{info}</div>
         ) : null}
+
+        <IdentificationStrip meta={meta} detail={detail} />
+        <AlertsPanel alerts={results.alerts} />
 
         {/* Bandeau structure */}
         <div className="overflow-hidden rounded-lg border border-[#dbe1ea]">
           <div className="bg-[#003170] px-3 py-1.5 text-white">
             <div className="text-[13px] font-bold leading-snug">{structureLabel}</div>
-            <div className="text-[10px] text-white/75">LCPC-Sétra · multicouche</div>
+            <div className="text-[10px] text-white/75">Dimensionnement chaussée · LCPC-Sétra · multicouche élastique</div>
           </div>
           <div className="h-0.5 bg-[#ffcc00]" />
           <div className="flex flex-wrap items-center gap-1.5 bg-[#f8fafc] px-2 py-1.5">
             <Chip active={popup === 'general'} onClick={() => setPopup('general')}>Général</Chip>
-            <Chip active={popup === 'trafic'} onClick={() => setPopup('trafic')}>
+            <Chip active={popup === 'trafic'} missing={blockingGaps.trafficFields.length > 0} onClick={() => setPopup('trafic')}>
               Trafic · NE {traffic.ne_retenu || traffic.ne_calcule || trafficEstimate.ne || '—'}
             </Chip>
-            <Chip active={popup === 'charge'} onClick={() => setPopup('charge')}>Charge</Chip>
-            <Chip active={popup === 'plateforme'} onClick={() => setPopup('plateforme')}>
-              PF {platform.classe || '—'}
+            <Chip active={popup === 'charge'} missing={blockingGaps.chargeFields.length > 0} onClick={() => setPopup('charge')}>Charge</Chip>
+            <Chip active={popup === 'plateforme'} missing={blockingGaps.platformFields.length > 0} onClick={() => setPopup('plateforme')}>
+              Arase {platform.arase?.E || platform.arase?.module || platform.module_pf || '—'} MPa · PF visée {platform.classe_visee || platform.plateforme?.classe_plateforme_visee || platform.plateforme?.classe_visee || platform.classe || '—'}
             </Chip>
             <Chip active={popup === 'refs'} onClick={() => setPopup('refs')}>Réf. Excel</Chip>
             <div className="ml-auto">
@@ -843,69 +1140,72 @@ export default function CalculAlizePage() {
             )}
           >
             <p className="mb-2 text-[11px] text-text-muted">
-              Clic = éditer · bord = épaisseur · interface = collé / semi / glissant
+              Clic = éditer · bord = épaisseur · interface = unknown/collé/semi/glissant (granulaires : unknown/aucune/géotextile)
             </p>
             <AlizeStructureEditor
               layers={layers}
               platform={platform}
               params={params}
+              traffic={traffic}
               catalogs={catalogs}
               onChangeLayers={setLayers}
               onChangePlatform={setPlatform}
               onChangeParams={setParams}
             />
+            <div className="mt-2 space-y-2">
+              <StructureLevels layers={layers} platform={platform} />
+              <MaterialSourceRecap layers={layers} params={params} traffic={traffic} platform={platform} />
+            </div>
           </SectionCard>
 
-          {/* Synthèse toujours visible */}
+          {/* Synthèse mécanique — pas de doublon avec les graphiques génériques */}
           <div className="space-y-2.5">
-            <SectionCard title="Synthèse mécanique" technical>
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <div className="text-[11px] text-text-muted">Calc / admissible</div>
-                <AvisBadge avis={avis} />
-              </div>
-              <div className="overflow-hidden rounded border border-[#dbe1ea]">
-                <table className="w-full text-left text-[12px]">
-                  <thead className="bg-[#f1f5f9] text-[10px] uppercase tracking-wide text-text-muted">
-                    <tr>
-                      <th className="px-2 py-1 font-semibold">Grandeur</th>
-                      <th className="px-2 py-1 font-semibold">Calculé</th>
-                      <th className="px-2 py-1 font-semibold">Admissible</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr className="border-t border-[#e5e9f0]">
-                      <td className="px-2 py-1 font-semibold text-[#003170]">εt</td>
-                      <td className="px-2 py-1">{formatUdef(results.epsT_calc)}</td>
-                      <td className="px-2 py-1">{formatUdef(results.epsT_adm)}</td>
-                    </tr>
-                    <tr className="border-t border-[#e5e9f0]">
-                      <td className="px-2 py-1 font-semibold text-[#003170]">εz</td>
-                      <td className="px-2 py-1">{formatUdef(results.epsZ_calc)}</td>
-                      <td className="px-2 py-1">{formatUdef(results.epsZ_adm)}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <div className="mt-2 rounded border border-[#dbe1ea] bg-[#f8fafc] px-2 py-1.5 text-[12px]">
-                <div className="text-[11px] font-semibold text-[#003170]">Conclusion</div>
-                <div className="mt-0.5 text-text-muted">{results.conclusion || 'Lancer le calcul pour obtenir l’avis.'}</div>
-              </div>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                <Button size="sm" variant="primary" disabled={busy} onClick={() => runComplet()}>
-                  {runningCalcul ? 'Calcul…' : 'Calculer'}
-                </Button>
-                <Button size="sm" onClick={downloadPdf}>PDF</Button>
-              </div>
-            </SectionCard>
-
-            <SectionCard title="Consommation des critères" technical>
-              <AlizeCriteriaChart criteria={criteria} />
-            </SectionCard>
-            <SectionCard title="Comparaison dynamique" technical>
-              <AlizeResultsCompareChart results={results} criteria={criteria} />
-            </SectionCard>
+            <ResultGovernanceBanner results={results} params={params} />
+            {params.charge_type === 'charge_speciale' ? (
+              <SectionCard title="Résultats charge spéciale" technical>
+                <SpecialLoadResults
+                  mobile={results.alize_mobile_damage}
+                  result={results.special_load}
+                  scenarioLabel={params.special_load?.scenario_label}
+                />
+              </SectionCard>
+            ) : (
+              <MechanicalResults results={results} criteria={criteria} />
+            )}
+            {criteria.length ? (
+              <SectionCard title="Consommation des critères" technical>
+                <AlizeCriteriaChart criteria={criteria} />
+              </SectionCard>
+            ) : null}
           </div>
         </div>
+
+        <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+          <TrafficBoard traffic={traffic} estimate={trafficEstimate} missingFields={blockingGaps.trafficFields} />
+          {params.charge_type === 'charge_speciale' ? (
+            <SectionCard title="Chargement" technical>
+              <SpecialLoadPlot
+                wheels={params.special_load?.wheels || []}
+                grid={params.special_grid}
+                peakT={results.special_load?.eps_t}
+                peakZ={results.special_load?.eps_z}
+                fatigue={null}
+              />
+              <p className="mt-1 text-[11px] text-text-muted">
+                Cercles = empreintes. Point orange = εt max. Carré vert = εz max. Cadre pointillé = grille.
+              </p>
+            </SectionCard>
+          ) : (
+            <LoadSketch params={params} />
+          )}
+        </div>
+        <GelPanel
+          gel={gel}
+          layers={layers}
+          results={results}
+          snapshot={params?.input_snapshot}
+          onChange={(next) => setGel(persistableGel(next))}
+        />
       </FicheMain>
 
       {/* Popups */}
@@ -953,21 +1253,21 @@ export default function CalculAlizePage() {
           <Field label="Calculateur">
             <Input value={meta.calculateur} onChange={(e) => setMeta({ ...meta, calculateur: e.target.value })} />
           </Field>
-          <Field label="Affaire RST id">
-            <Input
-              value={meta.affaire_rst_id ?? ''}
-              onChange={(e) => setMeta({ ...meta, affaire_rst_id: numOrNull(e.target.value) })}
-            />
+          <Field label="Affaire">
+            <Input value={affaireRef} readOnly />
           </Field>
           <Field label="Demande">
             <DemandeReferencePicker
               value={demandePicker}
-              onChange={(ref, row) => {
-                setDemandePicker(ref || '')
+              onChange={(ref) => setDemandePicker(ref || '')}
+              onSelect={(row) => {
+                const demandeId = Number(row.uid ?? row.id)
+                setDemandePicker(row.reference || '')
+                setAffaireRef(row.affaire_ref || '')
                 setMeta({
                   ...meta,
-                  demande_id: row?.id ?? null,
-                  affaire_rst_id: row?.affaire_rst_id ?? meta.affaire_rst_id,
+                  demande_id: Number.isFinite(demandeId) ? demandeId : null,
+                  affaire_rst_id: row.affaire_rst_id != null ? Number(row.affaire_rst_id) : null,
                 })
               }}
             />
@@ -994,25 +1294,107 @@ export default function CalculAlizePage() {
             ['cam', 'CAM'],
             ['risque', 'Risque %'],
             ['ne_retenu', 'NE retenu'],
-            ['classe_trafic', 'Classe trafic'],
-          ].map(([key, label]) => (
-            <Field key={key} label={label}>
+          ].map(([key, label]) => {
+            const missing = blockingGaps.trafficFields.some((item) => item.field === key)
+            return (
+            <Field key={key} label={label} missing={missing}>
               <Input
+                className={missing ? 'border-red-500 bg-red-50 ring-1 ring-red-400' : ''}
                 value={traffic[key] ?? ''}
-                onChange={(e) => setTraffic({ ...traffic, [key]: e.target.value })}
+                onChange={(e) => {
+                  const next = { ...traffic, [key]: e.target.value }
+                  // Si MJA change et classe encore auto (ou vide) → recalculer
+                  if (key === 'mja_pl' && traffic.classe_trafic_mode !== 'manuel') {
+                    const estimated = classeTraficFromMja(e.target.value)
+                    if (estimated) {
+                      next.classe_trafic = estimated
+                      next.classe_trafic_mode = 'calculee'
+                    }
+                  }
+                  setTraffic(next)
+                }}
               />
             </Field>
-          ))}
+            )
+          })}
+          <Field
+            label="Classe trafic"
+            hint={
+              trafficEstimate.classe
+                ? `Estimée depuis MJA : ${trafficEstimate.classe} · ${traffic.classe_trafic_mode === 'manuel' ? 'saisie manuelle' : 'mode calculé'}`
+                : 'Saisie manuelle ou estimée depuis MJA PL'
+            }
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                className="min-w-[7rem] flex-1"
+                value={traffic.classe_trafic || ''}
+                onChange={(e) => setTraffic({
+                  ...traffic,
+                  classe_trafic: e.target.value,
+                  classe_trafic_mode: 'manuel',
+                })}
+              >
+                <option value="">—</option>
+                {['T5', 'T4', 'T3', 'T2', 'T1', 'T0', 'TS', 'Texp'].map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </Select>
+              <Input
+                className="min-w-[6rem] flex-1"
+                placeholder="Libre…"
+                value={traffic.classe_trafic ?? ''}
+                onChange={(e) => setTraffic({
+                  ...traffic,
+                  classe_trafic: e.target.value,
+                  classe_trafic_mode: 'manuel',
+                })}
+              />
+            </div>
+          </Field>
           <Field label="Progression">
             <Select
               className="w-full"
               value={traffic.progression || 'geometrique'}
               onChange={(e) => setTraffic({ ...traffic, progression: e.target.value })}
             >
-              <option value="geometrique">Géométrique</option>
+              <option value="nulle">Nulle</option>
               <option value="arithmetique">Arithmétique</option>
+              <option value="geometrique">Géométrique</option>
             </Select>
           </Field>
+          <Field label="CAM bitumineux">
+            <Input
+              value={traffic.cam_bitumineux ?? ''}
+              onChange={(e) => setTraffic({ ...traffic, cam_bitumineux: e.target.value })}
+            />
+          </Field>
+          <Field label="CAM sol">
+            <Input
+              value={traffic.cam_sol ?? ''}
+              onChange={(e) => setTraffic({ ...traffic, cam_sol: e.target.value })}
+            />
+          </Field>
+        </div>
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+          {[0, 1].map((index) => {
+            const period = (traffic.periodes || [])[index] || {}
+            const patchPeriod = (key, value) => {
+              const periodes = [0, 1].map((i) => ({ ...((traffic.periodes || [])[i] || {}) }))
+              periodes[index] = { ...periodes[index], [key]: value }
+              setTraffic({ ...traffic, periodes })
+            }
+            return (
+              <div key={index} className="grid grid-cols-2 gap-2">
+                <Field label={`Période ${index + 1} — PL/j`}>
+                  <Input value={period.pl_par_jour ?? ''} onChange={(e) => patchPeriod('pl_par_jour', e.target.value)} />
+                </Field>
+                <Field label={`Période ${index + 1} — mois`}>
+                  <Input value={period.mois ?? ''} onChange={(e) => patchPeriod('mois', e.target.value)} />
+                </Field>
+              </div>
+            )
+          })}
         </div>
         <div className="mt-3 flex flex-wrap gap-1">
           {camPresets.map((v) => (
@@ -1024,7 +1406,8 @@ export default function CalculAlizePage() {
         </div>
         <div className="mt-3 rounded-lg border border-[#dbe1ea] bg-[#f8fafc] px-3 py-2 text-[13px]">
           Estimation NPL ≈ {trafficEstimate.npl ?? '—'} · NE ≈ {trafficEstimate.ne ?? '—'}
-          <div className="mt-2">
+          {trafficEstimate.classe ? ` · Classe ≈ ${trafficEstimate.classe}` : ''}
+          <div className="mt-2 flex flex-wrap gap-2">
             <Button
               size="sm"
               onClick={() => setTraffic({
@@ -1035,6 +1418,17 @@ export default function CalculAlizePage() {
             >
               Appliquer NE estimé
             </Button>
+            <Button
+              size="sm"
+              disabled={!trafficEstimate.classe}
+              onClick={() => setTraffic({
+                ...traffic,
+                classe_trafic: trafficEstimate.classe,
+                classe_trafic_mode: 'calculee',
+              })}
+            >
+              Appliquer classe estimée
+            </Button>
           </div>
         </div>
         <div className="mt-4 flex justify-end gap-2">
@@ -1042,7 +1436,7 @@ export default function CalculAlizePage() {
         </div>
       </Modal>
 
-      <Modal open={popup === 'charge'} onClose={() => setPopup(null)} title="Charge" size="md">
+      <Modal open={popup === 'charge'} onClose={() => setPopup(null)} title="Chargement" size={params.charge_type === 'charge_speciale' ? '4xl' : 'md'}>
         <Field label="Type de charge">
           <Select
             className="w-full"
@@ -1052,62 +1446,211 @@ export default function CalculAlizePage() {
             {CHARGE_TYPES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           </Select>
         </Field>
+        {params.charge_type === 'charge_speciale' ? null : (
         <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
           {[
             ['charge_rayon', 'Rayon (m)'],
             ['charge_pression', 'Pression (MPa)'],
             ['charge_poids_roue', 'Poids / roue (kN)'],
             ['charge_entraxe', 'Entraxe (m)'],
-          ].map(([key, label]) => (
-            <Field key={key} label={label}>
+          ].map(([key, label]) => {
+            const missing = blockingGaps.chargeFields.some((item) => item.field === key)
+            return (
+            <Field key={key} label={label} missing={missing}>
               <Input
+                className={missing ? 'border-red-500 bg-red-50 ring-1 ring-red-400' : ''}
                 value={params[key] ?? ''}
                 disabled={(params.charge_type || 'jumelage_fr') === 'jumelage_fr'}
                 onChange={(e) => setParams({ ...params, [key]: e.target.value })}
               />
             </Field>
-          ))}
+            )
+          })}
         </div>
-        <p className="mt-3 text-[12px] text-text-muted">
-          Jumelage FR par défaut : 0,662 MPa · entraxe 0,375 m (NF P98-086).
-        </p>
+        )}
+        {params.charge_type === 'charge_speciale' ? (
+          <div className="mt-4">
+            <SpecialLoadEditor
+              params={params}
+              layers={layers}
+              results={results}
+              presets={specialPresets}
+              gridSuggestions={gridSuggestions}
+              busy={runningSpecial}
+              highlightMissing={blockingGaps.chargeFields.some((item) => item.field === 'special_load')}
+              onChangeParams={setParams}
+              onChangeLayers={setLayers}
+              onCalculate={runSpecialLoad}
+              onMatrix={runSpecialMatrix}
+              onApplyLoire={applyLoireStructure}
+            />
+          </div>
+        ) : (
+          <p className="mt-3 text-[12px] text-text-muted">
+            Jumelage FR : 0,662 MPa · entraxe 0,375 m selon NF P98-086 (origine normative, pas une saisie).
+            Autre charge : pression, poids et entraxe obligatoires — pas de repli.
+          </p>
+        )}
         <div className="mt-4 flex justify-end">
           <Button size="sm" onClick={() => setPopup(null)}>Fermer</Button>
         </div>
       </Modal>
 
-      <Modal open={popup === 'plateforme'} onClose={() => setPopup(null)} title="Plateforme" size="md">
+      <Modal open={popup === 'plateforme'} onClose={() => setPopup(null)} title="Arase / plateforme" size="md">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <Field label="Classe PF">
+          <Field label="Classe PF visée" hint="Tête de plateforme — n'écrase pas E arase, n'alimente pas ks">
             <Select
               className="w-full"
-              value={platform.classe || ''}
+              value={platform.plateforme?.classe_plateforme_visee || platform.plateforme?.classe_visee || platform.classe_visee || ''}
               onChange={(e) => {
-                const pf = plateformes.find((p) => p.classe === e.target.value)
+                const value = e.target.value
+                const family = pf2PlusFamily(value)
+                const plateforme = {
+                  ...(platform.plateforme || {}),
+                  classe_plateforme_visee: value,
+                }
+                if (family && !platform.plateforme?.classe_plateforme) {
+                  plateforme.classe_plateforme = family
+                }
                 setPlatform({
                   ...platform,
-                  classe: e.target.value,
-                  module_pf: pf?.module != null ? Math.round(Number(pf.module)) : platform.module_pf,
-                  source: 'Catalogue PF',
+                  plateforme,
                 })
               }}
             >
               <option value="">Choisir…</option>
               {plateformes.map((pf) => (
                 <option key={pf.classe} value={pf.classe}>
-                  {pf.classe}{pf.module != null ? ` · ${Math.round(Number(pf.module))} MPa` : ''}
+                  {pf.classe}{pf.module != null ? ` · E conv. ${Math.round(Number(pf.module))} MPa` : ''}
                 </option>
               ))}
             </Select>
+            {(() => {
+              const key = platform.plateforme?.classe_plateforme_visee || platform.plateforme?.classe_visee || platform.classe_visee
+              const pf = plateformes.find((p) => p.classe === key)
+              if (pf?.module == null) return null
+              const proposed = Math.round(Number(pf.module))
+              const current = Number(platform.plateforme?.module_plateforme_calcul)
+              if (Number.isFinite(current) && current === proposed) return null
+              return (
+                <Button
+                  size="sm"
+                  className="mt-1"
+                  onClick={() => setPlatform({
+                    ...platform,
+                    plateforme: {
+                      ...(platform.plateforme || {}),
+                      classe_plateforme: key,
+                      module_plateforme_calcul: proposed,
+                    },
+                  })}
+                >
+                  Retenir {key} pour ks (E conv. {proposed} MPa) — sans toucher l'arase
+                </Button>
+              )
+            })()}
+            {pf2PlusFamily(platform.plateforme?.classe_plateforme || platform.plateforme?.classe_plateforme_visee || platform.classe_visee) ? (
+              <p className="mt-1 text-[10px] leading-snug text-text-muted">
+                Défaut PF2+ / PF2QS : E = 80 MPa, ks = 1/1,065. Une autre valeur saisie remplace ce défaut et reste tracée. La classe n'est pas renommée en PF2.
+              </p>
+            ) : null}
           </Field>
-          {[['module_pf', 'Module PF (MPa)'], ['poisson', 'Poisson'], ['ev2', 'EV2'], ['source', 'Source']].map(([key, label]) => (
-            <Field key={key} label={label}>
-              <Input
-                value={platform[key] ?? ''}
-                onChange={(e) => setPlatform({ ...platform, [key]: e.target.value })}
-              />
-            </Field>
-          ))}
+          <Field label="Module E arase (MPa)" hint="Young — calcul Burmister (≠ EV2, ≠ classe PF)" missing={blockingGaps.platformFields.some((item) => item.field === 'arase_e')}>
+            <Input
+              className={blockingGaps.platformFields.some((item) => item.field === 'arase_e') ? 'border-red-500 bg-red-50 ring-1 ring-red-400' : ''}
+              value={platform.arase?.E ?? platform.module_pf ?? platform.arase?.module ?? ''}
+              onChange={(e) => setPlatform({
+                ...platform,
+                module_source: 'explicit',
+                arase: { ...(platform.arase || {}), E: e.target.value, module: e.target.value, module_source: 'explicit' },
+              })}
+            />
+          </Field>
+          <Field label="EV2 objectif (MPa)" hint="Objectif de réception en tête de PF — pas un module d'arase">
+            <Input
+              value={platform.plateforme?.EV2_objectif ?? platform.plateforme?.ev2_objectif ?? ''}
+              onChange={(e) => setPlatform({
+                ...platform,
+                plateforme: { ...(platform.plateforme || {}), EV2_objectif: e.target.value },
+              })}
+            />
+          </Field>
+          <Field label="EV2 plateforme mesurée (MPa)" hint="Plaque / réception — n'alimente pas E tant que vous ne l'appliquez pas" missing={blockingGaps.platformFields.some((item) => item.field === 'ev2')}>
+            <Input
+              className={blockingGaps.platformFields.some((item) => item.field === 'ev2') ? 'border-red-500 bg-red-50 ring-1 ring-red-400' : ''}
+              value={platform.plateforme?.EV2_plateforme_mesure ?? platform.ev2 ?? ''}
+              onChange={(e) => setPlatform({
+                ...platform,
+                ev2: e.target.value,
+                plateforme: { ...(platform.plateforme || {}), EV2_plateforme_mesure: e.target.value, EV2_plateforme: e.target.value },
+              })}
+            />
+            <Button
+              size="sm"
+              className="mt-1"
+              disabled={!Number(platform.plateforme?.EV2_plateforme_mesure ?? platform.ev2)}
+              onClick={() => {
+                const n = Number(platform.plateforme?.EV2_plateforme_mesure ?? platform.ev2)
+                if (!Number.isFinite(n) || n <= 0) return
+                setPlatform({
+                  ...platform,
+                  module_source: 'from_ev2',
+                  ev2_to_e_factor: 2,
+                  arase: { ...(platform.arase || {}), E: Math.round(n * 2), module: Math.round(n * 2), module_source: 'from_ev2' },
+                })
+              }}
+            >
+              Appliquer E = 2×EV2 à l'arase
+            </Button>
+          </Field>
+          <Field label="Module PF de calcul (MPa)" hint="Seul ce module (ou la classe PF de calcul) alimente ks" missing={blockingGaps.platformFields.some((item) => item.field === 'module_plateforme_calcul')}>
+            <Input
+              className={blockingGaps.platformFields.some((item) => item.field === 'module_plateforme_calcul') ? 'border-red-500 bg-red-50 ring-1 ring-red-400' : ''}
+              value={platform.plateforme?.module_plateforme_calcul ?? ''}
+              onChange={(e) => setPlatform({
+                ...platform,
+                plateforme: { ...(platform.plateforme || {}), module_plateforme_calcul: e.target.value || null },
+              })}
+            />
+          </Field>
+          <Field label="Type de plateforme">
+            <Select
+              className="w-full"
+              value={platform.plateforme?.type_support || ''}
+              onChange={(e) => setPlatform({
+                ...platform,
+                support_designation: e.target.value === 'grave_ciment' ? 'PF traitée grave ciment — E calcul' : platform.support_designation,
+                plateforme: { ...(platform.plateforme || {}), type_support: e.target.value },
+              })}
+            >
+              <option value="">Choisir…</option>
+              <option value="granulaire">PF granulaire</option>
+              <option value="grave_ciment">PF traitée liant hydraulique / grave ciment</option>
+              <option value="autre">autre</option>
+            </Select>
+          </Field>
+          {platform.plateforme?.type_support === 'grave_ciment' ? (
+            <div className="md:col-span-2 rounded border border-[#dbe1ea] bg-[#f8fafc] px-3 py-2 text-[12px]">
+              <p className="font-semibold">PF traitée grave ciment — E calcul</p>
+              <p>Objectif projet : &gt; {platform.plateforme?.objectif_mpa || 200} MPa</p>
+              <p>Statut : Pré-dimensionnement / étude traitement à réaliser</p>
+              <p className="mt-1 text-text-muted">{platform.plateforme?.commentaire_traitement || TRAITEMENT_PF_NOTE}</p>
+              <p className="mt-1 text-text-muted">Le dosage annoncé ne fixe ni la résistance, ni le module, ni la classe, ni l&apos;épaisseur traitée.</p>
+            </div>
+          ) : null}
+          <Field label="Poisson" hint="Saisie explicite — pas de 0,35 automatique" missing={blockingGaps.platformFields.some((item) => item.field === 'poisson')}>
+            <Input
+              className={blockingGaps.platformFields.some((item) => item.field === 'poisson') ? 'border-red-500 bg-red-50 ring-1 ring-red-400' : ''}
+              value={platform.poisson ?? ''}
+              onChange={(e) => setPlatform({ ...platform, poisson: e.target.value })}
+            />
+          </Field>
+          <Field label="Source">
+            <Input
+              value={platform.source ?? ''}
+              onChange={(e) => setPlatform({ ...platform, source: e.target.value })}
+            />
+          </Field>
           <Field label="Commentaire">
             <Textarea
               rows={2}
@@ -1116,6 +1659,9 @@ export default function CalculAlizePage() {
             />
           </Field>
         </div>
+        <p className="mt-2 text-[12px] text-text-muted">
+          EV2 = réception. E arase = Young du demi-espace. La classe PF visée n’écrase pas E. Catalogue ou 2×EV2 seulement via bouton.
+        </p>
         <div className="mt-4 flex justify-end">
           <Button size="sm" onClick={() => setPopup(null)}>Fermer</Button>
         </div>

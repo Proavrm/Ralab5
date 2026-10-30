@@ -263,8 +263,6 @@ export default function RapportSituationItinerairePage() {
   const missionDate = String(searchParams.get('mission_date') || '').trim()
   const missionTechnicien = String(searchParams.get('technicien') || '').trim()
   const isJourneeMode = Boolean(missionDate && !interventionUid)
-  const isEmbed = String(searchParams.get('embed') || '').trim() === '1'
-  const hideToolbar = String(searchParams.get('hide_toolbar') || '').trim() === '1'
 
   const { data: nav, isLoading: navLoading, error: navError } = useQuery({
     queryKey: ['rapport-acces-chantier-nav', demandeUid],
@@ -593,8 +591,6 @@ export default function RapportSituationItinerairePage() {
 
   return (
     <RapportPageShell
-      embedded={isEmbed}
-      hideToolbar={hideToolbar}
       toolbar={(
         <RapportToolbar
           reportReference={reportReference}

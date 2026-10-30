@@ -1,18 +1,26 @@
 // FILE: RapportPageShell.jsx
 // Common layout shell for all report pages.
 
-function RapportPageShell({ managementHeader, toolbar, children, embedded = false, hideToolbar = false }) {
+import { useSearchParams } from 'react-router-dom'
+import { readRapportEmbedParams } from '@/lib/rapportEmbedParams'
+
+function RapportPageShell({ managementHeader, toolbar, children, embedded, hideToolbar }) {
+    const [searchParams] = useSearchParams()
+    const urlEmbed = readRapportEmbedParams(searchParams)
+    const isEmbed = embedded != null ? embedded : urlEmbed.isEmbed
+    const isHideToolbar = hideToolbar != null ? hideToolbar : urlEmbed.hideToolbar
+
     return (
-        <div className="rapport-page-shell">
+        <div className={`rapport-page-shell${isEmbed ? ' rapport-page-shell-embedded' : ''}`}>
             <div className="rapport-page-shell-inner">
-                {!embedded ? (
+                {!isEmbed ? (
                     <div className="rapport-page-interface">
                         {managementHeader}
                     </div>
                 ) : null}
 
                 <section className="rapport-work-block">
-                    {!embedded ? (
+                    {!isEmbed ? (
                         <div className="rapport-work-block-header">
                             <div>
                                 <div className="rapport-work-block-title">
@@ -25,7 +33,7 @@ function RapportPageShell({ managementHeader, toolbar, children, embedded = fals
                         </div>
                     ) : null}
 
-                    {toolbar && !hideToolbar ? (
+                    {toolbar && !isHideToolbar ? (
                         <div className="rapport-toolbar-frame">
                             {toolbar}
                         </div>
