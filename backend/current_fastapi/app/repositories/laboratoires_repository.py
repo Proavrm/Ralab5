@@ -30,10 +30,13 @@ class LaboratoiresRepository:
     def __init__(self, db_path=None):
         self.db_path = db_path or get_db_path()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self):
+        from app.core.domain_connection import bound_connection, open_domain
+
+        bound = bound_connection()
+        if bound is not None:
+            return bound
+        return open_domain("core", self.db_path)
 
     def list_all(self) -> list[LaboratoireRecord]:
         with self._connect() as conn:

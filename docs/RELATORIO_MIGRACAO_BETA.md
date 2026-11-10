@@ -76,3 +76,11 @@ Contagem PostgreSQL prevista: `core` 129, `qsse` 11, `security` 14, `reference` 
 ## Primeira importação para ralab5_beta_test
 
 A cópia consistente das oito bases SQLite está em `%LOCALAPPDATA%\RaLab5-Beta\sqlite-backups\20261110-234017`. A importação escreveu só em `ralab5_beta_test`: 159 tabelas e 19 163 registos, com o mesmo conteúdo e os mesmos identificadores. As 79 referências sem pai foram conservadas e as duas chaves `NOT VALID` foram criadas depois da carga. A base `ralab5_beta` continua na revisão `0001_beta_schemas`, sem dados de negócio. A origem continua em `4e726ec`. O relatório está em `backend/current_fastapi/postgres/import_report.json`.
+
+## Fase 3 — persistência e módulos transversais
+
+Ponto de recuperação anterior às alterações de código: `5fb121f`, etiqueta `beta-postgres-import-2026-11-10`. O motor predefinido continua a ser SQLite. `RALAB_DB_ENGINE=postgres` exige `RALAB_DB_PURPOSE` e, nesta fase, só aceita `ralab5_beta_test`. `connect_db()` recusa abrir SQLite nesse modo. As escritas de teste foram revertidas. A base `ralab5_beta` continua sem tabelas de negócio. As 79 referências sem pai continuam 66 + 13. Os 29 `employment_levels` coincidem com o SQLite. A origem continua em `4e726ec` com 86 alterações locais.
+
+`tests/test_postgres_domain.py`: 4 testes aprovados. Leituras iguais ao SQLite para utilizadores activos, papéis, regiões, agências, laboratórios, catálogos de campanha e de intervenção, affaires e estudos de referência, e contagem DST. Escritas comprovadas e depois ausentes: presença de utilizador, região `ZZTEST`, notas de laboratório e tipo de campanha `ZZTST`. O repositório legado `demandes` e `competency_repository` não entram nesta prova.
+
+A auditoria documental, só de leitura, está em `backend/current_fastapi/postgres/document_path_audit.json`. Nenhum caminho foi alterado.

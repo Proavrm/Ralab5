@@ -16,16 +16,19 @@ class ReferenceEtudesRepository:
     def _default_db_path(self) -> Path:
         return Path(__file__).resolve().parents[2] / "data" / "etudes.db"
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self):
+        from app.core.domain_connection import bound_connection, open_domain
+
+        bound = bound_connection()
+        if bound is not None:
+            return bound
+        return open_domain("reference", self.db_path)
 
     def list_rows(self, search: str = "", limit: int = 500) -> list[dict[str, Any]]:
         search_text = (search or "").strip()
         sql = """
-            SELECT id, nAffaire AS numero_etude, filiale, nomAffaire,
-                   ville, dept, maitreOuvrage, respEtude, statuAffaire
+            SELECT id, "nAffaire" AS numero_etude, filiale, "nomAffaire",
+                   ville, dept, "maitreOuvrage", "respEtude", "statuAffaire"
             FROM etudes
             WHERE 1=1
         """
@@ -34,18 +37,18 @@ class ReferenceEtudesRepository:
             sql += """
                 AND (
                     CAST(id AS TEXT) LIKE ? OR
-                    CAST(nAffaire AS TEXT) LIKE ? OR
+                    CAST("nAffaire" AS TEXT) LIKE ? OR
                     CAST(filiale AS TEXT) LIKE ? OR
-                    CAST(nomAffaire AS TEXT) LIKE ? OR
+                    CAST("nomAffaire" AS TEXT) LIKE ? OR
                     CAST(ville AS TEXT) LIKE ? OR
                     CAST(dept AS TEXT) LIKE ? OR
-                    CAST(maitreOuvrage AS TEXT) LIKE ? OR
-                    CAST(respEtude AS TEXT) LIKE ?
+                    CAST("maitreOuvrage" AS TEXT) LIKE ? OR
+                    CAST("respEtude" AS TEXT) LIKE ?
                 )
             """
             like = f"%{search_text}%"
             params.extend([like] * 8)
-        sql += ' ORDER BY nAffaire DESC, id DESC LIMIT ?'
+        sql += ' ORDER BY "nAffaire" DESC, id DESC LIMIT ?'
         params.append(max(1, min(int(limit or 500), 5000)))
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()

@@ -58,10 +58,13 @@ class OrgRepository:
     def __init__(self, db_path=None):
         self.db_path = db_path or get_db_path()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self):
+        from app.core.domain_connection import bound_connection, open_domain
+
+        bound = bound_connection()
+        if bound is not None:
+            return bound
+        return open_domain("core", self.db_path)
 
     def ensure_schema(self, conn: sqlite3.Connection) -> None:
         conn.executescript(ORG_DDL)
@@ -257,11 +260,14 @@ def _rename_security_service_code(old: str, new: str, security_db_path: Path | N
         from app.repositories.security_repository import SecurityRepository
 
         security_db_path = SecurityRepository().db_path
-    if not security_db_path.exists():
+    from app.core.db_engine import selected_engine
+    from app.core.domain_connection import open_domain
+
+    if selected_engine() == "sqlite" and not security_db_path.exists():
         return 0
 
     updated = 0
-    with sqlite3.connect(str(security_db_path)) as conn:
+    with open_domain("security", security_db_path) as conn:
         tables = [
             str(row[0])
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")

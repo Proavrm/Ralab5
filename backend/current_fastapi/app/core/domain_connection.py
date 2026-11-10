@@ -1,0 +1,355 @@
+"""Ligação por domínio, SQLite ou PostgreSQL.
+
+SQLite continua a ser o caminho predefinido. Com RALAB_DB_ENGINE=postgres
+esta camada nunca abre um ficheiro SQLite e fixa o search_path do schema.
+"""
+from __future__ import annotations
+
+import contextvars
+import os
+import re
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+from app.core.db_engine import PostgresAccessError, selected_engine
+from app.core.postgres_engine import get_engine, resolve_purpose
+
+SCHEMAS = {
+    "core": "core",
+    "qsse": "qsse",
+    "security": "security",
+    "reference": "reference",
+}
+
+_BOUND: contextvars.ContextVar[object | None] = contextvars.ContextVar("ralab_bound_connection", default=None)
+
+_DATETIME_SQL = "(to_char((CURRENT_TIMESTAMP AT TIME ZONE 'UTC'), 'YYYY-MM-DD HH24:MI:SS'))"
+_TABLE_INFO = re.compile(r'^\s*PRAGMA\s+table_info\(\s*"?([A-Za-z_][A-Za-z0-9_]*)"?\s*\)\s*$', re.IGNORECASE)
+_PRAGMA_IGNORED = re.compile(r"^\s*PRAGMA\s+(foreign_keys|journal_mode)\b", re.IGNORECASE)
+_SQLITE_MASTER = re.compile(
+    r"""SELECT\s+name\s+FROM\s+sqlite_master\s+WHERE\s+type\s*=\s*(?:'table'|"table")""",
+    re.IGNORECASE,
+)
+_TABLE_INFO_SQL = """
+SELECT
+    columns.ordinal_position - 1 AS cid,
+    columns.column_name AS name,
+    columns.data_type AS type,
+    CASE WHEN columns.is_nullable = 'NO' THEN 1 ELSE 0 END AS notnull,
+    columns.column_default AS dflt_value,
+    CASE WHEN keys.column_name IS NULL THEN 0 ELSE 1 END AS pk
+FROM information_schema.columns AS columns
+LEFT JOIN (
+    SELECT usage.column_name
+    FROM information_schema.table_constraints AS constraints
+    JOIN information_schema.key_column_usage AS usage
+      ON constraints.constraint_name = usage.constraint_name
+     AND constraints.table_schema = usage.table_schema
+     AND constraints.table_name = usage.table_name
+    WHERE constraints.constraint_type = 'PRIMARY KEY'
+      AND constraints.table_schema = current_schema()
+      AND constraints.table_name = %s
+) AS keys ON keys.column_name = columns.column_name
+WHERE columns.table_schema = current_schema()
+  AND columns.table_name = %s
+ORDER BY columns.ordinal_position
+"""
+
+
+def refuse_original_sqlite(path: Path) -> None:
+    parts = set(path.resolve().parts)
+    if "RaLab5" in parts and "RaLab5-Beta" not in parts:
+        raise PostgresAccessError("A ligação recusa um ficheiro da instalação RaLab5 original.")
+
+
+def translate_sql(sql: str) -> tuple[str, tuple | None]:
+    """Traduz o SQL usado pelos módulos transversais.
+
+    O segundo valor é uma substituição completa dos parâmetros quando a
+    frase SQLite não tem equivalente directo. None mantém os parâmetros.
+    """
+    if _PRAGMA_IGNORED.match(sql):
+        return "SELECT 1", ()
+    table_info = _TABLE_INFO.match(sql)
+    if table_info:
+        name = table_info.group(1)
+        return _TABLE_INFO_SQL, (name, name)
+    if _SQLITE_MASTER.search(sql):
+        sql = _SQLITE_MASTER.sub(
+            "SELECT table_name AS name FROM information_schema.tables "
+            "WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'",
+            sql,
+        )
+    lines = []
+    for line in sql.splitlines():
+        if re.search(r"\bORDER\s+BY\b", line, flags=re.IGNORECASE):
+            line = re.sub(
+                r'((?:"[^"]+"|[A-Za-z_][\w\.]*)+)\s+COLLATE\s+NOCASE',
+                r"LOWER(\1)",
+                line,
+                flags=re.IGNORECASE,
+            )
+        else:
+            line = re.sub(r"\s+COLLATE\s+NOCASE", "", line, flags=re.IGNORECASE)
+        lines.append(line)
+    sql = "\n".join(lines)
+    sql = re.sub(r"\s+AUTOINCREMENT\b", "", sql, flags=re.IGNORECASE)
+    sql = re.sub(r"\(datetime\('now'\)\)|datetime\('now'\)", _DATETIME_SQL, sql, flags=re.IGNORECASE)
+    if re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", sql, flags=re.IGNORECASE):
+        sql = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", sql, count=1, flags=re.IGNORECASE)
+        if not re.search(r"\bON\s+CONFLICT\b", sql, flags=re.IGNORECASE):
+            sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+    return _placeholders(sql), None
+
+
+def _placeholders(sql: str) -> str:
+    output: list[str] = []
+    index = 0
+    quote = ""
+    while index < len(sql):
+        character = sql[index]
+        if quote:
+            output.append(character)
+            if character == quote:
+                if index + 1 < len(sql) and sql[index + 1] == quote:
+                    output.append(sql[index + 1])
+                    index += 2
+                    continue
+                quote = ""
+            index += 1
+            continue
+        if character in {"'", '"'}:
+            quote = character
+            output.append(character)
+        elif character == "%":
+            output.append("%%")
+        elif character == "?":
+            output.append("%s")
+        else:
+            output.append(character)
+        index += 1
+    return "".join(output)
+
+
+def _split_script(sql: str) -> list[str]:
+    parts: list[str] = []
+    buffer: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(sql):
+        character = sql[index]
+        if quote:
+            buffer.append(character)
+            if character == quote:
+                if index + 1 < len(sql) and sql[index + 1] == quote:
+                    buffer.append(sql[index + 1])
+                    index += 2
+                    continue
+                quote = ""
+            index += 1
+            continue
+        if character in {"'", '"'}:
+            quote = character
+            buffer.append(character)
+        elif character == ";":
+            statement = "".join(buffer).strip()
+            if statement:
+                parts.append(statement)
+            buffer = []
+        else:
+            buffer.append(character)
+        index += 1
+    tail = "".join(buffer).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+class CompatRow:
+    def __init__(self, columns: list[str], values: tuple):
+        self._columns = columns
+        self._values = values
+
+    def keys(self) -> list[str]:
+        return list(self._columns)
+
+    def __iter__(self):
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return self._values[key]
+        return self._values[self._columns.index(key)]
+
+
+class CompatCursor:
+    def __init__(self, rows: list[CompatRow], rowcount: int, lastrowid: int | None):
+        self._rows = rows
+        self.rowcount = rowcount
+        self.lastrowid = lastrowid
+
+    def fetchall(self) -> list[CompatRow]:
+        return list(self._rows)
+
+    def fetchone(self) -> CompatRow | None:
+        return self._rows.pop(0) if self._rows else None
+
+
+class PostgresDomainConnection:
+    def __init__(self, raw, *, rollback_on_success: bool):
+        self._raw = raw
+        self._rollback_on_success = rollback_on_success
+        self.row_factory = None
+
+    def execute(self, sql: str, params=None) -> CompatCursor:
+        translated, replacement = translate_sql(sql)
+        arguments = replacement if replacement is not None else tuple(params or ())
+        cursor = self._raw.execute(translated, arguments)
+        columns = [item.name for item in cursor.description] if cursor.description else []
+        rows = [CompatRow(columns, tuple(row)) for row in cursor.fetchall()] if columns else []
+        return CompatCursor(rows, cursor.rowcount, self._inserted_id(translated))
+
+    def executemany(self, sql: str, seq) -> CompatCursor:
+        translated, replacement = translate_sql(sql)
+        if replacement is not None:
+            raise PostgresAccessError("executemany não se aplica a uma frase PRAGMA.")
+        cursor = self._raw.cursor()
+        try:
+            cursor.executemany(translated, [tuple(params) for params in seq])
+            rowcount = cursor.rowcount
+        finally:
+            cursor.close()
+        return CompatCursor([], rowcount, None)
+
+    def executescript(self, sql: str) -> None:
+        for statement in _split_script(sql):
+            self.execute(statement)
+
+    def commit(self) -> None:
+        self._raw.commit()
+
+    def rollback(self) -> None:
+        self._raw.rollback()
+
+    def close(self) -> None:
+        try:
+            self._raw.rollback()
+            self._raw.execute("SET search_path TO public")
+            self._raw.commit()
+        finally:
+            self._raw.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        try:
+            if exc_type is not None or self._rollback_on_success:
+                self.rollback()
+            else:
+                self.commit()
+        finally:
+            self.close()
+        return False
+
+    def _inserted_id(self, sql: str) -> int | None:
+        if not sql.lstrip().upper().startswith("INSERT"):
+            return None
+        self._raw.execute("SAVEPOINT ralab_last_id")
+        try:
+            row = self._raw.execute("SELECT lastval()").fetchone()
+        except Exception:
+            self._raw.execute("ROLLBACK TO SAVEPOINT ralab_last_id")
+            self._raw.execute("RELEASE SAVEPOINT ralab_last_id")
+            return None
+        self._raw.execute("RELEASE SAVEPOINT ralab_last_id")
+        return int(row[0]) if row and row[0] is not None else None
+
+
+class ReusedConnection:
+    """Encaminha chamadas para uma transação exterior, sem a concluir."""
+
+    def __init__(self, connection: PostgresDomainConnection):
+        self._connection = connection
+
+    def execute(self, sql: str, params=None) -> CompatCursor:
+        return self._connection.execute(sql, params)
+
+    def executemany(self, sql: str, seq) -> CompatCursor:
+        return self._connection.executemany(sql, seq)
+
+    def executescript(self, sql: str) -> None:
+        self._connection.executescript(sql)
+
+    def commit(self) -> None:
+        return None
+
+    def rollback(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        return False
+
+
+def relation_exists(connection, name: str) -> bool:
+    if isinstance(connection, (PostgresDomainConnection, ReusedConnection)):
+        row = connection.execute("SELECT to_regclass(?)", (name,)).fetchone()
+        return bool(row and row[0])
+    row = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (name,),
+    ).fetchone()
+    return row is not None
+
+
+def bound_connection() -> ReusedConnection | None:
+    return _BOUND.get()
+
+
+@contextmanager
+def use_bound_connection(connection: PostgresDomainConnection) -> Iterator[None]:
+    token = _BOUND.set(ReusedConnection(connection))
+    try:
+        yield
+    finally:
+        _BOUND.reset(token)
+
+
+def open_domain(domain: str, sqlite_path: Path | str | None = None, *, purpose: str | None = None, rollback: bool = False):
+    if domain not in SCHEMAS:
+        raise PostgresAccessError(f"Domínio desconhecido: {domain}")
+    if selected_engine() == "sqlite":
+        if rollback:
+            raise PostgresAccessError("A reversão controlada aplica-se apenas ao PostgreSQL de testes.")
+        if sqlite_path is None:
+            raise PostgresAccessError(f"Falta o caminho SQLite do domínio {domain}.")
+        path = Path(sqlite_path)
+        refuse_original_sqlite(path)
+        connection = sqlite3.connect(str(path))
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
+    chosen = resolve_purpose(purpose)
+    raw = get_engine(chosen).raw_connection()
+    try:
+        name = raw.execute("SELECT current_database()").fetchone()[0]
+        allowed = name == "ralab5_beta_test" or os.environ.get("RALAB_ALLOW_DEV_DATABASE") == "1"
+        if not allowed:
+            raise PostgresAccessError(f"Esta fase só aceita ralab5_beta_test; recebeu {name}.")
+        raw.execute(f"SET search_path TO {SCHEMAS[domain]}, public")
+    except Exception:
+        raw.close()
+        raise
+    return PostgresDomainConnection(raw, rollback_on_success=rollback)

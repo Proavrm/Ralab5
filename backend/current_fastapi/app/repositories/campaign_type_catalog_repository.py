@@ -5,7 +5,7 @@ import re
 import sqlite3
 from datetime import datetime
 
-from app.core.database import connect_db, get_db_path
+from app.core.database import get_db_path
 
 _GENERIC_DESCRIPTION = (
     "Modèle générique — précisez le périmètre dans le nom et la description de la campagne."
@@ -107,9 +107,17 @@ class CampaignTypeCatalogRepository:
         self.db_path = db_path or get_db_path()
 
     def _connect(self):
-        conn = connect_db(self.db_path)
-        self.ensure_schema(conn)
-        return conn
+        from app.core.domain_connection import bound_connection, open_domain, relation_exists
+
+        bound = bound_connection()
+        if bound is not None:
+            if not relation_exists(bound, "campaign_type_catalog"):
+                self.ensure_schema(bound)
+            return bound
+        connection = open_domain("core", self.db_path)
+        if not relation_exists(connection, "campaign_type_catalog"):
+            self.ensure_schema(connection)
+        return connection
 
     def _now(self) -> str:
         return datetime.now().strftime("%Y-%m-%d %H:%M:%S")

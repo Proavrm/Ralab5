@@ -146,10 +146,13 @@ class DstRepository:
         data: dict[str, Any] = {col: row[col] for col in columns}
         return DstRecord(row_id=int(row["__row_id__"]), data=data)
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self):
+        from app.core.domain_connection import bound_connection, open_domain
+
+        bound = bound_connection()
+        if bound is not None:
+            return bound
+        return open_domain("reference", self.db_path)
 
     @staticmethod
     def _quote(name: str) -> str:

@@ -1,7 +1,7 @@
 """Ligação PostgreSQL opcional.
 
-O motor predefinido da aplicação continua a ser SQLite. Nada neste módulo
-é importado pelo arranque atual.
+O motor predefinido da aplicação continua a ser SQLite. Este módulo só é
+usado quando um módulo adaptado pede explicitamente PostgreSQL.
 """
 from __future__ import annotations
 
@@ -14,19 +14,24 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.db_engine import PostgresAccessError, selected_engine
+
 ORIGINAL_MARKER = f"{os.sep}RaLab5{os.sep}"
 BETA_MARKER = f"{os.sep}RaLab5-Beta{os.sep}"
 
-
-class PostgresAccessError(RuntimeError):
-    """Erro de ligação, transação ou configuração PostgreSQL da Beta."""
+__all__ = ["PostgresAccessError", "database_url", "get_engine", "postgres_transaction", "resolve_purpose", "selected_engine"]
 
 
-def selected_engine() -> str:
-    value = os.environ.get("RALAB_DB_ENGINE", "sqlite").strip().lower() or "sqlite"
-    if value not in {"sqlite", "postgres"}:
-        raise PostgresAccessError("RALAB_DB_ENGINE deve ser sqlite ou postgres.")
-    return value
+def resolve_purpose(purpose: str | None = None) -> str:
+    """Com PostgreSQL, a finalidade tem de ser explícita.
+
+    Nesta fase a base de desenvolvimento não é um destino aceite, salvo
+    RALAB_ALLOW_DEV_DATABASE=1. Os testes usam purpose='test'.
+    """
+    chosen = (purpose or os.environ.get("RALAB_DB_PURPOSE", "")).strip().lower()
+    if selected_engine() == "postgres" and not chosen:
+        raise PostgresAccessError("RALAB_DB_PURPOSE é obrigatório quando o motor é postgres.")
+    return chosen or "development"
 
 
 def database_url(purpose: str = "development") -> str:

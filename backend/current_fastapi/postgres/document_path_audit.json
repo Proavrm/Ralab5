@@ -1,0 +1,272 @@
+{
+  "writes_files": false,
+  "writes_database": false,
+  "verdicts": {
+    "presente_na_beta": 1346,
+    "nome_sem_ficheiro": 801,
+    "absoluto_indisponivel": 48,
+    "absoluto_existente": 2,
+    "nome_com_ficheiro_na_beta": 1222,
+    "original_com_equivalente_beta": 5,
+    "norma_fora_da_beta": 333,
+    "sharepoint": 4
+  },
+  "by_column": {
+    "core.avis_templates.docx_style_path|presente_na_beta": 1,
+    "core.calculation_change_log.field_path|nome_sem_ficheiro": 418,
+    "core.demande_documents.stored_path|nome_sem_ficheiro": 1,
+    "core.demande_documents.stored_path|presente_na_beta": 76,
+    "core.demandes.dossier_path|absoluto_existente": 1,
+    "core.demandes.dossier_path|absoluto_indisponivel": 24,
+    "core.historical_import_batches.folder_path|presente_na_beta": 2,
+    "core.historical_import_files.file_name|nome_com_ficheiro_na_beta": 1220,
+    "core.historical_import_files.file_path|presente_na_beta": 1220,
+    "core.qualite_equipment_reprise_backup.backup_path|original_com_equivalente_beta": 1,
+    "core.qualite_metrology_documents.file_name|nome_sem_ficheiro": 48,
+    "core.qualite_metrology_documents.stored_path|nome_sem_ficheiro": 1,
+    "core.qualite_metrology_documents.stored_path|presente_na_beta": 47,
+    "core.qualite_norme_documents.file_name|nome_sem_ficheiro": 333,
+    "core.qualite_norme_documents.relative_path|norma_fora_da_beta": 333,
+    "qsse.qsse_analysis_documents.stored_name|nome_com_ficheiro_na_beta": 1,
+    "qsse.qsse_documents.stored_name|nome_com_ficheiro_na_beta": 1,
+    "reference.demandes.dossier_path_actuel|absoluto_existente": 1,
+    "reference.demandes.dossier_path_actuel|absoluto_indisponivel": 24,
+    "reference.reference_sync_state.backup_path|original_com_equivalente_beta": 2,
+    "reference.reference_sync_state.file_path|original_com_equivalente_beta": 2,
+    "security.sharepoint_contexts.base_path|sharepoint": 4
+  },
+  "examples": {
+    "presente_na_beta": [
+      {
+        "table": "core.avis_templates",
+        "column": "docx_style_path",
+        "path": "...\\2025-RA-008-D0054-NT0002.docx"
+      },
+      {
+        "table": "core.demande_documents",
+        "column": "stored_path",
+        "path": "...\\plan_situation__Rue_de_Savoie_Le_Capas_Le_Perrin_Loire-sur-Rhône__20260619__20260619_123810.png"
+      },
+      {
+        "table": "core.demande_documents",
+        "column": "stored_path",
+        "path": "...\\itineraire__Rue_de_Savoie_Le_Capas_Le_Perrin_Loire-sur-Rhône__20260619.png"
+      },
+      {
+        "table": "core.demande_documents",
+        "column": "stored_path",
+        "path": "...\\EGIS_CNR8_PRO DCE_PG200_PLAN REVETEMENTS ET SIGNALISATIONS_B.png"
+      },
+      {
+        "table": "core.demande_documents",
+        "column": "stored_path",
+        "path": "...\\plan_situation__Boulevard_du_Rhône_Lotissement_dEstressin_Vienne__20260622.png"
+      },
+      {
+        "table": "core.demande_documents",
+        "column": "stored_path",
+        "path": "...\\itineraire__Boulevard_du_Rhône_Lotissement_dEstressin_Vienne__20260619.png"
+      }
+    ],
+    "nome_sem_ficheiro": [
+      {
+        "table": "core.calculation_change_log",
+        "column": "field_path",
+        "path": "...\\update"
+      },
+      {
+        "table": "core.calculation_change_log",
+        "column": "field_path",
+        "path": "...\\update"
+      },
+      {
+        "table": "core.calculation_change_log",
+        "column": "field_path",
+        "path": "...\\update"
+      },
+      {
+        "table": "core.calculation_change_log",
+        "column": "field_path",
+        "path": "...\\update"
+      },
+      {
+        "table": "core.calculation_change_log",
+        "column": "field_path",
+        "path": "...\\update"
+      },
+      {
+        "table": "core.calculation_change_log",
+        "column": "field_path",
+        "path": "...\\update"
+      }
+    ],
+    "absoluto_indisponivel": [
+      {
+        "table": "core.demandes",
+        "column": "dossier_path",
+        "path": "...\\2025-RA-001-EXP - LA BALME LES GROTTES ((38)) - BIOMERIEUX - TWINS Lot 1 - 2025-10-14"
+      },
+      {
+        "table": "core.demandes",
+        "column": "dossier_path",
+        "path": "...\\2025-RA-002-ETU - RIOM ((63)) - SOBECA - Nouveau site SOBECA - 2025-03-12"
+      },
+      {
+        "table": "core.demandes",
+        "column": "dossier_path",
+        "path": "...\\2025-RA-003-ETU - CLERMONT FERRAND ((63)) - MFPM - Mistral Site Michelin Les Gravanches - 2025-11-18"
+      },
+      {
+        "table": "core.demandes",
+        "column": "dossier_path",
+        "path": "...\\2025-RA-004-EXP - LA RICAMARIE (42) - DIRCE - RN88 - PI Croix de l'Horme - 2025-12-11"
+      },
+      {
+        "table": "core.demandes",
+        "column": "dossier_path",
+        "path": "...\\2025-RA-005-ETU - LORETTE ((42)) - ZAC COTE GRANGER - LOT n°2 - 2025-06-11"
+      },
+      {
+        "table": "core.demandes",
+        "column": "dossier_path",
+        "path": "...\\2025-RA-006-ETU - Lyon Métropole Habitat - ZAC des Terrasses – secteur “La Clairière - 2025-12-11"
+      }
+    ],
+    "absoluto_existente": [
+      {
+        "table": "core.demandes",
+        "column": "dossier_path",
+        "path": "...\\2026-RA-011 - Saint Vulbas (69) - NR1111 - Planche d'essai terrassement Bugey"
+      },
+      {
+        "table": "reference.demandes",
+        "column": "dossier_path_actuel",
+        "path": "...\\2026-RA-011 - Saint Vulbas (69) - NR1111 - Planche d'essai terrassement Bugey"
+      }
+    ],
+    "nome_com_ficheiro_na_beta": [
+      {
+        "table": "core.historical_import_files",
+        "column": "file_name",
+        "path": "...\\carresoie1.xlsx"
+      },
+      {
+        "table": "core.historical_import_files",
+        "column": "file_name",
+        "path": "...\\GRANDLYON1.xlsx"
+      },
+      {
+        "table": "core.historical_import_files",
+        "column": "file_name",
+        "path": "...\\Analyses pollution - Seuils 1_2_3 - Vaulx en Velin TASE.xlsx"
+      },
+      {
+        "table": "core.historical_import_files",
+        "column": "file_name",
+        "path": "...\\Analyses pollution - Vaulx en Velin TASE.xlsx"
+      },
+      {
+        "table": "core.historical_import_files",
+        "column": "file_name",
+        "path": "...\\Analyses pollution - Vaulx en Velin TASE.xlsx"
+      },
+      {
+        "table": "core.historical_import_files",
+        "column": "file_name",
+        "path": "...\\Analyses pollution - Vaulx en Velin TASE.xlsx"
+      }
+    ],
+    "original_com_equivalente_beta": [
+      {
+        "table": "core.qualite_equipment_reprise_backup",
+        "column": "backup_path",
+        "path": "...\\RaLab5\\backend\\current_fastapi\\data\\backups\\parc_avant_reprise_20261008T125310.db"
+      },
+      {
+        "table": "reference.reference_sync_state",
+        "column": "file_path",
+        "path": "...\\RaLab5\\storage\\references\\etudes\\DEPA_Tableau de bord_upload_20260804_111629.xlsx"
+      },
+      {
+        "table": "reference.reference_sync_state",
+        "column": "backup_path",
+        "path": "...\\RaLab5\\backend\\current_fastapi\\data\\backups\\etudes_etudes_20260804_111633.db"
+      },
+      {
+        "table": "reference.reference_sync_state",
+        "column": "file_path",
+        "path": "...\\RaLab5\\storage\\references\\affaires\\LISTE AFFAIRES_upload_20261109_155147.xlsx"
+      },
+      {
+        "table": "reference.reference_sync_state",
+        "column": "backup_path",
+        "path": "...\\RaLab5\\backend\\current_fastapi\\data\\backups\\affaires_affaires_20261109_155148.db"
+      }
+    ],
+    "norma_fora_da_beta": [
+      {
+        "table": "core.qualite_norme_documents",
+        "column": "relative_path",
+        "path": "...\\NF EN 13255 - Géotextiles et produits apparentés - Caractéristiques requises pour l'utilisation dans la construction de canaux.pdf"
+      },
+      {
+        "table": "core.qualite_norme_documents",
+        "column": "relative_path",
+        "path": "...\\NF EN 13256 - Géotextiles et produits apparentés - Caractéristiques requises pour l'utilisation dans la construction de tunnels et de structures souterraines.pdf"
+      },
+      {
+        "table": "core.qualite_norme_documents",
+        "column": "relative_path",
+        "path": "...\\NF EN 13257 - Géotextiles et produits apparentés - Caractéristiques requises pour l'utilisation dans les ouvrages d'enfouissement des déchets solides.pdf"
+      },
+      {
+        "table": "core.qualite_norme_documents",
+        "column": "relative_path",
+        "path": "...\\NF EN 13265 - Géotextiles et produits apparentés - Caractéristiques requises pour l'utilisation dans les projets de confinement de déchets liquides.pdf"
+      },
+      {
+        "table": "core.qualite_norme_documents",
+        "column": "relative_path",
+        "path": "...\\NF EN 13719 Géosynthétiques - Détermination de l'efficacité de protection à long terme des géosynthétiques en contact avec les géomembranes.pdf"
+      },
+      {
+        "table": "core.qualite_norme_documents",
+        "column": "relative_path",
+        "path": "...\\NF EN ISO 9863-1 Géosynthétiques - Détermination de l'épaisseur à des pressions spécifiées - Partie 1 couches individuelles.pdf"
+      }
+    ],
+    "sharepoint": [
+      {
+        "table": "security.sharepoint_contexts",
+        "column": "base_path",
+        "path": "...\\RST"
+      },
+      {
+        "table": "security.sharepoint_contexts",
+        "column": "base_path",
+        "path": "...\\Laboratoire"
+      },
+      {
+        "table": "security.sharepoint_contexts",
+        "column": "base_path",
+        "path": "...\\Etudes"
+      },
+      {
+        "table": "security.sharepoint_contexts",
+        "column": "base_path",
+        "path": "...\\Consultation"
+      }
+    ]
+  },
+  "interpretation": {
+    "nome_com_ficheiro_na_beta": "Nome sem directório, mas o ficheiro existe no armazenamento da Beta. Falta o directório na referência.",
+    "nome_sem_ficheiro": "Nome sem directório e sem ficheiro correspondente na Beta. Referência indisponível.",
+    "norma_fora_da_beta": "Caminho relativo de norma. A biblioteca Normes não está na árvore da Beta.",
+    "absoluto_existente": "Caminho absoluto exterior que existe neste computador. Válido localmente, precisa de adaptação antes de outro posto.",
+    "absoluto_indisponivel": "Caminho absoluto exterior que não existe neste computador.",
+    "original_com_equivalente_beta": "Aponta para o RaLab5 original, e o mesmo caminho relativo existe na Beta.",
+    "original_sem_equivalente": "Aponta para o RaLab5 original e não foi encontrado na Beta.",
+    "sharepoint": "Referência lógica SharePoint, não é um ficheiro local.",
+    "presente_na_beta": "Caminho que já resolve para um ficheiro da Beta."
+  }
+}

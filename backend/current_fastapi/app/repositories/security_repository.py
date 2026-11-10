@@ -69,19 +69,35 @@ class SecurityRepository:
         return Path(__file__).resolve().parents[2] / "data" / "security.db"
 
     def _connect(self) -> sqlite3.Connection:
-        if not self.db_path.exists():
+        from app.core.db_engine import selected_engine
+        from app.core.domain_connection import bound_connection, open_domain
+
+        bound = bound_connection()
+        if bound is not None:
+            self._ensure_schema_updates(bound)
+            return bound
+        if selected_engine() == "sqlite" and not self.db_path.exists():
             raise FileNotFoundError(
                 f"Base de sécurité introuvable : {self.db_path}\n"
                 "Lance d'abord le script tools/init_security_db.py"
             )
-
-        connection = sqlite3.connect(self.db_path)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
+        connection = open_domain("security", self.db_path)
         self._ensure_schema_updates(connection)
         return connection
 
     def _ensure_schema_updates(self, connection: sqlite3.Connection) -> None:
+        from app.core.db_engine import selected_engine
+
+        if selected_engine() == "postgres":
+            connection.executemany(
+                """
+                INSERT OR IGNORE INTO employment_levels (employment_level_code, label, sort_order)
+                VALUES (?, ?, ?)
+                """,
+                EMPLOYMENT_LEVELS,
+            )
+            connection.commit()
+            return
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS employment_levels (

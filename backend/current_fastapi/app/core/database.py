@@ -1589,6 +1589,13 @@ def get_qsse_db_path() -> Path:
 
 
 def connect_db(db_path: Path | None = None) -> sqlite3.Connection:
+    from app.core.db_engine import PostgresAccessError, selected_engine
+
+    if selected_engine() == "postgres":
+        raise PostgresAccessError(
+            "RALAB_DB_ENGINE=postgres recusa uma ligação SQLite. "
+            "Os módulos ainda não adaptados não podem arrancar neste modo."
+        )
     path = db_path or get_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
