@@ -50,3 +50,19 @@ Os scripts de arranque e de proxy da Beta deixam de usar a porta 8000 e deixam d
 PostgreSQL não está instalado nesta máquina e o Docker também não. A configuração preparada usa PostgreSQL 16 nativo no Windows para o desenvolvimento, com as bases `ralab5_beta` e `ralab5_beta_test`, o porto local `54329` quando se usar o compose, e os schemas vazios `core`, `qsse`, `security` e `reference`. A revisão Alembic `0001_beta_schemas` só cria esses schemas. Nenhuma linha SQLite foi transferida e o Alembic não foi executado.
 
 Verificação: `http://127.0.0.1:8010/api/status` e o proxy Vite `http://127.0.0.1:5174/api/status` responderam `version=0.1.0-beta.1`, `frontend_built=true`, `auth_mode=passwordless`. A página em `8010` serve o HTML `RaLab5`. A instalação original em `8000` continuou em `version=0.3.1` e `auth_mode=proxy`. Os pedidos observados no browser foram para `127.0.0.1:5174`, e a API Beta registou esses pedidos em `8010`.
+
+## PostgreSQL 16.15 local
+
+Não existia outra instância PostgreSQL. A sessão atual não é administrador, por isso o servidor não foi registado como serviço Windows. O cluster da Beta está em `%LOCALAPPDATA%\RaLab5-Beta\postgres\data`, executado por `pg_ctl`, e escuta apenas `127.0.0.1:54329`.
+
+Bases `ralab5_beta` (oid 16385) e `ralab5_beta_test` (oid 16386). Utilizador `ralab5_beta`, sem superutilizador e sem permissão para criar bases ou papéis. Credenciais em `backend/current_fastapi/.env.postgres`, ignorado pelo Git.
+
+Alembic `0001_beta_schemas` foi aplicado às duas bases. Cada uma tem os schemas `core`, `qsse`, `security` e `reference`. A única tabela é `public.alembic_version`. Nenhum dado SQLite foi transferido.
+
+Uma ligação sem palavra-passe é recusada. A ligação a `192.168.1.18:54329` não abre. A API Beta voltou a arrancar com SQLite e foi parada depois do teste. O ponto Git `03ee774` e a etiqueta `beta-isolation-2026-11-10` mantêm-se. A origem continua em `4e726ec` com 86 alterações locais.
+
+Para sobreviver a um reinício como serviço Windows, numa consola elevada:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\register_postgres_beta_service.ps1
+```
