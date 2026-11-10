@@ -53,7 +53,7 @@ Verificação: `http://127.0.0.1:8010/api/status` e o proxy Vite `http://127.0.0
 
 ## PostgreSQL 16.15 local
 
-Não existia outra instância PostgreSQL. A sessão atual não é administrador, por isso o servidor não foi registado como serviço Windows. O cluster da Beta está em `%LOCALAPPDATA%\RaLab5-Beta\postgres\data`, executado por `pg_ctl`, e escuta apenas `127.0.0.1:54329`.
+Não existia outra instância PostgreSQL. O serviço Windows `ralab5-beta-pg16` está registado com arranque automático. A ligação local `127.0.0.1:54329` responde. Esta revisão não voltou a registar nem reiniciou o serviço. O cluster da Beta está em `%LOCALAPPDATA%\RaLab5-Beta\postgres\data` e escuta apenas `127.0.0.1:54329`.
 
 Bases `ralab5_beta` (oid 16385) e `ralab5_beta_test` (oid 16386). Utilizador `ralab5_beta`, sem superutilizador e sem permissão para criar bases ou papéis. Credenciais em `backend/current_fastapi/.env.postgres`, ignorado pelo Git.
 
@@ -61,8 +61,18 @@ Alembic `0001_beta_schemas` foi aplicado às duas bases. Cada uma tem os schemas
 
 Uma ligação sem palavra-passe é recusada. A ligação a `192.168.1.18:54329` não abre. A API Beta voltou a arrancar com SQLite e foi parada depois do teste. O ponto Git `03ee774` e a etiqueta `beta-isolation-2026-11-10` mantêm-se. A origem continua em `4e726ec` com 86 alterações locais.
 
-Para sobreviver a um reinício como serviço Windows, numa consola elevada:
+## Preparação da migração PostgreSQL
 
-```
-powershell -ExecutionPolicy Bypass -File scripts\register_postgres_beta_service.ps1
-```
+Ponto anterior a esta fase: `8df0063`, etiqueta `beta-postgres-ready-2026-11-10`. O inventário só de leitura cobre 222 tabelas nas oito bases. 128 têm linhas. A revisão Alembic `0002_beta_structures` cria as tabelas vazias apenas em `ralab5_beta_test`. A base `ralab5_beta` permanece em `0001_beta_schemas`, sem tabelas de negócio. A transferência SQLite não foi executada. A origem continua em `4e726ec`.
+
+## Revisão da estrutura antes da importação
+
+O schema `qsse` fica com 11 tabelas: as seis do runtime (`qsse_import_runs`, `qsse_records`, `qsse_documents`, `qsse_rex_drafts`, `qsse_analysis_documents`, `qsse_meetings`) e cinco catálogos históricos que têm linhas e diferem de `core` (`agences`, `laboratoires`, `org_regions`, `campaign_type_catalog`, `intervention_type_catalog`). As 63 tabelas LIMS vazias de `qsse.db` não são criadas no PostgreSQL. O ficheiro SQLite permanece intacto e as tabelas operacionais homónimas continuam em `core`.
+
+As 79 referências sem pai ficam nas tabelas `qualite_metrology_check_item` (66) e `qualite_norme_document_familles` (13). Não há chave estrangeira na estrutura inicial. `postgres/post_import_invalid_fks.sql` acrescenta as duas restrições `NOT VALID` só depois da importação. Essa forma não revê as linhas já gravadas e passa a recusar inserções novas. `VALIDATE CONSTRAINT` não deve ser executado.
+
+Contagem PostgreSQL prevista: `core` 129, `qsse` 11, `security` 14, `reference` 5.
+
+## Primeira importação para ralab5_beta_test
+
+A cópia consistente das oito bases SQLite está em `%LOCALAPPDATA%\RaLab5-Beta\sqlite-backups\20261110-234017`. A importação escreveu só em `ralab5_beta_test`: 159 tabelas e 19 163 registos, com o mesmo conteúdo e os mesmos identificadores. As 79 referências sem pai foram conservadas e as duas chaves `NOT VALID` foram criadas depois da carga. A base `ralab5_beta` continua na revisão `0001_beta_schemas`, sem dados de negócio. A origem continua em `4e726ec`. O relatório está em `backend/current_fastapi/postgres/import_report.json`.

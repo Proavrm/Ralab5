@@ -1,0 +1,52 @@
+{
+  "ordem": [
+    {
+      "modulo": "security",
+      "schema": "security",
+      "fonte": "security.db",
+      "tabelas": 14,
+      "linhas": 289,
+      "porque": "Autenticação e permissões. Poucas tabelas e sem as 79 relações inválidas."
+    },
+    {
+      "modulo": "reference",
+      "schema": "reference",
+      "fonte": ["affaires.db", "etudes.db", "demandes.db", "dst.db", "reference_sync.db"],
+      "tabelas": 5,
+      "linhas": 2457,
+      "porque": "Cada base tem uma tabela. Não há colisão de nomes."
+    },
+    {
+      "modulo": "qsse",
+      "schema": "qsse",
+      "fonte": "qsse.db",
+      "tabelas": 11,
+      "excluidas_vazias": 63,
+      "runtime": ["qsse_records", "qsse_rex_drafts", "qsse_import_runs", "qsse_meetings", "qsse_documents", "qsse_analysis_documents"],
+      "catalogos_historicos": ["agences", "laboratoires", "org_regions", "campaign_type_catalog", "intervention_type_catalog"],
+      "porque": "As 63 tabelas LIMS vazias de qsse.db foram criadas pelo inicializador antigo e não entram no PostgreSQL. Os cinco catálogos com linhas ficam separados de core porque os conteúdos diferem. O SQLite não é alterado."
+    },
+    {
+      "modulo": "core-leitura",
+      "schema": "core",
+      "fonte": "ralab5.db",
+      "tabelas": 129,
+      "linhas": 12737,
+      "porque": "Consultas e repositórios, sem trocar ainda o motor predefinido."
+    },
+    {
+      "modulo": "core-qualite",
+      "schema": "core",
+      "fonte": "ralab5.db",
+      "relacoes_invalidas": 79,
+      "porque": "As 79 linhas sem pai ficam nas tabelas. As duas chaves estrangeiras não entram na estrutura inicial, porque NOT VALID continua a recusar inserções novas. São aplicadas só depois da importação e não são validadas sobre o histórico."
+    },
+    {
+      "modulo": "core-operacao",
+      "schema": "core",
+      "porque": "Affaires, demandes, ensaios, intervenções, relatórios e planeamento, um grupo de repositórios de cada vez, com a suíte SQLite ainda verde."
+    }
+  ],
+  "motor": "RALAB_DB_ENGINE fica sqlite até cada módulo passar nos testes PostgreSQL.",
+  "transferencia": "A ferramenta tools/sqlite_to_postgres.py só escreve em ralab5_beta_test e ainda não foi executada sobre os dados Beta."
+}

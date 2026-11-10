@@ -1,0 +1,4319 @@
+{
+  "target_database": "ralab5_beta_test",
+  "writes_sqlite": false,
+  "tables_imported": 159,
+  "tables_with_differences": 0,
+  "sqlite_rows": 19163,
+  "postgres_rows": 19163,
+  "by_schema": {
+    "core": {
+      "tables": 129,
+      "sqlite_rows": 12737,
+      "postgres_rows": 12737
+    },
+    "qsse": {
+      "tables": 11,
+      "sqlite_rows": 3680,
+      "postgres_rows": 3680
+    },
+    "security": {
+      "tables": 14,
+      "sqlite_rows": 289,
+      "postgres_rows": 289
+    },
+    "reference": {
+      "tables": 5,
+      "sqlite_rows": 2457,
+      "postgres_rows": 2457
+    }
+  },
+  "comparisons": [
+    {
+      "source": "ralab5.db.affaire_contact_dismissals",
+      "target": "core.affaire_contact_dismissals",
+      "schema": "core",
+      "sqlite_count": 26,
+      "postgres_count": 26,
+      "sqlite_sha256": "35684af674ffc726d1b813c07a0b45a787f108eca496b505b4e720a7c0931cbc",
+      "postgres_sha256": "35684af674ffc726d1b813c07a0b45a787f108eca496b505b4e720a7c0931cbc",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.affaire_contacts",
+      "target": "core.affaire_contacts",
+      "schema": "core",
+      "sqlite_count": 74,
+      "postgres_count": 74,
+      "sqlite_sha256": "1fc4ce8729db8010bead9834341a872af34d2801cb4328f10c60681053d95ec4",
+      "postgres_sha256": "1fc4ce8729db8010bead9834341a872af34d2801cb4328f10c60681053d95ec4",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.affaires_rst",
+      "target": "core.affaires_rst",
+      "schema": "core",
+      "sqlite_count": 53,
+      "postgres_count": 53,
+      "sqlite_sha256": "a49c609010e96e5b7287c473e54aca11985aad346a0eb63d348d27ef097ecea3",
+      "postgres_sha256": "a49c609010e96e5b7287c473e54aca11985aad346a0eb63d348d27ef097ecea3",
+      "nulls": {
+        "date_cloture": {
+          "sqlite": 53,
+          "postgres": 53,
+          "match": true
+        },
+        "source_legacy_id": {
+          "sqlite": 32,
+          "postgres": 32,
+          "match": true
+        },
+        "date_debut_travaux_prevue": {
+          "sqlite": 50,
+          "postgres": 50,
+          "match": true
+        },
+        "site_lat": {
+          "sqlite": 49,
+          "postgres": 49,
+          "match": true
+        },
+        "site_lon": {
+          "sqlite": 49,
+          "postgres": 49,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.agences",
+      "target": "core.agences",
+      "schema": "core",
+      "sqlite_count": 6,
+      "postgres_count": 6,
+      "sqlite_sha256": "a93f73f9b7c512adc2ba18befed4820ea9cfc32ec2befbcb0aefb6623c586ad7",
+      "postgres_sha256": "a93f73f9b7c512adc2ba18befed4820ea9cfc32ec2befbcb0aefb6623c586ad7",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.alize_criteria",
+      "target": "core.alize_criteria",
+      "schema": "core",
+      "sqlite_count": 127,
+      "postgres_count": 127,
+      "sqlite_sha256": "a9f6179201a669b0e76facf2b4029d5c9e0d0ea27b80858dab75f2adb3df2576",
+      "postgres_sha256": "a9f6179201a669b0e76facf2b4029d5c9e0d0ea27b80858dab75f2adb3df2576",
+      "nulls": {
+        "valeur_admissible": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        },
+        "valeur_calculee": {
+          "sqlite": 7,
+          "postgres": 7,
+          "match": true
+        },
+        "marge": {
+          "sqlite": 7,
+          "postgres": 7,
+          "match": true
+        },
+        "consommation": {
+          "sqlite": 7,
+          "postgres": 7,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.alize_layers",
+      "target": "core.alize_layers",
+      "schema": "core",
+      "sqlite_count": 216,
+      "postgres_count": 216,
+      "sqlite_sha256": "a8f6a395b8397c3897880333d80c1c49278b4bc9d42d1b13cb41f7a61556f183",
+      "postgres_sha256": "a8f6a395b8397c3897880333d80c1c49278b4bc9d42d1b13cb41f7a61556f183",
+      "nulls": {
+        "epaisseur": {
+          "sqlite": 69,
+          "postgres": 69,
+          "match": true
+        },
+        "module": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        },
+        "poisson": {
+          "sqlite": 16,
+          "postgres": 16,
+          "match": true
+        },
+        "temperature_calcul": {
+          "sqlite": 15,
+          "postgres": 15,
+          "match": true
+        },
+        "frequence": {
+          "sqlite": 15,
+          "postgres": 15,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.alize_material_properties",
+      "target": "core.alize_material_properties",
+      "schema": "core",
+      "sqlite_count": 64,
+      "postgres_count": 64,
+      "sqlite_sha256": "68464f50e8ac171cec82dfdd3ee2586feab16f74289436672b1a38d602750294",
+      "postgres_sha256": "68464f50e8ac171cec82dfdd3ee2586feab16f74289436672b1a38d602750294",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.alize_projects",
+      "target": "core.alize_projects",
+      "schema": "core",
+      "sqlite_count": 69,
+      "postgres_count": 69,
+      "sqlite_sha256": "93278f27178a8dc63fb649cda25fd6b33fe77fb8308c904d90d3b004362b618e",
+      "postgres_sha256": "93278f27178a8dc63fb649cda25fd6b33fe77fb8308c904d90d3b004362b618e",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.audits",
+      "target": "core.audits",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.avis_instances",
+      "target": "core.avis_instances",
+      "schema": "core",
+      "sqlite_count": 3,
+      "postgres_count": 3,
+      "sqlite_sha256": "eeac14174bbeadb7c5275d8b0f79a594e60a459bdd98625f101d314e4972c42a",
+      "postgres_sha256": "eeac14174bbeadb7c5275d8b0f79a594e60a459bdd98625f101d314e4972c42a",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.avis_templates",
+      "target": "core.avis_templates",
+      "schema": "core",
+      "sqlite_count": 2,
+      "postgres_count": 2,
+      "sqlite_sha256": "534414429c9ca5e914a3df5cba84db260fb9ee7f8b404b7410fadb409ff6a0e7",
+      "postgres_sha256": "534414429c9ca5e914a3df5cba84db260fb9ee7f8b404b7410fadb409ff6a0e7",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.calculation_change_log",
+      "target": "core.calculation_change_log",
+      "schema": "core",
+      "sqlite_count": 418,
+      "postgres_count": 418,
+      "sqlite_sha256": "18dbc90044315c7e54922dda3e85f4856a259b30228a0510a2010bbe149f75df",
+      "postgres_sha256": "18dbc90044315c7e54922dda3e85f4856a259b30228a0510a2010bbe149f75df",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.calculation_documents",
+      "target": "core.calculation_documents",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.calculation_hypotheses",
+      "target": "core.calculation_hypotheses",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.calculations",
+      "target": "core.calculations",
+      "schema": "core",
+      "sqlite_count": 69,
+      "postgres_count": 69,
+      "sqlite_sha256": "c30035bf3efd05c1c1505fd40aff53dba1f4d46d1191d6099aa5b9898746fde7",
+      "postgres_sha256": "c30035bf3efd05c1c1505fd40aff53dba1f4d46d1191d6099aa5b9898746fde7",
+      "nulls": {
+        "affaire_rst_id": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        },
+        "demande_id": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        },
+        "mission_id": {
+          "sqlite": 67,
+          "postgres": 67,
+          "match": true
+        },
+        "campaign_id": {
+          "sqlite": 69,
+          "postgres": 69,
+          "match": true
+        },
+        "intervention_id": {
+          "sqlite": 69,
+          "postgres": 69,
+          "match": true
+        },
+        "date_verification": {
+          "sqlite": 69,
+          "postgres": 69,
+          "match": true
+        },
+        "date_validation": {
+          "sqlite": 69,
+          "postgres": 69,
+          "match": true
+        },
+        "parent_calculation_id": {
+          "sqlite": 58,
+          "postgres": 58,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.campagne_preparations",
+      "target": "core.campagne_preparations",
+      "schema": "core",
+      "sqlite_count": 1,
+      "postgres_count": 1,
+      "sqlite_sha256": "3f5218d1847f54ae77416cc0f317546a12655e719c702bb50755c27a95e74aa8",
+      "postgres_sha256": "3f5218d1847f54ae77416cc0f317546a12655e719c702bb50755c27a95e74aa8",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.campagnes",
+      "target": "core.campagnes",
+      "schema": "core",
+      "sqlite_count": 16,
+      "postgres_count": 16,
+      "sqlite_sha256": "3d19332b381079d83c865c461de3516e658f0f10186acbe3e7c3080580b16c94",
+      "postgres_sha256": "3d19332b381079d83c865c461de3516e658f0f10186acbe3e7c3080580b16c94",
+      "nulls": {
+        "legacy_uid": {
+          "sqlite": 16,
+          "postgres": 16,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.campaign_type_catalog",
+      "target": "core.campaign_type_catalog",
+      "schema": "core",
+      "sqlite_count": 58,
+      "postgres_count": 58,
+      "sqlite_sha256": "013dff64f71d146be9d0cfef5afe5908adfde6890e3b9ad2b26160839d6bdd4f",
+      "postgres_sha256": "013dff64f71d146be9d0cfef5afe5908adfde6890e3b9ad2b26160839d6bdd4f",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.demande_documents",
+      "target": "core.demande_documents",
+      "schema": "core",
+      "sqlite_count": 92,
+      "postgres_count": 92,
+      "sqlite_sha256": "51c944a8fcfa20a24d273e286cbe6d04d1b63f8db5bd9682148e664720bd27c7",
+      "postgres_sha256": "51c944a8fcfa20a24d273e286cbe6d04d1b63f8db5bd9682148e664720bd27c7",
+      "nulls": {
+        "document_date": {
+          "sqlite": 66,
+          "postgres": 66,
+          "match": true
+        },
+        "uploaded_at": {
+          "sqlite": 15,
+          "postgres": 15,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.demande_enabled_modules",
+      "target": "core.demande_enabled_modules",
+      "schema": "core",
+      "sqlite_count": 502,
+      "postgres_count": 502,
+      "sqlite_sha256": "901fc95f20f79fb3d37d9252df1c16ab6cf1f2bc10d4aca0a33480e4a1bf48e5",
+      "postgres_sha256": "901fc95f20f79fb3d37d9252df1c16ab6cf1f2bc10d4aca0a33480e4a1bf48e5",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.demande_preparations",
+      "target": "core.demande_preparations",
+      "schema": "core",
+      "sqlite_count": 53,
+      "postgres_count": 53,
+      "sqlite_sha256": "3d6ee10de87f2ab1554851033758bc76d1d6d1d416745764a0b179910f4805f9",
+      "postgres_sha256": "3d6ee10de87f2ab1554851033758bc76d1d6d1d416745764a0b179910f4805f9",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.demande_prestations",
+      "target": "core.demande_prestations",
+      "schema": "core",
+      "sqlite_count": 6,
+      "postgres_count": 6,
+      "sqlite_sha256": "6acd2cd4dfce676c2efd4401ea2e3443a6ac7f86651ad5b441a77363530b19ca",
+      "postgres_sha256": "6acd2cd4dfce676c2efd4401ea2e3443a6ac7f86651ad5b441a77363530b19ca",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.demandes",
+      "target": "core.demandes",
+      "schema": "core",
+      "sqlite_count": 70,
+      "postgres_count": 70,
+      "sqlite_sha256": "a31e1977a765ddf36aaec9636209be1752bebae73d3b8d33e0a17235c6ae2eee",
+      "postgres_sha256": "a31e1977a765ddf36aaec9636209be1752bebae73d3b8d33e0a17235c6ae2eee",
+      "nulls": {
+        "date_echeance": {
+          "sqlite": 48,
+          "postgres": 48,
+          "match": true
+        },
+        "date_cloture": {
+          "sqlite": 67,
+          "postgres": 67,
+          "match": true
+        },
+        "date_envoi_rapport": {
+          "sqlite": 70,
+          "postgres": 70,
+          "match": true
+        },
+        "source_legacy_id": {
+          "sqlite": 49,
+          "postgres": 49,
+          "match": true
+        },
+        "passation_source_id": {
+          "sqlite": 69,
+          "postgres": 69,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.echantillons",
+      "target": "core.echantillons",
+      "schema": "core",
+      "sqlite_count": 23,
+      "postgres_count": 23,
+      "sqlite_sha256": "78a4378e62937c030ddfa3dc46fc289d8434dcfb5981e3c778dd7e1137de5eaf",
+      "postgres_sha256": "78a4378e62937c030ddfa3dc46fc289d8434dcfb5981e3c778dd7e1137de5eaf",
+      "nulls": {
+        "profondeur_haut": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "profondeur_bas": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "date_prelevement": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        },
+        "date_reception_labo": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "prelevement_id": {
+          "sqlite": 12,
+          "postgres": 12,
+          "match": true
+        },
+        "intervention_reelle_id": {
+          "sqlite": 17,
+          "postgres": 17,
+          "match": true
+        },
+        "intervention_id": {
+          "sqlite": 18,
+          "postgres": 18,
+          "match": true
+        },
+        "legacy_echantillon_id": {
+          "sqlite": 23,
+          "postgres": 23,
+          "match": true
+        },
+        "validation_json": {
+          "sqlite": 22,
+          "postgres": 22,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.email_outbox",
+      "target": "core.email_outbox",
+      "schema": "core",
+      "sqlite_count": 2,
+      "postgres_count": 2,
+      "sqlite_sha256": "639f38121c07b9c5828ac4ec8162914e7bf252968ceefdb204c53e5ac76eac69",
+      "postgres_sha256": "639f38121c07b9c5828ac4ec8162914e7bf252968ceefdb204c53e5ac76eac69",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.essais",
+      "target": "core.essais",
+      "schema": "core",
+      "sqlite_count": 60,
+      "postgres_count": 60,
+      "sqlite_sha256": "1d739419b0bc7b5ef36c080b0b0e4442dbed7af60fa1a0cf4ed370310085cfe4",
+      "postgres_sha256": "1d739419b0bc7b5ef36c080b0b0e4442dbed7af60fa1a0cf4ed370310085cfe4",
+      "nulls": {
+        "echantillon_id": {
+          "sqlite": 7,
+          "postgres": 7,
+          "match": true
+        },
+        "intervention_id": {
+          "sqlite": 53,
+          "postgres": 53,
+          "match": true
+        },
+        "date_debut": {
+          "sqlite": 7,
+          "postgres": 7,
+          "match": true
+        },
+        "date_fin": {
+          "sqlite": 15,
+          "postgres": 15,
+          "match": true
+        },
+        "resultat_principal": {
+          "sqlite": 42,
+          "postgres": 42,
+          "match": true
+        },
+        "wbs_full": {
+          "sqlite": 60,
+          "postgres": 60,
+          "match": true
+        },
+        "wbs_short": {
+          "sqlite": 60,
+          "postgres": 60,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.essais_terrain",
+      "target": "core.essais_terrain",
+      "schema": "core",
+      "sqlite_count": 13,
+      "postgres_count": 13,
+      "sqlite_sha256": "cc3bdb65f8c1f9df18e70c50062cc9d8f314d1c23630b6f1eb17a38a27689585",
+      "postgres_sha256": "cc3bdb65f8c1f9df18e70c50062cc9d8f314d1c23630b6f1eb17a38a27689585",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.feuille_mission_journee",
+      "target": "core.feuille_mission_journee",
+      "schema": "core",
+      "sqlite_count": 2,
+      "postgres_count": 2,
+      "sqlite_sha256": "80bbf25c5b9f33f7237d088da5d25e097fc2164df3161e5eb7f6cd0f1a8c79fe",
+      "postgres_sha256": "80bbf25c5b9f33f7237d088da5d25e097fc2164df3161e5eb7f6cd0f1a8c79fe",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.feuilles_terrain",
+      "target": "core.feuilles_terrain",
+      "schema": "core",
+      "sqlite_count": 48,
+      "postgres_count": 48,
+      "sqlite_sha256": "6464f96a11a6d6f980f7df1fbc98188ff54b537fd6560dcafb7367addf25086e",
+      "postgres_sha256": "6464f96a11a6d6f980f7df1fbc98188ff54b537fd6560dcafb7367addf25086e",
+      "nulls": {
+        "demande_id": {
+          "sqlite": 17,
+          "postgres": 17,
+          "match": true
+        },
+        "campagne_id": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "intervention_id": {
+          "sqlite": 18,
+          "postgres": 18,
+          "match": true
+        },
+        "resultat_principal": {
+          "sqlite": 45,
+          "postgres": 45,
+          "match": true
+        },
+        "source_essai_id": {
+          "sqlite": 10,
+          "postgres": 10,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.g3_deliverables",
+      "target": "core.g3_deliverables",
+      "schema": "core",
+      "sqlite_count": 8,
+      "postgres_count": 8,
+      "sqlite_sha256": "781f3e805846d5affba31ac80639b50c0e4d2d667d21596e24c2f4ed5113c72a",
+      "postgres_sha256": "781f3e805846d5affba31ac80639b50c0e4d2d667d21596e24c2f4ed5113c72a",
+      "nulls": {
+        "due_date": {
+          "sqlite": 8,
+          "postgres": 8,
+          "match": true
+        },
+        "generated_at": {
+          "sqlite": 8,
+          "postgres": 8,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.g3_documents",
+      "target": "core.g3_documents",
+      "schema": "core",
+      "sqlite_count": 245,
+      "postgres_count": 245,
+      "sqlite_sha256": "65935942ee747dddfd3a8f3ec2fe7428cab106d709b50dfb42dd5dfd873516c1",
+      "postgres_sha256": "65935942ee747dddfd3a8f3ec2fe7428cab106d709b50dfb42dd5dfd873516c1",
+      "nulls": {
+        "zone_id": {
+          "sqlite": 196,
+          "postgres": 196,
+          "match": true
+        },
+        "document_date": {
+          "sqlite": 167,
+          "postgres": 167,
+          "match": true
+        },
+        "uploaded_at": {
+          "sqlite": 245,
+          "postgres": 245,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.g3_history",
+      "target": "core.g3_history",
+      "schema": "core",
+      "sqlite_count": 632,
+      "postgres_count": 632,
+      "sqlite_sha256": "b85b97030c51cb8226996b60775fb4cf788ceddc35dc0b34a9cb347353ff4cf2",
+      "postgres_sha256": "b85b97030c51cb8226996b60775fb4cf788ceddc35dc0b34a9cb347353ff4cf2",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.g3_hold_points",
+      "target": "core.g3_hold_points",
+      "schema": "core",
+      "sqlite_count": 96,
+      "postgres_count": 96,
+      "sqlite_sha256": "9e20bba7cbec05fac6adf32d1aba4c58c2a08f7d091cb95a342c3dc73eb599e8",
+      "postgres_sha256": "9e20bba7cbec05fac6adf32d1aba4c58c2a08f7d091cb95a342c3dc73eb599e8",
+      "nulls": {
+        "zone_id": {
+          "sqlite": 46,
+          "postgres": 46,
+          "match": true
+        },
+        "notice_id": {
+          "sqlite": 96,
+          "postgres": 96,
+          "match": true
+        },
+        "due_date": {
+          "sqlite": 96,
+          "postgres": 96,
+          "match": true
+        },
+        "validated_at": {
+          "sqlite": 96,
+          "postgres": 96,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.g3_interventions",
+      "target": "core.g3_interventions",
+      "schema": "core",
+      "sqlite_count": 119,
+      "postgres_count": 119,
+      "sqlite_sha256": "93c437e8226207983a79e4d8dd90f21ae904ccc8217b4a88cc150490a757e893",
+      "postgres_sha256": "93c437e8226207983a79e4d8dd90f21ae904ccc8217b4a88cc150490a757e893",
+      "nulls": {
+        "zone_id": {
+          "sqlite": 51,
+          "postgres": 51,
+          "match": true
+        },
+        "date": {
+          "sqlite": 116,
+          "postgres": 116,
+          "match": true
+        },
+        "linked_intervention_id": {
+          "sqlite": 119,
+          "postgres": 119,
+          "match": true
+        },
+        "realized_from_id": {
+          "sqlite": 119,
+          "postgres": 119,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.g3_missions",
+      "target": "core.g3_missions",
+      "schema": "core",
+      "sqlite_count": 13,
+      "postgres_count": 13,
+      "sqlite_sha256": "745fc3112c60fe31b665191ebd22627da23a651ce9b4f09ff34ce708074827fe",
+      "postgres_sha256": "745fc3112c60fe31b665191ebd22627da23a651ce9b4f09ff34ce708074827fe",
+      "nulls": {
+        "start_date": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "end_date": {
+          "sqlite": 11,
+          "postgres": 11,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.g3_notices",
+      "target": "core.g3_notices",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.g3_objectives",
+      "target": "core.g3_objectives",
+      "schema": "core",
+      "sqlite_count": 113,
+      "postgres_count": 113,
+      "sqlite_sha256": "d0dd01783cf33c6fa85c9fd264fd9ba8d8958dbdb82d16eaf94fb6b55e4f5378",
+      "postgres_sha256": "d0dd01783cf33c6fa85c9fd264fd9ba8d8958dbdb82d16eaf94fb6b55e4f5378",
+      "nulls": {
+        "zone_id": {
+          "sqlite": 54,
+          "postgres": 54,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.g3_photos",
+      "target": "core.g3_photos",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.g3_tests",
+      "target": "core.g3_tests",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.g3_zones",
+      "target": "core.g3_zones",
+      "schema": "core",
+      "sqlite_count": 81,
+      "postgres_count": 81,
+      "sqlite_sha256": "276d678d9383827f78310f484b901dcad18909e5fd7c0bca28429fad6b2f0bdb",
+      "postgres_sha256": "276d678d9383827f78310f484b901dcad18909e5fd7c0bca28429fad6b2f0bdb",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.historical_import_batches",
+      "target": "core.historical_import_batches",
+      "schema": "core",
+      "sqlite_count": 2,
+      "postgres_count": 2,
+      "sqlite_sha256": "9b388275b577c20877bcbdb66148b26a9e7edb22174923c0b38db0a172e55dd8",
+      "postgres_sha256": "9b388275b577c20877bcbdb66148b26a9e7edb22174923c0b38db0a172e55dd8",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.historical_import_files",
+      "target": "core.historical_import_files",
+      "schema": "core",
+      "sqlite_count": 1220,
+      "postgres_count": 1220,
+      "sqlite_sha256": "a820e9781c76250110fbb745530a7367795fd8e7967ef2ae9c0b6802ec1940c3",
+      "postgres_sha256": "a820e9781c76250110fbb745530a7367795fd8e7967ef2ae9c0b6802ec1940c3",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.intervention_type_catalog",
+      "target": "core.intervention_type_catalog",
+      "schema": "core",
+      "sqlite_count": 20,
+      "postgres_count": 20,
+      "sqlite_sha256": "519cdb9dee5fe0d7964a54e72444bf44d3ad236a1fd7019126df509defedab0b",
+      "postgres_sha256": "519cdb9dee5fe0d7964a54e72444bf44d3ad236a1fd7019126df509defedab0b",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.interventions",
+      "target": "core.interventions",
+      "schema": "core",
+      "sqlite_count": 100,
+      "postgres_count": 100,
+      "sqlite_sha256": "5942d9575c525488f4a576878d353b28c484711a49feb432458c55cd1e193a2b",
+      "postgres_sha256": "5942d9575c525488f4a576878d353b28c484711a49feb432458c55cd1e193a2b",
+      "nulls": {
+        "duree_heures": {
+          "sqlite": 97,
+          "postgres": 97,
+          "match": true
+        },
+        "prelevement_id": {
+          "sqlite": 74,
+          "postgres": 74,
+          "match": true
+        },
+        "intervention_reelle_id": {
+          "sqlite": 74,
+          "postgres": 74,
+          "match": true
+        },
+        "campagne_id": {
+          "sqlite": 51,
+          "postgres": 51,
+          "match": true
+        },
+        "source_year": {
+          "sqlite": 97,
+          "postgres": 97,
+          "match": true
+        },
+        "legacy_intervention_id": {
+          "sqlite": 99,
+          "postgres": 99,
+          "match": true
+        },
+        "legacy_intervention_reelle_id": {
+          "sqlite": 100,
+          "postgres": 100,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.interventions_legacy",
+      "target": "core.interventions_legacy",
+      "schema": "core",
+      "sqlite_count": 654,
+      "postgres_count": 654,
+      "sqlite_sha256": "f87c3d5bdb9dbe563b53eb639e2ec9f76573c409f80dd9720554d7c6af8f892e",
+      "postgres_sha256": "f87c3d5bdb9dbe563b53eb639e2ec9f76573c409f80dd9720554d7c6af8f892e",
+      "nulls": {
+        "campagne_id": {
+          "sqlite": 635,
+          "postgres": 635,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.interventions_reelles",
+      "target": "core.interventions_reelles",
+      "schema": "core",
+      "sqlite_count": 3,
+      "postgres_count": 3,
+      "sqlite_sha256": "e3655c8906fe770e3139d2065418fffc10ec2881eb1c0508a793150af424e466",
+      "postgres_sha256": "e3655c8906fe770e3139d2065418fffc10ec2881eb1c0508a793150af424e466",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.laboratoires",
+      "target": "core.laboratoires",
+      "schema": "core",
+      "sqlite_count": 4,
+      "postgres_count": 4,
+      "sqlite_sha256": "6030ae8dfcaef69cb80b23c422dc27ba51e7b4db23130ab4898081a3ebe59c5e",
+      "postgres_sha256": "6030ae8dfcaef69cb80b23c422dc27ba51e7b4db23130ab4898081a3ebe59c5e",
+      "nulls": {
+        "lat": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        },
+        "lon": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.nivellement_points",
+      "target": "core.nivellement_points",
+      "schema": "core",
+      "sqlite_count": 23,
+      "postgres_count": 23,
+      "sqlite_sha256": "4fb209940ca87fb6edfad8b8f063b429862e3d1ea113597401a3585242b40b3e",
+      "postgres_sha256": "4fb209940ca87fb6edfad8b8f063b429862e3d1ea113597401a3585242b40b3e",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.nivellements",
+      "target": "core.nivellements",
+      "schema": "core",
+      "sqlite_count": 7,
+      "postgres_count": 7,
+      "sqlite_sha256": "777f31dec3790582e9f4dc56dfb55034d7614e0bd54362a21b6b32de29139406",
+      "postgres_sha256": "777f31dec3790582e9f4dc56dfb55034d7614e0bd54362a21b6b32de29139406",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.non_conformites",
+      "target": "core.non_conformites",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.org_regions",
+      "target": "core.org_regions",
+      "schema": "core",
+      "sqlite_count": 2,
+      "postgres_count": 2,
+      "sqlite_sha256": "1488ee4d492fd2a443e859dbe87d68c2e15e61db50cf91ab0d34913aacbb4fc2",
+      "postgres_sha256": "1488ee4d492fd2a443e859dbe87d68c2e15e61db50cf91ab0d34913aacbb4fc2",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.passation_actions",
+      "target": "core.passation_actions",
+      "schema": "core",
+      "sqlite_count": 17,
+      "postgres_count": 17,
+      "sqlite_sha256": "c2d60c8b7ca1ee60e74bb06ab1a916906855c3ec107a0afa749db28ca8e12537",
+      "postgres_sha256": "c2d60c8b7ca1ee60e74bb06ab1a916906855c3ec107a0afa749db28ca8e12537",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.passation_demande_preparation_items",
+      "target": "core.passation_demande_preparation_items",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.passation_documents",
+      "target": "core.passation_documents",
+      "schema": "core",
+      "sqlite_count": 58,
+      "postgres_count": 58,
+      "sqlite_sha256": "8c8863f845c6baaacbc90d7d379fea7b242acaf499c6606a32d853e53ae96a90",
+      "postgres_sha256": "8c8863f845c6baaacbc90d7d379fea7b242acaf499c6606a32d853e53ae96a90",
+      "nulls": {
+        "document_date": {
+          "sqlite": 47,
+          "postgres": 47,
+          "match": true
+        },
+        "uploaded_at": {
+          "sqlite": 58,
+          "postgres": 58,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.passation_generated_demandes",
+      "target": "core.passation_generated_demandes",
+      "schema": "core",
+      "sqlite_count": 1,
+      "postgres_count": 1,
+      "sqlite_sha256": "22861f39950e247e42c0ecf0a2cb16a64ba814bc0f6cbb477524af8ca7f1ff93",
+      "postgres_sha256": "22861f39950e247e42c0ecf0a2cb16a64ba814bc0f6cbb477524af8ca7f1ff93",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.passation_participants",
+      "target": "core.passation_participants",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.passation_perimeter_items",
+      "target": "core.passation_perimeter_items",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.passation_responsibility_items",
+      "target": "core.passation_responsibility_items",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.passation_role_assignments",
+      "target": "core.passation_role_assignments",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.passation_startup_items",
+      "target": "core.passation_startup_items",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.passation_structured_needs",
+      "target": "core.passation_structured_needs",
+      "schema": "core",
+      "sqlite_count": 9,
+      "postgres_count": 9,
+      "sqlite_sha256": "facdaadb1662821b7d9b2458d2150de9a2c5b032ec46ff9f8aa3943028ee3429",
+      "postgres_sha256": "facdaadb1662821b7d9b2458d2150de9a2c5b032ec46ff9f8aa3943028ee3429",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.passations",
+      "target": "core.passations",
+      "schema": "core",
+      "sqlite_count": 7,
+      "postgres_count": 7,
+      "sqlite_sha256": "926b3bff53b3d924f9dab62446f13dbaad5df026ecce639178a6ec79ce70a9ba",
+      "postgres_sha256": "926b3bff53b3d924f9dab62446f13dbaad5df026ecce639178a6ec79ce70a9ba",
+      "nulls": {
+        "workflow_decided_at": {
+          "sqlite": 7,
+          "postgres": 7,
+          "match": true
+        },
+        "date_debut_travaux_prevue": {
+          "sqlite": 7,
+          "postgres": 7,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.plan_implantation_points",
+      "target": "core.plan_implantation_points",
+      "schema": "core",
+      "sqlite_count": 23,
+      "postgres_count": 23,
+      "sqlite_sha256": "1f0418e44b71b95c8540964ef4b844a27eff7d23f7056627e341108ee7417122",
+      "postgres_sha256": "1f0418e44b71b95c8540964ef4b844a27eff7d23f7056627e341108ee7417122",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.plans_implantation",
+      "target": "core.plans_implantation",
+      "schema": "core",
+      "sqlite_count": 7,
+      "postgres_count": 7,
+      "sqlite_sha256": "5ce0f6b3fbef54dafd8f955f774cc09a74b090ef1fe0ec8bf6202f59c4832dcb",
+      "postgres_sha256": "5ce0f6b3fbef54dafd8f955f774cc09a74b090ef1fe0ec8bf6202f59c4832dcb",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.pmt_campaign_interventions",
+      "target": "core.pmt_campaign_interventions",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.pmt_campaigns",
+      "target": "core.pmt_campaigns",
+      "schema": "core",
+      "sqlite_count": 7,
+      "postgres_count": 7,
+      "sqlite_sha256": "0c7f3c268f23b0d735d5d51604b93facb64d30b2b245a971f02e600dbc94e568",
+      "postgres_sha256": "0c7f3c268f23b0d735d5d51604b93facb64d30b2b245a971f02e600dbc94e568",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.pmt_essais",
+      "target": "core.pmt_essais",
+      "schema": "core",
+      "sqlite_count": 9,
+      "postgres_count": 9,
+      "sqlite_sha256": "ad6709350e043074b38a235c984788ea41a7df2ee78241257d220a8fba7b0db6",
+      "postgres_sha256": "ad6709350e043074b38a235c984788ea41a7df2ee78241257d220a8fba7b0db6",
+      "nulls": {
+        "essai_id": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "epaisseur_couche_cm": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "volume_materiau_m3": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "volume_materiau_mm3": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "volume_materiau_cm3": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "pourcentage_conformite_min": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.pmt_essais_points",
+      "target": "core.pmt_essais_points",
+      "schema": "core",
+      "sqlite_count": 172,
+      "postgres_count": 172,
+      "sqlite_sha256": "4ee82d0e13ca1c8f2fc21779a2a74b132794d86f34931c3506a563010942656f",
+      "postgres_sha256": "4ee82d0e13ca1c8f2fc21779a2a74b132794d86f34931c3506a563010942656f",
+      "nulls": {
+        "volume_materiau_mm3": {
+          "sqlite": 172,
+          "postgres": 172,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.pmt_reports",
+      "target": "core.pmt_reports",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.points_terrain",
+      "target": "core.points_terrain",
+      "schema": "core",
+      "sqlite_count": 62,
+      "postgres_count": 62,
+      "sqlite_sha256": "946f7046bcfd957455dda5ef5ab27fda4163e959a3c75bd6329ae4f503af4eaa",
+      "postgres_sha256": "946f7046bcfd957455dda5ef5ab27fda4163e959a3c75bd6329ae4f503af4eaa",
+      "nulls": {
+        "intervention_id": {
+          "sqlite": 18,
+          "postgres": 18,
+          "match": true
+        },
+        "campagne_id": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "demande_id": {
+          "sqlite": 17,
+          "postgres": 17,
+          "match": true
+        },
+        "profondeur_haut": {
+          "sqlite": 46,
+          "postgres": 46,
+          "match": true
+        },
+        "profondeur_bas": {
+          "sqlite": 44,
+          "postgres": 44,
+          "match": true
+        },
+        "valeur_principale": {
+          "sqlite": 49,
+          "postgres": 49,
+          "match": true
+        },
+        "source_essai_id": {
+          "sqlite": 24,
+          "postgres": 24,
+          "match": true
+        },
+        "reference": {
+          "sqlite": 10,
+          "postgres": 10,
+          "match": true
+        },
+        "x": {
+          "sqlite": 62,
+          "postgres": 62,
+          "match": true
+        },
+        "y": {
+          "sqlite": 62,
+          "postgres": 62,
+          "match": true
+        },
+        "z": {
+          "sqlite": 62,
+          "postgres": 62,
+          "match": true
+        },
+        "plan_canvas_x": {
+          "sqlite": 59,
+          "postgres": 59,
+          "match": true
+        },
+        "plan_canvas_y": {
+          "sqlite": 59,
+          "postgres": 59,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.prelevements",
+      "target": "core.prelevements",
+      "schema": "core",
+      "sqlite_count": 9,
+      "postgres_count": 9,
+      "sqlite_sha256": "6472946ad32c66be947f36fbd29717d95778a754d377c48250ca0a663117d341",
+      "postgres_sha256": "6472946ad32c66be947f36fbd29717d95778a754d377c48250ca0a663117d341",
+      "nulls": {
+        "intervention_reelle_id": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        },
+        "intervention_id": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "legacy_prelevement_id": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "legacy_intervention_reelle_id": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "point_terrain_id": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "sondage_couche_id": {
+          "sqlite": 5,
+          "postgres": 5,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qsse_analysis_documents",
+      "target": "core.qsse_analysis_documents",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qsse_documents",
+      "target": "core.qsse_documents",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qsse_import_runs",
+      "target": "core.qsse_import_runs",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qsse_meetings",
+      "target": "core.qsse_meetings",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qsse_records",
+      "target": "core.qsse_records",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qsse_rex_drafts",
+      "target": "core.qsse_rex_drafts",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_equipment",
+      "target": "core.qualite_equipment",
+      "schema": "core",
+      "sqlite_count": 1076,
+      "postgres_count": 1076,
+      "sqlite_sha256": "d7ff57ca9d780a20519028e0fcc7d390b549b10d341ca7ba90bed6c09264229c",
+      "postgres_sha256": "d7ff57ca9d780a20519028e0fcc7d390b549b10d341ca7ba90bed6c09264229c",
+      "nulls": {
+        "domain": {
+          "sqlite": 706,
+          "postgres": 706,
+          "match": true
+        },
+        "serial_number": {
+          "sqlite": 588,
+          "postgres": 588,
+          "match": true
+        },
+        "supplier": {
+          "sqlite": 654,
+          "postgres": 654,
+          "match": true
+        },
+        "purchase_date": {
+          "sqlite": 392,
+          "postgres": 392,
+          "match": true
+        },
+        "lieu": {
+          "sqlite": 28,
+          "postgres": 28,
+          "match": true
+        },
+        "etalonnage_interval": {
+          "sqlite": 813,
+          "postgres": 813,
+          "match": true
+        },
+        "verification_interval": {
+          "sqlite": 1024,
+          "postgres": 1024,
+          "match": true
+        },
+        "presence": {
+          "sqlite": 865,
+          "postgres": 865,
+          "match": true
+        },
+        "notes": {
+          "sqlite": 145,
+          "postgres": 145,
+          "match": true
+        },
+        "m_tare": {
+          "sqlite": 1071,
+          "postgres": 1071,
+          "match": true
+        },
+        "volume_cm3": {
+          "sqlite": 1071,
+          "postgres": 1071,
+          "match": true
+        },
+        "capacite": {
+          "sqlite": 1074,
+          "postgres": 1074,
+          "match": true
+        },
+        "sensibilite": {
+          "sqlite": 1074,
+          "postgres": 1074,
+          "match": true
+        },
+        "facteur_k": {
+          "sqlite": 1074,
+          "postgres": 1074,
+          "match": true
+        },
+        "division": {
+          "sqlite": 1050,
+          "postgres": 1050,
+          "match": true
+        },
+        "precision": {
+          "sqlite": 1050,
+          "postgres": 1050,
+          "match": true
+        },
+        "equipment_type": {
+          "sqlite": 229,
+          "postgres": 229,
+          "match": true
+        },
+        "usage_scope": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_equipment_reprise_backup",
+      "target": "core.qualite_equipment_reprise_backup",
+      "schema": "core",
+      "sqlite_count": 1,
+      "postgres_count": 1,
+      "sqlite_sha256": "98c2b154b335abb729a09d5166253c1bb821aa332cf5a7d6b4fb303cb5e66108",
+      "postgres_sha256": "98c2b154b335abb729a09d5166253c1bb821aa332cf5a7d6b4fb303cb5e66108",
+      "nulls": {
+        "created_by": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_equipment_reprise_batch",
+      "target": "core.qualite_equipment_reprise_batch",
+      "schema": "core",
+      "sqlite_count": 4,
+      "postgres_count": 4,
+      "sqlite_sha256": "f61bb6a94b32825f8f40246a1a60f3ef26998eab326fd7fea7a30332c379e418",
+      "postgres_sha256": "f61bb6a94b32825f8f40246a1a60f3ef26998eab326fd7fea7a30332c379e418",
+      "nulls": {
+        "backup_id": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_equipment_reprise_log",
+      "target": "core.qualite_equipment_reprise_log",
+      "schema": "core",
+      "sqlite_count": 767,
+      "postgres_count": 767,
+      "sqlite_sha256": "d0659835fed5255f98141f5e6a87933b0a7efe89941bff126fc5e7c5e626f6bc",
+      "postgres_sha256": "d0659835fed5255f98141f5e6a87933b0a7efe89941bff126fc5e7c5e626f6bc",
+      "nulls": {
+        "applied_by": {
+          "sqlite": 767,
+          "postgres": 767,
+          "match": true
+        },
+        "backup_id": {
+          "sqlite": 207,
+          "postgres": 207,
+          "match": true
+        },
+        "confidence": {
+          "sqlite": 207,
+          "postgres": 207,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_essai_applications",
+      "target": "core.qualite_essai_applications",
+      "schema": "core",
+      "sqlite_count": 31,
+      "postgres_count": 31,
+      "sqlite_sha256": "b693df661f73fe249817abb14d75d9ea47c31ba480efd99dd7b134542ee1dd8d",
+      "postgres_sha256": "b693df661f73fe249817abb14d75d9ea47c31ba480efd99dd7b134542ee1dd8d",
+      "nulls": {
+        "norme_id": {
+          "sqlite": 12,
+          "postgres": 12,
+          "match": true
+        },
+        "edition_id": {
+          "sqlite": 31,
+          "postgres": 31,
+          "match": true
+        },
+        "application_date": {
+          "sqlite": 31,
+          "postgres": 31,
+          "match": true
+        },
+        "validated_by": {
+          "sqlite": 31,
+          "postgres": 31,
+          "match": true
+        },
+        "method_version": {
+          "sqlite": 31,
+          "postgres": 31,
+          "match": true
+        },
+        "feuille_version": {
+          "sqlite": 31,
+          "postgres": 31,
+          "match": true
+        },
+        "procedure_version": {
+          "sqlite": 31,
+          "postgres": 31,
+          "match": true
+        },
+        "rapport_version": {
+          "sqlite": 31,
+          "postgres": 31,
+          "match": true
+        },
+        "note": {
+          "sqlite": 16,
+          "postgres": 16,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology",
+      "target": "core.qualite_metrology",
+      "schema": "core",
+      "sqlite_count": 132,
+      "postgres_count": 132,
+      "sqlite_sha256": "ac2316e8ba791fb41d2c06eea3f63b8968965ab38fe68f7ee5dbbf5f78ddbdf3",
+      "postgres_sha256": "ac2316e8ba791fb41d2c06eea3f63b8968965ab38fe68f7ee5dbbf5f78ddbdf3",
+      "nulls": {
+        "reference": {
+          "sqlite": 85,
+          "postgres": 85,
+          "match": true
+        },
+        "provider": {
+          "sqlite": 85,
+          "postgres": 85,
+          "match": true
+        },
+        "valid_until": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        },
+        "notes": {
+          "sqlite": 48,
+          "postgres": 48,
+          "match": true
+        },
+        "override_reason": {
+          "sqlite": 132,
+          "postgres": 132,
+          "match": true
+        },
+        "created_by": {
+          "sqlite": 132,
+          "postgres": 132,
+          "match": true
+        },
+        "source_periodicity_months": {
+          "sqlite": 48,
+          "postgres": 48,
+          "match": true
+        },
+        "source_file": {
+          "sqlite": 48,
+          "postgres": 48,
+          "match": true
+        },
+        "source_sheet": {
+          "sqlite": 48,
+          "postgres": 48,
+          "match": true
+        },
+        "import_batch": {
+          "sqlite": 48,
+          "postgres": 48,
+          "match": true
+        },
+        "source_row": {
+          "sqlite": 48,
+          "postgres": 48,
+          "match": true
+        },
+        "source_fingerprint": {
+          "sqlite": 48,
+          "postgres": 48,
+          "match": true
+        },
+        "due_origin": {
+          "sqlite": 48,
+          "postgres": 48,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_check_item",
+      "target": "core.qualite_metrology_check_item",
+      "schema": "core",
+      "sqlite_count": 132,
+      "postgres_count": 132,
+      "sqlite_sha256": "3f587c83d48ef29b229468a847002b4cd5e473a163a2fbdd0f2a2b74ec239d5b",
+      "postgres_sha256": "3f587c83d48ef29b229468a847002b4cd5e473a163a2fbdd0f2a2b74ec239d5b",
+      "nulls": {
+        "description": {
+          "sqlite": 94,
+          "postgres": 94,
+          "match": true
+        },
+        "unit": {
+          "sqlite": 62,
+          "postgres": 62,
+          "match": true
+        },
+        "nominal_value": {
+          "sqlite": 50,
+          "postgres": 50,
+          "match": true
+        },
+        "tolerance_min": {
+          "sqlite": 52,
+          "postgres": 52,
+          "match": true
+        },
+        "tolerance_max": {
+          "sqlite": 60,
+          "postgres": 60,
+          "match": true
+        },
+        "emt": {
+          "sqlite": 132,
+          "postgres": 132,
+          "match": true
+        },
+        "calculation_method": {
+          "sqlite": 86,
+          "postgres": 86,
+          "match": true
+        },
+        "calculation_spec": {
+          "sqlite": 86,
+          "postgres": 86,
+          "match": true
+        },
+        "choice_options": {
+          "sqlite": 128,
+          "postgres": 128,
+          "match": true
+        },
+        "group_key": {
+          "sqlite": 80,
+          "postgres": 80,
+          "match": true
+        },
+        "measurement_count_parameter": {
+          "sqlite": 128,
+          "postgres": 128,
+          "match": true
+        },
+        "parameter_bindings": {
+          "sqlite": 122,
+          "postgres": 122,
+          "match": true
+        },
+        "tolerance_operator": {
+          "sqlite": 82,
+          "postgres": 82,
+          "match": true
+        },
+        "source_tolerance": {
+          "sqlite": 24,
+          "postgres": 24,
+          "match": true
+        },
+        "tolerance_status": {
+          "sqlite": 24,
+          "postgres": 24,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_check_mean",
+      "target": "core.qualite_metrology_check_mean",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_check_measure",
+      "target": "core.qualite_metrology_check_measure",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_check_parameter",
+      "target": "core.qualite_metrology_check_parameter",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_check_result",
+      "target": "core.qualite_metrology_check_result",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_check_session",
+      "target": "core.qualite_metrology_check_session",
+      "schema": "core",
+      "sqlite_count": 3,
+      "postgres_count": 3,
+      "sqlite_sha256": "4ef1bcc11f750cfb6a475b17ae425c0c579fc6a6437f3e77c01b264dd4c22e54",
+      "postgres_sha256": "4ef1bcc11f750cfb6a475b17ae425c0c579fc6a6437f3e77c01b264dd4c22e54",
+      "nulls": {
+        "metrology_operation_id": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "performed_on": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "operator_name": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "temperature_start": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "temperature_end": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "place": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "observations": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "report_number": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "conclusion": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "conclusion_note": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "computed_conclusion": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "declared_conclusion": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "final_conclusion": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "conclusion_override": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "conclusion_override_reason": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "conclusion_conflict": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "source_file": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "source_conclusion": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "validated_by": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "validated_on": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "constat_document_id": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "constat_version": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "constat_snapshot": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_check_template",
+      "target": "core.qualite_metrology_check_template",
+      "schema": "core",
+      "sqlite_count": 14,
+      "postgres_count": 14,
+      "sqlite_sha256": "39a753efb6942a41d321d96a03428b3f482260c448b9731d693965217620332d",
+      "postgres_sha256": "39a753efb6942a41d321d96a03428b3f482260c448b9731d693965217620332d",
+      "nulls": {
+        "procedure_reference": {
+          "sqlite": 14,
+          "postgres": 14,
+          "match": true
+        },
+        "validated_on": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "validated_by": {
+          "sqlite": 14,
+          "postgres": 14,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_control_link",
+      "target": "core.qualite_metrology_control_link",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_documents",
+      "target": "core.qualite_metrology_documents",
+      "schema": "core",
+      "sqlite_count": 48,
+      "postgres_count": 48,
+      "sqlite_sha256": "3e4983ba263d9c9b938f39cb2a10108f1765a21fdfdd1f5b0206767b119e7214",
+      "postgres_sha256": "3e4983ba263d9c9b938f39cb2a10108f1765a21fdfdd1f5b0206767b119e7214",
+      "nulls": {
+        "created_by": {
+          "sqlite": 48,
+          "postgres": 48,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_import_log",
+      "target": "core.qualite_metrology_import_log",
+      "schema": "core",
+      "sqlite_count": 92,
+      "postgres_count": 92,
+      "sqlite_sha256": "486cfaaf26c1935dd203e37ea88efd7c24d73e06ba7152220593a619499944e3",
+      "postgres_sha256": "486cfaaf26c1935dd203e37ea88efd7c24d73e06ba7152220593a619499944e3",
+      "nulls": {
+        "rolled_back_on": {
+          "sqlite": 92,
+          "postgres": 92,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_plan",
+      "target": "core.qualite_metrology_plan",
+      "schema": "core",
+      "sqlite_count": 539,
+      "postgres_count": 539,
+      "sqlite_sha256": "2861df4a69e729ea1f30050c9315a2d98ded5e910dc7eaa5683729b020294b66",
+      "postgres_sha256": "2861df4a69e729ea1f30050c9315a2d98ded5e910dc7eaa5683729b020294b66",
+      "nulls": {
+        "periodicity_months": {
+          "sqlite": 141,
+          "postgres": 141,
+          "match": true
+        },
+        "mode": {
+          "sqlite": 125,
+          "postgres": 125,
+          "match": true
+        },
+        "reference": {
+          "sqlite": 452,
+          "postgres": 452,
+          "match": true
+        },
+        "intermediate_description": {
+          "sqlite": 539,
+          "postgres": 539,
+          "match": true
+        },
+        "default_provider": {
+          "sqlite": 518,
+          "postgres": 518,
+          "match": true
+        },
+        "reference_rule_id": {
+          "sqlite": 336,
+          "postgres": 336,
+          "match": true
+        },
+        "frequency_text": {
+          "sqlite": 312,
+          "postgres": 312,
+          "match": true
+        },
+        "frequency_mode": {
+          "sqlite": 312,
+          "postgres": 312,
+          "match": true
+        },
+        "interval_value": {
+          "sqlite": 539,
+          "postgres": 539,
+          "match": true
+        },
+        "interval_unit": {
+          "sqlite": 539,
+          "postgres": 539,
+          "match": true
+        },
+        "occurrences": {
+          "sqlite": 539,
+          "postgres": 539,
+          "match": true
+        },
+        "occurrence_period_unit": {
+          "sqlite": 539,
+          "postgres": 539,
+          "match": true
+        },
+        "trigger_event": {
+          "sqlite": 539,
+          "postgres": 539,
+          "match": true
+        },
+        "minimum_interval_value": {
+          "sqlite": 539,
+          "postgres": 539,
+          "match": true
+        },
+        "minimum_interval_unit": {
+          "sqlite": 539,
+          "postgres": 539,
+          "match": true
+        },
+        "test_reference": {
+          "sqlite": 538,
+          "postgres": 538,
+          "match": true
+        },
+        "metrology_reference": {
+          "sqlite": 452,
+          "postgres": 452,
+          "match": true
+        },
+        "procedure_reference": {
+          "sqlite": 539,
+          "postgres": 539,
+          "match": true
+        },
+        "acceptance_criteria": {
+          "sqlite": 539,
+          "postgres": 539,
+          "match": true
+        },
+        "emt": {
+          "sqlite": 538,
+          "postgres": 538,
+          "match": true
+        },
+        "control_method": {
+          "sqlite": 375,
+          "postgres": 375,
+          "match": true
+        },
+        "control_equipment_type": {
+          "sqlite": 538,
+          "postgres": 538,
+          "match": true
+        },
+        "usage_instructions": {
+          "sqlite": 374,
+          "postgres": 374,
+          "match": true
+        },
+        "validation_note": {
+          "sqlite": 538,
+          "postgres": 538,
+          "match": true
+        },
+        "check_template_id": {
+          "sqlite": 453,
+          "postgres": 453,
+          "match": true
+        },
+        "initial_periodicity_months": {
+          "sqlite": 477,
+          "postgres": 477,
+          "match": true
+        },
+        "nominal_periodicity_months": {
+          "sqlite": 477,
+          "postgres": 477,
+          "match": true
+        },
+        "transition_mode": {
+          "sqlite": 477,
+          "postgres": 477,
+          "match": true
+        },
+        "frequency_phase": {
+          "sqlite": 477,
+          "postgres": 477,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_plan_phase",
+      "target": "core.qualite_metrology_plan_phase",
+      "schema": "core",
+      "sqlite_count": 62,
+      "postgres_count": 62,
+      "sqlite_sha256": "fd98e9da0eb526c9cbfce645d278b60f91e4a6cf1fd1af0d4e4b8e411e553b63",
+      "postgres_sha256": "fd98e9da0eb526c9cbfce645d278b60f91e4a6cf1fd1af0d4e4b8e411e553b63",
+      "nulls": {
+        "previous_phase": {
+          "sqlite": 62,
+          "postgres": 62,
+          "match": true
+        },
+        "previous_periodicity_months": {
+          "sqlite": 62,
+          "postgres": 62,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_reference",
+      "target": "core.qualite_metrology_reference",
+      "schema": "core",
+      "sqlite_count": 75,
+      "postgres_count": 75,
+      "sqlite_sha256": "ab2ca43c06516fbcf84749124e7ad9a95a657c0daaf777763a8aaae345abd2df",
+      "postgres_sha256": "ab2ca43c06516fbcf84749124e7ad9a95a657c0daaf777763a8aaae345abd2df",
+      "nulls": {
+        "mode": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        },
+        "test_reference": {
+          "sqlite": 12,
+          "postgres": 12,
+          "match": true
+        },
+        "metrology_reference": {
+          "sqlite": 24,
+          "postgres": 24,
+          "match": true
+        },
+        "procedure_reference": {
+          "sqlite": 75,
+          "postgres": 75,
+          "match": true
+        },
+        "acceptance_criteria": {
+          "sqlite": 75,
+          "postgres": 75,
+          "match": true
+        },
+        "emt": {
+          "sqlite": 23,
+          "postgres": 23,
+          "match": true
+        },
+        "control_method": {
+          "sqlite": 72,
+          "postgres": 72,
+          "match": true
+        },
+        "control_equipment_type": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "usage_instructions": {
+          "sqlite": 40,
+          "postgres": 40,
+          "match": true
+        },
+        "interval_value": {
+          "sqlite": 54,
+          "postgres": 54,
+          "match": true
+        },
+        "interval_unit": {
+          "sqlite": 54,
+          "postgres": 54,
+          "match": true
+        },
+        "occurrences": {
+          "sqlite": 58,
+          "postgres": 58,
+          "match": true
+        },
+        "occurrence_period_unit": {
+          "sqlite": 58,
+          "postgres": 58,
+          "match": true
+        },
+        "trigger_event": {
+          "sqlite": 65,
+          "postgres": 65,
+          "match": true
+        },
+        "minimum_interval_value": {
+          "sqlite": 75,
+          "postgres": 75,
+          "match": true
+        },
+        "minimum_interval_unit": {
+          "sqlite": 75,
+          "postgres": 75,
+          "match": true
+        },
+        "periodicity_months": {
+          "sqlite": 54,
+          "postgres": 54,
+          "match": true
+        },
+        "validation_note": {
+          "sqlite": 47,
+          "postgres": 47,
+          "match": true
+        },
+        "check_template_id": {
+          "sqlite": 70,
+          "postgres": 70,
+          "match": true
+        },
+        "initial_periodicity_months": {
+          "sqlite": 63,
+          "postgres": 63,
+          "match": true
+        },
+        "nominal_periodicity_months": {
+          "sqlite": 63,
+          "postgres": 63,
+          "match": true
+        },
+        "transition_mode": {
+          "sqlite": 63,
+          "postgres": 63,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_sieve_visual_batch",
+      "target": "core.qualite_metrology_sieve_visual_batch",
+      "schema": "core",
+      "sqlite_count": 142,
+      "postgres_count": 142,
+      "sqlite_sha256": "a47c4c3d135a1729c12f0b7529b0cd11619238f57565dc91584ff725cbe1738d",
+      "postgres_sha256": "a47c4c3d135a1729c12f0b7529b0cd11619238f57565dc91584ff725cbe1738d",
+      "nulls": {
+        "rolled_back_on": {
+          "sqlite": 142,
+          "postgres": 142,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_staged_batch",
+      "target": "core.qualite_metrology_staged_batch",
+      "schema": "core",
+      "sqlite_count": 191,
+      "postgres_count": 191,
+      "sqlite_sha256": "d3560d5c7909573e4668e57f1e5d9fe4ffff46718ca75f62962a1583e5182834",
+      "postgres_sha256": "d3560d5c7909573e4668e57f1e5d9fe4ffff46718ca75f62962a1583e5182834",
+      "nulls": {
+        "previous_value": {
+          "sqlite": 129,
+          "postgres": 129,
+          "match": true
+        },
+        "rolled_back_on": {
+          "sqlite": 191,
+          "postgres": 191,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_template_compatibility",
+      "target": "core.qualite_metrology_template_compatibility",
+      "schema": "core",
+      "sqlite_count": 42,
+      "postgres_count": 42,
+      "sqlite_sha256": "2c3f2ca31bbf5d1b025551b91d5f7c7f58a17a775d567661f6fba4ddfaa2dd82",
+      "postgres_sha256": "2c3f2ca31bbf5d1b025551b91d5f7c7f58a17a775d567661f6fba4ddfaa2dd82",
+      "nulls": {
+        "equipment_id": {
+          "sqlite": 4,
+          "postgres": 4,
+          "match": true
+        },
+        "rolled_back_on": {
+          "sqlite": 42,
+          "postgres": 42,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_metrology_template_link_batch",
+      "target": "core.qualite_metrology_template_link_batch",
+      "schema": "core",
+      "sqlite_count": 66,
+      "postgres_count": 66,
+      "sqlite_sha256": "02286663065f519360d4695e4144aadb5e5a7b8b0dbfc3ba13c6e2566c9da7de",
+      "postgres_sha256": "02286663065f519360d4695e4144aadb5e5a7b8b0dbfc3ba13c6e2566c9da7de",
+      "nulls": {
+        "rolled_back_on": {
+          "sqlite": 66,
+          "postgres": 66,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_nc",
+      "target": "core.qualite_nc",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_norme_aliases",
+      "target": "core.qualite_norme_aliases",
+      "schema": "core",
+      "sqlite_count": 7,
+      "postgres_count": 7,
+      "sqlite_sha256": "2d9ecb9228d731444100a2bd00193924f58316f5cce84fdf7af113975b83bc3c",
+      "postgres_sha256": "2d9ecb9228d731444100a2bd00193924f58316f5cce84fdf7af113975b83bc3c",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_norme_applications",
+      "target": "core.qualite_norme_applications",
+      "schema": "core",
+      "sqlite_count": 43,
+      "postgres_count": 43,
+      "sqlite_sha256": "709070fcba7b13906842c76abe704d23be8e66bf05c5505bf084ff4ca0defe89",
+      "postgres_sha256": "709070fcba7b13906842c76abe704d23be8e66bf05c5505bf084ff4ca0defe89",
+      "nulls": {
+        "norme_id": {
+          "sqlite": 12,
+          "postgres": 12,
+          "match": true
+        },
+        "procedure_ref": {
+          "sqlite": 43,
+          "postgres": 43,
+          "match": true
+        },
+        "feuille_ref": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        },
+        "feuille_kind": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        },
+        "feuille_location": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        },
+        "rapport_location": {
+          "sqlite": 7,
+          "postgres": 7,
+          "match": true
+        },
+        "note": {
+          "sqlite": 28,
+          "postgres": 28,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_norme_document_familles",
+      "target": "core.qualite_norme_document_familles",
+      "schema": "core",
+      "sqlite_count": 376,
+      "postgres_count": 376,
+      "sqlite_sha256": "998e918eeecdfaaf78648e5243a1ea6451a6eee6248a3e1383c29ec7d4fe2250",
+      "postgres_sha256": "998e918eeecdfaaf78648e5243a1ea6451a6eee6248a3e1383c29ec7d4fe2250",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_norme_documents",
+      "target": "core.qualite_norme_documents",
+      "schema": "core",
+      "sqlite_count": 333,
+      "postgres_count": 333,
+      "sqlite_sha256": "cf7b3635a0085ed50c3f4b6e00150f68c939578b05ca9d909817200da668f57d",
+      "postgres_sha256": "cf7b3635a0085ed50c3f4b6e00150f68c939578b05ca9d909817200da668f57d",
+      "nulls": {
+        "edition_id": {
+          "sqlite": 333,
+          "postgres": 333,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_norme_editions",
+      "target": "core.qualite_norme_editions",
+      "schema": "core",
+      "sqlite_count": 747,
+      "postgres_count": 747,
+      "sqlite_sha256": "cfce3d8865cab238ad024fa786485c993c11e66f00ea91fb339895c3647e9dd4",
+      "postgres_sha256": "cfce3d8865cab238ad024fa786485c993c11e66f00ea91fb339895c3647e9dd4",
+      "nulls": {
+        "issue_date": {
+          "sqlite": 7,
+          "postgres": 7,
+          "match": true
+        },
+        "supersedes_edition_id": {
+          "sqlite": 746,
+          "postgres": 746,
+          "match": true
+        },
+        "notes": {
+          "sqlite": 747,
+          "postgres": 747,
+          "match": true
+        },
+        "legacy_standard_id": {
+          "sqlite": 747,
+          "postgres": 747,
+          "match": true
+        },
+        "legacy_status": {
+          "sqlite": 747,
+          "postgres": 747,
+          "match": true
+        },
+        "documentary_class": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        },
+        "replacement_reference": {
+          "sqlite": 431,
+          "postgres": 431,
+          "match": true
+        },
+        "replacement_note": {
+          "sqlite": 5,
+          "postgres": 5,
+          "match": true
+        },
+        "review_project_date": {
+          "sqlite": 734,
+          "postgres": 734,
+          "match": true
+        },
+        "issue_date_raw": {
+          "sqlite": 740,
+          "postgres": 740,
+          "match": true
+        },
+        "cancellation_date_text": {
+          "sqlite": 407,
+          "postgres": 407,
+          "match": true
+        },
+        "replacement_date_text": {
+          "sqlite": 434,
+          "postgres": 434,
+          "match": true
+        },
+        "category": {
+          "sqlite": 236,
+          "postgres": 236,
+          "match": true
+        },
+        "objet": {
+          "sqlite": 110,
+          "postgres": 110,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_norme_famille_liens",
+      "target": "core.qualite_norme_famille_liens",
+      "schema": "core",
+      "sqlite_count": 548,
+      "postgres_count": 548,
+      "sqlite_sha256": "e0f0db3d3614718dd2ea0c973439892ea71f70137436f671199effbea834810e",
+      "postgres_sha256": "e0f0db3d3614718dd2ea0c973439892ea71f70137436f671199effbea834810e",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_norme_familles",
+      "target": "core.qualite_norme_familles",
+      "schema": "core",
+      "sqlite_count": 18,
+      "postgres_count": 18,
+      "sqlite_sha256": "57c51a0c34e393c8ce53dc2830c9daeb235f3931e5118fd44e11389e9d69a0d1",
+      "postgres_sha256": "57c51a0c34e393c8ce53dc2830c9daeb235f3931e5118fd44e11389e9d69a0d1",
+      "nulls": {
+        "parent_code": {
+          "sqlite": 16,
+          "postgres": 16,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_norme_migrations",
+      "target": "core.qualite_norme_migrations",
+      "schema": "core",
+      "sqlite_count": 1,
+      "postgres_count": 1,
+      "sqlite_sha256": "38c3473625fef5f01e8b018cf24283567c16b098eb956d70b8b5966ab9007e22",
+      "postgres_sha256": "38c3473625fef5f01e8b018cf24283567c16b098eb956d70b8b5966ab9007e22",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_norme_revues",
+      "target": "core.qualite_norme_revues",
+      "schema": "core",
+      "sqlite_count": 10,
+      "postgres_count": 10,
+      "sqlite_sha256": "515c97a34cd9b1b8d52470268e5e69e3fe3855f913cfac07557c66778d79078e",
+      "postgres_sha256": "515c97a34cd9b1b8d52470268e5e69e3fe3855f913cfac07557c66778d79078e",
+      "nulls": {
+        "norme_id": {
+          "sqlite": 8,
+          "postgres": 8,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_norme_verifications",
+      "target": "core.qualite_norme_verifications",
+      "schema": "core",
+      "sqlite_count": 7,
+      "postgres_count": 7,
+      "sqlite_sha256": "1510ea01d031e78492865ea0e98772c51ea2218e3d967d55acee070ec083ced3",
+      "postgres_sha256": "1510ea01d031e78492865ea0e98772c51ea2218e3d967d55acee070ec083ced3",
+      "nulls": {
+        "replacement_reference": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        },
+        "reserves": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_normes",
+      "target": "core.qualite_normes",
+      "schema": "core",
+      "sqlite_count": 538,
+      "postgres_count": 538,
+      "sqlite_sha256": "2ebd634c80782b02ca3b72187eb9ff253cdc2e57a5d04e109a23471c7544eedf",
+      "postgres_sha256": "2ebd634c80782b02ca3b72187eb9ff253cdc2e57a5d04e109a23471c7544eedf",
+      "nulls": {
+        "issuer": {
+          "sqlite": 538,
+          "postgres": 538,
+          "match": true
+        },
+        "technical_family": {
+          "sqlite": 154,
+          "postgres": 154,
+          "match": true
+        },
+        "reference_edition_id": {
+          "sqlite": 530,
+          "postgres": 530,
+          "match": true
+        },
+        "parent_reference": {
+          "sqlite": 478,
+          "postgres": 478,
+          "match": true
+        },
+        "parent_norme_id": {
+          "sqlite": 486,
+          "postgres": 486,
+          "match": true
+        },
+        "reference_basis": {
+          "sqlite": 530,
+          "postgres": 530,
+          "match": true
+        },
+        "reference_source": {
+          "sqlite": 530,
+          "postgres": 530,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_procedures",
+      "target": "core.qualite_procedures",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.qualite_standards",
+      "target": "core.qualite_standards",
+      "schema": "core",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.rapports",
+      "target": "core.rapports",
+      "schema": "core",
+      "sqlite_count": 9,
+      "postgres_count": 9,
+      "sqlite_sha256": "00903647e6d88cc7b90928723593066872db14e502106058e20e63921166b8b9",
+      "postgres_sha256": "00903647e6d88cc7b90928723593066872db14e502106058e20e63921166b8b9",
+      "nulls": {
+        "intervention_id": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "serie_id": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        },
+        "essai_id": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        },
+        "essai_terrain_id": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        },
+        "fiche_synthese_id": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "plan_implantation_id": {
+          "sqlite": 8,
+          "postgres": 8,
+          "match": true
+        },
+        "nivellement_id": {
+          "sqlite": 8,
+          "postgres": 8,
+          "match": true
+        },
+        "feuille_terrain_id": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.ref_alize_couches",
+      "target": "core.ref_alize_couches",
+      "schema": "core",
+      "sqlite_count": 191,
+      "postgres_count": 191,
+      "sqlite_sha256": "1a747ed46673bfc4fc74577bf1e8aa6e01040478c935f9acde1f37e2b04f9004",
+      "postgres_sha256": "1a747ed46673bfc4fc74577bf1e8aa6e01040478c935f9acde1f37e2b04f9004",
+      "nulls": {
+        "epaisseur_cm": {
+          "sqlite": 60,
+          "postgres": 60,
+          "match": true
+        },
+        "module_MPa": {
+          "sqlite": 8,
+          "postgres": 8,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.ref_alize_criteres",
+      "target": "core.ref_alize_criteres",
+      "schema": "core",
+      "sqlite_count": 117,
+      "postgres_count": 117,
+      "sqlite_sha256": "8e6145ec13f2449ac9f84db8231d9b56ad80ac2a3d35a87ab1cff336a3edfda8",
+      "postgres_sha256": "8e6145ec13f2449ac9f84db8231d9b56ad80ac2a3d35a87ab1cff336a3edfda8",
+      "nulls": {
+        "calcule_microdef": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "marge_microdef": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "consommation_pct": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "sigma_MPa": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.ref_alize_etudes",
+      "target": "core.ref_alize_etudes",
+      "schema": "core",
+      "sqlite_count": 59,
+      "postgres_count": 59,
+      "sqlite_sha256": "f2153f6c2805cb0b6813ec1028bad6e73f6b679b3442f8641f64f23d4db5fd1d",
+      "postgres_sha256": "f2153f6c2805cb0b6813ec1028bad6e73f6b679b3442f8641f64f23d4db5fd1d",
+      "nulls": {
+        "MJA_PL": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "croissance_pct": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "duree_ans": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "CAM": {
+          "sqlite": 5,
+          "postgres": 5,
+          "match": true
+        },
+        "NE": {
+          "sqlite": 5,
+          "postgres": 5,
+          "match": true
+        },
+        "risque_pct": {
+          "sqlite": 5,
+          "postgres": 5,
+          "match": true
+        },
+        "epsT_adm": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        },
+        "epsT_calc": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "marge_fatigue": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "conso_fatigue": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "epsZ_calc": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "marge_pf": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "conso_pf": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "sigmaT_MPa": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "sigmaZ_MPa": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.ref_documents_index",
+      "target": "core.ref_documents_index",
+      "schema": "core",
+      "sqlite_count": 99,
+      "postgres_count": 99,
+      "sqlite_sha256": "87cf18004828213d09b8b5e1f95261b6539ca0bdf63053fdad9019cd5c1a2b5d",
+      "postgres_sha256": "87cf18004828213d09b8b5e1f95261b6539ca0bdf63053fdad9019cd5c1a2b5d",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.ref_doublons_controle",
+      "target": "core.ref_doublons_controle",
+      "schema": "core",
+      "sqlite_count": 6,
+      "postgres_count": 6,
+      "sqlite_sha256": "7a1e2f3f851a51ef13a1a64c9bc7d0a8ed2f9c13ccba326e02fc631931fe1beb",
+      "postgres_sha256": "7a1e2f3f851a51ef13a1a64c9bc7d0a8ed2f9c13ccba326e02fc631931fe1beb",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.ref_gel_degel",
+      "target": "core.ref_gel_degel",
+      "schema": "core",
+      "sqlite_count": 22,
+      "postgres_count": 22,
+      "sqlite_sha256": "564568488572c4a7fdfe2c47df5c75be223753bcb6db61cd26537314c8f967eb",
+      "postgres_sha256": "564568488572c4a7fdfe2c47df5c75be223753bcb6db61cd26537314c8f967eb",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.ref_materiaux_labo",
+      "target": "core.ref_materiaux_labo",
+      "schema": "core",
+      "sqlite_count": 4,
+      "postgres_count": 4,
+      "sqlite_sha256": "3a09da275a5392fa884cc67265a7347379db027e82fbe35911eda8b2f8777321",
+      "postgres_sha256": "3a09da275a5392fa884cc67265a7347379db027e82fbe35911eda8b2f8777321",
+      "nulls": {
+        "TL_pct": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "TLmin_corrigee_pct": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "MVRg": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "K": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "module_E_MPa": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "eps6_microdef": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "vides_fatigue_pct": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "ITSR_pct": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "Duriez_iC_pct": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "orniere_30000_pct": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "vides_orniere_pct": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "PCG_80_girations_vides_pct": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.ref_talren_images",
+      "target": "core.ref_talren_images",
+      "schema": "core",
+      "sqlite_count": 12,
+      "postgres_count": 12,
+      "sqlite_sha256": "5d112c3ec851705c5580a79543242caba7f0f0068ea7f7536acc5a0a4949589d",
+      "postgres_sha256": "5d112c3ec851705c5580a79543242caba7f0f0068ea7f7536acc5a0a4949589d",
+      "nulls": {
+        "alt_sommet": {
+          "sqlite": 8,
+          "postgres": 8,
+          "match": true
+        },
+        "alt_pied": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        },
+        "Fmin_default": {
+          "sqlite": 10,
+          "postgres": 10,
+          "match": true
+        },
+        "Fmin_seisme": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "Fmin_crue": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "Fmin_decrue": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.scenario_seed_runs",
+      "target": "core.scenario_seed_runs",
+      "schema": "core",
+      "sqlite_count": 1,
+      "postgres_count": 1,
+      "sqlite_sha256": "8bfb1840daabdb0a9845159d4d69ae51d23c54d77d1b367d5835767f4bf0025d",
+      "postgres_sha256": "8bfb1840daabdb0a9845159d4d69ae51d23c54d77d1b367d5835767f4bf0025d",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.series_essais_terrain",
+      "target": "core.series_essais_terrain",
+      "schema": "core",
+      "sqlite_count": 50,
+      "postgres_count": 50,
+      "sqlite_sha256": "f9293f4b9b4f2989f1355df9f5fceb4c8432fdfb106175448a5f92f851533c2d",
+      "postgres_sha256": "f9293f4b9b4f2989f1355df9f5fceb4c8432fdfb106175448a5f92f851533c2d",
+      "nulls": {
+        "demande_id": {
+          "sqlite": 19,
+          "postgres": 19,
+          "match": true
+        },
+        "campagne_id": {
+          "sqlite": 22,
+          "postgres": 22,
+          "match": true
+        },
+        "intervention_id": {
+          "sqlite": 19,
+          "postgres": 19,
+          "match": true
+        },
+        "source_essai_id": {
+          "sqlite": 31,
+          "postgres": 31,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.sondage_couche_custom_values",
+      "target": "core.sondage_couche_custom_values",
+      "schema": "core",
+      "sqlite_count": 26,
+      "postgres_count": 26,
+      "sqlite_sha256": "f9e9405ec2fb53c20d14f913dc0eb7f4e07c03235317c863287055dce5a65ed0",
+      "postgres_sha256": "f9e9405ec2fb53c20d14f913dc0eb7f4e07c03235317c863287055dce5a65ed0",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.sondage_couches",
+      "target": "core.sondage_couches",
+      "schema": "core",
+      "sqlite_count": 11,
+      "postgres_count": 11,
+      "sqlite_sha256": "301a3f24b91cb41cc5dbef6e716179c6259b6473b84c89a708687ec7178e44d4",
+      "postgres_sha256": "301a3f24b91cb41cc5dbef6e716179c6259b6473b84c89a708687ec7178e44d4",
+      "nulls": {
+        "z_haut": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "z_bas": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "granulo_elements": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "forme_elements": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "profondeur_eau": {
+          "sqlite": 7,
+          "postgres": 7,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.task_assignments",
+      "target": "core.task_assignments",
+      "schema": "core",
+      "sqlite_count": 91,
+      "postgres_count": 91,
+      "sqlite_sha256": "5d3310acb80f7d4dd54a4ee53af79d71441c5cfc4bd5974ce3b69354aeb97bf4",
+      "postgres_sha256": "5d3310acb80f7d4dd54a4ee53af79d71441c5cfc4bd5974ce3b69354aeb97bf4",
+      "nulls": {
+        "assignee_user_email": {
+          "sqlite": 90,
+          "postgres": 90,
+          "match": true
+        },
+        "assigned_by_user_email": {
+          "sqlite": 91,
+          "postgres": 91,
+          "match": true
+        },
+        "completed_at": {
+          "sqlite": 91,
+          "postgres": 91,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "ralab5.db.task_notifications",
+      "target": "core.task_notifications",
+      "schema": "core",
+      "sqlite_count": 198,
+      "postgres_count": 198,
+      "sqlite_sha256": "b9714d1d8764766f03bb7026cf6eae19707e396e573439e42eb3ff41a3c89976",
+      "postgres_sha256": "b9714d1d8764766f03bb7026cf6eae19707e396e573439e42eb3ff41a3c89976",
+      "nulls": {
+        "recipient_user_email": {
+          "sqlite": 197,
+          "postgres": 197,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "qsse.db.agences",
+      "target": "qsse.agences",
+      "schema": "qsse",
+      "sqlite_count": 2,
+      "postgres_count": 2,
+      "sqlite_sha256": "62b9727b42193b762556a641cb8f45dbf0c42a97e150f04d35dbfa79719d2a42",
+      "postgres_sha256": "62b9727b42193b762556a641cb8f45dbf0c42a97e150f04d35dbfa79719d2a42",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "qsse.db.campaign_type_catalog",
+      "target": "qsse.campaign_type_catalog",
+      "schema": "qsse",
+      "sqlite_count": 42,
+      "postgres_count": 42,
+      "sqlite_sha256": "661daf042925d77c6747c3d9d5cb1671261a1e78fca7b2afad8e5107fda1eebc",
+      "postgres_sha256": "661daf042925d77c6747c3d9d5cb1671261a1e78fca7b2afad8e5107fda1eebc",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "qsse.db.intervention_type_catalog",
+      "target": "qsse.intervention_type_catalog",
+      "schema": "qsse",
+      "sqlite_count": 20,
+      "postgres_count": 20,
+      "sqlite_sha256": "c09b8c22764cc1c530f37a04e30281a0af679f77633e8df9f140c092607ec8d6",
+      "postgres_sha256": "c09b8c22764cc1c530f37a04e30281a0af679f77633e8df9f140c092607ec8d6",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "qsse.db.laboratoires",
+      "target": "qsse.laboratoires",
+      "schema": "qsse",
+      "sqlite_count": 3,
+      "postgres_count": 3,
+      "sqlite_sha256": "855d3cac7b4f004a3a2342376f90386b5bca0b2a2492c29bc24255701e7f8ce5",
+      "postgres_sha256": "855d3cac7b4f004a3a2342376f90386b5bca0b2a2492c29bc24255701e7f8ce5",
+      "nulls": {
+        "lat": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        },
+        "lon": {
+          "sqlite": 1,
+          "postgres": 1,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "qsse.db.org_regions",
+      "target": "qsse.org_regions",
+      "schema": "qsse",
+      "sqlite_count": 1,
+      "postgres_count": 1,
+      "sqlite_sha256": "38be4a718e460a574247ffb305a9a6694f00c5be55593bcf65c06cf46ff8c86d",
+      "postgres_sha256": "38be4a718e460a574247ffb305a9a6694f00c5be55593bcf65c06cf46ff8c86d",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "qsse.db.qsse_analysis_documents",
+      "target": "qsse.qsse_analysis_documents",
+      "schema": "qsse",
+      "sqlite_count": 1,
+      "postgres_count": 1,
+      "sqlite_sha256": "11403aed44dfc336e76245e0596b0fc6fa3edce3c4b8bb714b4ad5520e4e5004",
+      "postgres_sha256": "11403aed44dfc336e76245e0596b0fc6fa3edce3c4b8bb714b4ad5520e4e5004",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "qsse.db.qsse_documents",
+      "target": "qsse.qsse_documents",
+      "schema": "qsse",
+      "sqlite_count": 1,
+      "postgres_count": 1,
+      "sqlite_sha256": "77102ce2f1c2e8601714b8466b3fb0f4846fa5327930bcd9e7864caefd549a05",
+      "postgres_sha256": "77102ce2f1c2e8601714b8466b3fb0f4846fa5327930bcd9e7864caefd549a05",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "qsse.db.qsse_import_runs",
+      "target": "qsse.qsse_import_runs",
+      "schema": "qsse",
+      "sqlite_count": 6,
+      "postgres_count": 6,
+      "sqlite_sha256": "d235205f6a6e77a174196f4546c671ec1ff424c8a524525825319b893b7ccd90",
+      "postgres_sha256": "d235205f6a6e77a174196f4546c671ec1ff424c8a524525825319b893b7ccd90",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "qsse.db.qsse_meetings",
+      "target": "qsse.qsse_meetings",
+      "schema": "qsse",
+      "sqlite_count": 2,
+      "postgres_count": 2,
+      "sqlite_sha256": "db65bc2c24b3469b7028fbcc3405b9cec48cd6f2a4fb167da709552b4469a4a7",
+      "postgres_sha256": "db65bc2c24b3469b7028fbcc3405b9cec48cd6f2a4fb167da709552b4469a4a7",
+      "nulls": {
+        "qsse_analysis_document_id": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "qsse.db.qsse_records",
+      "target": "qsse.qsse_records",
+      "schema": "qsse",
+      "sqlite_count": 3435,
+      "postgres_count": 3435,
+      "sqlite_sha256": "875af84afbaf8b5286adf4a80057fec4436b29f300ef669e5b4b5f4cb5169558",
+      "postgres_sha256": "875af84afbaf8b5286adf4a80057fec4436b29f300ef669e5b4b5f4cb5169558",
+      "nulls": {
+        "amount_value": {
+          "sqlite": 3064,
+          "postgres": 3064,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "qsse.db.qsse_rex_drafts",
+      "target": "qsse.qsse_rex_drafts",
+      "schema": "qsse",
+      "sqlite_count": 167,
+      "postgres_count": 167,
+      "sqlite_sha256": "8a9b98938a06abba4f79a149de7889c66f912e4a6d817ab1bf6acf2b98157bf6",
+      "postgres_sha256": "8a9b98938a06abba4f79a149de7889c66f912e4a6d817ab1bf6acf2b98157bf6",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.competency_catalog",
+      "target": "security.competency_catalog",
+      "schema": "security",
+      "sqlite_count": 148,
+      "postgres_count": 148,
+      "sqlite_sha256": "d98349d768bf6d77e674b6d9268ff2a7654561c491d45f91a13db86532ec627e",
+      "postgres_sha256": "d98349d768bf6d77e674b6d9268ff2a7654561c491d45f91a13db86532ec627e",
+      "nulls": {
+        "reference": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "publication_date": {
+          "sqlite": 22,
+          "postgres": 22,
+          "match": true
+        },
+        "simplified_protocol": {
+          "sqlite": 120,
+          "postgres": 120,
+          "match": true
+        },
+        "certification": {
+          "sqlite": 88,
+          "postgres": 88,
+          "match": true
+        },
+        "standard_referent": {
+          "sqlite": 22,
+          "postgres": 22,
+          "match": true
+        },
+        "standard_update_impact": {
+          "sqlite": 114,
+          "postgres": 114,
+          "match": true
+        },
+        "trainer_name": {
+          "sqlite": 84,
+          "postgres": 84,
+          "match": true
+        },
+        "rst_code": {
+          "sqlite": 107,
+          "postgres": 107,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.competency_levels",
+      "target": "security.competency_levels",
+      "schema": "security",
+      "sqlite_count": 6,
+      "postgres_count": 6,
+      "sqlite_sha256": "431a7c12ca7c45735aebc186d3ddd8f367976445a74d1ecefb7b8decfa1b6912",
+      "postgres_sha256": "431a7c12ca7c45735aebc186d3ddd8f367976445a74d1ecefb7b8decfa1b6912",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.employment_levels",
+      "target": "security.employment_levels",
+      "schema": "security",
+      "sqlite_count": 29,
+      "postgres_count": 29,
+      "sqlite_sha256": "60ef49c605489ac7c764f7122e95c71de32c46c4795980cc7e8d27cc3865d5b2",
+      "postgres_sha256": "60ef49c605489ac7c764f7122e95c71de32c46c4795980cc7e8d27cc3865d5b2",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.permissions",
+      "target": "security.permissions",
+      "schema": "security",
+      "sqlite_count": 10,
+      "postgres_count": 10,
+      "sqlite_sha256": "97e808c3b033435145da40b16d37b9494795b1f8705db7e6461e37b3d3ad89af",
+      "postgres_sha256": "97e808c3b033435145da40b16d37b9494795b1f8705db7e6461e37b3d3ad89af",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.post_authorization_grants",
+      "target": "security.post_authorization_grants",
+      "schema": "security",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.post_authorization_scopes",
+      "target": "security.post_authorization_scopes",
+      "schema": "security",
+      "sqlite_count": 0,
+      "postgres_count": 0,
+      "sqlite_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "postgres_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.role_permissions",
+      "target": "security.role_permissions",
+      "schema": "security",
+      "sqlite_count": 26,
+      "postgres_count": 26,
+      "sqlite_sha256": "a22608027e0e26306f1ad0773992d245d23a0ecdd7993fa3e7de5ecc17a19587",
+      "postgres_sha256": "a22608027e0e26306f1ad0773992d245d23a0ecdd7993fa3e7de5ecc17a19587",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.roles",
+      "target": "security.roles",
+      "schema": "security",
+      "sqlite_count": 5,
+      "postgres_count": 5,
+      "sqlite_sha256": "45eba65ad737dc4b5814b32081c1eb579d85828ef515f53b9aa242144727861b",
+      "postgres_sha256": "45eba65ad737dc4b5814b32081c1eb579d85828ef515f53b9aa242144727861b",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.sharepoint_contexts",
+      "target": "security.sharepoint_contexts",
+      "schema": "security",
+      "sqlite_count": 4,
+      "postgres_count": 4,
+      "sqlite_sha256": "7c987f2db027fc4e3bf881ae1625447e062d6a5e0fa62237cafd62cdb190fe06",
+      "postgres_sha256": "7c987f2db027fc4e3bf881ae1625447e062d6a5e0fa62237cafd62cdb190fe06",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.user_authorization_overrides",
+      "target": "security.user_authorization_overrides",
+      "schema": "security",
+      "sqlite_count": 31,
+      "postgres_count": 31,
+      "sqlite_sha256": "dd144482c2d33fa5ee187cb8b423e95479db27d170afe7f9f1a4c5f67a55ceb1",
+      "postgres_sha256": "dd144482c2d33fa5ee187cb8b423e95479db27d170afe7f9f1a4c5f67a55ceb1",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.user_competency_assessments",
+      "target": "security.user_competency_assessments",
+      "schema": "security",
+      "sqlite_count": 3,
+      "postgres_count": 3,
+      "sqlite_sha256": "671abd0a502537e729e340100d74b41d894057fc8ce64ac913740dfed4c3cbf0",
+      "postgres_sha256": "671abd0a502537e729e340100d74b41d894057fc8ce64ac913740dfed4c3cbf0",
+      "nulls": {
+        "assessor_name": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "source_reference": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "notes": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.user_presence",
+      "target": "security.user_presence",
+      "schema": "security",
+      "sqlite_count": 3,
+      "postgres_count": 3,
+      "sqlite_sha256": "e0e37f3907c7643676be5b7952a18377d6fc14ec48f31cf6fd140441e8a0bbfa",
+      "postgres_sha256": "e0e37f3907c7643676be5b7952a18377d6fc14ec48f31cf6fd140441e8a0bbfa",
+      "nulls": {
+        "preparing_email": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.user_profile_details",
+      "target": "security.user_profile_details",
+      "schema": "security",
+      "sqlite_count": 9,
+      "postgres_count": 9,
+      "sqlite_sha256": "34ec140a4e1c4fb9854ebf2601d5346b4ec60c9028eebd03fd1fc445a5f341ee",
+      "postgres_sha256": "34ec140a4e1c4fb9854ebf2601d5346b4ec60c9028eebd03fd1fc445a5f341ee",
+      "nulls": {
+        "phone": {
+          "sqlite": 6,
+          "postgres": 6,
+          "match": true
+        },
+        "agency_name": {
+          "sqlite": 4,
+          "postgres": 4,
+          "match": true
+        },
+        "location_name": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "manager_name": {
+          "sqlite": 5,
+          "postgres": 5,
+          "match": true
+        },
+        "professional_title": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "employee_reference": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "employment_start_date": {
+          "sqlite": 7,
+          "postgres": 7,
+          "match": true
+        },
+        "last_reviewed_at": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "next_review_due_date": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "certifications_notes": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "authorizations_notes": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "training_notes": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "documents_notes": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "profile_notes": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "signature_display_name": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "signature_role_title": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "signature_image_data": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        },
+        "signature_notes": {
+          "sqlite": 9,
+          "postgres": 9,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "security.db.users",
+      "target": "security.users",
+      "schema": "security",
+      "sqlite_count": 15,
+      "postgres_count": 15,
+      "sqlite_sha256": "4204c4d708d82197ec9a12c913f34c303886567b60a1cf19b7604b92d04b3a6d",
+      "postgres_sha256": "4204c4d708d82197ec9a12c913f34c303886567b60a1cf19b7604b92d04b3a6d",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "affaires.db.affaires",
+      "target": "reference.affaires",
+      "schema": "reference",
+      "sqlite_count": 877,
+      "postgres_count": 877,
+      "sqlite_sha256": "9be098d3ec855f095ef01dfc4856afb33f9aba0fd7e724ad23ad4db738322cdb",
+      "postgres_sha256": "9be098d3ec855f095ef01dfc4856afb33f9aba0fd7e724ad23ad4db738322cdb",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "etudes.db.etudes",
+      "target": "reference.etudes",
+      "schema": "reference",
+      "sqlite_count": 1527,
+      "postgres_count": 1527,
+      "sqlite_sha256": "922d7ced4dcbaecdd00ffa9a9de93407b3690ef267e5f01e6e0d132576519c9f",
+      "postgres_sha256": "922d7ced4dcbaecdd00ffa9a9de93407b3690ef267e5f01e6e0d132576519c9f",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "demandes.db.demandes",
+      "target": "reference.demandes",
+      "schema": "reference",
+      "sqlite_count": 31,
+      "postgres_count": 31,
+      "sqlite_sha256": "68ce1bb219a0ecc48c49fe0abf405c3fe90328eab50436140bfca19b85d6c747",
+      "postgres_sha256": "68ce1bb219a0ecc48c49fe0abf405c3fe90328eab50436140bfca19b85d6c747",
+      "nulls": {
+        "echeance": {
+          "sqlite": 31,
+          "postgres": 31,
+          "match": true
+        },
+        "source_legacy_id": {
+          "sqlite": 10,
+          "postgres": 10,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "dst.db.dst",
+      "target": "reference.dst",
+      "schema": "reference",
+      "sqlite_count": 20,
+      "postgres_count": 20,
+      "sqlite_sha256": "4fb0e13eb63f105a6eb4ec99262c9fd586d55975d621b00cc651be78ed17ec6c",
+      "postgres_sha256": "4fb0e13eb63f105a6eb4ec99262c9fd586d55975d621b00cc651be78ed17ec6c",
+      "nulls": {
+        "Liste des documents fournis": {
+          "sqlite": 3,
+          "postgres": 3,
+          "match": true
+        },
+        "Lien d'accès pièces jointes volumineuses": {
+          "sqlite": 4,
+          "postgres": 4,
+          "match": true
+        },
+        "Autre domaine d'étude": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Autre type de prestation": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Destinataire en copie": {
+          "sqlite": 8,
+          "postgres": 8,
+          "match": true
+        },
+        "Dossier lié": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Message de clôture du CET": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Clôt. tech.": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Clôt. par": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Couverture": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Plan de maintenance": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Unités d'oeuvre consommées": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Clôt. adm. par": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "N° Budget": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Centre de coût": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Marché": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Lot": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Montant estimé HT": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Montant effectif HT": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Motif de refus": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "BL client en cours": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Echéance estimée": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Clôt. adm.": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Intervenant": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "Niv. escal.": {
+          "sqlite": 15,
+          "postgres": 15,
+          "match": true
+        },
+        "N° affaire demandeur": {
+          "sqlite": 10,
+          "postgres": 10,
+          "match": true
+        },
+        "Numéro dossier DST": {
+          "sqlite": 19,
+          "postgres": 19,
+          "match": true
+        },
+        "Situation Géographique": {
+          "sqlite": 2,
+          "postgres": 2,
+          "match": true
+        },
+        "Type de demande": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Situation géographique projet": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Qualificatif": {
+          "sqlite": 10,
+          "postgres": 10,
+          "match": true
+        },
+        "Reproductibilité": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Type de bien": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Délai": {
+          "sqlite": 4,
+          "postgres": 4,
+          "match": true
+        },
+        "Matériel concerné": {
+          "sqlite": 4,
+          "postgres": 4,
+          "match": true
+        },
+        "Echéance": {
+          "sqlite": 4,
+          "postgres": 4,
+          "match": true
+        },
+        "Joignable au tél.": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Objet": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "U.O.": {
+          "sqlite": 11,
+          "postgres": 11,
+          "match": true
+        },
+        "Site": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Version": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Informations contact": {
+          "sqlite": 11,
+          "postgres": 11,
+          "match": true
+        },
+        "Site bénéf.": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Service": {
+          "sqlite": 4,
+          "postgres": 4,
+          "match": true
+        },
+        "Catégorie": {
+          "sqlite": 4,
+          "postgres": 4,
+          "match": true
+        },
+        "Urgence": {
+          "sqlite": 4,
+          "postgres": 4,
+          "match": true
+        },
+        "Origine": {
+          "sqlite": 4,
+          "postgres": 4,
+          "match": true
+        },
+        "Coordonnées": {
+          "sqlite": 4,
+          "postgres": 4,
+          "match": true
+        },
+        "Solution technique (interne)": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Relance": {
+          "sqlite": 20,
+          "postgres": 20,
+          "match": true
+        },
+        "Priorité": {
+          "sqlite": 14,
+          "postgres": 14,
+          "match": true
+        }
+      },
+      "match": true,
+      "examples": []
+    },
+    {
+      "source": "reference_sync.db.reference_sync_state",
+      "target": "reference.reference_sync_state",
+      "schema": "reference",
+      "sqlite_count": 2,
+      "postgres_count": 2,
+      "sqlite_sha256": "c4cdde94690a12e167a1e392eb1dd0704f9ce496d564943638480d5cd2c531ee",
+      "postgres_sha256": "c4cdde94690a12e167a1e392eb1dd0704f9ce496d564943638480d5cd2c531ee",
+      "nulls": {},
+      "match": true,
+      "examples": []
+    }
+  ],
+  "differences": [],
+  "sequences": {
+    "checked": 138,
+    "mismatches": []
+  },
+  "relations": {
+    "not_valid_constraints": 2,
+    "preserved_orphans": 79,
+    "mismatches": []
+  },
+  "documents": {
+    "values": 3761,
+    "name_only": 2021,
+    "present_in_beta": 1346,
+    "missing": 339,
+    "original_installation": 5,
+    "outside_beta": 50,
+    "examples_outside": [
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-001-EXP - LA BALME LES GROTTES ((38)) - BIOMERIEUX - TWINS Lot 1 - 2025-10-14"
+      },
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-002-ETU - RIOM ((63)) - SOBECA - Nouveau site SOBECA - 2025-03-12"
+      },
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-003-ETU - CLERMONT FERRAND ((63)) - MFPM - Mistral Site Michelin Les Gravanches - 2025-11-18"
+      },
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-004-EXP - LA RICAMARIE (42) - DIRCE - RN88 - PI Croix de l'Horme - 2025-12-11"
+      },
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-005-ETU - LORETTE ((42)) - ZAC COTE GRANGER - LOT n°2 - 2025-06-11"
+      },
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-006-ETU - Lyon Métropole Habitat - ZAC des Terrasses – secteur “La Clairière - 2025-12-11"
+      },
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-013-EXP - SAINT ETIENNE METROPOLE - Aire des gens du voyage - 2025-10-14"
+      },
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-007-ETU - OGEC Jeanne d'Arc - RESTRUCTURATION DU GROUPE SCOLAIRE JEANNE D’ARC - 2025-11-19"
+      },
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-008-ETU - extension du site du SBA - 2025-10-24"
+      },
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-009-ETU - Etude de stabilité Casier 3 - 2025-10-14"
+      },
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-010-EXP - CLERMONT AUVERGNE METROPOLE - STEP Trois Rivières - 2025-10-16"
+      },
+      {
+        "table": "core.demandes",
+        "kind": "outside_beta",
+        "path": "...\\2025-RA-011-ETU - GSE - Le colisée - 2025-10-14"
+      }
+    ]
+  },
+  "unexpected_tables": [],
+  "empty_source_tables_still_empty": true,
+  "populated_sources_preserved": true,
+  "backup": {
+    "directory": "C:\\Users\\marco\\AppData\\Local\\RaLab5-Beta\\sqlite-backups\\20261110-234017",
+    "writes_source": false,
+    "databases": [
+      {
+        "database": "ralab5.db",
+        "bytes": 7430144,
+        "source_unchanged": true
+      },
+      {
+        "database": "qsse.db",
+        "bytes": 15642624,
+        "source_unchanged": true
+      },
+      {
+        "database": "security.db",
+        "bytes": 241664,
+        "source_unchanged": true
+      },
+      {
+        "database": "affaires.db",
+        "bytes": 147456,
+        "source_unchanged": true
+      },
+      {
+        "database": "etudes.db",
+        "bytes": 479232,
+        "source_unchanged": true
+      },
+      {
+        "database": "demandes.db",
+        "bytes": 49152,
+        "source_unchanged": true
+      },
+      {
+        "database": "dst.db",
+        "bytes": 57344,
+        "source_unchanged": true
+      },
+      {
+        "database": "reference_sync.db",
+        "bytes": 12288,
+        "source_unchanged": true
+      }
+    ]
+  },
+  "import": {
+    "copied_rows": 19163,
+    "sequences_reset": 109,
+    "deferred_constraints_applied": 2,
+    "mismatches": []
+  },
+  "development_database": {
+    "name": "ralab5_beta",
+    "alembic": "0001_beta_schemas",
+    "business_rows": 0
+  }
+}
