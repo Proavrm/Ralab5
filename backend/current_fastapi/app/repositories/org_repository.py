@@ -1,8 +1,10 @@
 """Régions orga (ARS) et agences (RA, AUV) — référentiel en base."""
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass
+from pathlib import Path
 
 from app.core.database import get_db_path
 
@@ -205,3 +207,74 @@ class OrgRepository:
         if record is None:
             raise LookupError(f"Agence {key} introuvable")
         return record
+
+    def rename_agence(self, old_code: str, new_code: str, security_db_path: Path | None = None) -> dict:
+        old = str(old_code or "").strip().upper()
+        new = str(new_code or "").strip().upper()
+        if not old:
+            raise ValueError("Code actuel requis.")
+        if not new:
+            raise ValueError("Nouveau code requis.")
+        if old == new:
+            raise ValueError("Le nouveau code est identique à l'actuel.")
+        if not re.fullmatch(r"[A-Z0-9_]{2,12}", new):
+            raise ValueError("Code invalide (2–12 caractères alphanumériques).")
+        if self.get_agence(old) is None:
+            raise LookupError(f"Agence {old} introuvable.")
+        if self.get_agence(new) is not None:
+            raise ValueError(f"Le code {new} est déjà utilisé.")
+
+        stats: dict[str, int] = {}
+        with self._connect() as conn:
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'"):
+                table = str(row[0])
+                if table.startswith("sqlite_"):
+                    continue
+                columns = [info[1] for info in conn.execute(f"PRAGMA table_info({table})")]
+                if "agence_code" not in columns:
+                    continue
+                cur = conn.execute(
+                    f"UPDATE {table} SET agence_code = ? WHERE upper(trim(agence_code)) = ?",
+                    (new, old),
+                )
+                stats[f"{table}.agence_code"] = cur.rowcount
+            cur = conn.execute(
+                "UPDATE agences SET code = ? WHERE upper(code) = ?",
+                (new, old),
+            )
+            stats["agences"] = cur.rowcount
+            conn.commit()
+
+        stats["users.service_code"] = _rename_security_service_code(old, new, security_db_path)
+        record = self.get_agence(new)
+        if record is None:
+            raise LookupError(f"Renommage échoué pour {old} → {new}")
+        return {"old_code": old, "new_code": new, "stats": stats, "agence": record}
+
+
+def _rename_security_service_code(old: str, new: str, security_db_path: Path | None) -> int:
+    if security_db_path is None:
+        from app.repositories.security_repository import SecurityRepository
+
+        security_db_path = SecurityRepository().db_path
+    if not security_db_path.exists():
+        return 0
+
+    updated = 0
+    with sqlite3.connect(str(security_db_path)) as conn:
+        tables = [
+            str(row[0])
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            if not str(row[0]).startswith("sqlite_")
+        ]
+        for table in tables:
+            columns = [info[1] for info in conn.execute(f"PRAGMA table_info({table})")]
+            if "service_code" not in columns:
+                continue
+            cur = conn.execute(
+                f"UPDATE {table} SET service_code = ? WHERE upper(trim(service_code)) = ?",
+                (new, old),
+            )
+            updated += cur.rowcount
+        conn.commit()
+    return updated

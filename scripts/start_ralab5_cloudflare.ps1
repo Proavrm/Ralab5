@@ -6,46 +6,32 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$frontendDir = Join-Path $repoRoot 'frontend\react'
-$frontendDist = Join-Path $frontendDir 'dist\index.html'
-$serverLauncher = Join-Path $repoRoot 'launch_ralab5_server.cmd'
+$betaPort = 8010
+$serverLauncher = Join-Path $repoRoot 'launch_ralab5_test.cmd'
 $tunnelLauncher = Join-Path $repoRoot 'scripts\start_cloudflared_ralab5.ps1'
-$configCandidates = @(
-    "$env:USERPROFILE\.cloudflared\config.yml",
-    "$env:USERPROFILE\.cloudflared\cloudflared_ralab5.yml"
-)
+$betaTunnelConfig = Join-Path $repoRoot 'scripts\cloudflared_beta.yml'
 
-# Option 2 serves frontend/react/dist (not Vite). Without a rebuild here, an already
-# running server on 8000 would keep serving an outdated dist; JS assets use long-lived cache headers.
-if (-not $SkipBuild) {
-    $npmCommand = Get-Command npm.cmd -ErrorAction SilentlyContinue
-    if ($npmCommand) {
-        Push-Location $frontendDir
-        try {
-            if (-not (Test-Path 'node_modules')) {
-                Write-Host 'Installing frontend dependencies...'
-                & $npmCommand.Source install
-                if ($LASTEXITCODE -ne 0) {
-                    exit $LASTEXITCODE
-                }
-            }
+function Test-PortListening {
+    param(
+        [Parameter(Mandatory = $true)]
+        [int]$Port
+    )
 
-            Write-Host 'Building frontend for static hosting (Cloudflare / port 8000)...'
-            & $npmCommand.Source run build
-            if ($LASTEXITCODE -ne 0) {
-                exit $LASTEXITCODE
-            }
-        }
-        finally {
-            Pop-Location
-        }
+    try {
+        return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop | Select-Object -First 1)
     }
-    elseif (-not (Test-Path $frontendDist)) {
-        Write-Error 'Frontend build is missing and npm is not available.'
-        exit 1
+    catch {
+        return $false
     }
-    else {
-        Write-Warning 'npm not found; using existing frontend/react/dist without rebuild.'
+}
+
+function Test-BetaApi {
+    try {
+        $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$betaPort/api/status" -TimeoutSec 3
+        return $response.Content -match '0\.1\.0-beta'
+    }
+    catch {
+        return $false
     }
 }
 
@@ -79,84 +65,49 @@ Start-Process `$targetUrl
     ) | Out-Null
 }
 
-function Test-PortListening {
-    param(
-        [Parameter(Mandatory = $true)]
-        [int]$Port
-    )
-
-    try {
-        return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop | Select-Object -First 1)
+if (Test-PortListening -Port $betaPort) {
+    if (-not (Test-BetaApi)) {
+        Write-Error "A porta $betaPort está ocupada por um processo que não é a API RaLab5 Beta. Nada foi iniciado."
+        exit 1
     }
-    catch {
-        return $false
-    }
-}
-
-function Get-TunnelHostname {
-    $configPath = $configCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $configPath) {
-        return $null
-    }
-
-    $hostnameMatch = Select-String -Path $configPath -Pattern 'hostname:\s*(\S+)' | Select-Object -First 1
-    if (-not $hostnameMatch) {
-        return $null
-    }
-
-    return $hostnameMatch.Matches[0].Groups[1].Value
-}
-
-$serverRunning = Test-PortListening -Port 8000
-$cloudflaredRunning = [bool](Get-Process cloudflared -ErrorAction SilentlyContinue | Select-Object -First 1)
-
-if (-not $env:RALAB_AUTH_MODE) {
-    $env:RALAB_AUTH_MODE = 'proxy'
-}
-
-if (-not $serverRunning) {
-    Write-Host 'Starting RaLab5 server window (RALAB_AUTH_MODE=proxy if unset)...'
-    Start-Process -FilePath 'cmd.exe' -WorkingDirectory $repoRoot -ArgumentList @('/k', "`"$serverLauncher`"") | Out-Null
+    Write-Host "A API Beta já escuta em http://127.0.0.1:$betaPort."
 }
 else {
-    Write-Host 'RaLab5 server already listening on port 8000.'
-    if (-not $SkipBuild) {
-        Write-Host 'If the app was already open, hard-refresh (Ctrl+F5) so the browser loads the new JS bundles.'
+    $command = "`"$serverLauncher`""
+    if ($SkipBuild) {
+        $command += ' -SkipBuild'
     }
+    Write-Host "A iniciar a API Beta em http://127.0.0.1:$betaPort."
+    Write-Host 'A porta 8000 da instalação original não é utilizada.'
+    Start-Process -FilePath 'cmd.exe' -WorkingDirectory $repoRoot -ArgumentList @('/k', $command) | Out-Null
 }
 
-if (-not $cloudflaredRunning) {
-    Write-Host 'Starting Cloudflare tunnel window...'
-    Start-Process -FilePath 'powershell.exe' -WorkingDirectory $repoRoot -ArgumentList @('-NoExit', '-ExecutionPolicy', 'Bypass', '-File', "`"$tunnelLauncher`"") | Out-Null
+if (Get-Process cloudflared -ErrorAction SilentlyContinue | Select-Object -First 1) {
+    Write-Warning 'Já existe um processo cloudflared. Foi deixado intacto: pode pertencer à instalação original.'
+}
+elseif (-not (Test-Path -LiteralPath $betaTunnelConfig)) {
+    Write-Host 'Tunnel Cloudflare da Beta não configurado.'
+    Write-Host 'Crie scripts\cloudflared_beta.yml a partir de scripts\cloudflared_beta.yml.example.'
+    Write-Host 'A configuração em %USERPROFILE%\.cloudflared não é lida nem alterada.'
 }
 else {
-    Write-Host 'Cloudflare tunnel already running.'
+    Write-Host 'A iniciar o tunnel definido só em scripts\cloudflared_beta.yml...'
+    Start-Process -FilePath 'powershell.exe' -WorkingDirectory $repoRoot -ArgumentList @(
+        '-NoExit',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', "`"$tunnelLauncher`""
+    ) | Out-Null
 }
 
-$publicHostname = Get-TunnelHostname
-
+$localUrl = "http://127.0.0.1:$betaPort"
 Write-Host ''
-Write-Host 'RaLab5 launch requested.'
-Write-Host 'Local URL:  http://localhost:8000'
-
-if ($publicHostname) {
-    Write-Host "Public URL: https://$publicHostname"
-}
-else {
-    Write-Host 'Public URL: check your Cloudflare tunnel config.'
-}
+Write-Host 'RaLab5 Beta.'
+Write-Host "URL local: $localUrl"
 
 if ($OpenBrowser) {
-    if ($publicHostname) {
-        Write-Host "Browser will open automatically on https://$publicHostname"
-        Start-BrowserWhenReady -Url "https://$publicHostname"
-    }
-    else {
-        Write-Host 'Cloudflare hostname not found; opening the local URL instead.'
-        Start-BrowserWhenReady -Url 'http://localhost:8000'
-    }
+    Start-BrowserWhenReady -Url $localUrl
 }
 
 Write-Host ''
-Write-Host 'Use this launcher for normal internet usage: app + Cloudflare tunnel.'
-Write-Host 'Use launch_ralab5_test.cmd for local-only usage.'
+Write-Host 'Este lançador não escreve nas bases nem no armazenamento da instalação original.'
+Write-Host 'Use launch_ralab5_test.cmd para uso apenas local.'

@@ -1,4 +1,9 @@
-from app.services.post_authorizations import is_authorization_grantor, resolve_authorizations
+from app.services.post_authorizations import (
+    cell_allowed,
+    is_authorization_grantor,
+    module_http_allowed,
+    resolve_authorizations,
+)
 
 
 def test_adjoint_sees_own_region_and_can_prepare_g3():
@@ -86,3 +91,17 @@ def test_designated_administrators_keep_full_control():
     resolved = resolve_authorizations("referent_scientifique_technique", "marcovrm@gmail.com", [])
     assert resolved["full_control"] is True
     assert all(cell["allowed"] for cell in resolved["cells"])
+
+
+def test_http_access_follows_the_post_table():
+    aide = resolve_authorizations("aide_operateur_laboratoire", "aide@example.fr", [])
+    operateur = resolve_authorizations("operateur_laboratoire", "operateur@example.fr", [])
+    technicien = resolve_authorizations("technicien_laboratoire", "tech@example.fr", [])
+
+    assert module_http_allowed(aide, "laboratoire", "GET") is True
+    assert module_http_allowed(aide, "laboratoire", "POST") is False
+    assert module_http_allowed(operateur, "laboratoire", "POST") is True
+    assert module_http_allowed(technicien, "laboratoire", "PATCH") is True
+    assert module_http_allowed(technicien, "qualite", "GET") is True
+    assert module_http_allowed(technicien, "admin", "GET") is False
+    assert cell_allowed(aide, "qualite", "view") is False

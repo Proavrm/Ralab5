@@ -21,7 +21,10 @@ def build_affaire_site_geo(record: AffaireRstRecord, *, labo_code: str = "SP") -
         "lon": float(lon),
         "label": label,
     }
-    payload["distance_to_lab"] = distance_to_lab(labo_code, payload["lat"], payload["lon"])
+    try:
+        payload["distance_to_lab"] = distance_to_lab(labo_code, payload["lat"], payload["lon"])
+    except ValueError:
+        payload["distance_to_lab"] = None
     return payload
 
 

@@ -4,7 +4,7 @@
  * Todas as páginas usam este ficheiro — nunca fazer fetch directo nos componentes.
  */
 
-const BASE_URL = '/api' // proxy Vite → http://127.0.0.1:8000
+const BASE_URL = '/api' // proxy Vite → http://127.0.0.1:8010
 const CLOUDFLARE_ACCESS_TITLE = 'Cloudflare Access'
 const TOKEN_COOKIE = 'ralab_token'
 const TOKEN_MAX_AGE = 12 * 60 * 60
@@ -167,10 +167,11 @@ async function parseResponse(res) {
   return res.json()
 }
 
-async function request(method, path, body = null) {
+async function request(method, path, body = null, extraHeaders = null) {
   const headers = { 'Content-Type': 'application/json' }
   const token = getToken()
   if (token) headers['Authorization'] = `Bearer ${token}`
+  if (extraHeaders) Object.assign(headers, extraHeaders)
 
   const res = await fetch(`${BASE_URL}${path}`, {
     method,
@@ -223,6 +224,11 @@ async function publicGet(path) {
   return parseResponse(res)
 }
 
+function presenceHeaders(actorToken) {
+  if (!actorToken) return null
+  return { 'X-RaLab-Actor-Token': actorToken }
+}
+
 export const api = {
   list: (params = {}) => api.get('/feuilles-terrain?' + new URLSearchParams(params)),
   get:    (path)         => request('GET',    path),
@@ -261,6 +267,11 @@ export const authApi = {
   hint:     ()            => publicGet('/auth/hint'),
   users:    ()            => publicGet('/auth/users'),
   authorizations: ()      => api.get('/auth/authorizations'),
+  previewUsers: ()        => api.get('/auth/preview-users'),
+  previewSession: (email) => api.post('/auth/preview-session', { email }),
+  presence: ()            => api.get('/auth/presence'),
+  touchPresence: (actorToken) => request('POST', '/auth/presence', {}, presenceHeaders(actorToken)),
+  clearPresence: (actorToken) => request('DELETE', '/auth/presence', null, presenceHeaders(actorToken)),
 }
 
 // ── Affaires ──────────────────────────────────────────────────────────────────

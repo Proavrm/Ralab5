@@ -1,0 +1,11 @@
+# Exemplo só para RaLab5 Beta. Não substituir a configuração do tunnel original.
+# Copiar para scripts\cloudflared_beta.yml e preencher o UUID próprio da Beta.
+# O lançador recusa qualquer service na porta 8000.
+
+tunnel: <TUNNEL-UUID-BETA>
+credentials-file: C:\Users\<SERVER-USER>\.cloudflared\<TUNNEL-UUID-BETA>.json
+
+ingress:
+  - hostname: beta.exemplo.tld
+    service: http://127.0.0.1:8010
+  - service: http_status:404

@@ -493,7 +493,8 @@ export function GelPanel({ gel, onChange, layers, results, snapshot }) {
         QPF = Qng + Qg + Qm = {qpf != null ? fmt(qpf, 3, '(°C.j)^0.5') : '—'}
         {gelRes.qpf_level ? <><br />Niveau QPF : {gelRes.qpf_level}</> : null}
       </p>
-      <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-2">
+      <p className="mt-3 text-[10px] font-bold uppercase tracking-wide text-[#003170]">Dimensionnement contractuel</p>
+      <div className="mt-1 grid grid-cols-1 gap-2 md:grid-cols-2">
         <div className={`rounded border px-2 py-1.5 text-[12px] ${tone(vExt?.avis)}`}>
           <div className="text-[10px] font-bold uppercase tracking-wide">Résultat externe</div>
           <div>IA = <CalcCell>{fmt(vExt?.IA ?? iaEtude, 1, '°C.j')}</CalcCell></div>
@@ -612,7 +613,129 @@ export function GelPanel({ gel, onChange, layers, results, snapshot }) {
         </label>
       </details>
       <GelDocumentReferenceForm gel={gel} onChange={onChange} />
+      <GelClimatBlock gel={gel} onChange={onChange} comparaison={gelRes.comparaison_climatique} />
     </SectionCard>
+  )
+}
+
+function GelClimatBlock({ gel, onChange, comparaison }) {
+  const climat = gel?.climat_fd || {}
+  const [importText, setImportText] = useState('')
+  const [importError, setImportError] = useState('')
+  const patch = (partial) => onChange?.(persistableGel({
+    ...gel,
+    climat_fd: { ...climat, ...partial },
+  }))
+  function storeImport() {
+    setImportError('')
+    let parsed
+    try {
+      parsed = JSON.parse(importText)
+    } catch {
+      setImportError('Le texte n’est pas un JSON de valeurs officielles.')
+      return
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      setImportError('L’import attend une liste de relevés. Aucune valeur n’est complétée.')
+      return
+    }
+    patch({ valeurs_importees: parsed })
+  }
+  const simulation = comparaison?.simulation
+  const contractuel = comparaison?.dimensionnement
+  const margeContractuelle = (contractuel?.marges || []).find((row) => row.marge_c_j != null)
+  return (
+    <div className="mt-3 rounded border border-dashed border-[#003170] bg-white px-2 py-2">
+      <div className="text-[10px] font-bold uppercase tracking-wide text-[#003170]">Simulation climatique FD P 98-087:2026</div>
+      <p className="mt-1 text-[11px] text-text-muted">
+        Complément de la NF P 98-086:2019. Périodes 1951–2021, 1971–2021 et 1991–2021. HE : hiver rigoureux exceptionnel. HRNE : hiver rigoureux non exceptionnel.
+        La bibliothèque livrée est vide. Un indice n’est pas inventé ni extrapolé. Cette simulation ne modifie pas IA ni l’IR du dimensionnement.
+      </p>
+      <div className="mt-2 grid grid-cols-2 gap-2 md:grid-cols-4">
+        <label className="text-[11px]">
+          <span className="mb-0.5 block font-semibold uppercase text-text-muted">Département</span>
+          <Input value={climat.departement || ''} onChange={(e) => patch({ departement: e.target.value })} placeholder="63" />
+        </label>
+        <label className="text-[11px]">
+          <span className="mb-0.5 block font-semibold uppercase text-text-muted">Période</span>
+          <Select value={climat.periode || ''} onChange={(e) => patch({ periode: e.target.value })}>
+            <option value="">—</option>
+            <option value="1951-2021">1951–2021</option>
+            <option value="1971-2021">1971–2021</option>
+            <option value="1991-2021">1991–2021</option>
+          </Select>
+        </label>
+        <label className="text-[11px]">
+          <span className="mb-0.5 block font-semibold uppercase text-text-muted">Hiver</span>
+          <Select value={climat.hiver || ''} onChange={(e) => patch({ hiver: e.target.value })}>
+            <option value="">—</option>
+            <option value="HE">HE — exceptionnel</option>
+            <option value="HRNE">HRNE — non exceptionnel</option>
+          </Select>
+        </label>
+        <label className="text-[11px]">
+          <span className="mb-0.5 block font-semibold uppercase text-text-muted">Choix du maître d’ouvrage</span>
+          <Select value={climat.choix_moa || ''} onChange={(e) => patch({ choix_moa: e.target.value })}>
+            <option value="">Non choisi</option>
+            <option value="historique">Indice historique du dimensionnement</option>
+            <option value="fascicule">Indice importé du fascicule</option>
+            <option value="saisie">Saisie manuelle</option>
+          </Select>
+        </label>
+      </div>
+      <label className="mt-2 block text-[11px]">
+        <span className="mb-0.5 block font-semibold uppercase text-text-muted">Justification du choix</span>
+        <Input value={climat.justification_moa || ''} onChange={(e) => patch({ justification_moa: e.target.value })} placeholder="Décision écrite du maître d’ouvrage" />
+      </label>
+      <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-3">
+        <label className="text-[11px]">
+          <span className="mb-0.5 block font-semibold uppercase text-text-muted">Saisie manuelle [°C.j]</span>
+          <Input value={climat.saisie_valeur || ''} onChange={(e) => patch({ saisie_valeur: e.target.value })} />
+        </label>
+        <label className="text-[11px] md:col-span-2">
+          <span className="mb-0.5 block font-semibold uppercase text-text-muted">Source de la saisie</span>
+          <Input value={climat.saisie_source || ''} onChange={(e) => patch({ saisie_source: e.target.value })} placeholder="Document, page, organisme" />
+        </label>
+      </div>
+      <label className="mt-2 flex items-center gap-2 text-[11px]">
+        <input type="checkbox" checked={Boolean(climat.saisie_verifiee)} onChange={(e) => patch({ saisie_verifiee: e.target.checked })} />
+        Relevé vérifié sur la source. Sans cette coche, la simulation n’est pas déclarée favorable.
+      </label>
+      <label className="mt-2 block text-[11px]">
+        <span className="mb-0.5 block font-semibold uppercase text-text-muted">Import JSON des valeurs officielles</span>
+        <Textarea rows={3} value={importText} onChange={(e) => setImportText(e.target.value)} placeholder='Liste JSON : departement, periode, hiver (HE ou HRNE), indice_c_j, source citant FD P 98-087:2026, verifie' />
+      </label>
+      <button type="button" className="mt-1 rounded border border-[#003170] px-2 py-1 text-[11px] font-semibold text-[#003170]" onClick={storeImport}>
+        Enregistrer l’import dans le gel
+      </button>
+      {importError ? <p className="mt-1 text-[11px] text-red-800">{importError}</p> : null}
+      {Array.isArray(climat.valeurs_importees) ? (
+        <p className="mt-1 text-[10px] text-text-muted">{climat.valeurs_importees.length} ligne(s) en attente de validation au calcul.</p>
+      ) : null}
+      <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-2">
+        <div className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-[12px]">
+          <div className="text-[10px] font-bold uppercase">Marge du dimensionnement</div>
+          <div>IR = <CalcCell>{fmt(contractuel?.indice_c_j, 1, '°C.j')}</CalcCell></div>
+          <div>Marge IA − IR = <CalcCell>{fmt(margeContractuelle?.marge_c_j, 2, '°C.j')}</CalcCell></div>
+          <div className="text-[10px] text-text-muted">Le verdict de structure reste celui du dimensionnement contractuel. Cette carte n’en ajoute pas un autre.</div>
+        </div>
+        <div className={`rounded border px-2 py-1.5 text-[12px] ${simulation?.favorable ? 'border-emerald-300 bg-emerald-50' : 'border-amber-300 bg-amber-50'}`}>
+          <div className="text-[10px] font-bold uppercase">Simulation complémentaire</div>
+          <div>Indice = <CalcCell>{fmt(simulation?.indice_c_j, 1, '°C.j')}</CalcCell></div>
+          <div className="font-bold">{simulation?.avis || 'non_verifie'}</div>
+          {simulation?.motif ? <div className="text-[11px]">{simulation.motif}</div> : null}
+          {(simulation?.marges || []).map((row) => (
+            <div key={row.serie}>{row.serie} : marge <CalcCell>{fmt(row.marge_c_j, 2, '°C.j')}</CalcCell></div>
+          ))}
+          <div className="text-[10px]">{simulation?.portee || 'Pas un résultat de dimensionnement.'}</div>
+        </div>
+      </div>
+      {comparaison?.choix_maitre_ouvrage ? (
+        <p className="mt-1 text-[11px] text-text-muted">
+          Choix enregistré : {comparaison.choix_maitre_ouvrage.reference}. Il ne remplace pas l’IR du calcul.
+        </p>
+      ) : null}
+    </div>
   )
 }
 

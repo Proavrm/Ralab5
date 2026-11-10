@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import {
   api,
+  authApi,
   affairesApi,
   demandesApi,
   echantillonsApi,
@@ -36,10 +37,12 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 import { getDashboardPresetLabel } from '@/lib/dashboardWidgets'
-import { getUserHomeConfig } from '@/lib/userHome'
+import { getUserHomeConfig, isLabSectionChief } from '@/lib/userHome'
 import { getRegionalRstShortLabel, getUserOrgScope, recordMatchesOrgScope } from '@/lib/userOrgScope'
 import { buildLaboratoireCatalog } from '@/lib/laboratoireCatalog'
 import { hasPermission } from '@/lib/permissions'
+import { moduleAllowed } from '@/lib/moduleAccess'
+import { buildEssaiOpenPath } from '@/lib/essaiFeuilleRoutes'
 import { useDashboardPreferences } from '@/hooks/useDashboardPreferences'
 import { DashboardHero, FicheMain, FichePageShell } from '@/components/layout/FicheLayout'
 
@@ -136,6 +139,7 @@ const DASHBOARD_SHORTCUTS = [
     to: '/affaires',
     tone: 'nge',
     icon: Briefcase,
+    module: 'affaires_rst',
   },
   {
     key: 'demandes',
@@ -145,6 +149,7 @@ const DASHBOARD_SHORTCUTS = [
     tone: 'sky',
     icon: ClipboardList,
     permission: 'view_demandes',
+    module: 'affaires_rst',
   },
   {
     key: 'planning',
@@ -154,6 +159,7 @@ const DASHBOARD_SHORTCUTS = [
     tone: 'amber',
     icon: Clock3,
     permission: 'view_planning',
+    module: 'pilotage',
   },
   {
     key: 'labo',
@@ -163,6 +169,7 @@ const DASHBOARD_SHORTCUTS = [
     tone: 'green',
     icon: FlaskConical,
     permission: 'view_labo',
+    module: 'laboratoire',
   },
   {
     key: 'passations',
@@ -171,6 +178,7 @@ const DASHBOARD_SHORTCUTS = [
     to: '/passations',
     tone: 'slate',
     icon: FileText,
+    module: 'affaires_rst',
   },
   {
     key: 'qualite',
@@ -179,6 +187,7 @@ const DASHBOARD_SHORTCUTS = [
     to: '/qualite',
     tone: 'red',
     icon: ShieldAlert,
+    module: 'qualite',
   },
   {
     key: 'outils-feuilles',
@@ -187,6 +196,7 @@ const DASHBOARD_SHORTCUTS = [
     to: '/tools#feuilles-preparation',
     tone: 'nge',
     icon: FileText,
+    module: 'admin',
   },
 ]
 
@@ -754,89 +764,128 @@ export default function DashboardPage() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [isWidgetPickerOpen, setIsWidgetPickerOpen] = useState(false)
+  const authorizationsQuery = useQuery({
+    queryKey: ['my-authorizations', user?.email],
+    queryFn: () => authApi.authorizations(),
+    enabled: Boolean(user?.email),
+  })
+  const authorizations = authorizationsQuery.data
+  const presenceQuery = useQuery({
+    queryKey: ['connected-users', user?.email],
+    queryFn: () => authApi.presence(),
+    enabled: authorizations?.full_control === true,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+  })
+  const connectedUsers = Array.isArray(presenceQuery.data) ? presenceQuery.data : []
   const {
     availableWidgets,
     visibleWidgetIds,
     isWidgetVisible,
     resetWidgets,
     toggleWidget,
-  } = useDashboardPreferences(user)
+  } = useDashboardPreferences(user, authorizations)
+  const postAllows = (moduleCode) => moduleAllowed(authorizations, moduleCode) === true
+  const canViewAffaires = postAllows('affaires_rst')
+  const canViewDemandes = postAllows('affaires_rst')
+  const canViewPlanning = postAllows('pilotage')
+  const canViewLabo = postAllows('laboratoire')
+  const canViewQualite = postAllows('qualite')
 
   const affairesQuery = useQuery({
     queryKey: ['affaires'],
     queryFn: () => affairesApi.list(),
+    enabled: canViewAffaires,
   })
 
   const demandesQuery = useQuery({
     queryKey: ['demandes'],
     queryFn: () => demandesApi.list(),
+    enabled: canViewDemandes,
   })
 
   const planningQuery = useQuery({
     queryKey: ['planning-demandes'],
     queryFn: () => planningApi.list(),
+    enabled: canViewPlanning,
+  })
+
+  const planningItemsQuery = useQuery({
+    queryKey: ['planning-items'],
+    queryFn: () => planningApi.listItems(),
+    enabled: isWidgetVisible('planning-essais'),
   })
 
   const inboxSummaryQuery = useQuery({
     queryKey: ['work-inbox-summary', user?.email || 'anon'],
     queryFn: () => workInboxApi.summary(),
-    enabled: Boolean(user?.email),
+    enabled: Boolean(user?.email) && canViewPlanning,
   })
 
   const inboxMineQuery = useQuery({
     queryKey: ['work-inbox-mine', user?.email || 'anon'],
     queryFn: () => workInboxApi.mine({ limit: 8, offset: 0 }),
-    enabled: Boolean(user?.email),
+    enabled: Boolean(user?.email) && canViewPlanning,
   })
 
   const passationsQuery = useQuery({
     queryKey: ['passations'],
     queryFn: () => passationsApi.list(),
+    enabled: canViewAffaires,
   })
 
   const interventionsQuery = useQuery({
     queryKey: ['interventions'],
     queryFn: () => interventionsApi.list(),
+    enabled: canViewLabo,
   })
 
   const echantillonsQuery = useQuery({
     queryKey: ['echantillons-dashboard'],
     queryFn: () => echantillonsApi.list(),
+    enabled: canViewLabo,
   })
 
   const essaisQuery = useQuery({
     queryKey: ['essais-dashboard'],
     queryFn: () => essaisApi.list(),
+    enabled: canViewLabo,
   })
 
   const qualiteStatsQuery = useQuery({
     queryKey: ['qualite-stats'],
     queryFn: () => qualiteApi.stats(),
+    enabled: canViewQualite,
   })
 
   const metrologyAlertsQuery = useQuery({
     queryKey: ['qualite-metrology-alerts', 60],
     queryFn: () => api.get('/qualite/metrology/alerts?days=60'),
+    enabled: canViewQualite,
   })
 
   const qualiteEquipmentQuery = useQuery({
     queryKey: ['qualite-equipment-dashboard'],
     queryFn: () => qualiteApi.equipment.list(),
+    enabled: canViewQualite,
   })
 
   const qualiteProceduresQuery = useQuery({
     queryKey: ['qualite-procedures-dashboard'],
     queryFn: () => qualiteApi.procedures.list(),
+    enabled: canViewQualite,
   })
 
   const qualiteNormesWatchQuery = useQuery({
     queryKey: ['qualite-normes-attention'],
     queryFn: () => qualiteApi.normes.list({ attention: true }),
+    enabled: canViewQualite,
   })
 
   const qualiteNcQuery = useQuery({
     queryKey: ['qualite-nc-dashboard'],
     queryFn: () => qualiteApi.nc.list(),
+    enabled: canViewQualite,
   })
 
   const labsOrgQuery = useQuery({
@@ -851,6 +900,18 @@ export default function DashboardPage() {
     return getUserOrgScope(user, orgRegions, catalog)
   }, [user, labsOrgQuery.data])
   const homeConfig = useMemo(() => getUserHomeConfig(user), [user])
+
+  const planningEssais = useMemo(() => {
+    const closed = new Set(['Termine', 'Annule'])
+    const rows = (planningItemsQuery.data || []).filter((item) => item.kind === 'essai' && !closed.has(item.stat))
+    const scoped = orgScope.filterActive
+      ? rows.filter((row) => recordMatchesOrgScope(row, orgScope, ['labo_code']))
+      : rows
+    return scoped
+      .slice()
+      .sort((a, b) => String(b.start || b.ech || '').localeCompare(String(a.start || a.ech || '')))
+      .slice(0, 12)
+  }, [orgScope, planningItemsQuery.data])
 
   const demandes = useMemo(() => {
     const rows = demandesQuery.data || []
@@ -1070,13 +1131,10 @@ export default function DashboardPage() {
 
   const showOverviewMetrics = isWidgetVisible('overview-metrics')
   const showModuleShortcuts = isWidgetVisible('module-shortcuts')
-  const showPlanningFocus = isWidgetVisible('planning-focus')
-  const showQualityCompliance = isWidgetVisible('quality-compliance')
-  const showLabOverview = isWidgetVisible('lab-overview')
-  const showTerrainPassations = isWidgetVisible('terrain-passations')
-  const canViewDemandes = hasPermission(user, 'view_demandes')
-  const canViewPlanning = hasPermission(user, 'view_planning')
-  const canViewLabo = hasPermission(user, 'view_labo')
+  const showPlanningFocus = isWidgetVisible('planning-focus') && canViewPlanning
+  const showQualityCompliance = isWidgetVisible('quality-compliance') && canViewQualite
+  const showLabOverview = isWidgetVisible('lab-overview') && canViewLabo
+  const showTerrainPassations = isWidgetVisible('terrain-passations') && canViewAffaires
 
   const openInboxItem = (item) => {
     const moduleType = String(item?.module_type || '').toUpperCase()
@@ -1105,7 +1163,12 @@ export default function DashboardPage() {
   }
 
   const shortcutLinks = DASHBOARD_SHORTCUTS
-    .filter((shortcut) => !shortcut.permission || hasPermission(user, shortcut.permission))
+    .filter((shortcut) => {
+      if (!shortcut.module) return true
+      const allowed = moduleAllowed(authorizations, shortcut.module)
+      if (allowed === null) return !shortcut.permission || hasPermission(user, shortcut.permission)
+      return allowed
+    })
     .map((shortcut) => {
       if (shortcut.key === 'affaires') {
         return {
@@ -1936,14 +1999,17 @@ export default function DashboardPage() {
   if (!qualiteStatsQuery.isLoading) heroHighlights.push(ncOpen > 0 ? pluralize(ncOpen, 'NC ouverte', 'NC ouvertes') : 'Aucune NC ouverte')
   if (heroHighlights.length === 0) heroHighlights.push('Chargement des indicateurs...')
 
+  const labSectionChief = isLabSectionChief(user)
+  const heroEyebrow = labSectionChief ? 'Accueil' : 'Vue opérationnelle'
+
   return (
     <FichePageShell>
       <FicheMain className="gap-5">
       <DashboardHero
-        eyebrow="Vue opérationnelle"
+        eyebrow={heroEyebrow}
         title={`${greeting}${displayName ? `, ${displayName}` : ''}`}
         subtitle={
-          orgScope.isRegionalRst
+          orgScope.isRegionalRst || labSectionChief
             ? homeConfig.description
             : 'Pilotage transversal des affaires, du planning, du laboratoire, du terrain et de la conformité.'
         }
@@ -1968,6 +2034,9 @@ export default function DashboardPage() {
             {getRegionalRstShortLabel()} · labos {orgScope.labCodes.join(' + ')}
           </p>
         ) : null}
+        {labSectionChief && orgScope.label ? (
+          <p className="mt-2 text-xs font-medium text-[#ffcc00]">{orgScope.label}</p>
+        ) : null}
         <p className="mt-3 text-sm text-white/70">
           {now.toLocaleDateString('fr-FR', {
             weekday: 'long',
@@ -1984,6 +2053,66 @@ export default function DashboardPage() {
           ))}
         </div>
       </DashboardHero>
+
+      {authorizations?.full_control === true ? (
+        <Card className="overflow-hidden">
+          <CardHeader>
+            <CardTitle>Connectés</CardTitle>
+            <p className="mt-1 text-xs text-text-muted">
+              Personnes qui ont RaLab ouvert en ce moment.
+            </p>
+          </CardHeader>
+          <CardBody className="flex flex-col gap-2">
+            {presenceQuery.isLoading ? (
+              <p className="text-xs text-text-muted">Chargement...</p>
+            ) : connectedUsers.length === 0 ? (
+              <p className="text-xs text-text-muted">Personne n&apos;a RaLab ouvert.</p>
+            ) : connectedUsers.map((person) => {
+              const post = person.employment_level_label || ''
+              const service = person.service_code || ''
+              const detail = [post, service].filter(Boolean).join(' · ')
+              const preparing = person.preparing_display_name || person.preparing_email || ''
+              return (
+                <div key={person.email} className="flex items-start gap-3 rounded-xl border border-border bg-white px-3 py-2.5">
+                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#1f8a4c]" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-text">{person.display_name || person.email}</p>
+                    {detail ? <p className="truncate text-xs text-text-muted">{detail}</p> : null}
+                    {preparing ? (
+                      <p className="truncate text-xs font-medium text-[#8a5a00]">Préparation · écran de {preparing}</p>
+                    ) : null}
+                  </div>
+                </div>
+              )
+            })}
+          </CardBody>
+        </Card>
+      ) : null}
+
+      {isWidgetVisible('planning-essais') ? (
+        <SectionCard
+          title="Essais du planning"
+          subtitle="Essais planifiés de votre laboratoire. Ouvrez la feuille pour saisir les valeurs."
+          actionLabel="Ouvrir le planning"
+          onAction={() => navigate('/planning')}
+        >
+          {planningEssais.length === 0 ? (
+            <ListFallback loading={planningItemsQuery.isLoading} label="Aucun essai ouvert dans le planning." />
+          ) : (
+            planningEssais.map((item) => (
+              <ListRow
+                key={`planning-essai-${item.uid}`}
+                title={item.ref || `Essai #${item.uid}`}
+                subtitle={[item.tit, item.subtitle, item.labo].filter(Boolean).join(' · ')}
+                meta={item.start ? `Début ${formatDate(item.start)}` : (item.ech ? `Échéance ${formatDate(item.ech)}` : item.stat)}
+                trailing={<StatusPill status={item.stat} />}
+                leadingTone={item.urg === 'late' ? 'red' : item.urg === 'soon' ? 'amber' : 'sky'}
+                onClick={() => navigate(buildEssaiOpenPath({ uid: item.uid, essai_code: item.ref }, '/dashboard') || `/essais/${item.uid}`)}
+              />
+            ))
+          )}
+        </SectionCard>
+      ) : null}
 
       {dataIssues.length > 0 ? (
         <Card className="border-[#efc2bf] bg-[#fdf7f6]">

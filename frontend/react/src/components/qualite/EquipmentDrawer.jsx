@@ -313,9 +313,7 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
             )}
           </section>
 
-          {equipment?.metrology_required || plans.length > 0 || history.length > 0 ? (
-            <MetrologyPlan equipmentId={equipmentId} equipmentType={equipment?.equipment_type || ''} history={history} initialSessionId={sessionId} />
-          ) : null}
+          <MetrologyPlan equipmentId={equipmentId} equipmentType={equipment?.equipment_type || ''} suggestedType={suggestion} history={history} initialSessionId={sessionId} />
           <MetrologyHistory equipmentId={equipmentId} equipment={equipment} operations={history} />
           {equipment?.notes ? (
             <section className="border-t border-border pt-4">

@@ -1,5 +1,7 @@
+import { moduleAllowed } from '@/lib/moduleAccess'
 import { hasAllPermissions, hasAnyPermission, hasRole } from '@/lib/permissions'
 import { getRegionalRstShortLabel, isRegionalRstUser } from '@/lib/userOrgScope'
+import { isLabSectionChief } from '@/lib/userHome'
 
 export const DASHBOARD_WIDGETS = [
   {
@@ -38,7 +40,34 @@ export const DASHBOARD_WIDGETS = [
     description: 'Interventions, retards, passations, transmissions et relais terrain a connecter.',
     permissionsAny: ['view_labo'],
   },
+  {
+    id: 'planning-essais',
+    title: 'Essais du planning',
+    description: 'Essais planifiés du laboratoire. Chaque ligne ouvre la feuille pour saisir les valeurs.',
+    modulesAll: ['pilotage', 'laboratoire'],
+  },
 ]
+
+const DEFAULT_WIDGETS_BY_POST = {
+  operateur_laboratoire: ['planning-essais'],
+  aide_operateur_laboratoire: ['planning-essais'],
+  chef_section_laboratoire: [
+    'overview-metrics',
+    'module-shortcuts',
+    'planning-focus',
+    'lab-overview',
+    'quality-compliance',
+    'terrain-passations',
+  ],
+  chef_section_laboratoire_principal: [
+    'overview-metrics',
+    'module-shortcuts',
+    'planning-focus',
+    'lab-overview',
+    'quality-compliance',
+    'terrain-passations',
+  ],
+}
 
 const DEFAULT_WIDGETS_BY_ROLE = {
   admin: [
@@ -69,23 +98,27 @@ const DEFAULT_WIDGETS_BY_ROLE = {
   ],
 }
 
-export function canUseDashboardWidget(user, widget) {
+export function canUseDashboardWidget(user, widget, authorizations) {
   if (!widget) return false
+  if (Array.isArray(widget.modulesAll) && widget.modulesAll.length > 0) {
+    return widget.modulesAll.every((moduleCode) => moduleAllowed(authorizations, moduleCode) === true)
+  }
   if (!hasRole(user, widget.roles)) return false
   if (!hasAnyPermission(user, widget.permissionsAny)) return false
   if (!hasAllPermissions(user, widget.permissionsAll)) return false
   return true
 }
 
-export function getAvailableDashboardWidgets(user) {
-  return DASHBOARD_WIDGETS.filter((widget) => canUseDashboardWidget(user, widget))
+export function getAvailableDashboardWidgets(user, authorizations) {
+  return DASHBOARD_WIDGETS.filter((widget) => canUseDashboardWidget(user, widget, authorizations))
 }
 
-export function getDefaultDashboardWidgetIds(user) {
+export function getDefaultDashboardWidgetIds(user, authorizations) {
+  const postCode = String(user?.employment_level_code || '').trim().toLowerCase()
   const roleCode = String(user?.role_code || user?.role || '').trim().toLowerCase()
   const fallbackIds = DASHBOARD_WIDGETS.map((widget) => widget.id)
-  const rolePreset = DEFAULT_WIDGETS_BY_ROLE[roleCode] || fallbackIds
-  const availableIds = new Set(getAvailableDashboardWidgets(user).map((widget) => widget.id))
+  const rolePreset = DEFAULT_WIDGETS_BY_POST[postCode] || DEFAULT_WIDGETS_BY_ROLE[roleCode] || fallbackIds
+  const availableIds = new Set(getAvailableDashboardWidgets(user, authorizations).map((widget) => widget.id))
 
   const filteredPreset = rolePreset.filter((widgetId) => availableIds.has(widgetId))
   if (filteredPreset.length > 0) return filteredPreset
@@ -95,6 +128,7 @@ export function getDefaultDashboardWidgetIds(user) {
 
 export function getDashboardPresetLabel(user) {
   if (isRegionalRstUser(user)) return getRegionalRstShortLabel()
+  if (isLabSectionChief(user)) return 'Accueil laboratoire'
 
   const roleCode = String(user?.role_code || user?.role || '').trim().toLowerCase()
 

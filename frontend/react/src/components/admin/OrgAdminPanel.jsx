@@ -104,8 +104,9 @@ function OrgAgenceModal({ open, onClose, agence, regions, onSaved }) {
     })
   }, [open, agence, regions])
 
+  const codeChanged = !isCreate && form.code.trim().toUpperCase() !== String(agence.code || '').toUpperCase()
   const mutation = useMutation({
-    mutationFn: () => adminApi.org.upsertAgence(form.code, {
+    mutationFn: () => adminApi.org.upsertAgence(isCreate ? form.code : agence.code, {
       code: form.code,
       label: form.label,
       region_code: form.region_code,
@@ -117,12 +118,12 @@ function OrgAgenceModal({ open, onClose, agence, regions, onSaved }) {
   return (
     <Modal open={open} onClose={onClose} title={isCreate ? 'Nouvelle agence' : `Agence ${agence.code}`} size="sm">
       <div className="flex flex-col gap-3">
-        <FG label="Code" hint="Ex. RA, AUV — rattachée à une région.">
+        <FG label="Code" hint={codeChanged
+          ? 'Les laboratoires, contacts et personnes rattachés suivent le nouveau code.'
+          : 'Ex. RA, AUV — rattachée à une région.'}>
           <Input
             value={form.code}
             onChange={(e) => setForm((f) => ({ ...f, code: e.target.value.toUpperCase() }))}
-            readOnly={!isCreate}
-            className={!isCreate ? 'text-text-muted' : ''}
             placeholder="RA"
           />
         </FG>

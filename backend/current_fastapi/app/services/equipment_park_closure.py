@@ -13,17 +13,6 @@ from app.services.equipment_inventory_reprise import (
     list_reprise_batches,
 )
 
-_TAMIS_WITHOUT_OPENING = (
-    "RA TA 026", "RA TA 027", "RA TA 028", "RA TA 029", "RA TA 030", "RA TA 031",
-    "RA TA 032", "RA TA 033", "RA TA 034", "RA TA 035", "RA TA 036", "RA TA 037",
-    "RA TA 038", "RA TA 039", "RA TA 040", "RA TA 041", "RA TA 042", "RA TA 043",
-    "RA TA 044", "RA TA 045", "RA TA 046", "RA TA 047", "RA TA 048", "RA TA 049",
-    "RA TA 050", "RA TA 051", "RA TA 052", "RA TA 055", "RA TA 079", "RA TA 080",
-    "RA TA 082", "RA TA 084", "RA TA 086", "RA TA 087", "RA TA 088",
-)
-_TAMIS_LARGE_OPENING = (
-    "RA TA 071", "RA TA 072", "RA TA 073", "RA TA 074", "RA TA 075", "RA TA 076", "RA TA 140",
-)
 _INDIVIDUAL = (
     ("200B300", "Identification individuelle NEBA. Aucune correspondance de type fiable."),
     ("200F084", "Identification individuelle NEBA. Aucune correspondance de type fiable."),
@@ -35,18 +24,6 @@ _INDIVIDUAL = (
 )
 
 REVIEW_GROUPS = (
-    {
-        "id": "tamis_informations",
-        "title": "Tamis - informations insuffisantes",
-        "reason": "Sans modèle individuel et sans ouverture. Aucune supposition.",
-        "codes": _TAMIS_WITHOUT_OPENING,
-    },
-    {
-        "id": "tamis_ouverture",
-        "title": "Tamis - ouverture >= 20 mm sans modèle",
-        "reason": "Ouverture de 20 mm ou plus, sans modèle individuel. Une information complémentaire est nécessaire.",
-        "codes": _TAMIS_LARGE_OPENING,
-    },
     {
         "id": "accessoire",
         "title": "Accessoire à qualifier",

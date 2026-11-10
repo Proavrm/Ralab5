@@ -1,4 +1,6 @@
-# Guia rápido: Deploy RaLab5 com Cloudflare Tunnel (Windows)
+# Guia rápido: Deploy RaLab5 Beta com Cloudflare Tunnel (Windows)
+
+Esta cópia é a Beta. Não usar `setx` e não reutilizar o tunnel nem a porta 8000 da instalação original. As variáveis ficam no `.env` desta pasta. O serviço local é `http://127.0.0.1:8010`. O deployment cloud não faz parte da preparação atual.
 
 ## Pré-requisitos
 - Servidor Windows com RaLab5 funcionando localmente
@@ -7,14 +9,13 @@
 
 ## Passos
 
-### 1. Configurar variáveis de ambiente (PowerShell como Administrador)
+### 1. Configurar o `.env` da Beta
 
 ```
-setx RALAB_AUTH_MODE "proxy"
-setx RALAB_JWT_SECRET "<um-segredo-longo-e-unico>"
-setx RALAB_ALLOWED_HOSTS "ralab.seu-dominio.tld"
-setx RALAB_ALLOWED_ORIGINS "https://ralab.seu-dominio.tld"
+powershell -File scripts\configure_ralab5_proxy_auth.ps1 -Domain beta.exemplo.tld
 ```
+
+O comando escreve só o `.env` da Beta. Não altera variáveis de utilizador do Windows.
 
 ### 2. Iniciar o backend normalmente
 
@@ -36,11 +37,13 @@ Anote o UUID do tunnel e o caminho do arquivo de credenciais exibidos.
 
 ### 4. Configurar o tunnel
 
-Crie ou edite o arquivo:
+Copie o exemplo para um ficheiro só desta Beta:
 
 ```
-C:\Users\<SEU-USUARIO>\.cloudflared\cloudflared_ralab5.yml
+scripts\cloudflared_beta.yml
 ```
+
+Não edite `%USERPROFILE%\.cloudflared\config.yml`: esse ficheiro pertence ao tunnel da instalação original.
 
 Conteúdo de exemplo:
 
@@ -50,7 +53,7 @@ credentials-file: C:\Users\<SEU-USUARIO>\.cloudflared\<TUNNEL-UUID>.json
 
 ingress:
   - hostname: ralab.seu-dominio.tld
-    service: http://127.0.0.1:8000
+    service: http://127.0.0.1:8010
   - service: http_status:404
 ```
 
@@ -61,7 +64,7 @@ No painel Cloudflare, crie um CNAME para `ralab.seu-dominio.tld` apontando para 
 ### 6. Iniciar o tunnel
 
 ```
-cloudflared tunnel --config C:\Users\<SEU-USUARIO>\.cloudflared\cloudflared_ralab5.yml run
+powershell -File scripts\start_cloudflared_ralab5.ps1
 ```
 
 ### 7. Proteger com Cloudflare Access

@@ -108,7 +108,7 @@ function UserModal({ open, onClose, editUser, employmentLevels }) {
   return (
     <Modal open={open} onClose={onClose} title={isEdit ? 'Modifier l\'utilisateur' : 'Nouvel utilisateur'} size="sm">
       <div className="flex flex-col gap-3">
-        <FG label="Email *" hint="Domaines acceptés : nge.fr et guintoli.fr.">
+        <FG label="Email *" hint="Domaines acceptés : nge.fr, guintoli.fr et nge-routes.fr.">
           <Input type="email" value={form.email} onChange={e => set('email', e.target.value)}
             readOnly={isEdit} className={isEdit ? 'text-text-muted' : ''}
             placeholder="prenom.nom@nge.fr" />

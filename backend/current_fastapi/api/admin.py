@@ -974,9 +974,18 @@ def list_agences_admin(_admin=AdminUser):
 @router.put("/org/agences/{code}", summary="Create or update agency")
 def upsert_agence(code: str, body: AgenceUpsertSchema, _admin=AdminUser):
     repo = OrgRepository()
+    current = str(code or "").strip().upper()
+    desired = str(body.code or current).strip().upper()
     if not repo.get_region(body.region_code):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Région '{body.region_code}' inconnue.")
-    record = repo.upsert_agence(code, body.label, body.region_code, body.is_active)
+    if desired != current:
+        try:
+            repo.rename_agence(current, desired)
+        except LookupError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    record = repo.upsert_agence(desired, body.label, body.region_code, body.is_active)
     invalidate_org_cache()
     return {
         "code": record.code,

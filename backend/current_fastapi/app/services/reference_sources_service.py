@@ -254,9 +254,11 @@ class ReferenceSourcesService:
             data = raw.iloc[header_row_idx + 1 :].copy()
             data.columns = header
             data = data.dropna(how="all")
-            data = data[data["N°Affaire"].notna()]
-            data = data[data["N°Affaire"].astype(str).str.strip() != ""]
-            data = data[data["N°Affaire"].astype(str).str.upper() != "N°AFFAIRE"]
+
+            # Lignes "miroirs" : N°Affaire / libellé vides, mais Code Agence + codes société renseignés.
+            last_n_affaire = ""
+            last_libelle = ""
+            last_titulaire = ""
 
             for original_index, row in data.iterrows():
                 n_affaire = self._text(row.get("N°Affaire"))
@@ -264,11 +266,28 @@ class ReferenceSourcesService:
                 libelle = self._text(row.get("Libellé")) or self._text(row.get("Libellé "))
                 titulaire = self._text(row.get("Titulaire"))
 
-                if self._is_summary_row(n_affaire, libelle):
+                if n_affaire.upper() == "N°AFFAIRE":
+                    continue
+
+                # Continuation d'affaire (ex. Q91 agence J sous la ligne Q91/A)
+                if not n_affaire and code_agence and last_n_affaire:
+                    n_affaire = last_n_affaire
+                    if not libelle:
+                        libelle = last_libelle
+                    if not titulaire:
+                        titulaire = last_titulaire
+
+                # Ne tester que le N°Affaire : un libellé "TOTAL Zone…" (chantier) n'est pas un total.
+                if self._is_summary_row(n_affaire):
                     continue
 
                 if not n_affaire or not code_agence or not libelle:
                     continue
+
+                last_n_affaire = n_affaire
+                last_libelle = libelle
+                last_titulaire = titulaire
+
                 composite_id = f"{sheet_name}-{int(original_index) + 1}"
                 rows.append(
                     {
@@ -285,9 +304,9 @@ class ReferenceSourcesService:
                         "nge_e.s.": self._text(row.get("NGE E.S.")),
                         "nge_transitions": self._text(row.get("NGE Transitions")),
                         "responsable": self._text(row.get("Responsable")),
-                        "marche_n°": self._text(row.get("Marché n°")),
+                        "marche_n°": self._text(row.get("Marché n°")) or self._text(row.get("MARCHE N°")),
                         "compte_bancaire": self._text(row.get("Compte bancaire")),
-                        "observations": self._text(row.get("Observations")),
+                        "observations": self._text(row.get("Observations")) or self._text(row.get("OBSERVATIONS")),
                         "source_sheet": sheet_name,
                     }
                 )
@@ -645,7 +664,18 @@ class ReferenceSourcesService:
         )
 
     @classmethod
+    def _looks_like_affaire_number(cls, value: str) -> bool:
+        """Ex. Q97, RA12, 2026-91 — ne jamais traiter comme ligne de total."""
+        norm = cls._normalize_marker(value or "")
+        if not norm:
+            return False
+        if norm in {"total", "totaux", "totalgeneral", "affaire", "affaires", "naffaire"}:
+            return False
+        return any(ch.isdigit() for ch in norm)
+
+    @classmethod
     def _is_summary_row(cls, *values: str) -> bool:
+        """Détecte les lignes de totaux / en-têtes, pas les libellés métier (ex. TOTAL Zone…)."""
         markers = {
             "total",
             "totaux",
@@ -654,10 +684,16 @@ class ReferenceSourcesService:
             "affaires",
             "naffaire",
         }
+        # Si le premier champ ressemble à un N° affaire réel, ce n'est pas un total.
+        if values and cls._looks_like_affaire_number(values[0]):
+            return False
         for raw in values:
             norm = cls._normalize_marker(raw or "")
             if not norm:
                 continue
-            if norm in markers or norm.startswith("total"):
+            if norm in markers:
+                return True
+            # Anciens fichiers : cellule "Total …" courte dans la colonne N°Affaire uniquement
+            if len(values) == 1 and norm.startswith("total"):
                 return True
         return False

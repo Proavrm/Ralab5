@@ -7,9 +7,11 @@ Pesquisa a affaire RST por:
   Se nada encontrado → cria affaire com client="Non communiqué" automaticamente.
 Executa: python seed_passation2.py
 """
-import json, sys, re, urllib.request, urllib.error, urllib.parse
+import json, os, sys, re, urllib.request, urllib.error, urllib.parse
 
-API = "http://127.0.0.1:8000"
+API = os.environ.get("RALAB_BETA_API", "http://127.0.0.1:8010").rstrip("/")
+if ":8000" in API:
+    raise SystemExit("RaLab5 Beta recusa a API original na porta 8000.")
 
 def req(method, path, body=None, token=None):
     headers = {"Content-Type": "application/json"}

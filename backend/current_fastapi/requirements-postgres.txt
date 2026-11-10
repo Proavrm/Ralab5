@@ -1,0 +1,6 @@
+# Dépendances de la future migration PostgreSQL.
+# Ne pas les installer dans l'environnement du RaLab5 original.
+# L'application Beta continue d'utiliser SQLite tant que la migration n'est pas lancée.
+alembic>=1.14,<2
+psycopg[binary]>=3.2,<4
+SQLAlchemy>=2.0,<3

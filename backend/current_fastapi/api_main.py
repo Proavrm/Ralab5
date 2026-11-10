@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from api.auth import require_permission
+from api.auth import require_module_http, require_module_view, require_permission
 from api.admin import router as admin_router
 from api.affaires import router as affaires_router
 from api.contacts import router as contacts_router
@@ -61,7 +61,7 @@ FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "react" / "dist"
 FRONTEND_INDEX_FILE = FRONTEND_DIST_DIR / "index.html"
 FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 SPA_RESERVED_PREFIXES = ("api", "docs", "redoc", "openapi.json", "storage")
-DEFAULT_ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000"
+DEFAULT_ALLOWED_ORIGINS = "http://localhost:5174,http://127.0.0.1:5174,http://localhost:8010,http://127.0.0.1:8010"
 FRONTEND_HTML_HEADERS = {
     "Cache-Control": "no-store, no-cache, must-revalidate",
     "Pragma": "no-cache",
@@ -115,7 +115,7 @@ def _serve_frontend_path(relative_path: str = "") -> FileResponse:
 
 app = FastAPI(
     title="RaLab4 API",
-    version="0.3.1",
+    version="0.1.0-beta.1",
     description="Geotechnical laboratory management API for RaLab4",
     docs_url="/docs",
     redoc_url="/redoc",
@@ -138,43 +138,58 @@ app.add_middleware(RequireAuthMiddleware)
 
 ToolsUser = Depends(require_permission("view_tools"))
 
+
+def _module(*codes: str):
+    return [Depends(require_module_http(*codes))]
+
+
+def _module_view(*codes: str):
+    return [Depends(require_module_view(*codes))]
+
+
+_AFFAIRES = _module("affaires_rst")
+_REFERENTIELS = _module("referentiels")
+_G3 = _module("g3_calculs")
+_LABO = _module("laboratoire")
+_SHARED_DOSSIERS = _module("admin", "affaires_rst", "referentiels")
+
 app.include_router(auth_router, prefix="/api/auth", tags=["Auth"])
 app.include_router(admin_router, prefix="/api/admin", tags=["Admin"])
-app.include_router(demandes_router, prefix="/api/demandes", tags=["Demandes"])
-app.include_router(dst_router, prefix="/api/dst", tags=["DST"])
-app.include_router(planning_router, prefix="/api/planning", tags=["Planning"])
-app.include_router(feuille_mission_router, prefix="/api/feuille-mission", tags=["Feuille mission"])
-app.include_router(g3_router, prefix="/api/g3", tags=["G3"])
-app.include_router(calculs_router, prefix="/api/calculs", tags=["Calculs"])
-app.include_router(avis_technique_router, prefix="/api/avis-technique", tags=["Avis technique"])
-app.include_router(affaires_router, prefix="/api/affaires", tags=["Affaires RST"])
-app.include_router(contacts_router, prefix="/api/contacts", tags=["Contacts"])
-app.include_router(passations_router, prefix="/api/passations", tags=["Passations"])
-app.include_router(demande_preparation_router, prefix="/api/demandes_rst", tags=["Demandes RST Configuration"])
-app.include_router(demandes_rst_router, prefix="/api/demandes_rst", tags=["Demandes RST"])
-app.include_router(interventions_router, prefix="/api/interventions", tags=["Interventions"])
-app.include_router(intervention_campaigns_router, prefix="/api/intervention-campaigns", tags=["Intervention Campaigns"])
-app.include_router(intervention_requalification_router, prefix="/api/intervention-requalification", tags=["Intervention Requalification"])
-app.include_router(audits_router, prefix="/api/audits", tags=["Audits"])
-app.include_router(essais_router, prefix="/api/essais", tags=["Essais"])
-app.include_router(plans_implantation_router, prefix="/api/plans-implantation", tags=["Plans implantation"])
-app.include_router(nivellements_router, prefix="/api/nivellements", tags=["Nivellements"])
-app.include_router(feuilles_terrain_router, prefix="/api/feuilles-terrain", tags=["Feuilles terrain"])
-app.include_router(qualite_router, prefix="/api/qualite", tags=["Qualité"])
-app.include_router(work_inbox_router, prefix="/api/work/inbox", tags=["Work Inbox"])
+app.include_router(demandes_router, prefix="/api/demandes", tags=["Demandes"], dependencies=_AFFAIRES)
+app.include_router(dst_router, prefix="/api/dst", tags=["DST"], dependencies=_REFERENTIELS)
+app.include_router(planning_router, prefix="/api/planning", tags=["Planning"], dependencies=_module("pilotage"))
+app.include_router(feuille_mission_router, prefix="/api/feuille-mission", tags=["Feuille mission"], dependencies=_module("pilotage"))
+app.include_router(g3_router, prefix="/api/g3", tags=["G3"], dependencies=_G3)
+app.include_router(calculs_router, prefix="/api/calculs", tags=["Calculs"], dependencies=_G3)
+app.include_router(avis_technique_router, prefix="/api/avis-technique", tags=["Avis technique"], dependencies=_G3)
+app.include_router(affaires_router, prefix="/api/affaires", tags=["Affaires RST"], dependencies=_AFFAIRES)
+app.include_router(contacts_router, prefix="/api/contacts", tags=["Contacts"], dependencies=_SHARED_DOSSIERS)
+app.include_router(passations_router, prefix="/api/passations", tags=["Passations"], dependencies=_AFFAIRES)
+app.include_router(demande_preparation_router, prefix="/api/demandes_rst", tags=["Demandes RST Configuration"], dependencies=_AFFAIRES)
+app.include_router(demandes_rst_router, prefix="/api/demandes_rst", tags=["Demandes RST"], dependencies=_AFFAIRES)
+app.include_router(interventions_router, prefix="/api/interventions", tags=["Interventions"], dependencies=_LABO)
+app.include_router(intervention_campaigns_router, prefix="/api/intervention-campaigns", tags=["Intervention Campaigns"], dependencies=_LABO)
+app.include_router(intervention_requalification_router, prefix="/api/intervention-requalification", tags=["Intervention Requalification"], dependencies=_LABO)
+app.include_router(audits_router, prefix="/api/audits", tags=["Audits"], dependencies=_module("qualite"))
+app.include_router(essais_router, prefix="/api/essais", tags=["Essais"], dependencies=_LABO)
+app.include_router(plans_implantation_router, prefix="/api/plans-implantation", tags=["Plans implantation"], dependencies=_LABO)
+app.include_router(nivellements_router, prefix="/api/nivellements", tags=["Nivellements"], dependencies=_LABO)
+app.include_router(feuilles_terrain_router, prefix="/api/feuilles-terrain", tags=["Feuilles terrain"], dependencies=_LABO)
+app.include_router(qualite_router, prefix="/api/qualite", tags=["Qualité"], dependencies=_module("qualite"))
+app.include_router(work_inbox_router, prefix="/api/work/inbox", tags=["Work Inbox"], dependencies=_module_view("pilotage"))
 app.include_router(import_historique_labo_router, prefix="/api/import-historique-labo", tags=["Import Historique Labo"], dependencies=[ToolsUser])
 app.include_router(import_essais_de_router, prefix="/api/import-essais-de", tags=["Import Essais DE"], dependencies=[ToolsUser])
 app.include_router(import_essais_sc_router, dependencies=[ToolsUser])
 app.include_router(import_essais_pmt_router, dependencies=[ToolsUser])
-app.include_router(pmt_essais_router, prefix="/api/pmt-essais")
-app.include_router(photos_router)
+app.include_router(pmt_essais_router, prefix="/api/pmt-essais", dependencies=_LABO)
+app.include_router(photos_router, dependencies=_module("laboratoire", "g3_calculs", "affaires_rst"))
 app.include_router(audit_post_import_router, prefix="/api/audit-post-import", tags=["Audit Post-Import"], dependencies=[ToolsUser])
 app.include_router(regularisation_affaires_router, prefix="/api/regularisation-affaires", tags=["Regularisation Affaires"], dependencies=[ToolsUser])
 app.include_router(affaires_manual_correction_simple_router,prefix="/api/affaires-manual-correction-simple",tags=["Affaires Manual Correction Simple"],dependencies=[ToolsUser],)
-app.include_router(reference_sources_router,prefix="/api/reference-sources",tags=["Reference Sources"],)
-app.include_router(reference_affaires_router,prefix="/api/reference-affaires",tags=["Reference Affaires"],)
-app.include_router(reference_etudes_router,prefix="/api/reference-etudes",tags=["Reference Etudes"],)
-app.include_router(rapports_validation_router, prefix="/api/rapports/validation", tags=["Rapports Validation"])
+app.include_router(reference_sources_router, prefix="/api/reference-sources", tags=["Reference Sources"], dependencies=_module("referentiels", "laboratoire", "g3_calculs", "affaires_rst"))
+app.include_router(reference_affaires_router, prefix="/api/reference-affaires", tags=["Reference Affaires"], dependencies=_module("referentiels", "affaires_rst", "g3_calculs"))
+app.include_router(reference_etudes_router, prefix="/api/reference-etudes", tags=["Reference Etudes"], dependencies=_REFERENTIELS)
+app.include_router(rapports_validation_router, prefix="/api/rapports/validation", tags=["Rapports Validation"], dependencies=_module("admin"))
 
 # ── Static files: storage folder (plans, images, etc.) ──────────────────────
 if STORAGE_DIR.exists():
@@ -197,7 +212,7 @@ def status() -> dict[str, str | bool]:
     return {
         "status": "ok",
         "app": "RaLab4 API",
-        "version": "0.3.1",
+        "version": "0.1.0-beta.1",
         "frontend_built": _frontend_is_built(),
         "auth_mode": os.environ.get("RALAB_AUTH_MODE", "passwordless"),
     }
@@ -211,7 +226,7 @@ def root():
     return {
         "status": "ok",
         "app": "RaLab4 API",
-        "version": "0.3.1",
+        "version": "0.1.0-beta.1",
     }
 
 

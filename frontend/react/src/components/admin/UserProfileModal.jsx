@@ -853,7 +853,7 @@ export default function UserProfileModal({ open, onClose, user, onEmailChange, e
                 <FieldGroup label="Nom affiché">
                   <Input value={baseForm.display_name} onChange={(event) => setBaseForm((current) => ({ ...current, display_name: event.target.value }))} />
                 </FieldGroup>
-                <FieldGroup label="Email professionnel" hint="Domaines acceptés : nge.fr et guintoli.fr.">
+                <FieldGroup label="Email professionnel" hint="Domaines acceptés : nge.fr, guintoli.fr et nge-routes.fr.">
                   <Input
                     type="email"
                     value={baseForm.email}

@@ -29,7 +29,27 @@ function Field({ label, children }) {
   )
 }
 
-export default function MetrologyPlan({ equipmentId, equipmentType = '', history = [], initialSessionId = null }) {
+function foldType(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+function sameApparatusFamily(ruleType, equipmentType) {
+  const ruleName = foldType(ruleType)
+  const typeName = foldType(equipmentType)
+  if (!ruleName || !typeName) return false
+  if (ruleName === typeName) return true
+  const ruleHead = ruleName.split(' ')[0]
+  const typeHead = typeName.split(' ')[0]
+  if (!ruleHead || !typeHead || ruleHead.length < 4 || typeHead.length < 4) return false
+  return ruleHead === typeHead || ruleHead.startsWith(typeHead) || typeHead.startsWith(ruleHead)
+}
+
+export default function MetrologyPlan({ equipmentId, equipmentType = '', suggestedType = '', history = [], initialSessionId = null }) {
   const qc = useQueryClient()
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState(EMPTY)
@@ -108,7 +128,6 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', history
   const { data: references = [] } = useQuery({
     queryKey: ['metrology-references', 'apply'],
     queryFn: () => qualiteApi.metrologyReferences.list({}),
-    enabled: picking,
   })
 
   const applyMut = useMutation({
@@ -121,7 +140,8 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', history
     onError: (error) => window.alert(error.message || 'Application impossible'),
   })
 
-  const preferred = references.filter((rule) => equipmentType && rule.equipment_type === equipmentType)
+  const matchType = equipmentType || suggestedType
+  const preferred = references.filter((rule) => sameApparatusFamily(rule.equipment_type, matchType))
   const others = references.filter((rule) => !preferred.includes(rule))
   const chosen = references.find((rule) => String(rule.uid) === String(chosenId))
 
@@ -178,7 +198,9 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', history
       <div className="flex items-center justify-between gap-2 mb-2">
         <h3 className="text-[11px] font-bold uppercase tracking-wide text-text-muted">Plan métrologique</h3>
         <div className="flex gap-2">
-          <Button size="sm" onClick={() => { setChosenId(''); setPicking(true) }}>Ajouter depuis le référentiel</Button>
+          <Button size="sm" onClick={() => { setChosenId(''); setPicking(true) }}>
+            {preferred.length > 0 ? `Référentiel (${preferred.length})` : 'Ajouter depuis le référentiel'}
+          </Button>
           <Button size="sm" onClick={openCreate}>Ajouter une règle</Button>
         </div>
       </div>
@@ -371,7 +393,7 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', history
           <Select value={chosenId} onChange={(event) => setChosenId(event.target.value)} className="w-full">
             <option value="">Choisir…</option>
             {preferred.length > 0 && (
-              <optgroup label={equipmentType || 'Type de l\'équipement'}>
+              <optgroup label={equipmentType || `Suggestion : ${suggestedType}`}>
                 {preferred.map((rule) => (
                   <option key={rule.uid} value={rule.uid}>{rule.control_type} — {rule.frequency_text || 'fréquence non précisée'}</option>
                 ))}

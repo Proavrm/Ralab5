@@ -86,6 +86,16 @@ def test_delete_laboratoire_code_without_references(lab_db):
     assert row is None
 
 
+def test_update_geo_clears_responsable_without_null(lab_db):
+    record = LaboratoiresRepository(lab_db).update_geo(
+        "CHB",
+        {"responsable_email": None, "notes": None},
+    )
+
+    assert record.responsable_email == ""
+    assert record.notes == ""
+
+
 def test_delete_laboratoire_code_blocks_when_referenced(lab_db):
     with pytest.raises(ValueError, match="références actives"):
         svc.delete_laboratoire_code("CHB")

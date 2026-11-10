@@ -131,6 +131,54 @@ def riom_layers(*, eeq_mpa: float = 150.0) -> list[dict]:
     ]
 
 
+def riom_dce_layers(*, eeq_mpa: float = 150.0, e_fondation_mpa: float = 200.0) -> list[dict]:
+    """DCE : 5 cm BBME3, 15 cm GNT de base, 18 cm GNT de fondation, 40 cm de mâchefer.
+
+    Les épaisseurs sont celles du DCE. E de la GNT de base reste 200 MPa.
+    E de la fondation est un paramètre explicite, 200 MPa par défaut.
+    """
+    layers = riom_layers(eeq_mpa=eeq_mpa)
+    base = layers[1]
+    base["fonction"] = "Couche de base"
+    base["justification"] = "GNT de base du DCE — module conventionnel 200 MPa conservé"
+    forme = layers[2]
+    forme["epaisseur"] = 40
+    forme["justification"] = "Mâchefer 40 cm du DCE — Eeq hypothèse, pas une mesure"
+    fondation = {
+        "ordre": 3,
+        "fonction": "Couche de fondation",
+        "fonction_structurale": "autre",
+        "materiau": "GNT 0/31,5",
+        "famille": "GNT/Sols",
+        "epaisseur": 18,
+        "unite": "cm",
+        "module": float(e_fondation_mpa),
+        "poisson": 0.35,
+        "interface_inf": "collé",
+        "justification": (
+            "GNT de fondation du DCE, 18 cm. Module passé explicitement. "
+            "Le tableau D.2 ne s'applique que si une catégorie CG est retenue."
+        ),
+    }
+    forme["ordre"] = 4
+    layers[3]["ordre"] = 5
+    return [layers[0], base, fondation, forme, layers[3]]
+
+
+def riom_plateforme_equivalente_layers(*, e_plateforme_mpa: float) -> list[dict]:
+    """BBME3 + GNT 15 cm sur un demi-espace. Le demi-espace n'est pas un Eeq de mâchefer."""
+    layers = riom_layers()
+    layers[1]["fonction"] = "Réglage supérieur"
+    arase = layers[3]
+    arase["module"] = float(e_plateforme_mpa)
+    arase["materiau"] = "Plateforme équivalente"
+    arase["justification"] = (
+        "Demi-espace de sensibilité. Ce n'est pas le module Dynaplaque "
+        "et ce n'est pas le mâchefer."
+    )
+    return [layers[0], layers[1], arase]
+
+
 def riom_platform() -> dict:
     return {
         "arase": {

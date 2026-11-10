@@ -254,7 +254,7 @@ export default function LaboratoireGeoModal({ open, onClose, lab, onOpenUser }) 
 
       is_active: Boolean(form.is_active),
 
-      responsable_email: String(form.responsable_email || '').trim() || null,
+      responsable_email: String(form.responsable_email || '').trim(),
 
       notes: String(form.notes || '').trim(),
 

@@ -29,9 +29,12 @@ import {
     Settings,
     Wrench,
 } from 'lucide-react'
-import { getUserHomeConfig } from '@/lib/userHome'
+import { getUserHomeConfig, isLabSectionChief } from '@/lib/userHome'
 import { getRegionalRstShortLabel, isRegionalRstUser } from '@/lib/userOrgScope'
 import { hasPermission } from '@/lib/permissions'
+import { moduleAllowed, moduleForPath } from '@/lib/moduleAccess'
+import { SessionPreviewBanner, SessionPreviewButton } from '@/components/layout/SessionPreview'
+import PresenceHeartbeat from '@/components/layout/PresenceHeartbeat'
 
 const SECTION_MODULE = {
     Pilotage: 'pilotage',
@@ -45,11 +48,23 @@ const SECTION_MODULE = {
 }
 
 function moduleViewAllowed(authorizations, moduleCode) {
-    if (!authorizations) return null
-    if (authorizations.full_control) return true
-    return (authorizations.cells || []).some((cell) => (
-        cell.module_code === moduleCode && cell.action_code === 'view' && cell.allowed
-    ))
+    return moduleAllowed(authorizations, moduleCode, 'view')
+}
+
+function ModuleRouteGuard({ authorizations, pending, pathname }) {
+    const moduleCode = moduleForPath(pathname)
+    const allowed = moduleViewAllowed(authorizations, moduleCode)
+    if (!moduleCode || allowed !== false) {
+        if (moduleCode && allowed === null && pending) {
+            return <div className="px-6 py-16 text-center text-sm text-text-muted">Chargement…</div>
+        }
+        return <Outlet />
+    }
+    return (
+        <div className="mx-auto max-w-lg px-6 py-16 text-center">
+            <p className="text-sm font-semibold text-text">Cette page n’est pas ouverte pour votre poste.</p>
+        </div>
+    )
 }
 import {
     findResponsibleLaboProfileByUser,
@@ -196,7 +211,12 @@ export default function AppLayout() {
     const regionalRst = isRegionalRstUser(user)
     const ownResponsibleLaboProfile = findResponsibleLaboProfileByUser(user)
     const ownTechnicianProfile = ownResponsibleLaboProfile ? null : findTechnicianProfileByUser(user)
-    const ownLegacyDashboard = ownResponsibleLaboProfile
+    const postCode = String(user?.employment_level_code || '').trim().toLowerCase()
+    const labOperatorPost = postCode === 'operateur_laboratoire' || postCode === 'aide_operateur_laboratoire'
+    const labSectionChief = isLabSectionChief(user)
+    const ownLegacyDashboard = labOperatorPost || labSectionChief
+        ? null
+        : ownResponsibleLaboProfile
         ? {
             to: getResponsibleLaboHomeRoute(ownResponsibleLaboProfile),
             icon: Compass,
@@ -377,8 +397,16 @@ export default function AppLayout() {
         return () => observer.disconnect()
     }, [])
 
+    const routeGuard = (
+        <ModuleRouteGuard
+            authorizations={authorizations}
+            pending={authorizationsQuery.isLoading}
+            pathname={location.pathname}
+        />
+    )
+
     if (isEmbeddedView) {
-        return <Outlet />
+        return routeGuard
     }
 
     return (
@@ -475,12 +503,14 @@ export default function AppLayout() {
                 </div>
             </aside>
 
+            {user?.email ? <PresenceHeartbeat /> : null}
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
                 <div
                     ref={chromeBarRef}
                     className="shrink-0 border-b border-border bg-surface/96 backdrop-blur-sm"
                     style={{ boxShadow: '0 4px 18px rgba(0,49,112,0.06)' }}
                 >
+                    <SessionPreviewBanner />
                     <div className="app-chrome-stripe" />
                     <div className="flex items-center gap-2 px-3 py-1.5">
                         <button
@@ -504,10 +534,11 @@ export default function AppLayout() {
                             Affichage · {uiDensityPreferenceLabel(densityPref)}
                             {densityPref === 'auto' ? ` (${density === 'compact' ? 'compact' : 'confort'})` : ''}
                         </button>
+                        <SessionPreviewButton enabled={authorizations?.full_control === true} />
                     </div>
                 </div>
                 <main className="app-main flex-1 overflow-y-auto overflow-x-clip pb-0">
-                    <Outlet />
+                    {routeGuard}
                 </main>
             </div>
         </div>

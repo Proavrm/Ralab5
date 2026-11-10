@@ -24,7 +24,12 @@ from pydantic import BaseModel
 
 from app.core.responsible_labo import with_responsible_labo_permissions
 from app.repositories.security_repository import SecurityRepository
-from app.services.post_authorizations import resolve_authorizations
+from app.services.post_authorizations import (
+    cell_allowed,
+    is_authorization_grantor,
+    module_http_allowed,
+    resolve_authorizations,
+)
 
 router = APIRouter()
 security = HTTPBearer(auto_error=False)
@@ -142,6 +147,10 @@ class LoginResponse(BaseModel):
     expires_in:   int          # segundos
 
 
+class PreviewSessionRequest(BaseModel):
+    email: str
+
+
 class HintResponse(BaseModel):
     auth_mode: str
     windows_username: str
@@ -160,6 +169,56 @@ def _session_role_and_permissions(user: dict) -> tuple[str, list[str]]:
         role_code = PRESENTATION_ADMIN_ROLE
     permissions = _sec_repo.get_permissions_for_role(role_code)
     return role_code, with_responsible_labo_permissions(user, permissions)
+
+
+def _login_response(user: dict) -> LoginResponse:
+    role_code, permissions = _session_role_and_permissions(user)
+    token = _create_token(user["email"], role_code, permissions)
+    return LoginResponse(
+        token=token,
+        expires_in=JWT_EXPIRE_HOURS * 3600,
+        user=UserSchema(
+            email=user["email"],
+            display_name=user["display_name"],
+            role_code=role_code,
+            service_code=user["service_code"],
+            employment_level_code=user["employment_level_code"],
+            employment_level_label=user["employment_level_label"],
+            permissions=permissions,
+        ),
+    )
+
+
+def _require_programming_grantor(current: dict) -> None:
+    if not is_authorization_grantor(current.get("sub")):
+        raise HTTPException(
+            status_code=403,
+            detail="Réservé à la préparation des sessions.",
+        )
+
+
+def _presence_subject(request: Request, current: dict) -> tuple[str, str | None]:
+    """Personne réellement devant l'écran, et l'écran qu'elle prépare."""
+    session_email = str(current.get("sub") or "").strip().lower()
+    actor_token = (request.headers.get("x-ralab-actor-token") or "").strip()
+    if not actor_token:
+        return session_email, None
+
+    actor = _decode_token(actor_token)
+    actor_email = str(actor.get("sub") or "").strip().lower()
+    if not actor_email:
+        raise HTTPException(status_code=401, detail="Token inválido.")
+    if not is_authorization_grantor(actor_email):
+        raise HTTPException(status_code=403, detail="Réservé à la préparation des sessions.")
+    if actor_email == session_email:
+        return session_email, None
+    return actor_email, session_email
+
+
+def _require_active_presence_user(email: str) -> None:
+    user = _sec_repo.get_user_by_email(email)
+    if user is None or int(user["is_active"]) != 1:
+        raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
 
 
 def _create_token(email: str, role_code: str, permissions: list[str]) -> str:
@@ -199,9 +258,77 @@ def get_current_user(
     return _decode_token(credentials.credentials)
 
 
-def require_permission(permission: str):
-    """Dependency factory — verifica permissão específica."""
+_LEGACY_PERMISSION_MODULES = {
+    "manage_users": "admin",
+    "view_tools": "admin",
+    "view_dashboard": "pilotage",
+    "view_planning": "pilotage",
+    "view_demandes": "affaires_rst",
+    "view_etudes": "referentiels",
+    "view_labo": "laboratoire",
+    "view_qualite": "qualite",
+}
+
+
+def _authorizations_for_current(current: dict) -> dict:
+    email = str(current.get("sub") or "").strip().lower()
+    user = _sec_repo.get_user_by_email(email) if email else None
+    if not user:
+        return resolve_authorizations(None, email, [], None)
+    overrides = [
+        {
+            "module_code": item["module_code"],
+            "action_code": item["action_code"],
+            "allowed": bool(item["allowed"]),
+        }
+        for item in _sec_repo.list_user_authorization_overrides(user["email"])
+    ]
+    return resolve_authorizations(
+        user["employment_level_code"],
+        user["email"],
+        overrides,
+        _sec_repo.saved_post_authorizations(),
+    )
+
+
+def _deny_post_action() -> None:
+    raise HTTPException(
+        status_code=403,
+        detail="Cette action n'est pas ouverte pour votre poste.",
+    )
+
+
+def require_module_http(*module_codes: str):
+    """GET exige voir. Les autres méthodes exigent une action d'écriture du module."""
+    def checker(request: Request, current=Depends(get_current_user)):
+        resolved = _authorizations_for_current(current)
+        method = request.method.upper()
+        if any(module_http_allowed(resolved, code, method) for code in module_codes):
+            return current
+        _deny_post_action()
+    return checker
+
+
+def require_module_view(*module_codes: str):
+    """Toutes les méthodes : il suffit de voir le module."""
     def checker(current=Depends(get_current_user)):
+        resolved = _authorizations_for_current(current)
+        if any(cell_allowed(resolved, code, "view") for code in module_codes):
+            return current
+        _deny_post_action()
+    return checker
+
+
+def require_permission(permission: str):
+    """Les anciennes flags de rôle suivent le module du poste. Le reste reste sur le JWT."""
+    module_code = _LEGACY_PERMISSION_MODULES.get(permission)
+
+    def checker(request: Request, current=Depends(get_current_user)):
+        if module_code:
+            resolved = _authorizations_for_current(current)
+            if module_http_allowed(resolved, module_code, request.method.upper()):
+                return current
+            _deny_post_action()
         if permission not in current.get("permissions", []):
             raise HTTPException(status_code=403, detail=f"Permissão '{permission}' necessária.")
         return current
@@ -566,22 +693,43 @@ def login(body: LoginRequest, request: Request):
     if int(user["is_active"]) != 1:
         raise HTTPException(status_code=401, detail="Compte inactif.")
 
-    role_code, permissions = _session_role_and_permissions(user)
-    token = _create_token(user["email"], role_code, permissions)
+    return _login_response(user)
 
-    return LoginResponse(
-        token=token,
-        expires_in=JWT_EXPIRE_HOURS * 3600,
-        user=UserSchema(
-            email=user["email"],
-            display_name=user["display_name"],
-            role_code=role_code,
-            service_code=user["service_code"],
-            employment_level_code=user["employment_level_code"],
-            employment_level_label=user["employment_level_label"],
-            permissions=permissions,
-        ),
-    )
+
+@router.get("/preview-users", summary="Utilisateurs qu'un compte de préparation peut ouvrir")
+def preview_users(current=Depends(get_current_user)):
+    _require_programming_grantor(current)
+    rows = _sec_repo.list_active_users()
+    return [
+        {
+            "email": row["email"],
+            "display_name": row["display_name"],
+            "service_code": row["service_code"],
+            "employment_level_code": row["employment_level_code"],
+            "employment_level_label": row["employment_level_label"],
+        }
+        for row in rows
+    ]
+
+
+@router.post(
+    "/preview-session",
+    response_model=LoginResponse,
+    summary="Ouvre la session d'un utilisateur pour préparer son écran",
+)
+def preview_session(body: PreviewSessionRequest, current=Depends(get_current_user)):
+    _require_programming_grantor(current)
+    email = (body.email or "").strip()
+    if not email:
+        raise HTTPException(status_code=400, detail="Email requis.")
+    if email.lower() == str(current.get("sub") or "").strip().lower():
+        raise HTTPException(status_code=400, detail="Session déjà ouverte.")
+
+    user = _sec_repo.get_user_by_email(email)
+    if user is None or int(user["is_active"]) != 1:
+        raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
+
+    return _login_response(user)
 
 
 @router.get("/authorizations", summary="Autorisations effectives de l'utilisateur connecté")
@@ -616,6 +764,39 @@ def my_authorizations(current=Depends(get_current_user)):
             for cell in resolved["cells"]
         ],
     }
+
+
+@router.post("/presence", summary="Signale que RaLab est ouvert")
+def touch_presence(request: Request, current=Depends(get_current_user)):
+    email, preparing_email = _presence_subject(request, current)
+    _require_active_presence_user(email)
+    _sec_repo.touch_user_presence(email, preparing_email)
+    return {"ok": True}
+
+
+@router.delete("/presence", summary="Retire la personne de la liste des connectés")
+def clear_presence(request: Request, current=Depends(get_current_user)):
+    email, _preparing_email = _presence_subject(request, current)
+    _sec_repo.clear_user_presence(email)
+    return {"ok": True}
+
+
+@router.get("/presence", summary="Personnes qui ont RaLab ouvert")
+def list_presence(current=Depends(get_current_user)):
+    _require_programming_grantor(current)
+    rows = _sec_repo.list_online_users()
+    return [
+        {
+            "email": row["email"],
+            "display_name": row["display_name"],
+            "service_code": row["service_code"],
+            "employment_level_label": row["employment_level_label"] or "",
+            "preparing_email": row["preparing_email"],
+            "preparing_display_name": row["preparing_display_name"] or "",
+            "last_seen_at": row["last_seen_at"],
+        }
+        for row in rows
+    ]
 
 
 # ── GET /api/auth/me ──────────────────────────────────────────────────────────

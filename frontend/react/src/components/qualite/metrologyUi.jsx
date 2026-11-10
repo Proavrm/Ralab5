@@ -2,7 +2,37 @@ import { formatDate } from '@/lib/utils'
 
 export const EQUIPMENT_STATUSES = ['En service', 'En maintenance', 'Hors service', 'Réformé', 'Non utilisé', 'Archivé']
 export const MISSING_VALUE = '__missing__'
-export const USAGE_SCOPES = ['Labo', 'Terrain', 'Mixte']
+export const USAGE_SCOPES = [
+  'Labo',
+  'Terrain',
+  'Mixte',
+  'CBR CBRi Proctor',
+  'CaO Liant',
+  'Energie',
+  'Enrobés',
+  'Equipement',
+  'Granulats',
+  'Limite Atterberg',
+  'Perméabilité',
+  'Portances',
+  'Réseaux',
+  'Réseaux / Terrassement',
+  'Tamis',
+  'Terrassement',
+  'Tranchées',
+  'VBS MB',
+  'Étalons de vérification',
+  'BALANCES',
+  'ETUVES',
+  'ESSAI BLEU DE METHYLENE',
+  'ESSAI A LA PLAQUE',
+  'PROCTOR / IPI',
+  'LABORATOIRE ENROBES',
+  'PANDA / GAMMA / CAROTTEUSE',
+  'TAMIS',
+  'COMPARATEURS',
+  'DIVERS',
+]
 export const HISTORY_FILTERS = ['Tous', 'Étalonnage', 'Vérification', 'Contrôle interne', 'Maintenance préventive']
 export const CONTROL_RESULTS = ['Valide', 'Non conforme', 'En cours', 'Résultat non renseigné']
 export const DOCUMENT_KINDS = [

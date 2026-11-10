@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
 import sqlite3
@@ -36,7 +37,7 @@ EMPLOYMENT_LEVELS = (
 )
 
 
-APPROVED_EMAIL_DOMAINS = ("nge.fr", "guintoli.fr")
+APPROVED_EMAIL_DOMAINS = ("nge.fr", "guintoli.fr", "nge-routes.fr")
 _EMAIL_LOCAL_PART = re.compile(r"^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$")
 
 
@@ -54,7 +55,7 @@ def normalize_approved_user_email(email: str) -> str:
         raise InvalidUserEmail("Email professionnel invalide.")
     local_part, domain = normalized.split("@")
     if domain not in APPROVED_EMAIL_DOMAINS:
-        raise InvalidUserEmail("Seuls les emails @nge.fr et @guintoli.fr sont acceptés.")
+        raise InvalidUserEmail("Seuls les emails @nge.fr, @guintoli.fr et @nge-routes.fr sont acceptés.")
     if ".." in local_part or not _EMAIL_LOCAL_PART.match(local_part):
         raise InvalidUserEmail("Email professionnel invalide.")
     return normalized
@@ -193,6 +194,15 @@ class SecurityRepository:
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_presence (
+                email TEXT PRIMARY KEY,
+                preparing_email TEXT,
+                last_seen_at TEXT NOT NULL
+            )
+            """
+        )
         connection.commit()
 
     def list_active_users(self) -> list[sqlite3.Row]:
@@ -325,6 +335,61 @@ class SecurityRepository:
 
         with self._connect() as connection:
             return connection.execute(query, (email,)).fetchone()
+
+    def touch_user_presence(self, email: str, preparing_email: str | None = None) -> None:
+        seen_at = datetime.now(timezone.utc).isoformat()
+        actor = email.strip().lower()
+        preparing = (preparing_email or "").strip().lower() or None
+        if preparing == actor:
+            preparing = None
+        stale_before = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO user_presence (email, preparing_email, last_seen_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(email) DO UPDATE SET
+                    preparing_email = excluded.preparing_email,
+                    last_seen_at = excluded.last_seen_at
+                """,
+                (actor, preparing, seen_at),
+            )
+            connection.execute(
+                "DELETE FROM user_presence WHERE last_seen_at < ?",
+                (stale_before,),
+            )
+
+    def clear_user_presence(self, email: str) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "DELETE FROM user_presence WHERE lower(email) = lower(?)",
+                (email.strip().lower(),),
+            )
+
+    def list_online_users(self, within_seconds: int = 120) -> list[sqlite3.Row]:
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=within_seconds)).isoformat()
+        query = """
+            SELECT
+                presence.email,
+                presence.preparing_email,
+                presence.last_seen_at,
+                users.display_name,
+                users.service_code,
+                employment_levels.label AS employment_level_label,
+                prepared.display_name AS preparing_display_name
+            FROM user_presence AS presence
+            JOIN users
+                ON lower(users.email) = lower(presence.email)
+            LEFT JOIN employment_levels
+                ON employment_levels.employment_level_code = users.employment_level_code
+            LEFT JOIN users AS prepared
+                ON lower(prepared.email) = lower(presence.preparing_email)
+            WHERE presence.last_seen_at >= ?
+              AND users.is_active = 1
+            ORDER BY users.display_name COLLATE NOCASE
+        """
+        with self._connect() as connection:
+            return connection.execute(query, (cutoff,)).fetchall()
 
     def saved_post_authorizations(self) -> dict[str, dict] | None:
         with self._connect() as connection:

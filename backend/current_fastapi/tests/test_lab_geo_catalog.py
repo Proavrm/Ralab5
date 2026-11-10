@@ -36,6 +36,23 @@ def test_normalize_labo_code_aliases(monkeypatch) -> None:
     invalidate_lab_geo_cache()
     assert normalize_labo_code("AUV") == "PDC"
     assert normalize_labo_code("sp") == "SP"
+    assert normalize_labo_code("SEG") == "SEG"
+    assert normalize_labo_code("") == ""
+    assert normalize_labo_code(None) == ""
+
+
+def test_lab_without_coordinates_is_not_replaced_by_sp(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.services.lab_geo_catalog.LaboratoiresRepository.list_all",
+        lambda self: [_sample_lab(), _sample_lab(id=3, code="SEG", nom="SEG", lat=None, lon=None)],
+    )
+    invalidate_lab_geo_cache()
+    try:
+        get_lab_geo_location("SEG")
+    except ValueError as exc:
+        assert "SEG" in str(exc)
+    else:
+        raise AssertionError("SEG sans coordonnées a été remplacé par un autre laboratoire")
 
 
 def test_haversine_km_same_point() -> None:

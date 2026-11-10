@@ -27,6 +27,7 @@ from app.models.qualite import (
     StandardCreateSchema, StandardUpdateSchema, StandardResponseSchema,
     NcCreateSchema, NcUpdateSchema, NcResponseSchema,
     CATEGORIES_EQ, STATUTS_EQ, CONTROL_TYPES, CONTROL_STATUTS, METROLOGY_MODES,
+    USAGE_SCOPE_EXAMPLES,
     PROC_FAMILIES, STD_FAMILIES, DOC_STATUTS, NC_SOURCES, NC_SEVERITES, NC_STATUTS,
 )
 from app.repositories.qualite_repository import (
@@ -712,8 +713,8 @@ def _qualify_fields(data: EquipmentQualifySchema) -> dict:
     if "usage_scope" in sent:
         text = str(data.usage_scope or "").strip()
         if text:
-            if text not in ("Labo", "Terrain", "Mixte"):
-                raise HTTPException(400, "Usage invalide. Valeurs attendues : Labo, Terrain, Mixte.")
+            if text not in USAGE_SCOPE_EXAMPLES:
+                raise HTTPException(400, "Usage inconnu.")
             fields["usage_scope"] = text
     if "labo_code" in sent:
         text = str(data.labo_code or "").strip().upper()

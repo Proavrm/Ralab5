@@ -37,6 +37,8 @@ node_modules/
 coverage/
 .env
 .env.local
+.env.postgres
+scripts/cloudflared_beta.yml
 frontend/react/dist/
 
 # OS
@@ -51,6 +53,7 @@ storage/plans/
 storage/exports/
 storage/qsse/
 storage/references/
+storage/qualite/
 
 # Duplicate / scratch filenames
 *Copie*

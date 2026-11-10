@@ -31,16 +31,15 @@ def invalidate_lab_geo_cache() -> None:
 
 
 def normalize_labo_code(code: str | None) -> str:
-    text = str(code or "SP").strip().upper()
+    """Code laboratoire : majuscules et alias historiques (AUV → PDC).
+
+    Un laboratoire sans coordonnées garde son propre code. L'absence de
+    latitude ou de longitude ne le remplace jamais par Saint-Priest.
+    """
+    text = str(code or "").strip().upper()
     if not text:
-        return "SP"
-    aliased = _LAB_CODE_ALIASES.get(text, text)
-    cache = _load_geo_cache()
-    if aliased in cache:
-        return aliased
-    if "SP" in cache:
-        return "SP"
-    return aliased
+        return ""
+    return _LAB_CODE_ALIASES.get(text, text)
 
 
 def _record_to_location(record: LaboratoireRecord) -> LabGeoLocation | None:
@@ -73,13 +72,10 @@ def _load_geo_cache() -> dict[str, LabGeoLocation]:
 def get_lab_geo_location(labo_code: str | None) -> LabGeoLocation:
     cache = _load_geo_cache()
     code = normalize_labo_code(labo_code)
-    location = cache.get(code)
+    location = cache.get(code) if code else None
     if location is not None:
         return location
-    fallback = cache.get("SP")
-    if fallback is not None:
-        return fallback
-    raise ValueError(f"Coordonnées laboratoire indisponibles pour {labo_code or 'SP'}")
+    raise ValueError(f"Coordonnées laboratoire indisponibles pour {code or '—'}")
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:

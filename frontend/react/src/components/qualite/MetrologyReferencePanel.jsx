@@ -237,6 +237,12 @@ export default function MetrologyReferencePanel() {
                   <dd>{rule.emt || rule.acceptance_criteria || '—'}</dd>
                   <dt className="text-text-muted">Moyen</dt>
                   <dd>{rule.control_equipment_type || '—'}</dd>
+                  {rule.usage_instructions ? (
+                    <>
+                      <dt className="text-text-muted">Consignes</dt>
+                      <dd>{rule.usage_instructions}</dd>
+                    </>
+                  ) : null}
                 </dl>
                 {rule.validation_note ? <p className="text-[11px] text-text-muted mt-2">{rule.validation_note}</p> : null}
                 <div className="flex justify-end gap-3 mt-2">

@@ -115,6 +115,16 @@ def _rule(equipment_type: str, control_type: str, frequency: str, **extra) -> di
     return payload
 
 
+def _section_title(name: str) -> bool:
+    """Titres et notes du classeur, pas des familles d'appareils."""
+    folded = fold_text(name)
+    if folded.startswith("*"):
+        return True
+    if folded == "materiel":
+        return True
+    return "valise" in folded and "materiel" in folded
+
+
 def parse_maitrise(rows: list[list[str]], sheet_name: str) -> list[dict]:
     header = _header_index(rows, ("materiel", "periodicite"))
     if header is None:
@@ -138,9 +148,17 @@ def parse_maitrise(rows: list[list[str]], sheet_name: str) -> list[dict]:
     for index, row in enumerate(rows[header + 1 :], start=header + 2):
         name = row[0] if row else ""
         if name and not name.startswith("("):
+            if block_name and fold_text(name).startswith("a "):
+                block_name = f"{block_name} {name}"
+                block_rows.append((index, row))
+                continue
             flush()
-            block_name = name
-            block_rows = [(index, row)]
+            if _section_title(name):
+                block_name = ""
+                block_rows = []
+            else:
+                block_name = name
+                block_rows = [(index, row)]
         elif block_name:
             block_rows.append((index, row))
     flush()
@@ -153,6 +171,13 @@ def _column_rules(name, block_rows, freq_index, means_index, control_type, texts
     for index, row in block_rows:
         freq = row[freq_index] if len(row) > freq_index else ""
         means = row[means_index] if len(row) > means_index else ""
+        broken_quote = freq.startswith('"') or (freq.endswith('"') and not freq.startswith('"'))
+        if broken_quote:
+            if current:
+                current["control_method"] = _join([current.get("control_method") or "", freq.strip('"')])
+                if means and means not in {"", "/", "-", "—"}:
+                    current["control_equipment_type"] = _join([current.get("control_equipment_type") or "", means])
+            continue
         if freq and freq not in {"/", "-", "—"}:
             if current:
                 found.append(current)

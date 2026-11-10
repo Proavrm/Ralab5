@@ -72,6 +72,7 @@ GEL_RESULT_KEYS = frozenset({
     "calculation_input_signature",
     "detail",
     "thermal_layers_used",
+    "comparaison_climatique",
 })
 
 GEL_FIELD_UNITS = {
@@ -446,6 +447,37 @@ def structure_thermal_signature(layers: list[dict] | None) -> list[dict[str, Any
     ]
 
 
+def _climat_signature(climat: Any) -> dict[str, Any] | None:
+    if not isinstance(climat, dict) or not climat:
+        return None
+    importees = climat.get("valeurs_importees") or []
+    return {
+        "departement": str(climat.get("departement") or ""),
+        "periode": str(climat.get("periode") or ""),
+        "hiver": str(climat.get("hiver") or ""),
+        "choix_moa": str(climat.get("choix_moa") or ""),
+        "justification_moa": str(climat.get("justification_moa") or "").strip(),
+        "saisie_valeur": traced_num(climat.get("saisie_valeur")),
+        "saisie_source": str(climat.get("saisie_source") or "").strip(),
+        "saisie_verifiee": bool(climat.get("saisie_verifiee")),
+        "import_n": len(importees) if isinstance(importees, list) else 0,
+    }
+
+
+def _comparaison_climatique(gel: dict, ir: float | None, ia_etude, ia_calc, ia_1d) -> dict[str, Any]:
+    from app.services.frost_index_fd_p98_087 import comparaison_climatique
+
+    return comparaison_climatique(
+        ir_contractuel=ir,
+        indices_ia={
+            "ia_etude": ia_etude,
+            "ia_simplifiee": ia_calc,
+            "ia_1d": ia_1d,
+        },
+        climat=gel.get("climat_fd") if isinstance(gel.get("climat_fd"), dict) else None,
+    )
+
+
 def gel_input_canonical(gel: dict | None, layers: list[dict] | None = None) -> dict[str, Any]:
     gel = gel or {}
     mode = thermal_layers_mode(gel)
@@ -477,6 +509,7 @@ def gel_input_canonical(gel: dict | None, layers: list[dict] | None = None) -> d
         "sol_a_assumed": bool(gel.get("sol_a_assumed") or gel.get("assimilate_sol_a")),
         "methode_conformite_retenue": gel.get("methode_conformite_retenue") or None,
         "methode_conformite_justification": str(gel.get("methode_conformite_justification") or "").strip(),
+        "climat_fd": _climat_signature(gel.get("climat_fd")),
     }
 
 
@@ -506,6 +539,7 @@ def build_gel_input_snapshot(
         "thermal_layers": thermal_used if thermal_used is not None else gel.get("thermal_layers"),
         "sol_a_assumed": bool(gel.get("sol_a_assumed") or gel.get("assimilate_sol_a")),
         "methode_conformite_retenue": gel.get("methode_conformite_retenue"),
+        "climat_fd": gel.get("climat_fd") if isinstance(gel.get("climat_fd"), dict) else None,
         "source_type": gel.get("source_type") or "",
         "source_reference": gel.get("source_reference") or "",
         "entry_mode": gel.get("entry_mode") or "",
@@ -1057,6 +1091,7 @@ def run_gel_payload(gel: dict | None, layers: list[dict] | None = None) -> dict[
             "IS": simpl["IS"],
             "IA": ia_simpl_payload,
         },
+        "comparaison_climatique": _comparaison_climatique(gel_inputs, ir, ia_etude, ia_calc, ia_1d),
     }
     return {
         "ok": True,

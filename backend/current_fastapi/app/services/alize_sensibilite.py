@@ -53,6 +53,42 @@ def _with_eeq(layers: list[dict], index: int, eeq: float) -> list[dict]:
     return out
 
 
+def find_smallest_above_threshold(
+    value_of,
+    *,
+    limit: float,
+    lo: float,
+    hi: float,
+    steps: int = 24,
+) -> dict[str, Any]:
+    """Plus petite abscisse dont la réponse, décroissante, passe sous le seuil.
+
+    La fonction ne connaît pas le modèle mécanique. Elle ne force pas une cible.
+    """
+    if hi < lo or steps < 1:
+        raise ValueError("Recherche de seuil invalide.")
+    low = float(value_of(lo))
+    high = float(value_of(hi))
+    if low <= limit:
+        return {"x": float(lo), "value": low, "atteint": True, "note": "La borne basse est déjà sous le seuil."}
+    if high > limit:
+        return {"x": None, "value": high, "atteint": False, "note": "La borne haute reste au-dessus du seuil."}
+    left, right = float(lo), float(hi)
+    for _ in range(steps):
+        mid = 0.5 * (left + right)
+        if float(value_of(mid)) > limit:
+            left = mid
+        else:
+            right = mid
+    found = float(value_of(right))
+    return {
+        "x": right,
+        "value": found,
+        "atteint": found <= limit,
+        "note": "Dichotomie. L'abscisse retenue est le côté qui satisfait le seuil.",
+    }
+
+
 def find_eeq_min(
     *,
     layers: list[dict],

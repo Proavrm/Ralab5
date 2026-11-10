@@ -1166,9 +1166,9 @@ class QsseImportService:
 
     def _ensure_schema(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        from app.core.database import ensure_ralab4_schema
+        from app.core.database import ensure_qsse_schema
 
-        ensure_ralab4_schema(self.db_path)
+        ensure_qsse_schema(self.db_path)
 
 
 __all__ = ["WorkbookSource", "QsseImportService"]

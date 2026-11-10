@@ -46,6 +46,25 @@ def test_agence_for_lab_codes() -> None:
     assert agence_for_lab("PDC", "AUV") == "AUV"
 
 
+def test_equipment_stats_keeps_the_opened_laboratory(monkeypatch) -> None:
+    import sqlite3
+
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE qualite_equipment (labo_code TEXT, status TEXT)")
+    connection.executemany(
+        "INSERT INTO qualite_equipment (labo_code, status) VALUES (?, ?)",
+        [("SP", "En service"), ("SP", "Hors service"), ("SEG", "En service")],
+    )
+    monkeypatch.setattr("app.services.laboratoire_detail_service._get_db", lambda: connection)
+
+    from app.services.laboratoire_detail_service import _equipment_stats
+
+    stats = _equipment_stats("SEG")
+    assert stats["total"] == 1
+    assert stats["active"] == 1
+    assert stats["hs"] == 0
+
+
 def test_build_laboratoire_detail_staff_and_scope(monkeypatch) -> None:
     users = [
         _Row(

@@ -12,12 +12,12 @@ echo ==============================
 echo.
 echo 1. Abrir em local
 echo 2. Abrir via Cloudflare
-echo 3. Desenvolvimento React ^(API :8000 + Vite :5173^)
+echo 3. Desenvolvimento React ^(API :8010 + Vite :5174^)
 echo 4. Sair
 echo 5. Apresentacao ^(labo@nge.fr / RaLab5-Demo, admin demo^)
 echo.
-echo Opcoes 1 e 2: build + http://localhost:8000 ^(ficheiros em dist^)
-echo Opcao 3: edita src e abre http://localhost:5173 ^(hot reload^)
+echo Opcoes 1 e 2: build + http://localhost:8010 ^(ficheiros em dist^)
+echo Opcao 3: edita src e abre http://localhost:5174 ^(hot reload^)
 echo Opcao 5: tunnel trycloudflare — email labo@nge.fr, passe RaLab5-Demo
 echo Depois da opcao 1 ou 2, podes pedir abertura automatica do browser.
 echo.
@@ -67,7 +67,7 @@ echo   Email: labo@nge.fr
 echo   Passe: RaLab5-Demo
 echo   URL: copiar da janela cloudflared apos arranque
 echo.
-set /p openBrowserAp=Abrir http://localhost:8000 no browser? ^(S/N^): 
+set /p openBrowserAp=Abrir http://localhost:8010 no browser? ^(S/N^): 
 set "apresentacaoArgs="
 if /I "%openBrowserAp%"=="S" set "apresentacaoArgs=-OpenBrowser"
 start "RaLab5 Apresentacao" "%~dp0launch_ralab5_apresentacao.cmd" %apresentacaoArgs%
@@ -75,7 +75,7 @@ goto end
 
 :askDevBrowser
 set "openDevBrowser="
-set /p openDevBrowser=Abrir http://localhost:5173 no browser? ^(S/N^): 
+set /p openDevBrowser=Abrir http://localhost:5174 no browser? ^(S/N^): 
 if /I "%openDevBrowser%"=="S" (
 	set "openDevBrowser=1"
 	goto :eof
@@ -91,8 +91,8 @@ goto askDevBrowser
 :dev
 echo.
 echo Modo desenvolvimento:
-echo   API:      http://localhost:8000  ^(-SkipBuild -Reload^)
-echo   Frontend: http://localhost:5173  ^(alteracoes em src^)
+echo   API:      http://localhost:8010  ^(-SkipBuild -Reload^)
+echo   Frontend: http://localhost:5174  ^(alteracoes em src^)
 echo.
 call :askDevBrowser
 echo A iniciar backend...
@@ -102,7 +102,7 @@ start "RaLab5 Frontend Dev" cmd /k "cd /d ""%~dp0frontend\react"" && npm run dev
 if defined openDevBrowser (
 	echo A aguardar Vite ^(~4 s^)...
 	timeout /t 4 /nobreak >nul
-	start "" "http://localhost:5173/"
+	start "" "http://localhost:5174/"
 )
 goto end
 

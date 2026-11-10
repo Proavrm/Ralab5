@@ -135,3 +135,13 @@ def test_rename_accepts_guintoli_fr(tmp_path):
     renamed = repository.rename_user_email("fxxxxxx@nge.fe", "Fabien.Dupont@Guintoli.FR")
 
     assert renamed == "fabien.dupont@guintoli.fr"
+
+
+def test_rename_accepts_nge_routes_fr(tmp_path):
+    db_path = tmp_path / "security.db"
+    _prepare_db(db_path)
+    repository = SecurityRepository(db_path)
+
+    renamed = repository.rename_user_email("fxxxxxx@nge.fe", "Fabien.Dupont@NGE-Routes.FR")
+
+    assert renamed == "fabien.dupont@nge-routes.fr"

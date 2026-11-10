@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react'
 import { authApi, setAuthTokenCookie, clearAuthTokenCookie } from '@/services/api'
+import { clearProgrammingReturn, readProgrammingReturn } from '@/lib/sessionPreview'
 
 export function useAuth() {
   const [user, setUser] = useState(() => {
@@ -45,9 +46,15 @@ export function useAuth() {
     return userInfo
   }, [])
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    try {
+      await authApi.clearPresence(readProgrammingReturn()?.token)
+    } catch {
+      /* la session peut déjà être expirée */
+    }
     localStorage.removeItem('ralab_token')
     localStorage.removeItem('ralab_user')
+    clearProgrammingReturn()
     clearAuthTokenCookie()
     setUser(null)
     window.location.href = '/login'

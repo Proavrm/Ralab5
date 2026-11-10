@@ -450,6 +450,14 @@ def _is_gnt_assise(meta_item: dict) -> bool:
     return "GNT" in code
 
 
+def _is_couche_de_forme(meta_item: dict) -> bool:
+    """Couche de forme finie. Son sommet est la plate-forme au sens du § 3.1.6, pas l'arase."""
+    if meta_item.get("virtual_interface") or meta_item.get("halfspace"):
+        return False
+    blob = str(meta_item.get("materiau") or "").lower().replace("â", "a")
+    return "machefer" in blob or "couche de forme" in blob
+
+
 def _abscissa_name(x_mm: float, entraxe_mm: float, n_roues: float) -> str:
     if n_roues >= 2:
         if abs(x_mm) <= 1e-6:
@@ -468,8 +476,9 @@ def interface_strain_queries(meta: list[dict], H_mm: list[float]) -> list[dict[s
 
     εt en base de chaque couche bitumineuse réelle.
     εz au sommet de chaque GNT d'assise.
-    εz au sommet de la plateforme.
-    Le décalage de 0,01 mm est celui déjà utilisé par critical_depths_mm.
+    εz à la surface d'une couche de forme finie (plate-forme, § 3.1.6).
+    εz au sommet du demi-espace (arase si une couche de forme existe).
+    Le couple réglementaire historique reste l'arase. Le décalage est 0,01 mm.
     """
     if not H_mm:
         return []
@@ -497,6 +506,17 @@ def interface_strain_queries(meta: list[dict], H_mm: list[float]) -> list[dict[s
                     "z_mm": z_top + 0.01,
                     "composante": "eps_z",
                     "role": "sommet_gnt",
+                }
+            )
+        elif _is_couche_de_forme(item):
+            z_top = 0.0 if i == 0 else float(interfaces[i - 1])
+            queries.append(
+                {
+                    "indice_couche": i,
+                    "materiau": item.get("materiau") or "",
+                    "z_mm": z_top + 0.01,
+                    "composante": "eps_z",
+                    "role": "surface_plateforme",
                 }
             )
     queries.append(
@@ -706,6 +726,7 @@ def _apply_calc_to_criteria(
     eps_z: float,
     mat_t: str,
     mat_z: str,
+    points: list[dict] | None = None,
 ) -> list[dict]:
     out = []
     found_t = found_z = False
@@ -719,9 +740,36 @@ def _apply_calc_to_criteria(
             found_t = True
         elif key == "plateforme_epsilonZ":
             c["valeur_calculee"] = eps_z
+            c["commentaire"] = (
+                (c.get("commentaire") or "")
+                + " Valeur calculée = εz du demi-espace (arase), pas la surface de plate-forme."
+            ).strip()
             if not c.get("materiau"):
                 c["materiau"] = mat_z
             found_z = True
+        elif key in {"gnt_epsilonZ", "surface_plateforme_epsilonZ"} and c.get("requis") is not False:
+            role = "sommet_gnt" if key == "gnt_epsilonZ" else "surface_plateforme"
+            rows = [
+                p for p in (points or [])
+                if p.get("role") == role and p.get("composante") == "eps_z"
+            ]
+            if not rows and key == "surface_plateforme_epsilonZ":
+                rows = [
+                    p for p in (points or [])
+                    if p.get("role") == "sommet_plateforme" and p.get("composante") == "eps_z"
+                ]
+                c["commentaire"] = (
+                    (c.get("commentaire") or "")
+                    + " Sans couche de forme, la plate-forme se confond avec l'arase."
+                ).strip()
+            if rows and c.get("valeur_admissible"):
+                peak = max(rows, key=lambda p: float(p["valeur_udef"]))
+                c["valeur_calculee"] = peak["valeur_udef"]
+                c["position"] = peak.get("position")
+                c["z_mm"] = peak.get("z_mm")
+                conso = float(peak["valeur_udef"]) / float(c["valeur_admissible"])
+                c["consommation"] = round(conso, 4)
+                c["statut"] = "Non conforme" if conso > 1.0005 else "Conforme"
         out.append(c)
     # Ne pas inventer un critère εt si l'étape réglementaire ne l'a pas retenu
     # (ex. roulement mince sans assise liée → contrôle principal εz).
@@ -796,6 +844,7 @@ def run_mecanique_payload(
         eps_z=mech["epsZ_calc"],
         mat_t=mech["depths"]["materiau_eps_t"],
         mat_z=mech["depths"]["materiau_eps_z"],
+        points=mech.get("points_calcul"),
     )
     params_out = dict(params or {})
     params_out["engine_mecanique"] = "ralab_mecanique_v1"
@@ -1003,15 +1052,33 @@ def run_complet_payload(
     results["alerts"] = alerts
     results["reglementaire_report"] = reg.get("report") or {}
     results["origin"] = "ralab_complet_v1"
+    from app.services.alize_familles import evaluate_vertical_criteria, trace_modele_souple
+
+    if ne:
+        report = results.get("mecanique_report") or {}
+        vertical = evaluate_vertical_criteria(
+            layers=layers_work,
+            points=report.get("points_calcul") or [],
+            ne=float(ne),
+        )
+        results["criteres_verticaux"] = vertical
+        results["modele_normatif"] = trace_modele_souple(layers_work, ne=float(ne))
     results["conclusion"] = _conclusion_from_values(
         results.get("epsT_adm"),
         results.get("epsT_calc"),
         results.get("epsZ_adm"),
         results.get("epsZ_calc"),
     )
+    vertical = results.get("criteres_verticaux") or {}
+    extras = []
+    for label, block in (("GNT", vertical.get("gnt") or {}), ("plateforme", vertical.get("plateforme") or {})):
+        if block.get("requis") and block.get("taux_pct") is not None:
+            extras.append(f"εz {label} {block.get('avis')} ({block.get('taux_pct')} %)")
+    if extras:
+        results["conclusion"] = (results.get("conclusion") or "") + " · " + " · ".join(extras)
     if results.get("avis_ez"):
         results["conclusion"] = (
-            f"εz {results['avis_ez']} ({results.get('taux_ez_pct')} %) · "
+            f"εz arase {results['avis_ez']} ({results.get('taux_ez_pct')} %) · "
             + (results.get("conclusion") or "")
         )
     results["observations"] = (

@@ -72,12 +72,15 @@ class LaboratoiresRepository:
         if "lat" in payload or "lon" in payload:
             payload["coords_updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+        text_fields = {"nom", "region", "agence_code", "address", "report_header", "responsable_email", "notes"}
         assignments = []
         values = []
         for key, value in payload.items():
             if key in {"lat", "lon"} and value is None:
                 assignments.append(f"{key} = NULL")
             else:
+                if key in text_fields and value is None:
+                    value = ""
                 assignments.append(f"{key} = ?")
                 values.append(value)
 

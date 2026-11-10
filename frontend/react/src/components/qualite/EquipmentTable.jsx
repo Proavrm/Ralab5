@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
+import { useResizableColumns } from '@/hooks/useResizableColumns'
 import { qualiteApi } from '@/services/api'
 import EquipmentQualifyBar from './EquipmentQualifyBar'
 import {
@@ -32,10 +33,26 @@ function isBlank(value) {
   return !String(value || '').trim()
 }
 
+const COLUMN_HEADINGS = [
+  'Code',
+  'Désignation',
+  'Type matériel',
+  'Usage',
+  'Laboratoire',
+  'Lieu',
+  'N° série',
+  'État matériel',
+  'Suivi métrologique',
+  'Situation métrologique',
+  'Prochaine échéance',
+]
+const COLUMN_WIDTHS = [44, 120, 320, 180, 160, 180, 100, 120, 130, 90, 170, 140]
+
 export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onReprise }) {
   const qc = useQueryClient()
   const search = useDebounced()
   const [labo, setLabo] = useState(laboCode || '')
+  const [lieu, setLieu] = useState('')
   const [equipmentType, setEquipmentType] = useState('')
   const [usage, setUsage] = useState('')
   const [status, setStatus] = useState('')
@@ -43,6 +60,7 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
   const [situation, setSituation] = useState('')
   const [selected, setSelected] = useState(() => new Set())
   const [qualifyError, setQualifyError] = useState('')
+  const { widths, getColProps } = useResizableColumns(COLUMN_WIDTHS)
   const { activeLabs, labLine } = useLaboratoireCatalog()
 
   const { data: rows = [], isLoading } = useQuery({
@@ -105,6 +123,11 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
     return [...values].sort((a, b) => a.localeCompare(b, 'fr'))
   }, [rows])
 
+  const lieuOptions = useMemo(() => {
+    const values = new Set(rows.map((row) => String(row.lieu || '').trim()).filter(Boolean))
+    return [...values].sort((a, b) => a.localeCompare(b, 'fr'))
+  }, [rows])
+
   const situationOptions = useMemo(() => {
     const values = new Set()
     for (const row of statusRows) {
@@ -126,6 +149,8 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
     if (equipmentType === MISSING_VALUE && !isBlank(row.equipment_type)) return false
     if (equipmentType && equipmentType !== MISSING_VALUE && String(row.equipment_type || '') !== equipmentType) return false
     if (labo === MISSING_VALUE && !isBlank(row.labo_code)) return false
+    if (lieu === MISSING_VALUE && !isBlank(row.lieu)) return false
+    if (lieu && lieu !== MISSING_VALUE && String(row.lieu || '').trim() !== lieu) return false
     if (usage && String(row.usage_scope || '') !== usage) return false
     if (status && normalizeEquipmentStatus(row.status) !== status) return false
     if (followUp === 'oui' && !row.metrology_required) return false
@@ -174,6 +199,11 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
             <option key={lab.code} value={String(lab.code || '').toUpperCase()}>{labLine(lab.code)}</option>
           ))}
         </Select>
+        <Select value={lieu} onChange={(event) => setLieu(event.target.value)} className="text-sm">
+          <option value="">— Lieu —</option>
+          <option value={MISSING_VALUE}>Lieu non renseigné</option>
+          {lieuOptions.map((item) => <option key={item}>{item}</option>)}
+        </Select>
         <Select value={equipmentType} onChange={(event) => setEquipmentType(event.target.value)} className="text-sm">
           <option value="">— Type matériel —</option>
           <option value={MISSING_VALUE}>Type non renseigné</option>
@@ -211,15 +241,30 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
         />
       )}
       <div className="flex-1 overflow-auto">
-        <table className="w-full min-w-[1100px] border-collapse text-sm">
+        <table
+          className="border-collapse text-sm [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap"
+          style={{ width: 'max-content', tableLayout: 'fixed' }}
+        >
+          <colgroup>
+            {widths.map((width, index) => (
+              <col key={index} style={{ width, minWidth: width, maxWidth: width }} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
-              <th className="bg-bg px-3 py-2 border-b border-border sticky top-0">
+              <th className="relative bg-bg px-3 py-2 border-b border-border sticky top-0 z-10" style={getColProps(0).style}>
                 <input type="checkbox" checked={allVisibleSelected} onChange={toggleVisible} aria-label="Sélectionner les matériels affichés" />
+                <span {...getColProps(0).resizerProps} role="separator" aria-orientation="vertical" aria-label="Largeur de la sélection" />
               </th>
-              {['Code', 'Désignation', 'Type matériel', 'Usage', 'Laboratoire', 'Lieu', 'N° série', 'État matériel', 'Suivi métrologique', 'Situation métrologique', 'Prochaine échéance'].map((heading) => (
-                <th key={heading} className="bg-bg px-3 py-2 text-left text-[11px] font-medium text-text-muted border-b border-border whitespace-nowrap sticky top-0">{heading}</th>
-              ))}
+              {COLUMN_HEADINGS.map((heading, index) => {
+                const { style, resizerProps } = getColProps(index + 1)
+                return (
+                  <th key={heading} style={style} className="relative bg-bg px-3 py-2 text-left text-[11px] font-medium text-text-muted border-b border-border whitespace-nowrap sticky top-0 z-10">
+                    {heading}
+                    <span {...resizerProps} role="separator" aria-orientation="vertical" aria-label={`Largeur ${heading}`} />
+                  </th>
+                )
+              })}
             </tr>
           </thead>
           <tbody>
@@ -241,7 +286,7 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
                     />
                   </td>
                   <td className="px-3 py-2 font-mono text-[12px] text-nge font-bold whitespace-nowrap">{row.code}</td>
-                  <td className="px-3 py-2 max-w-[220px] truncate">{row.label}</td>
+                  <td className="px-3 py-2" title={row.label || ''}>{row.label}</td>
                   <td className="px-3 py-2 text-xs">
                     {isBlank(row.equipment_type) ? (
                       <div>

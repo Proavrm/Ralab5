@@ -1,4 +1,4 @@
-export const APPROVED_EMAIL_DOMAINS = ['nge.fr', 'guintoli.fr']
+export const APPROVED_EMAIL_DOMAINS = ['nge.fr', 'guintoli.fr', 'nge-routes.fr']
 
 const LOCAL_PART = /^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/
 
@@ -10,7 +10,7 @@ export function approvedUserEmailError(value) {
   }
   const [localPart, domain] = parts
   if (!APPROVED_EMAIL_DOMAINS.includes(domain)) {
-    return 'Seuls les emails @nge.fr et @guintoli.fr sont acceptés.'
+    return 'Seuls les emails @nge.fr, @guintoli.fr et @nge-routes.fr sont acceptés.'
   }
   if (!localPart || localPart.includes('..') || !LOCAL_PART.test(localPart)) {
     return 'Email professionnel invalide.'

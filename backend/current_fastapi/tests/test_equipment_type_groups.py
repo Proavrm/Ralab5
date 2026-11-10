@@ -246,7 +246,7 @@ def test_pending_review_is_not_proposed_and_auv_needs_its_own_workbook(tmp_path,
     assert report["summary"]["qualifiable"] == 0
     from app.services.equipment_inventory_reprise import resolve_reprise_source, InventoryRepriseError
     from app.services.equipment_park_closure import pending_review_codes
-    assert len(pending_review_codes()) == 50
+    assert len(pending_review_codes()) == 8
     try:
         resolve_reprise_source("AUV")
         raised = False

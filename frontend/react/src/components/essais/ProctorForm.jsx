@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Select } from '@/components/ui/Input'
 import { api } from '@/services/api'
 import { Card, FG, FR, num, rnd, parseRes } from '@/components/essais/essaiFormUi'
 import { extractPassant20FromGR } from '@/lib/grEssai'

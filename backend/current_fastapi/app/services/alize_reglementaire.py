@@ -722,6 +722,38 @@ def fatigue_role_applies(layer: dict | None) -> bool:
     return resolve_fonction_structurale(layer) in STRUCTURAL_FATIGUE_ROLES
 
 
+def fatigue_check_status(layer: dict | None) -> dict[str, Any]:
+    """Obligatoire, non applicable, ou impossible. N'invente aucun paramètre d'essai."""
+    layer = layer or {}
+    if not is_bituminous_layer(layer):
+        return {
+            "statut": "non_applicable",
+            "reference": "NF P98-086:2019 §5.1",
+            "motif": "La fatigue en déformation εt vise les couches bitumineuses.",
+        }
+    role = resolve_fonction_structurale(layer)
+    if role in {"roulement", "liaison"}:
+        return {
+            "statut": "non_applicable",
+            "reference": "NF P98-086:2019 annexe D.3.4",
+            "motif": (
+                "La méthode ne vérifie pas en fatigue les couches de roulement et de liaison. "
+                "Les caractéristiques d'essai absentes de la fiche produit ne sont pas complétées."
+            ),
+        }
+    if role not in STRUCTURAL_FATIGUE_ROLES:
+        return {
+            "statut": "non_applicable",
+            "reference": "NF P98-086:2019 §8.4.2",
+            "motif": "La fatigue εt est exigée à la base des couches bitumineuses d'assise, pas pour ce rôle.",
+        }
+    return {
+        "statut": "obligatoire",
+        "reference": "NF P98-086:2019 §8.4.2 et équation 7",
+        "motif": "Assise ou couche unique bitumineuse : εt admissible exigée si les paramètres sont justifiés.",
+    }
+
+
 def assise_bitumineuse_h_m(layers: list[dict] | None) -> float | None:
     """Somme des épaisseurs (m) des couches bitumineuses d'assise. Le roulement n'entre pas."""
     total_cm = 0.0
@@ -1294,7 +1326,8 @@ def run_reglementaire_payload(
         roles = ", ".join(sorted({resolve_fonction_structurale(l) for l in bit_layers}))
         warnings.append(
             f"Aucune couche bitumineuse en fonction assise / couche_unique "
-            f"(rôles : {roles}). Critère εt non appliqué ; contrôle principal = εz à l'arase."
+            f"(rôles : {roles}). Critère εt non appliqué (annexe D.3.4 pour un roulement ou une liaison). "
+            "Les εz de la GNT et de la plate-forme sont des critères distincts de l'εz d'arase."
         )
 
     warnings.extend(pf_resolved.get("warnings") or [])
@@ -1376,6 +1409,52 @@ def run_reglementaire_payload(
         }
     )
     report_criteria.append({"type": "epsilonZ", "materiau": pf_label, **va_z})
+
+    from app.services.alize_familles import gnt_vertical_check_required, trace_modele_souple
+
+    family = trace_modele_souple(layers, ne=ne)
+    params_out["modele_normatif"] = family
+    gnt_rule = gnt_vertical_check_required(
+        famille=family["famille"]["famille"],
+        ne=ne,
+        has_gnt=family["famille"]["gnt_cm"] > 0,
+    )
+    adm_round = round(va_z["valeur_admissible"], 3)
+    new_criteria.append(
+        {
+            "critere": "gnt_epsilonZ",
+            "materiau": "GNT",
+            "couche": "GNT",
+            "profondeur": "sommet GNT",
+            "requis": gnt_rule["requis"],
+            "reference": gnt_rule["reference"],
+            "valeur_admissible": adm_round if gnt_rule["requis"] else None,
+            "valeur_calculee": None,
+            "unite": "µdéf",
+            "sens_verification": "inferieur_ou_egal",
+            "statut": "Non requis" if not gnt_rule["requis"] else "Non renseigné",
+            "commentaire": gnt_rule["motif"],
+        }
+    )
+    new_criteria.append(
+        {
+            "critere": "surface_plateforme_epsilonZ",
+            "materiau": "plate-forme",
+            "couche": "surface de la couche de forme" if family["famille"]["couche_de_forme"] else "plate-forme",
+            "profondeur": "surface plate-forme §3.1.6",
+            "requis": True,
+            "reference": "NF P98-086:2019 §8.1",
+            "valeur_admissible": adm_round,
+            "valeur_calculee": None,
+            "unite": "µdéf",
+            "sens_verification": "inferieur_ou_egal",
+            "statut": "Non renseigné",
+            "commentaire": (
+                "Distinct de l'εz d'arase. "
+                + family["modele_conventionnel_83"]["motif"]
+            ),
+        }
+    )
 
     # conserver d'éventuels critères manuels non couverts
     kept = []

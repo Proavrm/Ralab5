@@ -1,0 +1,21 @@
+# PostgreSQL local da RaLab5 Beta. Não é iniciado por esta preparação.
+# Escuta só em 127.0.0.1:54329 para não ocupar um PostgreSQL já instalado na porta 5432.
+# Copiar .env.postgres.example para .env.postgres e escolher uma palavra-passe local.
+# Arranque manual, sem transferência de dados:
+# docker compose --env-file .env.postgres -f docker-compose.postgres.yml up -d
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ralab5_beta}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?definir em .env.postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-ralab5_beta}
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - ralab5_beta_pg:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+
+volumes:
+  ralab5_beta_pg:

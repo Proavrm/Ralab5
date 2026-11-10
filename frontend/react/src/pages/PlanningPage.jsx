@@ -7,6 +7,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { planningApi } from '@/services/api'
+import { useAuth } from '@/hooks/useAuth'
+import { buildEssaiOpenPath } from '@/lib/essaiFeuilleRoutes'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
 import { buildPlanningLabFilterOptions } from '@/lib/laboratoireCatalog'
 import {
@@ -27,6 +29,11 @@ import AnalyserPlanningChip from '@/components/planning/AnalyserPlanningChip'
 import { missionFeuilleStatusMeta } from '@/lib/feuilleMissionJournee'
 import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
 import './planning.css'
+
+const LAB_AGENDA_ONLY_POSTS = new Set([
+    'operateur_laboratoire',
+    'aide_operateur_laboratoire',
+])
 
 const D7 = ['L', 'M', 'M', 'J', 'V', 'S', 'D']
 const MS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.']
@@ -956,9 +963,14 @@ function Analyser({ data, labFilterOptions = [], onItemClick }) {
 
 export default function PlanningPage() {
     const navigate = useNavigate()
+    const { user } = useAuth()
     const [searchParams] = useSearchParams()
     const { catalog } = useLaboratoireCatalog()
-    const [tab, setTab] = useState(1)
+    const labAgendaOnly = LAB_AGENDA_ONLY_POSTS.has(
+        String(user?.employment_level_code || '').trim().toLowerCase(),
+    )
+    const [tab, setTab] = useState(labAgendaOnly ? 3 : 1)
+    const activeTab = labAgendaOnly ? 3 : tab
     const [items, setItems] = useState([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
@@ -1018,10 +1030,16 @@ export default function PlanningPage() {
         () => filterDemandeAgendaItems(filtered),
         [filtered],
     )
-    const laboAgendaItems = useMemo(
-        () => filterLaboAgendaItems(filtered),
-        [filtered],
-    )
+    const laboAgendaItems = useMemo(() => {
+        const rows = filterLaboAgendaItems(filtered)
+        if (!labAgendaOnly) return rows
+        return rows.map((item) => ({
+            ...item,
+            editable_start: false,
+            editable_ech: false,
+            editable_stat: false,
+        }))
+    }, [filtered, labAgendaOnly])
     const analyserItems = useMemo(() => filtered.filter((item) => item.views.includes('analyser')), [filtered])
 
     const counts = useMemo(() => ({
@@ -1037,6 +1055,7 @@ export default function PlanningPage() {
     )
 
     async function patchItem(target, patch, closeAfter) {
+        if (labAgendaOnly) return
         const current = typeof target === 'object' ? target : target
         const item = typeof target === 'object' ? target : items.find((i) => i.key === target?.key || i.key === target)
         const currentItem = item || current
@@ -1068,6 +1087,16 @@ export default function PlanningPage() {
 
     function openItem(item) {
         if (!item?.route) return
+        if (item.kind === 'essai') {
+            const feuille = buildEssaiOpenPath(
+                { uid: item.uid, essai_code: item.ref },
+                '/planning',
+            )
+            if (feuille) {
+                navigate(feuille)
+                return
+            }
+        }
         navigate(item.route)
     }
 
@@ -1089,17 +1118,23 @@ export default function PlanningPage() {
             <FicheTopbar
                 eyebrow="Organisation · RaLab 5"
                 title="Planning"
-                subtitle="Organiser, agendas demandes/labo et analyse transverse"
+                subtitle={labAgendaOnly ? 'Agenda laboratoire' : 'Organiser, agendas demandes/labo et analyse transverse'}
             />
 
             <FicheMain className="flex min-h-0 flex-1 flex-col gap-4 pb-5">
             <div className="planning-page min-h-0 flex-1">
             <div className="planning-topbar">
                 <div className="tb-tabs">
-                    <button className={`tb-tab ${tab === 1 ? 'on' : ''}`} onClick={() => setTab(1)}>🗂 Organiser</button>
-                    <button className={`tb-tab ${tab === 2 ? 'on' : ''}`} onClick={() => setTab(2)}>📋 Agenda Demandes</button>
-                    <button className={`tb-tab ${tab === 3 ? 'on' : ''}`} onClick={() => setTab(3)}>🧪 Agenda Labo</button>
-                    <button className={`tb-tab ${tab === 4 ? 'on' : ''}`} onClick={() => setTab(4)}>📈 Analyser</button>
+                    {labAgendaOnly ? (
+                        <button className="tb-tab on" type="button">🧪 Agenda Labo</button>
+                    ) : (
+                        <>
+                            <button className={`tb-tab ${tab === 1 ? 'on' : ''}`} onClick={() => setTab(1)}>🗂 Organiser</button>
+                            <button className={`tb-tab ${tab === 2 ? 'on' : ''}`} onClick={() => setTab(2)}>📋 Agenda Demandes</button>
+                            <button className={`tb-tab ${tab === 3 ? 'on' : ''}`} onClick={() => setTab(3)}>🧪 Agenda Labo</button>
+                            <button className={`tb-tab ${tab === 4 ? 'on' : ''}`} onClick={() => setTab(4)}>📈 Analyser</button>
+                        </>
+                    )}
                 </div>
                 <div className="tb-right">
                     <select className="tb-fsel" value={laboFilter} onChange={(e) => setLaboFilter(e.target.value)}>
@@ -1108,11 +1143,13 @@ export default function PlanningPage() {
                     <button className={`tb-stat ${globalFilter === 'all' ? 'on' : ''}`} onClick={() => setGlobalFilter('all')}><div className="tb-sn">{counts.all}</div><div className="tb-sl">Tous</div></button>
                     <button className={`tb-stat ${globalFilter === 'late' ? 'on' : ''}`} onClick={() => setGlobalFilter('late')}><div className="tb-sn">{counts.late}</div><div className="tb-sl">Retard</div></button>
                     <button className={`tb-stat ${globalFilter === 'soon' ? 'on' : ''}`} onClick={() => setGlobalFilter('soon')}><div className="tb-sn">{counts.soon}</div><div className="tb-sl">Urgent</div></button>
-                    <button className={`tb-stat ${globalFilter === 'dst' ? 'on' : ''}`} onClick={() => setGlobalFilter('dst')}><div className="tb-sn">{counts.dst}</div><div className="tb-sl">DST</div></button>
+                    {labAgendaOnly ? null : (
+                        <button className={`tb-stat ${globalFilter === 'dst' ? 'on' : ''}`} onClick={() => setGlobalFilter('dst')}><div className="tb-sn">{counts.dst}</div><div className="tb-sl">DST</div></button>
+                    )}
                 </div>
             </div>
 
-            {demandeContextId ? (
+            {demandeContextId && !labAgendaOnly ? (
                 <div className={`ctx-banner show`}>
                     <div>
                         <strong>Contexte demande</strong>
@@ -1129,7 +1166,7 @@ export default function PlanningPage() {
             {loading ? <div className="planning-loading">Chargement du planning…</div> : null}
             {error ? <div className="planning-error">{error}</div> : null}
 
-            {!loading && tab === 1 ? (
+            {!loading && activeTab === 1 ? (
                 <Organiser
                     data={organiserItems}
                     calYear={calYear}
@@ -1163,7 +1200,7 @@ export default function PlanningPage() {
                 />
             ) : null}
 
-            {!loading && tab === 2 ? (
+            {!loading && activeTab === 2 ? (
                 <AgendaPlanning
                     title="Agenda Demandes"
                     emptyText="Aucune demande planifiée cette semaine"
@@ -1199,7 +1236,7 @@ export default function PlanningPage() {
                 />
             ) : null}
 
-            {!loading && tab === 3 ? (
+            {!loading && activeTab === 3 ? (
                 <AgendaPlanning
                     title="Agenda Labo"
                     emptyText="Aucune campagne, intervention ou essai labo cette semaine"
@@ -1235,7 +1272,7 @@ export default function PlanningPage() {
                 />
             ) : null}
 
-            {!loading && tab === 4 ? (
+            {!loading && activeTab === 4 ? (
                 <Analyser
                     data={analyserItems}
                     labFilterOptions={labFilterOptions}
@@ -1243,7 +1280,7 @@ export default function PlanningPage() {
                 />
             ) : null}
 
-            {!loading && tab === 4 && popupItem ? (
+            {!loading && activeTab === 4 && popupItem ? (
                 <Popup
                     item={popupItem}
                     anchor={popupOpen?.anchor}

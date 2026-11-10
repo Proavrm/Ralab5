@@ -1,0 +1,52 @@
+# RaLab5 Beta — registo de migração
+
+Identificação: `0.1.0-beta.1`  
+Árvore: `C:\Users\marco\OneDrive\Área de Trabalho\Logiciels labo marco\RaLab5-Beta`  
+A instalação original não é modificada por este relatório.
+
+## Ficheiro ausente na cópia
+
+Único ficheiro presente na árvore original e ausente na Beta:
+
+`storage/plans/RAL1EC - Copie/5854 - Boissonnet 17 - Implantation battages - 2023.11.02.jpg`
+
+Motivo: o OneDrive não materializou o ficheiro. A leitura do conteúdo falha com `OSError: [Errno 22] Invalid argument`. O tamanho declarado é 4 215 703 bytes.
+
+Existe outro ficheiro com o mesmo nome e o mesmo tamanho declarado:
+
+`storage/plans/2021-RA-002/5854 - Boissonnet 17 - Implantation battages - 2023.11.02.jpg`
+
+O conteúdo desta segunda imagem é idêntico entre a origem e a Beta (SHA-256 `6ec6e7c7c8290ea7f2100a9725e8aca48df532e947b6dc4deabdd6fb37a07c1d`). Não foi possível comparar esse conteúdo com o ficheiro em falta, porque a origem na nuvem não está legível. Não são tratados como o mesmo ficheiro. Nada foi substituído.
+
+## Estado
+
+A migração PostgreSQL não foi iniciada. As bases SQLite da Beta são cópias próprias, não ligações às bases originais.
+
+## Verificação de 10 de novembro de 2026
+
+Contagem fora de `.git`, `.venv`, `node_modules`, `__pycache__`, `.pytest_cache`, `dist` e dos ficheiros `*.db-wal` / `*.db-shm`: origem 7815 ficheiros, Beta 7822. A única ausência continua a ser o JPG acima. A origem desse JPG continua ilegível (`OSError: [Errno 22] Invalid argument`). A imagem homónima em `storage/plans/2021-RA-002/` mantém o SHA-256 `6ec6e7c7c8290ea7f2100a9725e8aca48df532e947b6dc4deabdd6fb37a07c1d` dos dois lados e 4 215 703 bytes. O conteúdo do ficheiro em falta não pôde ser comparado. Nada foi substituído e a instalação original não foi alterada.
+
+Os oito ficheiros a mais na Beta são desta preparação: `.env`, `VERSION`, `alembic.ini`, `alembic/env.py`, `alembic/script.py.mako`, `alembic/versions/.gitkeep`, `requirements-postgres.txt` e este relatório.
+
+`requirements.txt`, `requirements-dev.txt` e `package-lock.json` têm o mesmo SHA-256 que a origem. `package.json`, `vite.config.js` e `api_main.py` diferem apenas pela identificação `0.1.0-beta.1` e pelos portos 8010/5174. O ambiente Python da Beta foi recriado em `backend/current_fastapi/.venv` e instalou `requirements.txt`. `node_modules` não foi copiado nem instalado.
+
+As oito bases (`ralab5.db`, `qsse.db`, `security.db`, `affaires.db`, `etudes.db`, `demandes.db`, `dst.db`, `reference_sync.db`) têm o mesmo tamanho que as originais, um único link cada e índices de ficheiro distintos. Não são hard links. Os caminhos por defeito de `security.db`, `affaires.db`, `etudes.db`, `demandes.db`, `dst.db` e `reference_sync.db` são relativos a esta árvore. `RALAB5_DB_PATH` e `RALAB5_QSSE_DB_PATH` são definidos pelo lançador `scripts/start_ralab5_test.ps1` apenas para esse processo.
+
+Git: as duas árvores estão em `4e726ec712392778d9acd6ef6a32ebc603eb21d5`. A origem está em `cursor/setup-dev-environment-582d` com 86 entradas locais. A Beta está em `beta/0.1.0-postgresql` com essas 86 entradas mais 10 ficheiros próprios desta preparação. Nenhuma alteração local da origem falta na Beta. Nada disto está commitado. `.env` está ignorado pelo Git.
+
+Arranque de prova, depois parado: `http://127.0.0.1:8010/api/status` respondeu `{"status":"ok","app":"RaLab4 API","version":"0.1.0-beta.1","frontend_built":false,"auth_mode":"passwordless"}`. A API arranca sem a instalação original. A interface ainda não, porque não há `node_modules` nem `dist`.
+
+Problemas encontrados na verificação anterior e tratados de seguida nesta árvore:
+
+- `scripts/start_ralab5_cloudflare.ps1` deixou de procurar a porta 8000.
+- `scripts/configure_ralab5_proxy_auth.ps1` deixou de escrever variáveis de utilizador.
+- `_tmp_validate_de_import.py` deixou de apontar para o `storage` original.
+- O lançador continua a forçar `RALAB_DOSSIER_MODE=pending` e a retirar as raízes de dossiers do processo.
+
+## Isolamento e preparação PostgreSQL
+
+Os scripts de arranque e de proxy da Beta deixam de usar a porta 8000 e deixam de escrever variáveis de utilizador do Windows. O `.env` da Beta é a configuração própria; o lançador aplica-o só ao processo e impõe `RALAB_DOSSIER_MODE=pending` e as bases dentro desta árvore. O tunnel partilhado em `%USERPROFILE%\.cloudflared` não é lido. Não houve deployment cloud.
+
+PostgreSQL não está instalado nesta máquina e o Docker também não. A configuração preparada usa PostgreSQL 16 nativo no Windows para o desenvolvimento, com as bases `ralab5_beta` e `ralab5_beta_test`, o porto local `54329` quando se usar o compose, e os schemas vazios `core`, `qsse`, `security` e `reference`. A revisão Alembic `0001_beta_schemas` só cria esses schemas. Nenhuma linha SQLite foi transferida e o Alembic não foi executado.
+
+Verificação: `http://127.0.0.1:8010/api/status` e o proxy Vite `http://127.0.0.1:5174/api/status` responderam `version=0.1.0-beta.1`, `frontend_built=true`, `auth_mode=passwordless`. A página em `8010` serve o HTML `RaLab5`. A instalação original em `8000` continuou em `version=0.3.1` e `auth_mode=proxy`. Os pedidos observados no browser foram para `127.0.0.1:5174`, e a API Beta registou esses pedidos em `8010`.

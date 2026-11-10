@@ -56,6 +56,7 @@ def qg_configuration_c(*, ap: float, hp_m: float, pp: float, pg: float) -> dict[
         raise ValueError("Équation 14 : hp ≥ 0, pp > 0 et pg > 0 sont requis.")
     protection = coefficient * (thickness ** 2) / (thickness + 0.1)
     seuil = min(4.0, 1.0 / slope_p)
+    # pg > 1 ne supprime la protection que si elle est nulle. Le terme Ap·hp²/(hp+0,10) reste.
     if protection >= seuil:
         value = seuil
         branche = "protection ≥ min(4, 1/pp)"
@@ -81,6 +82,7 @@ def qg_configuration_c(*, ap: float, hp_m: float, pp: float, pg: float) -> dict[
         "pp": slope_p,
         "pg": slope_g,
         "protection": protection,
+        "seuil": seuil,
     }
 
 

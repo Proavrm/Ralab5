@@ -28,6 +28,7 @@ export const GEL_RESULT_KEYS = new Set([
   'calculation_input_signature',
   'detail',
   'thermal_layers_used',
+  'comparaison_climatique',
 ])
 
 export function thermalLayersMode(gel) {
@@ -183,6 +184,23 @@ export function gelInputCanonical(gel, layers) {
     sol_a_assumed: Boolean(gel?.sol_a_assumed || gel?.assimilate_sol_a),
     methode_conformite_retenue: gel?.methode_conformite_retenue || null,
     methode_conformite_justification: String(gel?.methode_conformite_justification || '').trim(),
+    climat_fd: climatCanonical(gel?.climat_fd),
+  }
+}
+
+function climatCanonical(climat) {
+  if (!climat || typeof climat !== 'object') return null
+  const rows = Array.isArray(climat.valeurs_importees) ? climat.valeurs_importees : []
+  return {
+    departement: String(climat.departement || ''),
+    periode: String(climat.periode || ''),
+    hiver: String(climat.hiver || ''),
+    choix_moa: String(climat.choix_moa || ''),
+    justification_moa: String(climat.justification_moa || '').trim(),
+    saisie_valeur: numOf(climat.saisie_valeur),
+    saisie_source: String(climat.saisie_source || '').trim(),
+    saisie_verifiee: Boolean(climat.saisie_verifiee),
+    import_n: rows.length,
   }
 }
 
@@ -214,6 +232,7 @@ export function gelInputsChanged(gel, snapshotOrResults, layers) {
     sol_a_assumed: Boolean(snap.sol_a_assumed),
     methode_conformite_retenue: snap.methode_conformite_retenue || null,
     methode_conformite_justification: String(snap.methode_conformite_justification || '').trim(),
+    climat_fd: climatCanonical(snap.climat_fd),
   }
   if (current.thermal_layers_mode === 'structure_snapshot') {
     const now = current.thermal.map((layer) => `${layer.layer_id}|${layer.material}|${layer.thickness}`)

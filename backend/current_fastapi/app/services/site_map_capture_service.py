@@ -180,17 +180,24 @@ def geocode_address(address: str) -> dict:
     raise ValueError("Adresse introuvable — vérifiez rue, commune et code postal")
 
 
+def _distance_or_none(labo_code: str, lat: float, lon: float) -> dict | None:
+    try:
+        return distance_to_lab(labo_code, lat, lon)
+    except ValueError:
+        return None
+
+
 def build_geocode_response(address: str, *, labo_code: str = "SP", limit: int = DEFAULT_SUGGESTION_LIMIT) -> dict:
     result = resolve_geocode(address, limit=limit)
     location = result.get("location")
     distance = None
     if location:
-        distance = distance_to_lab(labo_code, location["lat"], location["lon"])
+        distance = _distance_or_none(labo_code, location["lat"], location["lon"])
 
     suggestions = []
     for item in result.get("suggestions") or []:
         enriched = dict(item)
-        enriched["distance_to_lab"] = distance_to_lab(labo_code, item["lat"], item["lon"])
+        enriched["distance_to_lab"] = _distance_or_none(labo_code, item["lat"], item["lon"])
         suggestions.append(enriched)
 
     return {
@@ -549,7 +556,7 @@ def _build_capture_meta(
         "show_itinerary": bool(show_itinerary),
         "itinerary_route": normalize_itinerary_route(itinerary_route),
         "source": "map_capture",
-        "distance_to_lab": distance_to_lab(labo_code, point["lat"], point["lon"]),
+        "distance_to_lab": _distance_or_none(labo_code, point["lat"], point["lon"]),
     }
 
 
@@ -959,7 +966,7 @@ def _build_itinerary_capture_meta(
         "zones": [],
         "itinerary_route": normalize_itinerary_route(itinerary_route),
         "source": "map_capture",
-        "distance_to_lab": distance_to_lab(labo_code, point["lat"], point["lon"]),
+        "distance_to_lab": _distance_or_none(labo_code, point["lat"], point["lon"]),
     }
 
 

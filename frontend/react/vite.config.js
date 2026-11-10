@@ -2,7 +2,10 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
-const apiProxyTarget = process.env.RALAB_API_PROXY_TARGET || 'http://127.0.0.1:8000'
+const apiProxyTarget = process.env.RALAB_API_PROXY_TARGET || 'http://127.0.0.1:8010'
+if (/:8000\b/.test(apiProxyTarget)) {
+  throw new Error('RaLab5 Beta recusa o proxy Vite para a porta 8000.')
+}
 
 function manualChunks(id) {
   if (!id.includes('node_modules')) return undefined
@@ -50,7 +53,9 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    host: '127.0.0.1',
+    port: 5174,
+    strictPort: true,
     watch: {
       usePolling: true,
       interval: 1000,

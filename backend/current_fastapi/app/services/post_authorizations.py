@@ -40,6 +40,8 @@ SCOPES = {
 
 MODULE_CODES = frozenset(code for code, _label in MODULES)
 ACTION_CODES = frozenset(code for code, _label in ACTIONS)
+WRITE_ACTIONS = ("create", "update", "validate", "sign", "close")
+_SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def _grants(**modules: tuple[str, ...]) -> dict[str, frozenset[str]]:
@@ -438,3 +440,23 @@ def resolve_authorizations(
         "full_control": full_control,
         "cells": cells,
     }
+
+
+def cell_allowed(resolved: dict | None, module_code: str, action_code: str) -> bool:
+    if not resolved:
+        return False
+    if resolved.get("full_control"):
+        return True
+    return any(
+        cell.get("module_code") == module_code
+        and cell.get("action_code") == action_code
+        and cell.get("allowed")
+        for cell in resolved.get("cells") or []
+    )
+
+
+def module_http_allowed(resolved: dict | None, module_code: str, method: str) -> bool:
+    """Lecture : voir. Écriture : une action d'écriture du même module, sans découper chaque bouton."""
+    if str(method or "").upper() in _SAFE_HTTP_METHODS:
+        return cell_allowed(resolved, module_code, "view")
+    return any(cell_allowed(resolved, module_code, action) for action in WRITE_ACTIONS)

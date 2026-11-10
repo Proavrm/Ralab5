@@ -41,9 +41,45 @@ function buildDashboardTitle(roleCode, serviceCode) {
   return 'Dashboard transverse'
 }
 
+const LAB_OPERATOR_POSTS = new Set([
+  'operateur_laboratoire',
+  'aide_operateur_laboratoire',
+])
+
+const LAB_SECTION_CHIEF_POSTS = new Set([
+  'chef_section_laboratoire',
+  'chef_section_laboratoire_principal',
+])
+
+export function isLabSectionChief(user) {
+  return LAB_SECTION_CHIEF_POSTS.has(String(user?.employment_level_code || '').trim().toLowerCase())
+}
+
 export function getUserHomeConfig(user) {
   const roleCode = String(user?.role_code || user?.role || '').trim().toLowerCase()
   const serviceCode = normalizeCode(user?.service_code || user?.service)
+  const postCode = String(user?.employment_level_code || '').trim().toLowerCase()
+
+  if (LAB_OPERATOR_POSTS.has(postCode)) {
+    return {
+      path: '/dashboard',
+      navLabel: 'Mon dashboard',
+      title: 'Essais du planning',
+      description: 'Les essais planifiés de votre laboratoire. Ouvrez la feuille pour saisir les valeurs.',
+    }
+  }
+
+  if (LAB_SECTION_CHIEF_POSTS.has(postCode)) {
+    const lab = serviceCode && !['RST', 'ARS'].includes(serviceCode) ? serviceCode : ''
+    return {
+      path: '/dashboard',
+      navLabel: 'Mon dashboard',
+      title: lab ? `Accueil ${lab}` : 'Accueil laboratoire',
+      description: lab
+        ? `Accueil du laboratoire ${lab}. La charge, le planning, la production et la conformité de votre périmètre.`
+        : 'Accueil du laboratoire. La charge, le planning, la production et la conformité.',
+    }
+  }
 
   return {
     path: roleCode === 'labo' ? '/labo' : '/dashboard',

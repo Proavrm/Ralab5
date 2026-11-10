@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   getAvailableDashboardWidgets,
   getDefaultDashboardWidgetIds,
@@ -31,39 +31,45 @@ function readStoredPreferences(storageKey, availableIds) {
   }
 }
 
-export function useDashboardPreferences(user) {
-  const availableWidgets = useMemo(() => getAvailableDashboardWidgets(user), [user])
+export function useDashboardPreferences(user, authorizations) {
+  const availableWidgets = useMemo(
+    () => getAvailableDashboardWidgets(user, authorizations),
+    [user, authorizations],
+  )
   const availableWidgetIds = useMemo(
     () => new Set(availableWidgets.map((widget) => widget.id)),
     [availableWidgets]
   )
   const defaultWidgetIds = useMemo(
-    () => getDefaultDashboardWidgetIds(user),
-    [user]
+    () => getDefaultDashboardWidgetIds(user, authorizations),
+    [user, authorizations]
   )
   const storageKey = useMemo(() => buildStorageKey(user), [user])
+  const catalogReady = !user?.email || authorizations !== undefined
 
   const [visibleWidgetIds, setVisibleWidgetIds] = useState(defaultWidgetIds)
+  const skipPersist = useRef(true)
 
   useEffect(() => {
+    if (!catalogReady) return
     const storedWidgetIds = readStoredPreferences(storageKey, availableWidgetIds)
-    if (storedWidgetIds !== null) {
-      setVisibleWidgetIds(storedWidgetIds)
+    skipPersist.current = true
+    setVisibleWidgetIds(storedWidgetIds !== null ? storedWidgetIds : defaultWidgetIds)
+  }, [availableWidgetIds, catalogReady, defaultWidgetIds, storageKey])
+
+  useEffect(() => {
+    if (!catalogReady || !storageKey) return
+    if (skipPersist.current) {
+      skipPersist.current = false
       return
     }
-
-    setVisibleWidgetIds(defaultWidgetIds)
-  }, [availableWidgetIds, defaultWidgetIds, storageKey])
-
-  useEffect(() => {
-    if (!storageKey) return
 
     const sanitizedVisibleWidgetIds = sanitizeWidgetIds(visibleWidgetIds, availableWidgetIds)
     localStorage.setItem(
       storageKey,
       JSON.stringify({ visibleWidgetIds: sanitizedVisibleWidgetIds })
     )
-  }, [availableWidgetIds, storageKey, visibleWidgetIds])
+  }, [availableWidgetIds, catalogReady, storageKey, visibleWidgetIds])
 
   function toggleWidget(widgetId) {
     if (!availableWidgetIds.has(widgetId)) return

@@ -62,7 +62,7 @@ const COLUMNS = [
   { key: 'suivi', label: 'Suivi essai', width: 190 },
 ]
 const COLUMN_WIDTHS_KEY = 'ralab5-normes-column-widths'
-const NORMES_ROOT_KEY = 'ralab5-normes-root'
+const NORMES_USER_TAIL = 'NGE\\Labo ARS - Documents\\20 - Rhône-Saône\\Technique\\Normes'
 const COLUMN_MIN_WIDTH = 72
 
 function defaultColumnWidths() {
@@ -321,29 +321,68 @@ function interpretPastedPath(raw, root) {
   return { ok: true, relative_path: relative, file_name: name }
 }
 
-function fullWindowsPath(root, relative) {
-  const rootNorm = windowsPath(root)
-  if (!rootNorm) {
-    return { ok: false, message: "Indiquez le dossier Normes de cet ordinateur pour copier le chemin complet." }
+function connectedAccountName() {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem('ralab_user') || 'null')
+    const email = String(stored?.email || '').trim().toLowerCase()
+    const account = email.split('@')[0].trim()
+    if (!account || /[\\/:]/.test(account) || account.includes('..')) return ''
+    return account
+  } catch {
+    return ''
   }
-  let rel = String(relative || '').trim().replace(/\//g, '\\').replace(/^\\+/, '')
-  if (!rel) return { ok: false, message: "Ce document n'a pas de chemin relatif." }
-  if (rootNorm.toLowerCase().endsWith('\\normes') && rel.toLowerCase().startsWith('normes\\')) {
-    rel = rel.slice('normes\\'.length)
+}
+
+function unwrapQuotes(value) {
+  let text = String(value || '').replace(/^\uFEFF/, '').replace(/[\r\n]+/g, ' ').trim()
+  const pairs = [['"', '"'], ['“', '”'], ['«', '»']]
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const [open, close] of pairs) {
+      if (text.length > open.length + close.length && text.startsWith(open) && text.endsWith(close)) {
+        text = text.slice(open.length, text.length - close.length).trim()
+        changed = true
+      }
+    }
   }
-  if (rel.toLowerCase() === rootNorm.toLowerCase() || rel.toLowerCase().startsWith(`${rootNorm.toLowerCase()}\\`)) {
-    return { ok: true, path: rel }
-  }
-  return { ok: true, path: `${rootNorm}\\${rel}` }
+  return text
+}
+
+function composedNormesPath(account, relative) {
+  const user = String(account || '').trim()
+  let rel = unwrapQuotes(relative).replace(/\//g, '\\').replace(/^\\+/, '')
+  if (rel.toLowerCase().startsWith('normes\\')) rel = rel.slice('normes\\'.length)
+  if (!rel) return { ok: false, message: "Ce document n'a pas de chemin." }
+  if (!user) return { ok: false, message: "Aucun utilisateur n'est connecté." }
+  return { ok: true, path: unwrapQuotes(`C:\\Users\\${user}\\${NORMES_USER_TAIL}\\${rel}`) }
 }
 
 async function writeClipboard(value) {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value)
-    return
+  const text = unwrapQuotes(value)
+  if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }) }),
+      ])
+      return
+    } catch {
+      // Le navigateur refuse ce format : on retente en texte simple.
+    }
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return
+    }
+  } catch {
+    // Le navigateur refuse l'accès : on retente avec la sélection.
   }
   const area = document.createElement('textarea')
-  area.value = value
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.left = '-9999px'
   document.body.appendChild(area)
   area.select()
   document.execCommand('copy')
@@ -530,7 +569,6 @@ export default function NormesReferentiel() {
   const [copyNotice, setCopyNotice] = useState('')
   const [documentPath, setDocumentPath] = useState('')
   const [documentEditionId, setDocumentEditionId] = useState('')
-  const [normesRoot, setNormesRoot] = useState(() => window.localStorage.getItem(NORMES_ROOT_KEY) || '')
   const [showDuplicates, setShowDuplicates] = useState(false)
 
   const normesQuery = useQuery({
@@ -554,15 +592,10 @@ export default function NormesReferentiel() {
     queryKey: ['qualite-normes-dossier'],
     queryFn: () => qualiteApi.normes.dossier(),
   })
-  const configuredRoot = normesRoot.trim() || dossierQuery.data?.root || ''
-
-  function rememberRoot(value) {
-    setNormesRoot(value)
-    window.localStorage.setItem(NORMES_ROOT_KEY, value)
-  }
+  const configuredRoot = dossierQuery.data?.root || ''
 
   async function copyDocumentPath(relative) {
-    const joined = fullWindowsPath(configuredRoot, relative)
+    const joined = composedNormesPath(connectedAccountName(), relative)
     if (!joined.ok) {
       setCopyNotice(joined.message)
       return
@@ -689,7 +722,7 @@ export default function NormesReferentiel() {
         try {
           await qualiteApi.normes.registerDocumentPath(saved.uid, {
             raw_path: path,
-            root: window.localStorage.getItem(NORMES_ROOT_KEY) || dossierQuery.data?.root || null,
+            root: dossierQuery.data?.root || null,
           })
         } catch (error) {
           return { saved, pathError: error.message || 'Chemin non enregistré' }
@@ -717,7 +750,7 @@ export default function NormesReferentiel() {
           await qualiteApi.normes.registerDocumentPath(selected.uid, {
             raw_path: path,
             edition_id: saved.uid,
-            root: window.localStorage.getItem(NORMES_ROOT_KEY) || dossierQuery.data?.root || null,
+            root: dossierQuery.data?.root || null,
           })
         } catch (error) {
           return { saved, pathError: error.message || 'Chemin non enregistré' }
@@ -1296,12 +1329,8 @@ export default function NormesReferentiel() {
                   )
                 })}
               </ul>
+              {copyNotice && <p className="mt-2 text-[12px] break-all">{copyNotice}</p>}
               <div className="mt-3 flex flex-col gap-2">
-                <Input
-                  value={normesRoot}
-                  onChange={(event) => rememberRoot(event.target.value)}
-                  placeholder={dossierQuery.data?.root || 'Dossier Normes de cet ordinateur'}
-                />
                 <Input value={documentPath} onChange={(event) => setDocumentPath(event.target.value)} placeholder="Coller un chemin depuis l'Explorateur" />
                 {documentPath.trim() && !interpretPastedPath(documentPath, configuredRoot).ok && (
                   <p className="text-[11px] text-danger">{interpretPastedPath(documentPath, configuredRoot).message}</p>
@@ -1323,7 +1352,6 @@ export default function NormesReferentiel() {
                 >
                   Enregistrer le chemin
                 </Button>
-                {copyNotice && <p className="text-[12px]">{copyNotice}</p>}
               </div>
             </Section>
 

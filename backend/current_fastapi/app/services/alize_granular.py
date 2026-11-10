@@ -1,6 +1,9 @@
-"""Règle NF P98-086 Tableau F.1 — sous-couches GNT.
+"""Modules des GNT — NF P 98-086:2019, annexe D.1 et tableau D.2.
 
-Ne s'applique PAS au mâchefer sans assimilation explicite.
+Le tableau F.1 de la norme concerne des classes de sols, pas ces modules.
+Les constantes historiques F1_* conservent les nombres de la fondation
+bitumineuse (k = 3, Emax = 360 MPa). Elles ne s'appliquent pas au mâchefer
+sans assimilation explicite, ni à la couche de base d'une chaussée souple.
 """
 
 from __future__ import annotations
@@ -13,20 +16,31 @@ from app.services.traced_value import traced
 
 H_MAX_CM_F1 = 25.0
 
-# NF P98-086 Tableau F.1 — GNT de fondation, structures bitumineuses épaisses T2/T1
-F1_FONDATION_T2_T1 = {
+# Chaussées souples — tableau D.1. En couche de base, D.2 impose E = Emax, sans progression.
+D1_SOUPLE = {
+    "CG1": {"k": 3.0, "emax": 600.0},
+    "CG2": {"k": 2.5, "emax": 400.0},
+    "CG3": {"k": 2.0, "emax": 200.0},
+    "source": "NF P98-086:2019 tableau D.1 — chaussées souples",
+    "h_max_fondation_cm": H_MAX_CM_F1,
+}
+
+# Fondation GNT d'une chaussée bitumineuse — même tableau, autre ligne.
+D1_BITUMINEUSE_FONDATION = {
     "k": 3.0,
     "emax": 360.0,
     "h_max_cm": H_MAX_CM_F1,
-    "source": "NF P98-086 Tableau F.1 — fondation GNT, T2/T1, Emax = 360 MPa",
+    "source": "NF P98-086:2019 tableau D.1 — chaussée bitumineuse, GNT de fondation, Emax = 360 MPa",
 }
 
-# Couche de base ≤ T3 (valeurs forfaitaires, pas une progression)
+F1_FONDATION_T2_T1 = D1_BITUMINEUSE_FONDATION
+
+# Alias historique. Les trois valeurs sont les Emax du tableau D.1 pour une chaussée souple.
 F1_BASE_T3 = {
-    "categorie_1": 600.0,
-    "categorie_2": 400.0,
-    "categorie_3": 200.0,
-    "source": "NF P98-086 Tableau F.1 — GNT couche de base, trafic ≤ T3",
+    "categorie_1": D1_SOUPLE["CG1"]["emax"],
+    "categorie_2": D1_SOUPLE["CG2"]["emax"],
+    "categorie_3": D1_SOUPLE["CG3"]["emax"],
+    "source": "NF P98-086:2019 tableau D.1 — Emax des chaussées souples, pas le tableau F.1",
 }
 
 

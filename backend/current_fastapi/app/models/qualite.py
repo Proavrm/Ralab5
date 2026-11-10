@@ -11,7 +11,37 @@ STATUTS_EQ      = ["En service", "En maintenance", "Hors service", "Réformé", 
 CONTROL_TYPES   = ["Étalonnage", "Vérification", "Maintenance préventive", "Contrôle interne"]
 CONTROL_STATUTS = ["Valide", "Non conforme", "En cours", "Résultat non renseigné"]
 METROLOGY_MODES = ["Interne", "Externe", "Mixte"]
-USAGE_SCOPE_EXAMPLES = ["Labo", "Terrain", "Mixte"]
+USAGE_SCOPE_EXAMPLES = [
+    "Labo",
+    "Terrain",
+    "Mixte",
+    "CBR CBRi Proctor",
+    "CaO Liant",
+    "Energie",
+    "Enrobés",
+    "Equipement",
+    "Granulats",
+    "Limite Atterberg",
+    "Perméabilité",
+    "Portances",
+    "Réseaux",
+    "Réseaux / Terrassement",
+    "Tamis",
+    "Terrassement",
+    "Tranchées",
+    "VBS MB",
+    "Étalons de vérification",
+    "BALANCES",
+    "ETUVES",
+    "ESSAI BLEU DE METHYLENE",
+    "ESSAI A LA PLAQUE",
+    "PROCTOR / IPI",
+    "LABORATOIRE ENROBES",
+    "PANDA / GAMMA / CAROTTEUSE",
+    "TAMIS",
+    "COMPARATEURS",
+    "DIVERS",
+]
 PROC_FAMILIES   = ["Essais granulats", "Essais enrobés", "Essais sols", "Essais béton", "Métrologie", "Sécurité", "Management", "Informatique", "Autre"]
 STD_FAMILIES    = ["Granulats", "Enrobés", "Sols", "Béton", "Métrologie", "Management qualité", "Géotechnique", "Autre"]
 DOC_STATUTS     = ["En vigueur", "En révision", "Obsolète", "Projet"]
