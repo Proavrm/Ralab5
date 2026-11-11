@@ -368,16 +368,20 @@
     },
     {
       "modulo": "Estudos",
-      "submodulo": "G3 e notas técnicas",
-      "repositorios_servicos": ["g3_repository.py"],
-      "tabelas": ["core.g3_interventions"],
-      "estado": "nao_iniciado",
-      "testes_leitura": "não executado",
-      "testes_escrita_rollback": "não executado",
-      "testes_integracao": "não executado",
-      "dependencias_sqlite": "connect_db",
-      "problemas_pendentes": "",
-      "validacao_final": "nao_iniciado"
+      "submodulo": "G3",
+      "repositorios_servicos": ["g3_repository.py", "api/g3.py", "g3_reference_service.py", "g3_document_service.py", "g3_planning_service.py", "g3_deliverable_service.py", "g3_notice_service.py"],
+      "tabelas": ["core.g3_missions", "core.g3_zones", "core.g3_documents", "core.g3_tests", "core.g3_interventions", "core.g3_objectives", "core.g3_notices", "core.g3_hold_points", "core.g3_deliverables", "core.g3_photos", "core.g3_history"],
+      "estado": "parcialmente_validado",
+      "cobertura_codigos": {
+        "rotas_api_postgresql": ["listar", "consultar", "criar missão", "zona", "ensaio G3", "documento por referência", "G3002", "planeamento", "ligação ALIZÉ", "eliminar zona"],
+        "por_abrir": ["ecrãs React", "programa", "pontos de paragem", "avisos", "fotografias", "livrables", "pré-visualização que marca o livrable", "G3008"]
+      },
+      "testes_leitura": "aprovado: identificadores, estados e JSON iguais ao SQLite; a consulta não altera a missão nem o resultado 7,77",
+      "testes_escrita_rollback": "aprovado: criar missão, zona, ensaio e documento, alterar o rótulo sem substituir 7,77, gerar G3002 e eliminar a zona, tudo revertido",
+      "testes_integracao": "API /api/g3 e criação de cálculo ALIZÉ ligado à mesma demande",
+      "dependencias_sqlite": "nenhuma neste repositório; os scripts tools de sementeira e migração pontual continuam em SQLite e não são chamados pela API",
+      "problemas_pendentes": "Não há fórmula geotécnica neste módulo. A abertura não grava. A pré-visualização de um livrable marca-o como gerado. Não há bloqueio novo por estado. Programa, avisos, pontos de paragem, fotografias e G3008 não foram executados. Os ecrãs não foram abertos. Continuam pendentes o canvas legado, a pesquisa de pontos reais e a proteção histórica parcial.",
+      "validacao_final": "parcialmente_validado"
     },
     {
       "modulo": "Cálculos",

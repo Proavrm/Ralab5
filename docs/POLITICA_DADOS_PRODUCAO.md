@@ -19,6 +19,8 @@ As 79 relações históricas sem pai permanecem na Beta. A sua preservação nes
 
 Os estudos ALIZÉ e as referências Excel importadas ficam por confirmar antes de qualquer destino de produção. Não foram classificados como dados reais aprovados. A futura produção não os transporta automaticamente.
 
+As missões G3 existentes também ficam por confirmar. Não foram classificadas como estudos reais aprovados e não serão transportadas automaticamente para a produção.
+
 ## Resultados históricos
 
 Um resultado medido e o resultado calculado que foi gravado com ele devem conservar o valor da altura, mesmo que a fórmula, o coeficiente ou o arredondamento mudem depois.

@@ -244,3 +244,17 @@ Não há importação Excel nesta API. As referências já importadas são lidas
 Os estudos existentes ficam por confirmar: 69 cálculos, todos do tipo ALIZÉ, dos quais 4 em « Brouillon », 1 em « Calcul en cours », 4 com « Résultats importés » e 60 em « À vérifier ». Há 69 projetos, 65 com resultado gravado, 216 camadas, 127 critérios e 59 referências Excel primárias. Não foram classificados como dados reais aprovados e não serão transportados automaticamente para a produção.
 
 `tests/test_postgres_phase10.py` tem 1 teste aprovado. Com os 30 anteriores, o conjunto fica em 31 testes aprovados, sem falhas, em 34,04 segundos. São testes de API. Os ecrãs não foram abertos. Continuam por abrir a carga especial, a migração legado do canvas, a pesquisa de pontos reais e a proteção histórica ainda parcial. G3, relatórios e dashboard não foram iniciados.
+
+## Fase 11 — G3
+
+Ponto de recuperação anterior a esta fase: `f5e60d8`, etiqueta `beta-postgres-alize-2026-11-11`. Esse commit contém a fase 10. O `2042c42` contém a fase 9 e não contém a 10. O ramo é `beta/0.1.0-postgresql`. O RaLab5 original não foi modificado. O motor predefinido continua SQLite.
+
+O G3 que funciona hoje é uma missão ligada a uma demande. As páginas são `G3MissionListPage`, `G3MissionPage` e os separadores de ficha, zonas, programa, intervenções, documentos, objetivos, ensaios, fotografias, avisos, pontos de paragem, planeamento e livrables. A persistência está em `g3_repository.py`. Os serviços de referência, documento, aviso, planeamento e livrable trabalham sobre a missão já lida e não abrem base. Não há fórmula geotécnica neste módulo. A ficha geral só grava quando o utilizador carrega em guardar.
+
+A consulta não altera a missão. O resultado 7,77 de um ensaio G3 permanece depois de `GET` e depois de uma alteração só do rótulo. A listagem agrupava só pelo identificador da missão; as referências da affaire e da demande passaram a entrar no agrupamento, para o PostgreSQL aceitar a mesma consulta. A ligação a um cálculo ALIZÉ reutiliza a API já migrada. O G3002 devolve HTML e não altera a missão. A pré-visualização de um livrable, no código existente, marca esse livrable como gerado; essa rota não foi chamada. Não foi criado um bloqueio por estado.
+
+Os documentos de prova guardam só uma referência textual. Nenhum ficheiro foi escrito. Os scripts de sementeira e de migração pontual em `tools` continuam em SQLite e não são chamados pela API.
+
+As missões existentes ficam por confirmar: 13 missões, 6 em « À préparer », 3 em « Analyse en cours », 2 em « Programme à valider », 1 em « Reconnaissances planifiées » e 1 em « En attente documents ». Há 81 zonas, 245 documentos, 119 intervenções, 113 objetivos, 96 pontos de paragem, 8 livrables e 632 entradas de histórico. Ensaios G3, avisos e fotografias estão a zero. Não foram classificadas como estudos reais aprovados e não serão transportadas automaticamente para a produção.
+
+`tests/test_postgres_phase11.py` tem 1 teste aprovado. Com os 31 anteriores, o conjunto fica em 32 testes aprovados, sem falhas, em 34,31 segundos. São testes de API. Os ecrãs não foram abertos. Programa, avisos, pontos de paragem, fotografias, livrables e G3008 não foram executados. Continuam pendentes o canvas legado, a pesquisa de pontos reais e a proteção histórica parcial. Relatórios e dashboard não foram iniciados.

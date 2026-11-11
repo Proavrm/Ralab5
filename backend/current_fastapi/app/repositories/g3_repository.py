@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.core.database import connect_db, ensure_ralab4_schema, get_db_path
+from app.core.database import connect_domain, ensure_ralab4_schema, get_db_path
 from app.models.g3 import (
     G3DeliverableSchema,
     G3DocumentSchema,
@@ -40,7 +40,7 @@ class G3Repository:
         ensure_ralab4_schema(self.db_path)
 
     def _connect(self):
-        return connect_db(self.db_path)
+        return connect_domain("core", self.db_path)
 
     @staticmethod
     def _json_list(raw: object) -> list:
@@ -105,7 +105,7 @@ class G3Repository:
                 )
             """
             params.extend([like] * 6)
-        sql += " GROUP BY m.id ORDER BY m.updated_at DESC, m.id DESC"
+        sql += " GROUP BY m.id, a.reference, d.reference ORDER BY m.updated_at DESC, m.id DESC"
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         return [self._list_item(row) for row in rows]
