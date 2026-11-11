@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import sqlite3
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.auth import get_current_user
-from app.core.database import ensure_ralab4_schema, get_db_path
+from app.core.database import connect_domain, ensure_ralab4_schema, get_db_path
 from app.repositories.security_repository import SecurityRepository
 from app.services.work_assignment_service import (
     get_inbox_for_user,
@@ -18,13 +16,9 @@ DB_PATH = get_db_path()
 SEC_REPO = SecurityRepository()
 
 
-def _conn() -> sqlite3.Connection:
+def _conn():
     ensure_ralab4_schema(DB_PATH)
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+    return connect_domain("core", DB_PATH)
 
 
 def _resolve_identity(current: dict) -> tuple[str, str]:

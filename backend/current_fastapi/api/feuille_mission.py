@@ -1,23 +1,18 @@
 from __future__ import annotations
 
-import sqlite3
-
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from app.core.database import ensure_ralab4_schema, get_db_path
+from app.core.database import connect_domain, ensure_ralab4_schema, get_db_path
 from app.services.feuille_mission_journee_service import compute_journee_snapshot_hash, touch_journee_record
 
 router = APIRouter()
 DB_PATH = get_db_path()
 
 
-def _conn() -> sqlite3.Connection:
+def _conn():
     ensure_ralab4_schema(DB_PATH)
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    return connect_domain("core", DB_PATH)
 
 
 class FeuilleMissionJourneeTouchIn(BaseModel):

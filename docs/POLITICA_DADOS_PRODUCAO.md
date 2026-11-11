@@ -23,6 +23,8 @@ As missões G3 existentes também ficam por confirmar. Não foram classificadas 
 
 Os relatórios, as notas técnicas e os livrables gerados a partir destes ensaios e estudos ficam na mesma classificação. A futura produção não os herda automaticamente.
 
+Os indicadores atuais misturam estes ensaios de desenvolvimento com affaires e demandes operacionais. A interpretação mantém-se durante a migração. Na futura produção, as mesmas contagens devem responder zero quando as tabelas de ensaios começarem vazias, sem herdar automaticamente os resultados de desenvolvimento.
+
 ## Resultados históricos
 
 Um resultado medido e o resultado calculado que foi gravado com ele devem conservar o valor da altura, mesmo que a fórmula, o coeficiente ou o arredondamento mudem depois.
