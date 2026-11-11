@@ -427,14 +427,14 @@
     {
       "modulo": "Importação histórica",
       "submodulo": "Importadores e regularização",
-      "repositorios_servicos": ["historical_lab_import_service.py", "dst_import_service.py"],
+      "repositorios_servicos": ["historical_lab_import_service.py", "api/import_essais_pmt.py", "api/import_essais_de.py"],
       "tabelas": ["várias tabelas core e reference"],
       "estado": "nao_iniciado",
       "testes_leitura": "não executado",
       "testes_escrita_rollback": "não executado",
       "testes_integracao": "não executado",
-      "dependencias_sqlite": "sqlite3.connect",
-      "problemas_pendentes": "Podem reescrever tabelas inteiras. Em PostgreSQL as rotas históricas devolvem 409 e não abrem SQLite. Não foram migradas.",
+      "dependencias_sqlite": "os importadores Excel de PMT, DE, SC e dos restantes ensaios, os scripts de migração e a importação inicial permanecem no repositório como ferramentas históricas",
+      "problemas_pendentes": "Classificados como ferramentas históricas, fora do âmbito operacional futuro. Permanecem no repositório e não são eliminados. Não serão adaptados, testados nem mantidos operacionais em PostgreSQL. A interface ainda mostra Import terrain (DE/SC/PMT), a inicialização de security.db e o catálogo de vistas históricas. Essas ligações foram apenas identificadas.",
       "validacao_final": "nao_iniciado"
     },
     {
@@ -452,7 +452,43 @@
       "testes_escrita_rollback": "aprovado: criar audit e laboratório ZZBETA, eliminar o laboratório, tudo revertido; a segunda consulta da caixa não duplica tarefas",
       "testes_integracao": "API /api/audits, /api/admin/labs, /api/qualite/normes, /api/dst/status, /api/g3 e recusa 409 do importador histórico",
       "dependencias_sqlite": "scripts tools, reprises que recusam PostgreSQL e o importador Excel DST",
-      "problemas_pendentes": "A lista de normas chama ensure_ready e pode escrever. A pré-visualização G3 continua a marcar o livrable. A emissão por correio, o canvas legado, a pesquisa de pontos e a carga especial não foram executados. Os ecrãs não foram abertos. A migração global não está concluída.",
+      "problemas_pendentes": "A lista de normas chama ensure_ready e pode escrever. A pré-visualização G3 continua a marcar o livrable. A emissão por correio, o canvas legado, a pesquisa de pontos e a carga especial não foram executados. A campanha de navegador ficou registada na fase 14B. A migração global não está concluída.",
+      "validacao_final": "parcialmente_validado"
+    },
+    {
+      "modulo": "Sincronização permanente",
+      "submodulo": "Affaires, Études, DST e FNC/QSSE",
+      "repositorios_servicos": ["api/affaires.py", "api/reference_etudes.py", "app/services/dst_import_service.py", "app/services/qsse_import_service.py"],
+      "tabelas": ["reference.affaires", "reference.etudes", "reference.dst", "qsse.qsse_records"],
+      "estado": "em_adaptacao",
+      "cobertura_codigos": {
+        "ja_ligados_ao_dominio": ["atualização de Affaires NGE", "atualização de Études", "atualização viva FNC/QSSE"],
+        "ainda_recusado_em_postgresql": ["importação Excel DST"],
+        "fora_do_ambito": ["importadores históricos de medições e scripts de migração inicial"]
+      },
+      "testes_leitura": "aprovado na campanha de navegador: listas de DST, estudos e análise QSSE abertas sobre a cópia temporária",
+      "testes_escrita_rollback": "não executado: os botões de atualização não foram carregados com ficheiros",
+      "testes_integracao": "a interface mostra os controlos permanentes e os controlos históricos no mesmo ecrã de ferramentas",
+      "dependencias_sqlite": "a importação Excel DST ainda escreve dst.db e recusa PostgreSQL",
+      "problemas_pendentes": "Affaires, Études e a atualização viva FNC/QSSE já passam por connect_domain e continuam a ser mecanismos permanentes. A importação Excel DST continua necessária e ainda não foi adaptada. Não foram criados importadores para competências, equipamentos, utilizadores, laboratórios, campanhas, intervenções, amostras, ensaios ou folhas. As importações futuras de medições ou de ficheiros de equipamentos ficam para a arquitetura definitiva.",
+      "validacao_final": "parcialmente_validado"
+    },
+    {
+      "modulo": "Campanha de navegador",
+      "submodulo": "Fase 14B sobre ralab5_beta_tmp_14b",
+      "repositorios_servicos": ["frontend/react", "api_main.py"],
+      "tabelas": ["cópia temporária dos schemas core, qsse, security e reference"],
+      "estado": "parcialmente_validado",
+      "cobertura_codigos": {
+        "ecras_abertos": ["dashboard", "affaire", "demande", "campagne", "intervention", "échantillon", "feuille ID", "rapport ID", "outils", "administration", "G3", "ALIZÉ", "qualité", "planning", "laboratoire", "DST", "études", "contacts", "nivellement", "plan", "canevas", "note technique", "analyse QSSE"],
+        "escrita_conservada": ["laboratório ZZBETA criado só na cópia temporária", "edição da folha ID aberta e anulada"],
+        "por_abrir": ["dashboards de técnico e de responsável", "passação", "preparação", "prélèvement", "upload de documento e de fotografia", "gravação de medição em rascunho", "recusa de folha protegida", "ficha de equipamento", "competências", "registo de auditoria"]
+      },
+      "testes_leitura": "aprovado nos ecrãs abertos; o ensaio 959 e o plano 3 conservaram a assinatura",
+      "testes_escrita_rollback": "a cópia temporária foi eliminada no fecho; ralab5_beta_test ficou com as contagens de origem",
+      "testes_integracao": "navegador sobre Vite 5174 e API 8010; a suite anterior manteve 35 testes aprovados",
+      "dependencias_sqlite": "o armazenamento documental da Beta não recebeu ficheiros; o motor predefinido continua SQLite",
+      "problemas_pendentes": "A migração global não está concluída. Não houve deployment nem transferência para produção. O relatório detalhado está em docs/RELATORIO_CAMPANHA_NAVEGADOR_14B.md.",
       "validacao_final": "parcialmente_validado"
     }
   ]
