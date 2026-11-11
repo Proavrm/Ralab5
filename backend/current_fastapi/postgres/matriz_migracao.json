@@ -245,10 +245,10 @@
       "tabelas": ["core.interventions", "core.demandes", "core.campagnes"],
       "estado": "parcialmente_validado",
       "testes_leitura": "o feed completo abriu em PostgreSQL e incluiu a intervenção, o prelevamento e a amostra criados",
-      "testes_escrita_rollback": "aprovado: alterar a data de início da intervenção, do prelevamento e da amostra pelo planeamento",
-      "testes_integracao": "API GET /planning/items e PATCH dos itens de intervenção, prelevamento e amostra",
-      "dependencias_sqlite": "a rota própria dos ensaios continua em SQLite",
-      "problemas_pendentes": "A escrita de planeamento dos ensaios e dos restantes tipos de objeto não foi executada. Operações concorrentes não foram provadas.",
+      "testes_escrita_rollback": "aprovado: alterar a data de início da intervenção, do prelevamento, da amostra e do ensaio pelo planeamento",
+      "testes_integracao": "API GET /planning/items e PATCH dos itens de intervenção, prelevamento, amostra e ensaio",
+      "dependencias_sqlite": "nenhuma nestes quatro tipos",
+      "problemas_pendentes": "A escrita de planeamento dos restantes tipos de objeto não foi executada. Operações concorrentes não foram provadas.",
       "validacao_final": "parcialmente_validado"
     },
     {
@@ -260,7 +260,7 @@
       "testes_leitura": "aprovado: 23 amostras, mesmos identificadores que o SQLite, e a lista da API devolve as 23 visíveis",
       "testes_escrita_rollback": "aprovado: criar ligada à demande, ao prelevamento e à intervenção, alterar a localização, eliminar",
       "testes_integracao": "API GET, POST, PUT e DELETE /essais/echantillons, com recusa sem o módulo e com um ensaio filho",
-      "dependencias_sqlite": "as rotas de ensaios no mesmo ficheiro continuam em SQLite",
+      "dependencias_sqlite": "nenhuma neste caminho",
       "problemas_pendentes": "A interface no browser não foi aberta. Operações concorrentes não foram provadas.",
       "validacao_final": "validado"
     },
@@ -273,35 +273,35 @@
       "testes_leitura": "aprovado: 9 prelevamentos, mesmos identificadores que o SQLite, e a lista da API",
       "testes_escrita_rollback": "aprovado: criar a partir da intervenção, alterar o estado com rececionista, associar e retirar outra intervenção",
       "testes_integracao": "API GET, POST, PATCH, assign e clear em /intervention-requalification/prelevements",
-      "dependencias_sqlite": "não há rota de eliminação; as folhas de terreno continuam em SQLite",
+      "dependencias_sqlite": "não há rota própria de eliminação do prelevamento de requalificação",
       "problemas_pendentes": "A lista bruta de intervenções passou com estas rotas porque partilha a ligação. A interface no browser não foi aberta.",
       "validacao_final": "validado"
     },
     {
       "modulo": "Laboratório",
-      "submodulo": "Ensaios",
-      "repositorios_servicos": ["api/essais.py"],
+      "submodulo": "Ensaios de laboratório",
+      "repositorios_servicos": ["api/essais.py", "api/photos.py", "api/planning.py"],
       "tabelas": ["core.essais"],
-      "estado": "nao_iniciado",
-      "testes_leitura": "não executado nestas rotas",
-      "testes_escrita_rollback": "não executado",
-      "testes_integracao": "não executado",
-      "dependencias_sqlite": "sqlite3.connect nas rotas /api/essais",
-      "problemas_pendentes": "O feed de planeamento já lê a tabela. A escrita própria dos ensaios não foi migrada.",
-      "validacao_final": "nao_iniciado"
+      "estado": "parcialmente_validado",
+      "testes_leitura": "aprovado: 60 ensaios, mesmos identificadores que o SQLite; a primeira página da API coincide",
+      "testes_escrita_rollback": "aprovado: criar ligado à amostra, gravar w = 12,50 %, passar a En cours com operador, alterar a data no planeamento e eliminar",
+      "testes_integracao": "API GET, POST, PATCH e DELETE /essais, sincronização vazia e fotografia temporária",
+      "dependencias_sqlite": "nenhuma neste caminho",
+      "problemas_pendentes": "Só o resumo de teor de água foi calculado. Os outros códigos de resultado e a pesquisa com diferença de maiúsculas não foram percorridos. A sincronização foi chamada sem observações importáveis. A interface no browser não foi aberta.",
+      "validacao_final": "parcialmente_validado"
     },
     {
       "modulo": "Laboratório",
-      "submodulo": "Feuilles d'essais e feuilles de terrain",
-      "repositorios_servicos": ["api/feuilles_terrain.py"],
-      "tabelas": ["core"],
-      "estado": "nao_iniciado",
-      "testes_leitura": "não executado",
-      "testes_escrita_rollback": "não executado",
-      "testes_integracao": "não executado",
-      "dependencias_sqlite": "sqlite3.connect",
-      "problemas_pendentes": "",
-      "validacao_final": "nao_iniciado"
+      "submodulo": "Feuilles de terrain",
+      "repositorios_servicos": ["api/feuilles_terrain.py", "api/photos.py"],
+      "tabelas": ["core.feuilles_terrain", "core.series_essais_terrain", "core.points_terrain", "core.sondage_couches"],
+      "estado": "parcialmente_validado",
+      "testes_leitura": "aprovado: 48 folhas, 50 séries, 62 pontos e 11 camadas, mesmos identificadores que o SQLite; a primeira página da API coincide",
+      "testes_escrita_rollback": "aprovado: criar a folha SO na intervenção, ponto, camada e prelevamento, alterar o título e eliminar",
+      "testes_integracao": "API de folhas, pontos, camadas, prelevamento da camada e fotografia temporária",
+      "dependencias_sqlite": "nenhuma neste caminho",
+      "problemas_pendentes": "Só o código SO foi percorrido. As escritas das listas personalizadas e os outros códigos de folha não foram executados. A interface no browser não foi aberta.",
+      "validacao_final": "parcialmente_validado"
     },
     {
       "modulo": "Documentos",
@@ -339,7 +339,7 @@
       "testes_escrita_rollback": "não executado",
       "testes_integracao": "não executado",
       "dependencias_sqlite": "connect_db",
-      "problemas_pendentes": "As fórmulas não foram executadas nem comparadas.",
+      "problemas_pendentes": "As fórmulas ALIZÉ e PMT não foram executadas. pmt_essais, nivellements e plans_implantation continuam em SQLite.",
       "validacao_final": "nao_iniciado"
     },
     {

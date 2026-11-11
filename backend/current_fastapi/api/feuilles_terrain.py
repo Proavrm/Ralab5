@@ -107,26 +107,18 @@ class FeuilleTerrainUpdatePayload(BaseModel):
 
 
 def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(get_db_path()))
-    conn.row_factory = sqlite3.Row
-    conn.execute('PRAGMA foreign_keys = ON')
-    conn.execute('PRAGMA journal_mode = WAL')
-    # Ensure profondeur_eau column exists (idempotent migration)
-    try:
+    from app.core.database import connect_domain
+
+    conn = connect_domain('core', get_db_path())
+    couche_columns = _table_columns(conn, 'sondage_couches')
+    if couche_columns and 'profondeur_eau' not in couche_columns:
         conn.execute('ALTER TABLE sondage_couches ADD COLUMN profondeur_eau REAL')
-        conn.commit()
-    except Exception:
-        pass  # Column already exists
-    try:
+    point_columns = _table_columns(conn, 'points_terrain')
+    if point_columns and 'reference' not in point_columns:
         conn.execute('ALTER TABLE points_terrain ADD COLUMN reference TEXT')
-        conn.commit()
-    except Exception:
-        pass  # Column already exists
-    try:
-        conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_points_terrain_reference_unique ON points_terrain(reference)')
-        conn.commit()
-    except Exception:
-        pass
+        conn.execute(
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_points_terrain_reference_unique ON points_terrain(reference)'
+        )
     return conn
 
 
@@ -149,7 +141,7 @@ def _now_sql() -> str:
 
 def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
     row = conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?",
         (table_name,),
     ).fetchone()
     return row is not None

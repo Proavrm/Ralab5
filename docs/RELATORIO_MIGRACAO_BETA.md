@@ -132,3 +132,13 @@ O motor predefinido continua SQLite. As provas correram só em `ralab5_beta_test
 `tests/test_postgres_phase7.py` tem 2 testes aprovados. Com os testes PostgreSQL anteriores, o conjunto imediato fica em 19 testes aprovados. São testes de API, pelos caminhos que o frontend chama. A interface no browser não foi aberta.
 
 As 23 amostras e os 9 prelevamentos coincidem com o SQLite. A lista de amostras devolve as 23 já visíveis pelo módulo ativo. O prelevamento foi criado a partir da intervenção da demande e da campagne, passou a En cours com rececionista, recebeu e largou uma segunda intervenção. Sem rececionista, a passagem a En cours foi recusada. A amostra foi criada nessa ligação, alterada e eliminada. Com um ensaio filho, a eliminação da amostra é recusada. A demande também não se elimina enquanto a intervenção existe. Não há rota para eliminar um prelevamento. As folhas de terreno e as rotas de ensaios continuam em SQLite. O feed de planeamento mostrou os dois registos e aceitou a alteração das datas. Operações concorrentes não foram provadas.
+
+## Fase 7B — ensaios, folhas e fotografias
+
+Ponto de recuperação anterior a esta fase: `d9aab31`, etiqueta `beta-postgres-amostras-2026-11-11`. O motor predefinido continua SQLite. As provas correram só em `ralab5_beta_test`. As escritas foram revertidas. Não ficou affaire `2099-ZZ-9001` nem registo `ZZ-BETA`. A base `ralab5_beta` continua sem tabelas de negócio. As 79 referências sem pai continuam 66 + 13. As 23 amostras e os 9 prelevamentos permanecem.
+
+`tests/test_postgres_phase7b.py` tem 2 testes aprovados. Com os testes PostgreSQL anteriores, o conjunto imediato fica em 21 testes aprovados. São testes de API. A interface no browser não foi aberta.
+
+Os 60 ensaios, as 48 folhas, as 50 séries, os 62 pontos e as 11 camadas coincidem com o SQLite. A primeira página de cada lista coincide. O ensaio de teor de água foi criado na amostra, gravou `w = 12,50 %`, passou a 13,25 % em En cours com operador, teve a data alterada no planeamento e foi eliminado. Sem operador, En cours foi recusado. A sincronização da intervenção sem observações importáveis devolveu uma lista vazia. A folha SO foi criada na intervenção, com ponto, camada e prelevamento, o título foi alterado e a folha foi eliminada. Uma imagem temporária foi carregada e descarregada no ensaio e na folha, fora do armazenamento real.
+
+Os outros códigos de resultado, os outros códigos de folha, as listas personalizadas, PMT, nivelamentos, planos de implantação, ALIZÉ e os relatórios continuam por validar. A pesquisa que ignora maiúsculas nestas listas não foi comparada. Operações concorrentes não foram provadas.

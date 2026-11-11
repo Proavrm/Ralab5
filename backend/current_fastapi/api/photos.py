@@ -15,7 +15,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from fastapi.responses import FileResponse
 
-from app.core.database import get_db_path
+from app.core.database import connect_domain, get_db_path
 from app.core.wbs import build_sc_wbs_short, join_wbs_display
 from app.services.feuille_rapport_validation_service import (
     assert_feuille_rapport_editable,
@@ -23,6 +23,10 @@ from app.services.feuille_rapport_validation_service import (
 )
 
 router = APIRouter(prefix="/api/photos", tags=["Photos"])
+
+
+def _photo_conn():
+    return connect_domain("core", get_db_path())
 
 # Base storage path where photos are organized
 STORAGE_ROOT = Path(__file__).resolve().parents[3] / "storage"
@@ -158,7 +162,7 @@ def _resolve_affaire_for_essai(essai_id: int, affaire_override: str | None = Non
         return existing_photo.parent.name
 
     try:
-        with sqlite3.connect(str(get_db_path())) as conn:
+        with _photo_conn() as conn:
             conn.row_factory = sqlite3.Row
             result_col = _get_essais_result_column(conn)
             row = conn.execute(
@@ -182,7 +186,7 @@ def _resolve_affaire_for_essai(essai_id: int, affaire_override: str | None = Non
 
 def _resolve_wbs_for_essai(essai_id: int) -> tuple[str, str]:
     try:
-        with sqlite3.connect(str(get_db_path())) as conn:
+        with _photo_conn() as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 """
@@ -648,7 +652,7 @@ def _resolve_affaire_for_feuille(feuille_id: int, affaire_override: str | None =
         return existing_entries[0]["affaire"]
 
     try:
-        with sqlite3.connect(str(get_db_path())) as conn:
+        with _photo_conn() as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 """
@@ -686,7 +690,7 @@ def _sanitize_photo_token(value: str) -> str:
 
 def _resolve_wbs_for_feuille_point(feuille_id: int, point_code: str = "") -> tuple[str, str]:
     try:
-        with sqlite3.connect(str(get_db_path())) as conn:
+        with _photo_conn() as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 """
@@ -748,7 +752,7 @@ def _feuille_photo_prefix(feuille_id: int) -> str:
 
 
 def _assert_feuille_photos_editable(feuille_id: int) -> None:
-    with sqlite3.connect(str(get_db_path())) as conn:
+    with _photo_conn() as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT resultats_json FROM feuilles_terrain WHERE id = ? LIMIT 1",

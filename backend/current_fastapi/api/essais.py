@@ -124,11 +124,10 @@ class EssaiUpdate(BaseModel):
 
 
 def _conn():
+    from app.core.database import connect_domain
+
     ensure_ralab4_schema(DB_PATH)
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
+    conn = connect_domain("core", DB_PATH)
     _ensure_essais_result_columns(conn)
     return conn
 
@@ -1592,6 +1591,7 @@ def create_essai(body: EssaiCreate):
     return get_essai(int(uid))
 
 
+@router.patch("/{uid}")
 @router.put("/{uid}")
 def update_essai(uid: int, body: EssaiUpdate):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
