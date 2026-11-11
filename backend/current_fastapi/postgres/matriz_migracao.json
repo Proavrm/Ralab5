@@ -316,6 +316,25 @@
       "validacao_final": "parcialmente_validado"
     },
     {
+      "modulo": "Terreno",
+      "submodulo": "Calculadores PL, PLD, FWD, DE e PMT",
+      "repositorios_servicos": ["api/pmt_essais.py", "api/feuilles_terrain.py", "api/photos.py", "frontend lib/plEssai.js", "lib/pldEssai.js", "lib/fwdEssai.js", "lib/de/compute.js", "lib/pmt/compute.js"],
+      "tabelas": ["core.feuilles_terrain", "core.pmt_essais", "core.pmt_essais_points"],
+      "estado": "parcialmente_validado",
+      "cobertura_codigos": {
+        "formula_no_browser_folha_postgresql": ["PL", "PLD", "FWD", "DE"],
+        "api_propria_postgresql": ["PMT leitura, consulta por referência e gravação runtime"],
+        "sem_formula_no_servidor": ["PL", "PLD", "FWD", "DE"],
+        "por_abrir": ["ecrãs React", "importação Excel PMT", "importação Excel DE", "nivelamentos", "planos de implantação"]
+      },
+      "testes_leitura": "aprovado: identificadores PMT iguais ao SQLite; folhas relidas depois da gravação",
+      "testes_escrita_rollback": "aprovado: gravar PL, PLD, FWD e DE, folha PL incompleta, fotografia temporária e runtime PMT revertido",
+      "testes_integracao": "API de folhas, fotografias e /pmt-essais; identificador inválido e referência ausente recusados",
+      "dependencias_sqlite": "import_essais_pmt.py, import_essais_de.py, nivellements.py e plans_implantation.py",
+      "problemas_pendentes": "Equivalência informática. O planeamento não tem tipo próprio para estes cinco. Os ecrãs não foram abertos. A importação continua em SQLite.",
+      "validacao_final": "parcialmente_validado"
+    },
+    {
       "modulo": "Documentos",
       "submodulo": "Relatórios, comptes rendus e geração documental",
       "repositorios_servicos": [],
@@ -351,7 +370,7 @@
       "testes_escrita_rollback": "não executado",
       "testes_integracao": "não executado",
       "dependencias_sqlite": "connect_db",
-      "problemas_pendentes": "As fórmulas ALIZÉ e PMT não foram executadas. pmt_essais, nivellements e plans_implantation continuam em SQLite.",
+      "problemas_pendentes": "As fórmulas ALIZÉ não foram executadas. A leitura e a gravação runtime de pmt_essais passaram para PostgreSQL na fase 8A. A importação PMT e DE, os nivelamentos e os planos de implantação continuam em SQLite.",
       "validacao_final": "nao_iniciado"
     },
     {

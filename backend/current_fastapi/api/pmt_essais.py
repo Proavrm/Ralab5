@@ -20,9 +20,9 @@ DB_PATH = get_db_path()
 
 
 def _conn() -> sqlite3.Connection:
-    c = sqlite3.connect(str(DB_PATH))
-    c.row_factory = sqlite3.Row
-    return c
+    from app.core.database import connect_domain
+
+    return connect_domain("core", DB_PATH)
 
 
 def _clean(value: Any) -> str:
@@ -198,7 +198,7 @@ def _validation_meta_from_row(sheet: dict[str, Any]) -> dict[str, Any]:
 
 def _row_to_json_dict(row: sqlite3.Row) -> dict[str, Any]:
     d: dict[str, Any] = {}
-    for k in row.keys():
+    for k in _mapping(row):
         v = row[k]
         if isinstance(v, bytes):
             v = v.decode("utf-8", errors="replace")
@@ -256,8 +256,14 @@ def get_pmt(pmt_id: int):
         return _serialize_pmt(conn, pmt_id, row)
 
 
+def _mapping(row: sqlite3.Row) -> dict[str, Any]:
+    if hasattr(row, "keys"):
+        return {key: row[key] for key in row.keys()}
+    return dict(row)
+
+
 def _serialize_pmt(conn: sqlite3.Connection, pmt_id: int, row: sqlite3.Row) -> dict[str, Any]:
-    sheet = dict(row)
+    sheet = _mapping(row)
     pts = _load_points_for_runtime(conn, pmt_id)
     runtime_values = _runtime_values_from_essai_row(sheet, pts)
     validation_meta = _validation_meta_from_row(sheet)

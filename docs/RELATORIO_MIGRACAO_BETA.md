@@ -166,3 +166,13 @@ Os ramos pedidos devolveram, nos dois motores: teor de água do formulário 25,0
 O CFE com um EL na mesma amostra continua a resumir o liant externo desse EL, como na fase 7C. Esse comportamento está registado em `docs/POLITICA_DADOS_PRODUCAO.md` e não foi modificado.
 
 Os ecrãs React não foram abertos. CS existe no catálogo e não tem módulo de cálculo. Os calculadores de PL, PLD, FWD, DE e do motor PMT, bem como nivelamentos, planos, ALIZÉ, G3 e relatórios, continuam por executar. A política de dados de produção foi escrita e nenhuma base de produção foi criada nem limpa.
+
+## Fase 8A — calculadores de terreno
+
+Ponto de recuperação anterior a esta fase: `406dcc1`, etiqueta `beta-postgres-essais-restants-2026-11-11`. O motor predefinido continua SQLite. As escritas correram em `ralab5_beta_test` e foram revertidas. A base `ralab5_beta` não foi modificada. As fórmulas não foram alteradas. Os dados de desenvolvimento não foram tratados como resultados aprovados.
+
+PL, PLD, FWD e DE não têm cálculo no servidor. Os formulários `FeuillePlPage`, `FeuillePldPage`, `FeuilleFwdPage` e `ModeleDEPage` calculam no browser e gravam com `PUT /api/feuilles-terrain/{uid}`, caminho já em PostgreSQL. O PMT calcula no browser em `lib/pmt/compute.js` e grava em `pmt_essais` por `GET /api/pmt-essais`, `GET /api/pmt-essais/{id}`, `GET /api/pmt-essais/by-reference` e `PUT /api/pmt-essais/{id}/runtime-values`. Essa API passou de `sqlite3.connect` para `connect_domain("core")`. A importação Excel de PMT e de DE, os nivelamentos e os planos de implantação continuam em SQLite.
+
+Os módulos existentes devolveram: PL, EV2 médio 50 MPa e taxa 50 %; PLD, EV2 médio 40 MPa; FWD, deflexão média 0,60 mm e taxa 50 %; DE, massa volúmica média 2,350, compacidade 96 % e vazios 4 %; PMT, 0,80 mm para diâmetro 200 mm e volume 25 000 mm³. Sem diâmetro, o PMT fica vazio. Sem critério completo, a conformidade DE fica « pour_info ». A folha PL sem valores ficou com média vazia. A folha inexistente, o PMT 0 e a referência ausente foram recusados. Os identificadores PMT coincidem com o SQLite. A gravação runtime de um PMT existente foi vista pela API e revertida; uma ligação exterior não viu a alteração. Uma fotografia temporária ficou associada à folha PL. O planeamento não tem tipo para estes cinco.
+
+`tests/test_postgres_phase8a.py` tem 1 teste aprovado. Com os anteriores, o conjunto fica em 26 testes aprovados, sem falhas. São testes de API. As portas 8010 e 5174 não estavam à escuta, por isso os ecrãs não foram abertos. A migração dos ensaios não fica completa: importações, nivelamentos, planos, ALIZÉ, G3 e relatórios continuam por validar.
