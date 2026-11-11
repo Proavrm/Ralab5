@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import openpyxl
+import psycopg
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
@@ -49,9 +50,14 @@ class ImportDESheetRequest(BaseModel):
 
 
 def _conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    return conn
+    from app.core.database import connect_domain
+
+    return connect_domain("core", DB_PATH)
+
+
+def _unique_reference_collision(exc: BaseException, table: str) -> bool:
+    text = str(exc).lower()
+    return table in text and "reference" in text
 
 
 def _clean(value: Any) -> str:
@@ -664,9 +670,9 @@ def _find_or_create_demande(
             )
             uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             return int(uid), True
-        except sqlite3.IntegrityError as exc:
+        except (sqlite3.IntegrityError, psycopg.errors.UniqueViolation) as exc:
             # Rare race/collision on unique reference, regenerate and retry.
-            if "demandes.reference" not in str(exc):
+            if not _unique_reference_collision(exc, "demandes"):
                 raise
 
     raise HTTPException(
@@ -795,8 +801,8 @@ def _find_or_create_campagne(
             )
             uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             return int(uid), True
-        except sqlite3.IntegrityError as exc:
-            if "campagnes.reference" not in str(exc):
+        except (sqlite3.IntegrityError, psycopg.errors.UniqueViolation) as exc:
+            if not _unique_reference_collision(exc, "campagnes"):
                 raise
 
     raise HTTPException(status_code=409, detail="Impossible de générer une référence Campagne unique")
@@ -988,8 +994,8 @@ def _find_or_create_intervention(
             )
             uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             return int(uid), True
-        except sqlite3.IntegrityError as exc:
-            if "interventions.reference" not in str(exc):
+        except (sqlite3.IntegrityError, psycopg.errors.UniqueViolation) as exc:
+            if not _unique_reference_collision(exc, "interventions"):
                 raise
 
     raise HTTPException(status_code=409, detail="Impossible de générer une référence Intervention unique")
@@ -1102,7 +1108,7 @@ def _build_de_essai_reference_from_intervention_ref(
 
 def _de_table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
     row = conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
         (table_name,),
     ).fetchone()
     return row is not None

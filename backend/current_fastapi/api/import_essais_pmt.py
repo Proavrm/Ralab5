@@ -25,9 +25,47 @@ DB_PATH = get_db_path()
 
 
 def _conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    return conn
+    from app.core.database import connect_domain
+
+    return connect_domain("core", DB_PATH)
+
+
+def _ensure_pmt_campaign_link(conn: sqlite3.Connection, campagne_id: int) -> None:
+    """A coluna campaign_id guarda o id da campanha operacional.
+
+    No SQLite a chave para pmt_campaigns não é verificada nesta ligação.
+    No PostgreSQL a mesma chave é imposta, e os registos históricos já têm
+    uma linha pmt_campaigns com o mesmo id. Esta função só cria essa linha
+    quando falta, para o valor gravado continuar a ser o id da campanha.
+    """
+    from app.core.domain_connection import PostgresDomainConnection, ReusedConnection
+
+    if not isinstance(conn, (PostgresDomainConnection, ReusedConnection)) or not campagne_id:
+        return
+    if conn.execute("SELECT 1 FROM pmt_campaigns WHERE id = ?", (int(campagne_id),)).fetchone():
+        return
+    campagne = conn.execute(
+        """
+        SELECT demande_id, reference, COALESCE(label, designation, reference) AS label
+        FROM campagnes
+        WHERE id = ?
+        """,
+        (int(campagne_id),),
+    ).fetchone()
+    if not campagne:
+        return
+    conn.execute(
+        """
+        INSERT INTO pmt_campaigns (id, demande_id, reference, label)
+        VALUES (?, ?, ?, ?)
+        """,
+        (
+            int(campagne_id),
+            int(campagne["demande_id"]),
+            "PMT-" + _clean(campagne["reference"]),
+            "PMT — " + _clean(campagne["label"]),
+        ),
+    )
 
 
 def _clean(value: Any) -> str:
@@ -738,6 +776,7 @@ async def import_upload(
                 import_profile_label="PMT import",
             )
             ensure_modules_enabled(conn, int(hierarchy["demande_id"]), ["interventions", "essais_terrain"])
+            _ensure_pmt_campaign_link(conn, int(hierarchy["campagne_id"]))
 
             _track_hierarchy_stat(stats, "affaires_rst", affaire_id, affaire_created)
             _track_hierarchy_stat(
