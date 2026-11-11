@@ -53,12 +53,9 @@ class DemandesRepository:
         return Path(__file__).resolve().parents[2] / "data" / "demandes.db"
 
     def _connect(self):
-        from app.core.domain_connection import bound_connection, open_domain
+        from app.core.database import connect_domain
 
-        bound = bound_connection()
-        if bound is not None:
-            return bound
-        return open_domain("reference", self.db_path)
+        return connect_domain("reference", self.db_path)
 
     def _ensure_db(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)

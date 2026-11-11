@@ -24,14 +24,26 @@ class AffaireUpdatePayload(BaseModel):
     site: str
 
 
+def _refuse_sqlite_correction() -> None:
+    from app.core.db_engine import selected_engine
+
+    if selected_engine() == "postgres":
+        raise HTTPException(
+            status_code=409,
+            detail="A correção manual histórica escreve SQLite e não é executada em PostgreSQL.",
+        )
+
+
 @router.get("/status")
 def status() -> dict[str, str]:
+    _refuse_sqlite_correction()
     service.ensure_site_column()
     return {"status": "ok"}
 
 
 @router.get("/list")
 def list_affaires(query: str = "", only_problematic: bool = True) -> dict:
+    _refuse_sqlite_correction()
     try:
         return service.list_affaires(query=query, only_problematic=only_problematic)
     except Exception as exc:
@@ -40,6 +52,7 @@ def list_affaires(query: str = "", only_problematic: bool = True) -> dict:
 
 @router.post("/update/{affaire_id}")
 def update_affaire(affaire_id: int, payload: AffaireUpdatePayload) -> dict:
+    _refuse_sqlite_correction()
     try:
         item = service.update_affaire(
             affaire_id=affaire_id,

@@ -17,12 +17,9 @@ class ReferenceEtudesRepository:
         return Path(__file__).resolve().parents[2] / "data" / "etudes.db"
 
     def _connect(self):
-        from app.core.domain_connection import bound_connection, open_domain
+        from app.core.database import connect_domain
 
-        bound = bound_connection()
-        if bound is not None:
-            return bound
-        return open_domain("reference", self.db_path)
+        return connect_domain("reference", self.db_path)
 
     def list_rows(self, search: str = "", limit: int = 500) -> list[dict[str, Any]]:
         search_text = (search or "").strip()

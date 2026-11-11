@@ -19,11 +19,10 @@ class NormeReferentielError(ValueError):
     pass
 
 
-def _connect() -> sqlite3.Connection:
-    connection = sqlite3.connect(str(get_db_path()))
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    return connection
+def _connect():
+    from app.core.database import connect_domain
+
+    return connect_domain("core", get_db_path())
 
 
 def normalize_reference(value: str | None) -> str:

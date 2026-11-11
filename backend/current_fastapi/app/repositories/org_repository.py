@@ -62,7 +62,7 @@ class OrgRepository:
         from app.core.domain_connection import bound_connection, open_domain
 
         bound = bound_connection()
-        if bound is not None:
+        if bound is not None and getattr(bound, "domain", None) == "core":
             return bound
         return open_domain("core", self.db_path)
 

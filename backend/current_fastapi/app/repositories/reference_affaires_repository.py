@@ -28,12 +28,9 @@ COALESCE(
 
 class ReferenceAffairesRepository:
     def _connect(self):
-        from app.core.domain_connection import bound_connection, open_domain
+        from app.core.database import connect_domain
 
-        bound = bound_connection()
-        if bound is not None:
-            return bound
-        return open_domain("reference", DB_PATH)
+        return connect_domain("reference", DB_PATH)
 
     def all(self, search: str | None = None, limit: int = 2000) -> list[dict[str, Any]]:
         query = f"""

@@ -16,7 +16,7 @@ PUT    /api/audits/nc/{nc_id}           → modifier NC
 DELETE /api/audits/nc/{nc_id}           → supprimer NC
 """
 from __future__ import annotations
-import re, sqlite3
+import re
 from datetime import date, datetime
 from typing import Optional
 from app.core.database import get_db_path
@@ -73,11 +73,9 @@ class NcUpdate(BaseModel):
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def _conn():
-    c = sqlite3.connect(str(DB_PATH))
-    c.row_factory = sqlite3.Row
-    c.execute("PRAGMA foreign_keys = ON")
-    c.execute("PRAGMA journal_mode = WAL")
-    return c
+    from app.core.database import connect_domain
+
+    return connect_domain("core", DB_PATH)
 
 def _next_ref(conn) -> tuple[str, int, int]:
     year = datetime.now().year

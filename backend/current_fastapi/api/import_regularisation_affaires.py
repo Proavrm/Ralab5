@@ -35,6 +35,13 @@ class ApplyReferenceRequest(BaseModel):
 
 
 def _service() -> AffaireRegularisationService:
+    from app.core.db_engine import selected_engine
+
+    if selected_engine() == "postgres":
+        raise HTTPException(
+            status_code=409,
+            detail="A regularização histórica escreve SQLite e não é executada em PostgreSQL.",
+        )
     return AffaireRegularisationService(
         target_db_path=DEFAULT_TARGET_DB_PATH,
         affaires_db_path=DEFAULT_AFFAIRES_DB_PATH,

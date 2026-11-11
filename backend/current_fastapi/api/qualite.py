@@ -92,7 +92,6 @@ from app.models.norme_referentiel import (
 from app.repositories.norme_referentiel_repository import NormeReferentielError, NormeReferentielRepository
 from app.services.norme_excel_import import plan_norme_workbook
 from app.services.norme_excel_preview import store_norme_address_file, store_norme_workbook
-import sqlite3
 from openpyxl.utils.exceptions import InvalidFileException
 
 from app.services.qsse_import_service import QsseImportService, WorkbookSource
@@ -1670,16 +1669,15 @@ async def plan_norme_excel(file: UploadFile = File(...)):
         raise HTTPException(400, "Fichier vide.")
     if len(content) > NORME_EXCEL_SIZE_LIMIT:
         raise HTTPException(400, "Fichier trop volumineux (max 20 Mo).")
-    from app.core.database import get_db_path
+    from app.core.database import connect_domain, get_db_path
 
-    connection = sqlite3.connect(str(get_db_path()))
-    connection.execute("PRAGMA query_only = ON")
     try:
-        return plan_norme_workbook(content, connection, source_name=original_name)
+        with connect_domain("core", get_db_path()) as connection:
+            return plan_norme_workbook(content, connection, source_name=original_name)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(400, "Le fichier Excel n'a pas pu être lu.") from exc
-    finally:
-        connection.close()
 
 
 @router.get("/normes/dossier", response_model=NormesDossierSchema)

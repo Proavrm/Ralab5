@@ -420,8 +420,8 @@
       "testes_leitura": "aprovado: contagens e distribuições iguais ao SQLite, incluindo uma contagem vazia a zero",
       "testes_escrita_rollback": "aprovado: a consulta do dashboard não altera resultados nem updated_at dos ensaios; a sincronização da caixa fica na transação revertida",
       "testes_integracao": "API usadas por DashboardPage, LaboHomePage, TechnicianDashboardPage, ResponsableLaboDashboardPage e QsseAnalysisDashboard",
-      "dependencias_sqlite": "api/audits.py, a criação de laboratório em api/admin.py e a pré-visualização Excel de normas continuam em SQLite; os scripts tools e importadores históricos também",
-      "problemas_pendentes": "A caixa de trabalho continua a sincronizar atribuições ao consultar. Essa escrita não altera resultados científicos e não foi retirada. Os ecrãs não foram abertos. Continuam pendentes a pré-visualização G3, o G3008, a emissão por correio, a proteção histórica parcial, o canvas legado, a pesquisa de pontos, a carga especial e os scripts administrativos em SQLite.",
+      "dependencias_sqlite": "os scripts tools e os importadores históricos continuam em SQLite e recusam a execução quando PostgreSQL está selecionado",
+      "problemas_pendentes": "A caixa de trabalho continua a sincronizar atribuições ao consultar. Uma segunda consulta não duplica as tarefas abertas. Essa escrita não altera resultados científicos e não foi retirada. Os ecrãs não foram abertos. Continuam pendentes a pré-visualização G3, a emissão por correio, a proteção histórica parcial, o canvas legado, a pesquisa de pontos e a carga especial.",
       "validacao_final": "parcialmente_validado"
     },
     {
@@ -434,8 +434,26 @@
       "testes_escrita_rollback": "não executado",
       "testes_integracao": "não executado",
       "dependencias_sqlite": "sqlite3.connect",
-      "problemas_pendentes": "Podem reescrever tabelas inteiras. Não foram executados.",
+      "problemas_pendentes": "Podem reescrever tabelas inteiras. Em PostgreSQL as rotas históricas devolvem 409 e não abrem SQLite. Não foram migradas.",
       "validacao_final": "nao_iniciado"
+    },
+    {
+      "modulo": "Auditoria",
+      "submodulo": "Acessos SQLite operacionais",
+      "repositorios_servicos": ["api/audits.py", "api/admin.py", "laboratoire_code_service.py", "norme_referentiel_repository.py", "dst_repository.py"],
+      "tabelas": ["core.audits", "core.non_conformites", "core.laboratoires", "core.qualite_normes", "reference.dst"],
+      "estado": "parcialmente_validado",
+      "cobertura_codigos": {
+        "operacional_adaptado": ["audits", "criação e eliminação de laboratório", "pré-visualização Excel de normas", "lista de normas", "DST", "G3008"],
+        "administrativo_recusado_em_postgresql": ["importação histórica", "regularização", "correção manual histórica", "importação Excel DST", "reprises de equipamento"],
+        "ferramenta_de_migracao": ["tools/*.py", "postgres/catalog.py", "sqlite_to_postgres.py"]
+      },
+      "testes_leitura": "aprovado: contagens de audits, normas e DST iguais ao SQLite; G3008 não altera a missão",
+      "testes_escrita_rollback": "aprovado: criar audit e laboratório ZZBETA, eliminar o laboratório, tudo revertido; a segunda consulta da caixa não duplica tarefas",
+      "testes_integracao": "API /api/audits, /api/admin/labs, /api/qualite/normes, /api/dst/status, /api/g3 e recusa 409 do importador histórico",
+      "dependencias_sqlite": "scripts tools, reprises que recusam PostgreSQL e o importador Excel DST",
+      "problemas_pendentes": "A lista de normas chama ensure_ready e pode escrever. A pré-visualização G3 continua a marcar o livrable. A emissão por correio, o canvas legado, a pesquisa de pontos e a carga especial não foram executados. Os ecrãs não foram abertos. A migração global não está concluída.",
+      "validacao_final": "parcialmente_validado"
     }
   ]
 }

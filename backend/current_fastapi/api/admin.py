@@ -1008,9 +1008,9 @@ def create_lab(body: LaboratoireCreateSchema, _admin=AdminUser):
     if LaboratoiresRepository().get_by_code(code):
         raise HTTPException(status.HTTP_409_CONFLICT, f"Laboratoire '{code}' existe déjà.")
 
-    from app.core.database import get_db_path
+    from app.core.database import connect_domain, get_db_path
 
-    with sqlite3.connect(str(get_db_path())) as conn:
+    with connect_domain("core", get_db_path()) as conn:
         conn.execute(
             """
             INSERT INTO laboratoires (code, nom, region, agence_code, address, report_header, actif)
@@ -1026,7 +1026,6 @@ def create_lab(body: LaboratoireCreateSchema, _admin=AdminUser):
                 1 if body.is_active else 0,
             ),
         )
-        conn.commit()
 
     invalidate_lab_geo_cache()
     invalidate_org_cache()

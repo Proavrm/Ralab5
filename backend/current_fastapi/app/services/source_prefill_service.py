@@ -357,12 +357,9 @@ class SourcePrefillService:
         return {"uid": int(row["id"]), "reference": row["reference"], "chantier": row["chantier"] or ""}
 
     def _reference_connect(self, db_path: Path):
-        from app.core.domain_connection import bound_connection, open_domain
+        from app.core.database import connect_domain
 
-        bound = bound_connection()
-        if bound is not None:
-            return bound
-        return open_domain("reference", db_path)
+        return connect_domain("reference", db_path)
 
     def _get_affaire_nge_by_id(self, row_id: int) -> dict[str, Any] | None:
         if not self.affaires_db_path.exists():

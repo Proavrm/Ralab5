@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from app.core.database import get_db_path
+from app.core.database import connect_domain, get_db_path
 from app.repositories.laboratoires_repository import LaboratoiresRepository
 from app.repositories.security_repository import SecurityRepository
 from app.services.lab_geo_catalog import invalidate_lab_geo_cache
@@ -47,8 +47,7 @@ def rename_laboratoire_code(old_code: str, new_code: str) -> dict:
     stats: dict[str, int] = {"laboratoires": 0, "service_code": 0}
     db_path = get_db_path()
 
-    with sqlite3.connect(str(db_path)) as conn:
-        conn.row_factory = sqlite3.Row
+    with connect_domain("core", db_path) as conn:
         for table in _tables_with_column(conn, "labo_code"):
             cur = conn.execute(
                 f"UPDATE {table} SET labo_code = ? WHERE upper(trim(labo_code)) = ?",
@@ -60,7 +59,7 @@ def rename_laboratoire_code(old_code: str, new_code: str) -> dict:
             """
             UPDATE demandes
             SET reference = REPLACE(reference, ?, ?)
-            WHERE upper(trim(labo_code)) = ? OR instr(reference, ?) > 0
+            WHERE upper(trim(labo_code)) = ? OR reference LIKE ('%' || ? || '%')
             """,
             (f"-{old}-", f"-{new}-", old, f"-{old}-"),
         )
@@ -113,7 +112,7 @@ def count_laboratoire_references(code: str) -> dict[str, int]:
     stats: dict[str, int] = {}
     db_path = get_db_path()
 
-    with sqlite3.connect(str(db_path)) as conn:
+    with connect_domain("core", db_path) as conn:
         for table in _tables_with_column(conn, "labo_code"):
             count = conn.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE upper(trim(labo_code)) = ?",
@@ -160,7 +159,7 @@ def delete_laboratoire_code(code: str) -> dict:
             f"Impossible de supprimer {normalized} : références actives — {details}."
         )
 
-    with sqlite3.connect(str(get_db_path())) as conn:
+    with connect_domain("core", get_db_path()) as conn:
         cur = conn.execute("DELETE FROM laboratoires WHERE upper(code) = ?", (normalized,))
         if cur.rowcount <= 0:
             raise LookupError(f"Laboratoire {normalized} introuvable.")

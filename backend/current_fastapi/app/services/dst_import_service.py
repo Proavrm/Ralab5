@@ -33,6 +33,12 @@ class DstImportService:
         return Path(__file__).resolve().parents[2] / "data" / "dst.db"
 
     def import_excel(self, excel_path: str | Path, sheet_name: str = "ExcelMergeQuery") -> DstImportResult:
+        from app.core.db_engine import PostgresAccessError, selected_engine
+
+        if selected_engine() == "postgres":
+            raise PostgresAccessError(
+                "A importação Excel DST escreve o ficheiro SQLite e não é executada em PostgreSQL."
+            )
         excel_path = Path(excel_path)
         if not excel_path.exists():
             raise FileNotFoundError(f"Fichier Excel introuvable : {excel_path}")

@@ -64,12 +64,9 @@ class ReferenceSourcesService:
         self._ensure_sync_db()
 
     def _connect(self, db_path: Path):
-        from app.core.domain_connection import bound_connection, open_domain
+        from app.core.database import connect_domain
 
-        bound = bound_connection()
-        if bound is not None:
-            return bound
-        return open_domain("reference", db_path)
+        return connect_domain("reference", db_path)
 
     def _ensure_sync_db(self) -> None:
         from app.core.db_engine import PostgresAccessError, selected_engine

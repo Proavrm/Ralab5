@@ -170,7 +170,7 @@ class InterventionTypeCatalogRepository:
         from app.core.domain_connection import bound_connection, open_domain, relation_exists
 
         bound = bound_connection()
-        if bound is not None:
+        if bound is not None and getattr(bound, "domain", None) == "core":
             if not relation_exists(bound, "intervention_type_catalog"):
                 self.ensure_schema(bound)
             return bound

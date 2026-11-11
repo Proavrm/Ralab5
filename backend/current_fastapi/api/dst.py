@@ -17,6 +17,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File, status
 from pydantic import BaseModel
 
+from app.core.db_engine import PostgresAccessError
 from app.repositories.dst_repository import DstRecord, DstRepository
 from app.services.dst_import_service import DstImportResult, DstImportService
 from app.services.source_prefill_service import SourcePrefillService
@@ -245,6 +246,8 @@ async def import_dst_excel(
 
     try:
         result = _service.import_excel(tmp_path, sheet_name=sheet_name)
+    except PostgresAccessError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except Exception as exc:

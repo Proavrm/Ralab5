@@ -36,6 +36,13 @@ class RematchRequest(BaseModel):
 
 
 def _service() -> HistoricalLabImportServiceV2:
+    from app.core.db_engine import selected_engine
+
+    if selected_engine() == "postgres":
+        raise HTTPException(
+            status_code=409,
+            detail="O importador histórico escreve SQLite e não é executado em PostgreSQL.",
+        )
     return HistoricalLabImportServiceV2(
         target_db_path=get_db_path(),
         affaires_db_path=DEFAULT_AFFAIRES_DB_PATH,
