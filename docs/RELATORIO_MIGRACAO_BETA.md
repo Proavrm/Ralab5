@@ -230,3 +230,17 @@ A comparação só de leitura mostrou os mesmos identificadores, referências e 
 A página do canvas contém uma migração legado que pode gravar ao abrir, quando a folha selecionada ainda não tem canvas próprio. Essa página não foi aberta. A pesquisa de pontos e a ligação de um ponto real no canvas também não foram executadas. Por isso o módulo fica parcialmente validado.
 
 `tests/test_postgres_phase9.py` tem 1 teste aprovado. Com os 29 anteriores, o conjunto fica em 30 testes aprovados, sem falhas, em 53,01 segundos. São testes de API. Os ecrãs não foram abertos. ALIZÉ, G3, relatórios e dashboard continuam por migrar e não foram iniciados.
+
+## Fase 10 — ALIZÉ
+
+Ponto de recuperação anterior a esta fase: `2042c42`, etiqueta `beta-postgres-nivellements-plans-2026-11-11`. Esse commit contém a fase 9. O `d4906e3` contém a fase 8D e não contém a 9. O ramo é `beta/0.1.0-postgresql`. O RaLab5 original não foi modificado. O motor predefinido continua SQLite.
+
+O ALIZÉ que funciona hoje passa por `CalculsPage` e `CalculAlizePage`, e pela API `/api/calculs`. O repositório `calculs_repository.py` era a única ligação SQLite. Os serviços `alize_*.py` calculam em memória e não abrem base. Gel-Dégel e Talren aparecem na lista como fases seguintes e partilham a tabela `calculations`; não têm motor próprio exercido. A ficha de cálculo Allyze/Talren em preparação é interface local. G3 só cria um cálculo pela mesma API e não foi migrado.
+
+A consulta não altera `results_json` nem `updated_at`. O valor 7,77 permanece depois de `GET`. A abertura da página não dispara o cálculo: o recálculo automático só corre depois de uma alteração da impressão digital dos parâmetros. Uma gravação explícita continua a reescrever o JSON já reconciliado em memória. Não foi criado um bloqueio por estado: « Vérifié » e « Validé » são etiquetas gravadas, e o código existente não as impede de ser alteradas. As fórmulas, os coeficientes e os modelos não foram alterados. Três colunas de catálogo com maiúsculas passaram a ser citadas, porque o PostgreSQL não as encontrava sem aspas. O cálculo executado no teste é o serviço já existente; a igualdade obtida é de migração e não é uma validação científica.
+
+Não há importação Excel nesta API. As referências já importadas são lidas em `ref_alize_etudes`, `ref_alize_couches` e `ref_alize_criteres`. A ficha PDF é gerada em memória. Nenhum ficheiro foi escrito.
+
+Os estudos existentes ficam por confirmar: 69 cálculos, todos do tipo ALIZÉ, dos quais 4 em « Brouillon », 1 em « Calcul en cours », 4 com « Résultats importés » e 60 em « À vérifier ». Há 69 projetos, 65 com resultado gravado, 216 camadas, 127 critérios e 59 referências Excel primárias. Não foram classificados como dados reais aprovados e não serão transportados automaticamente para a produção.
+
+`tests/test_postgres_phase10.py` tem 1 teste aprovado. Com os 30 anteriores, o conjunto fica em 31 testes aprovados, sem falhas, em 34,04 segundos. São testes de API. Os ecrãs não foram abertos. Continuam por abrir a carga especial, a migração legado do canvas, a pesquisa de pontos reais e a proteção histórica ainda parcial. G3, relatórios e dashboard não foram iniciados.

@@ -381,16 +381,21 @@
     },
     {
       "modulo": "Cálculos",
-      "submodulo": "ALIZÉ, PMT e restantes cálculos",
-      "repositorios_servicos": ["calculs_repository.py"],
-      "tabelas": ["core.calculations"],
-      "estado": "nao_iniciado",
-      "testes_leitura": "não executado",
-      "testes_escrita_rollback": "não executado",
-      "testes_integracao": "não executado",
-      "dependencias_sqlite": "connect_db",
-      "problemas_pendentes": "As fórmulas ALIZÉ não foram executadas. A leitura, a gravação runtime e a importação Excel de PMT e de DE passaram para PostgreSQL. Os nivelamentos e os planos de implantação deixaram de usar SQLite na fase 9.",
-      "validacao_final": "nao_iniciado"
+      "submodulo": "ALIZÉ",
+      "repositorios_servicos": ["calculs_repository.py", "api/calculs.py", "app/services/alize_*.py"],
+      "tabelas": ["core.calculations", "core.alize_projects", "core.alize_layers", "core.alize_criteria", "core.ref_alize_etudes", "core.ref_alize_couches", "core.ref_alize_criteres", "core.ref_materiaux_labo"],
+      "estado": "parcialmente_validado",
+      "cobertura_codigos": {
+        "rotas_api_postgresql": ["listar", "consultar", "criar", "atualizar parâmetros", "catálogo", "pesquisa de referências", "run-complet", "ficha PDF", "duplicar", "eliminar"],
+        "calculo_no_servico_existente": ["run-complet"],
+        "por_abrir": ["ecrãs React", "carga especial", "Gel-Dégel", "Talren", "G3", "importação Excel das referências"]
+      },
+      "testes_leitura": "aprovado: identificadores e JSON de resultados iguais ao SQLite; a consulta não altera results_json nem updated_at",
+      "testes_escrita_rollback": "aprovado: criar estudo, conservar 7,77 na consulta, preencher parâmetros, executar o cálculo existente, gerar PDF e eliminar, tudo revertido",
+      "testes_integracao": "API /api/calculs usada por CalculsPage e CalculAlizePage",
+      "dependencias_sqlite": "nenhuma neste repositório",
+      "problemas_pendentes": "A igualdade do cálculo é de migração, sem validação científica. A abertura não grava. Uma gravação explícita continua a reescrever o JSON reconciliado. Não há bloqueio por estado. Gel-Dégel e Talren partilham a tabela e não têm motor próprio exercido. A migração legado do canvas, a pesquisa de pontos reais, os ecrãs sem browser e a proteção histórica parcial das fases anteriores continuam pendentes. G3, relatórios e dashboard continuam em SQLite.",
+      "validacao_final": "parcialmente_validado"
     },
     {
       "modulo": "Pilotagem",

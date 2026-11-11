@@ -17,6 +17,8 @@ Os ensaios, as medições e os resultados de desenvolvimento ficam de fora da ba
 
 As 79 relações históricas sem pai permanecem na Beta. A sua preservação nesta fase não decide o seu destino na produção.
 
+Os estudos ALIZÉ e as referências Excel importadas ficam por confirmar antes de qualquer destino de produção. Não foram classificados como dados reais aprovados. A futura produção não os transporta automaticamente.
+
 ## Resultados históricos
 
 Um resultado medido e o resultado calculado que foi gravado com ele devem conservar o valor da altura, mesmo que a fórmula, o coeficiente ou o arredondamento mudem depois.

@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.core.database import connect_db, ensure_ralab5_schema, get_db_path
+from app.core.database import connect_domain, ensure_ralab5_schema, get_db_path
 from app.models.calculs import (
     AlizeCriterionSchema,
     AlizeLayerSchema,
@@ -259,7 +259,7 @@ class CalculsRepository:
         ensure_ralab5_schema(self.db_path)
 
     def _connect(self):
-        return connect_db(self.db_path)
+        return connect_domain("core", self.db_path)
 
     def _next_reference(self, conn, type_calcul: str) -> str:
         year = datetime.utcnow().year
@@ -575,7 +575,7 @@ class CalculsRepository:
                 """
                 SELECT materiau AS code,
                        COUNT(*) AS usage_count,
-                       AVG(module_MPa) AS module_avg,
+                       AVG("module_MPa") AS module_avg,
                        AVG(epaisseur_cm) AS epaisseur_avg
                 FROM ref_alize_couches
                 WHERE TRIM(COALESCE(materiau, '')) <> ''
@@ -588,7 +588,7 @@ class CalculsRepository:
                 SELECT id,
                        famille,
                        produit_ou_reference AS label,
-                       module_E_MPa AS module,
+                       "module_E_MPa" AS module,
                        eps6_microdef AS eps6,
                        document,
                        formule,
@@ -605,7 +605,7 @@ class CalculsRepository:
                 """
                 SELECT plateforme AS classe,
                        COUNT(*) AS usage_count,
-                       AVG(module_pf_MPa) AS module_avg
+                       AVG("module_pf_MPa") AS module_avg
                 FROM ref_alize_etudes
                 WHERE TRIM(COALESCE(plateforme, '')) <> ''
                 GROUP BY plateforme
