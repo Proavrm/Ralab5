@@ -53,8 +53,9 @@ class PlanImplantationUpdatePayload(BaseModel):
 
 
 def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(get_db_path()))
-    conn.row_factory = sqlite3.Row
+    from app.core.database import connect_domain
+
+    conn = connect_domain("core", get_db_path())
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     return conn
@@ -589,7 +590,7 @@ def _now_sql() -> str:
 
 def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
     row = conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
         (table_name,),
     ).fetchone()
     return row is not None

@@ -311,7 +311,7 @@
       "testes_leitura": "aprovado: 48 folhas, 50 séries, 62 pontos e 11 camadas iguais ao SQLite; PA e PER encontrados em minúsculas e maiúsculas",
       "testes_escrita_rollback": "aprovado: criar PA, PER e DF, gravar o payload DF com média de eixo 21 e taxa 67, alterar o título e eliminar",
       "testes_integracao": "API POST, PUT e DELETE /feuilles-terrain, o mesmo PUT de payload usado pela folha DF",
-      "dependencias_sqlite": "pmt_essais, nivellements e plans_implantation continuam em SQLite",
+      "dependencias_sqlite": "nenhuma nestas rotas de folhas",
       "problemas_pendentes": "PA e PER não têm folha dedicada: o título gravado é o próprio código. Os ecrãs e os calculadores PL, PLD, FWD, DE e PMT não foram executados.",
       "validacao_final": "parcialmente_validado"
     },
@@ -331,8 +331,26 @@
       "testes_leitura": "aprovado: identificadores e resultats_json dos 9 PMT iguais ao SQLite; folhas e pré-visualização Excel relidas",
       "testes_escrita_rollback": "aprovado: gravar PL, PLD, FWD e DE, fotografia temporária, runtime PMT, importação PMT e DE, e repetição dos mesmos ficheiros, tudo revertido",
       "testes_integracao": "API de folhas, fotografias, /pmt-essais, /import-essais-pmt e /import-essais-de; ficheiro vazio, extensão inválida, Excel ilegível, folha ausente e data ausente recusados",
-      "dependencias_sqlite": "nivellements.py e plans_implantation.py",
+      "dependencias_sqlite": "nenhuma nestas rotas de calculador",
       "problemas_pendentes": "A consulta e a gravação sem alteração conservam o resultado gravado. A sincronização não recalcula um resumo já guardado e não altera um ensaio protegido. A reimportação SC do mesmo ficheiro não cria outro registo; um ficheiro diferente perante uma folha protegida responde 409. Um SC editável com outro ficheiro ainda pode criar outra folha. Não há versão de fórmula. Os ecrãs não foram abertos.",
+      "validacao_final": "parcialmente_validado"
+    },
+    {
+      "modulo": "Terreno",
+      "submodulo": "Nivelamentos e planos de implantação",
+      "repositorios_servicos": ["api/nivellements.py", "api/plans_implantation.py"],
+      "tabelas": ["core.nivellements", "core.nivellement_points", "core.plans_implantation", "core.plan_implantation_points", "core.points_terrain"],
+      "estado": "parcialmente_validado",
+      "cobertura_codigos": {
+        "rotas_api_postgresql": ["listar", "consultar", "criar", "atualizar", "eliminar", "ensure", "cota Z", "canvas", "lista de imagens"],
+        "sem_formula_no_servidor": ["nivelamento", "plano de implantação"],
+        "por_abrir": ["ecrãs React", "migração automática do canvas legado", "ligação de ponto real no canvas", "pesquisa de pontos"]
+      },
+      "testes_leitura": "aprovado: identificadores, referências e payload_json iguais ao SQLite; a consulta não altera payload nem updated_at",
+      "testes_escrita_rollback": "aprovado: criar plano e nivelamento, gravar cota 7,77, alterar para 8,25, canvas virtual e eliminar, tudo revertido",
+      "testes_integracao": "API /api/nivellements e /api/plans-implantation, com affaire, demande, campanha, intervenção e folha PL",
+      "dependencias_sqlite": "nenhuma nestas duas rotas",
+      "problemas_pendentes": "Não há fórmula no servidor nem estado protegido próprio. A cota 7,77 permanece na consulta e só muda num PATCH explícito. A página do canvas pode gravar uma migração legado ao abrir, quando a folha ainda não tem canvas próprio. Essa página não foi aberta. A lista de imagens do plano de prova veio vazia e nenhum ficheiro foi escrito.",
       "validacao_final": "parcialmente_validado"
     },
     {
@@ -371,7 +389,7 @@
       "testes_escrita_rollback": "não executado",
       "testes_integracao": "não executado",
       "dependencias_sqlite": "connect_db",
-      "problemas_pendentes": "As fórmulas ALIZÉ não foram executadas. A leitura, a gravação runtime e a importação Excel de PMT e de DE passaram para PostgreSQL. Os nivelamentos e os planos de implantação continuam em SQLite.",
+      "problemas_pendentes": "As fórmulas ALIZÉ não foram executadas. A leitura, a gravação runtime e a importação Excel de PMT e de DE passaram para PostgreSQL. Os nivelamentos e os planos de implantação deixaram de usar SQLite na fase 9.",
       "validacao_final": "nao_iniciado"
     },
     {

@@ -216,3 +216,17 @@ A importação SC usa a mesma ligação. A pré-visualização e a materializaç
 O auxiliar de apresentação foi executado em Node: 7,77 permanece visível enquanto não há edição, e o cálculo novo aparece depois da edição. Os ecrãs React não foram abertos. Uma interface ligada a PostgreSQL teria de escrever fora de uma transação revertida, e `ralab5_beta` tem de permanecer vazia.
 
 `tests/test_postgres_phase8d.py` tem 1 teste aprovado. Com os 28 anteriores, o conjunto fica em 29 testes aprovados, sem falhas, em 58,54 segundos. A proteção histórica não fica completa: os ecrãs não foram percorridos, um SC editável com outro ficheiro pode criar outra folha, e não há versão de fórmula. A migração dos ensaios não fica completa.
+
+## Fase 9 — nivelamentos e planos de implantação
+
+Ponto de recuperação anterior a esta fase: `d4906e3`, etiqueta `beta-postgres-formulaires-sync-sc-2026-11-11`. Esse commit contém a fase 8D. O `c963d96` contém a fase 8C e não contém a 8D. O ramo é `beta/0.1.0-postgresql`. O RaLab5 original não foi modificado. O motor predefinido continua SQLite.
+
+Os dois módulos não têm fórmula no servidor. A base guarda a ficha, o JSON e as cotas. A consulta de um nivelamento e de um plano não altera `payload_json` nem `updated_at`. A cota 7,77 permanece depois da consulta e só muda para 8,25 num PATCH explícito. Repetir a criação automática para a mesma intervenção devolve a mesma ficha. Não foi acrescentado um estado protegido: estas fichas nascem em « Brouillon » e o código existente não aplica « Validé technique », « Émis » nem « Refusé ».
+
+As rotas usadas pelo frontend passaram para `connect_domain("core")`: listar, consultar, criar, atualizar e eliminar nivelamentos; atualizar a cota; criar a ficha em falta para uma intervenção; e, nos planos, listar, consultar, criar, atualizar, eliminar, gravar o canvas e listar as imagens. A verificação de existência das tabelas passou a usar a consulta já traduzida para PostgreSQL. Não há importação nem exportação Excel nestes dois módulos.
+
+A comparação só de leitura mostrou os mesmos identificadores, referências e `payload_json` no SQLite e no PostgreSQL. A escrita correu em `ralab5_beta_test`, dentro de uma transação revertida, sobre uma cadeia descartável affaire, demande, campanha, intervenção e folha PL. A lista de imagens do plano de prova veio vazia. Nenhum ficheiro em `storage` foi criado nem alterado.
+
+A página do canvas contém uma migração legado que pode gravar ao abrir, quando a folha selecionada ainda não tem canvas próprio. Essa página não foi aberta. A pesquisa de pontos e a ligação de um ponto real no canvas também não foram executadas. Por isso o módulo fica parcialmente validado.
+
+`tests/test_postgres_phase9.py` tem 1 teste aprovado. Com os 29 anteriores, o conjunto fica em 30 testes aprovados, sem falhas, em 53,01 segundos. São testes de API. Os ecrãs não foram abertos. ALIZÉ, G3, relatórios e dashboard continuam por migrar e não foram iniciados.
