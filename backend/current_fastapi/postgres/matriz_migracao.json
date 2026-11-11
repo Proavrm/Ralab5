@@ -355,16 +355,21 @@
     },
     {
       "modulo": "Documentos",
-      "submodulo": "Relatórios, comptes rendus e geração documental",
-      "repositorios_servicos": [],
-      "tabelas": ["core"],
-      "estado": "nao_iniciado",
-      "testes_leitura": "não executado",
-      "testes_escrita_rollback": "não executado",
-      "testes_integracao": "não executado",
-      "dependencias_sqlite": "sqlite3.connect",
-      "problemas_pendentes": "Nenhum relatório foi gerado nesta fase.",
-      "validacao_final": "nao_iniciado"
+      "submodulo": "Relatórios, comptes rendus e notas técnicas",
+      "repositorios_servicos": ["api/rapports_validation.py", "avis_technique_repository.py", "avis_technique_bindings.py"],
+      "tabelas": ["core.essais", "core.feuilles_terrain", "core.pmt_essais", "core.echantillons", "core.avis_templates", "core.avis_instances"],
+      "estado": "parcialmente_validado",
+      "cobertura_codigos": {
+        "rotas_api_postgresql": ["listar validação", "pré-visualizar sem escrita", "gravar estado", "nota técnica", "bindings", "docx em memória"],
+        "apresentacao_no_browser": ["páginas Rapport* leem os resultados já gravados"],
+        "por_abrir": ["ecrãs React", "G3008", "pré-visualização G3 que marca o livrable", "emissão por correio"]
+      },
+      "testes_leitura": "aprovado: resultados de ensaios, folhas, PMT e conteúdos das notas iguais ao SQLite; a listagem e a pré-visualização não alteram o resultado",
+      "testes_escrita_rollback": "aprovado: o estado À valider conserva 7,77; uma nota com 7,77 mantém o conteúdo ao abrir, ao mudar o título e ao gerar o docx",
+      "testes_integracao": "API /api/rapports/validation e /api/avis-technique",
+      "dependencias_sqlite": "nenhuma nestas rotas; os scripts tools de reconstrução de avisos continuam em SQLite e não são chamados pela API",
+      "problemas_pendentes": "As páginas de relatório não têm persistência própria: mostram o JSON já gravado. A pré-visualização da validação não escreve. A pré-visualização de um livrable G3 continua a marcá-lo como gerado; o objetivo é o código existente e não foi alterado. Não há versões de documento. Os ecrãs não foram abertos. Continuam pendentes o canvas legado, a pesquisa de pontos, a carga especial e a proteção histórica parcial.",
+      "validacao_final": "parcialmente_validado"
     },
     {
       "modulo": "Estudos",

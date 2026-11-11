@@ -21,6 +21,8 @@ Os estudos ALIZÉ e as referências Excel importadas ficam por confirmar antes d
 
 As missões G3 existentes também ficam por confirmar. Não foram classificadas como estudos reais aprovados e não serão transportadas automaticamente para a produção.
 
+Os relatórios, as notas técnicas e os livrables gerados a partir destes ensaios e estudos ficam na mesma classificação. A futura produção não os herda automaticamente.
+
 ## Resultados históricos
 
 Um resultado medido e o resultado calculado que foi gravado com ele devem conservar o valor da altura, mesmo que a fórmula, o coeficiente ou o arredondamento mudem depois.

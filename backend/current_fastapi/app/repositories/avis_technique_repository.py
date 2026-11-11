@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.core.database import connect_db, get_db_path
+from app.core.database import connect_domain, get_db_path
 from app.models.avis_technique import (
     AvisInstanceCreateSchema,
     AvisInstanceUpdateSchema,
@@ -47,9 +47,7 @@ SEED_DIR = Path(__file__).resolve().parents[1] / "data" / "avis_templates"
 
 class AvisTechniqueRepository:
     def _connect(self) -> sqlite3.Connection:
-        conn = connect_db(get_db_path())
-        conn.row_factory = sqlite3.Row
-        return conn
+        return connect_domain("core", get_db_path())
 
     # ── Templates ──────────────────────────────────────────────────────────
 
