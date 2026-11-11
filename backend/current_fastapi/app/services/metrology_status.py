@@ -441,9 +441,9 @@ def current_alerts(conn, *, days: int = 60, today: Optional[date] = None) -> lis
 
 
 def fetch_status(**kwargs) -> list[dict]:
-    from app.core.database import connect_db
+    from app.core.database import connect_domain, get_db_path
 
-    conn = connect_db()
+    conn = connect_domain("core", get_db_path())
     try:
         rows = list_status(conn, **kwargs)
     finally:

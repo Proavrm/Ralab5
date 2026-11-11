@@ -9,7 +9,7 @@ import pytest
 
 from app.core.database import connect_db
 from app.core.db_engine import PostgresAccessError
-from app.core.domain_connection import open_domain, translate_sql, use_bound_connection
+from app.core.domain_connection import named_placeholders, open_domain, translate_sql, use_bound_connection
 from app.core.postgres_engine import get_engine
 from app.repositories.campaign_type_catalog_repository import CampaignTypeCatalogRepository
 from app.repositories.dst_repository import DstRepository
@@ -65,6 +65,17 @@ def test_translate_sqlite_phrases_used_by_transversal_modules():
     assert "NOCASE" not in ordered
     wide = "SELECT " + ", ".join(f'"col{i}"' for i in range(80)) + ' FROM dst ORDER BY "id" DESC'
     assert translate_sql(wide)[0] == wide
+    exists, exists_params = translate_sql(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'qualite_normes'"
+    )
+    assert exists == (
+        "SELECT 1 FROM information_schema.tables "
+        "WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name = %s"
+    )
+    assert exists_params == ("qualite_normes",)
+    named = named_placeholders(translate_sql("INSERT INTO qsse_records (run_id, title) VALUES (:run_id, :title)")[0])
+    assert named == "INSERT INTO qsse_records (run_id, title) VALUES (%(run_id)s, %(title)s)"
+    assert named_placeholders("SELECT ' :title '") == "SELECT ' :title '"
     created, _ = translate_sql(
         "CREATE TABLE IF NOT EXISTS sample (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE COLLATE NOCASE, created_at TEXT DEFAULT (datetime('now')))"
     )

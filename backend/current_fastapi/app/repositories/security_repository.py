@@ -73,7 +73,7 @@ class SecurityRepository:
         from app.core.domain_connection import bound_connection, open_domain
 
         bound = bound_connection()
-        if bound is not None:
+        if bound is not None and getattr(bound, "domain", None) == "security":
             self._ensure_schema_updates(bound)
             return bound
         if selected_engine() == "sqlite" and not self.db_path.exists():

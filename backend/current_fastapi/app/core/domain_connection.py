@@ -32,6 +32,14 @@ _SQLITE_MASTER = re.compile(
     r"""SELECT\s+name\s+FROM\s+sqlite_master\s+WHERE\s+type\s*=\s*(?:'table'|"table")""",
     re.IGNORECASE,
 )
+_SQLITE_MASTER_EXISTS = re.compile(
+    r"""SELECT\s+1\s+FROM\s+sqlite_master\s+WHERE\s+type\s*=\s*'table'\s+AND\s+name\s*=\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|\?)""",
+    re.IGNORECASE,
+)
+_TABLE_EXISTS_SQL = (
+    "SELECT 1 FROM information_schema.tables "
+    "WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name = %s"
+)
 _TABLE_INFO_SQL = """
 SELECT
     columns.ordinal_position - 1 AS cid,
@@ -77,6 +85,11 @@ def translate_sql(sql: str) -> tuple[str, tuple | None]:
     if table_info:
         name = table_info.group(1)
         return _TABLE_INFO_SQL, (name, name)
+    exists = _SQLITE_MASTER_EXISTS.search(sql)
+    if exists:
+        if exists.group(1):
+            return _TABLE_EXISTS_SQL, (exists.group(1),)
+        return _TABLE_EXISTS_SQL, None
     if _SQLITE_MASTER.search(sql):
         sql = _SQLITE_MASTER.sub(
             "SELECT table_name AS name FROM information_schema.tables "
@@ -105,6 +118,44 @@ def translate_sql(sql: str) -> tuple[str, tuple | None]:
         if not re.search(r"\bON\s+CONFLICT\b", sql, flags=re.IGNORECASE):
             sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
     return _placeholders(sql), None
+
+
+def named_placeholders(sql: str) -> str:
+    """Converte os marcadores `:nome` do SQLite para `%(nome)s`.
+
+    Aplica-se depois de `_placeholders`, para o `%` introduzido não ser duplicado.
+    `::` e o texto dentro de aspas ficam intactos.
+    """
+    output: list[str] = []
+    index = 0
+    quote = ""
+    while index < len(sql):
+        character = sql[index]
+        if quote:
+            output.append(character)
+            if character == quote:
+                if index + 1 < len(sql) and sql[index + 1] == quote:
+                    output.append(sql[index + 1])
+                    index += 2
+                    continue
+                quote = ""
+            index += 1
+            continue
+        if character in {"'", '"'}:
+            quote = character
+            output.append(character)
+            index += 1
+            continue
+        if character == ":" and index + 1 < len(sql) and (sql[index + 1].isalpha() or sql[index + 1] == "_"):
+            end = index + 1
+            while end < len(sql) and (sql[end].isalnum() or sql[end] == "_"):
+                end += 1
+            output.append(f"%({sql[index + 1:end]})s")
+            index = end
+            continue
+        output.append(character)
+        index += 1
+    return "".join(output)
 
 
 def _placeholders(sql: str) -> str:
@@ -202,16 +253,24 @@ class CompatCursor:
     def fetchone(self) -> CompatRow | None:
         return self._rows.pop(0) if self._rows else None
 
+    def __iter__(self):
+        return iter(self._rows)
+
 
 class PostgresDomainConnection:
-    def __init__(self, raw, *, rollback_on_success: bool):
+    def __init__(self, raw, *, rollback_on_success: bool, domain: str):
         self._raw = raw
         self._rollback_on_success = rollback_on_success
+        self.domain = domain
         self.row_factory = None
 
     def execute(self, sql: str, params=None) -> CompatCursor:
         translated, replacement = translate_sql(sql)
-        arguments = replacement if replacement is not None else tuple(params or ())
+        if isinstance(params, dict):
+            translated = named_placeholders(translated)
+            arguments = params
+        else:
+            arguments = replacement if replacement is not None else tuple(params or ())
         cursor = self._raw.execute(translated, arguments)
         columns = [item.name for item in cursor.description] if cursor.description else []
         rows = [CompatRow(columns, tuple(row)) for row in cursor.fetchall()] if columns else []
@@ -221,9 +280,15 @@ class PostgresDomainConnection:
         translated, replacement = translate_sql(sql)
         if replacement is not None:
             raise PostgresAccessError("executemany não se aplica a uma frase PRAGMA.")
+        rows = list(seq)
+        if rows and isinstance(rows[0], dict):
+            translated = named_placeholders(translated)
+            payload = rows
+        else:
+            payload = [tuple(params) for params in rows]
         cursor = self._raw.cursor()
         try:
-            cursor.executemany(translated, [tuple(params) for params in seq])
+            cursor.executemany(translated, payload)
             rowcount = cursor.rowcount
         finally:
             cursor.close()
@@ -279,6 +344,8 @@ class ReusedConnection:
 
     def __init__(self, connection: PostgresDomainConnection):
         self._connection = connection
+        self.domain = connection.domain
+        self.row_factory = None
 
     def execute(self, sql: str, params=None) -> CompatCursor:
         return self._connection.execute(sql, params)
@@ -348,11 +415,15 @@ def open_domain(domain: str, sqlite_path: Path | str | None = None, *, purpose: 
     raw = get_engine(chosen).raw_connection()
     try:
         name = raw.execute("SELECT current_database()").fetchone()[0]
-        allowed = name == "ralab5_beta_test" or os.environ.get("RALAB_ALLOW_DEV_DATABASE") == "1"
+        allowed = (
+            name == "ralab5_beta_test"
+            or name.startswith("ralab5_beta_tmp_")
+            or os.environ.get("RALAB_ALLOW_DEV_DATABASE") == "1"
+        )
         if not allowed:
-            raise PostgresAccessError(f"Esta fase só aceita ralab5_beta_test; recebeu {name}.")
+            raise PostgresAccessError(f"Esta fase só aceita ralab5_beta_test ou uma base temporária; recebeu {name}.")
         raw.execute(f"SET search_path TO {SCHEMAS[domain]}, public")
     except Exception:
         raw.close()
         raise
-    return PostgresDomainConnection(raw, rollback_on_success=rollback)
+    return PostgresDomainConnection(raw, rollback_on_success=rollback, domain=domain)

@@ -31,11 +31,9 @@ from app.services.metrology_status import (
 
 
 def _get_db():
-    path = get_db_path()
-    con = sqlite3.connect(str(path))
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA foreign_keys = ON")
-    return con
+    from app.core.database import connect_domain
+
+    return connect_domain("core", get_db_path())
 
 
 def _today() -> str:
@@ -88,7 +86,7 @@ class EquipmentRepository:
         """
         params = []
         if search:
-            sql += " AND (e.code LIKE ? OR e.label LIKE ? OR e.serial_number LIKE ? OR COALESCE(e.equipment_type, '') LIKE ?)"
+            sql += " AND (LOWER(COALESCE(e.code, '')) LIKE LOWER(?) OR LOWER(COALESCE(e.label, '')) LIKE LOWER(?) OR LOWER(COALESCE(e.serial_number, '')) LIKE LOWER(?) OR LOWER(COALESCE(e.equipment_type, '')) LIKE LOWER(?))"
             q = f"%{search}%"; params += [q, q, q, q]
         if category: sql += " AND e.category = ?"; params.append(category)
         if status:   sql += " AND e.status = ?";   params.append(status)
@@ -724,7 +722,7 @@ class ProcedureRepository:
         sql = "SELECT * FROM qualite_procedures WHERE 1=1"
         params = []
         if search:
-            sql += " AND (code LIKE ? OR title LIKE ? OR owner LIKE ?)"
+            sql += " AND (LOWER(COALESCE(code, '')) LIKE LOWER(?) OR LOWER(COALESCE(title, '')) LIKE LOWER(?) OR LOWER(COALESCE(owner, '')) LIKE LOWER(?))"
             q = f"%{search}%"; params += [q, q, q]
         if family: sql += " AND technical_family=?"; params.append(family)
         if status: sql += " AND status=?"; params.append(status)
@@ -785,7 +783,7 @@ class StandardRepository:
         sql = "SELECT * FROM qualite_standards WHERE 1=1"
         params = []
         if search:
-            sql += " AND (code LIKE ? OR title LIKE ? OR issuer LIKE ?)"
+            sql += " AND (LOWER(COALESCE(code, '')) LIKE LOWER(?) OR LOWER(COALESCE(title, '')) LIKE LOWER(?) OR LOWER(COALESCE(issuer, '')) LIKE LOWER(?))"
             q = f"%{search}%"; params += [q, q, q]
         if family: sql += " AND technical_family=?"; params.append(family)
         if status: sql += " AND status=?"; params.append(status)
@@ -837,7 +835,7 @@ class NcRepository:
     def _next_ref(self, con) -> str:
         year = date.today().year
         row = con.execute(
-            "SELECT COUNT(*) as n FROM qualite_nc WHERE reference LIKE ?",
+            "SELECT COUNT(*) as n FROM qualite_nc WHERE LOWER(COALESCE(reference, '')) LIKE LOWER(?)",
             [f"NC-{year}-%"]
         ).fetchone()
         return f"NC-{year}-{(row['n'] or 0) + 1:04d}"
@@ -862,7 +860,7 @@ class NcRepository:
         sql = "SELECT * FROM qualite_nc WHERE 1=1"
         params = []
         if search:
-            sql += " AND (reference LIKE ? OR title LIKE ? OR owner LIKE ?)"
+            sql += " AND (LOWER(COALESCE(reference, '')) LIKE LOWER(?) OR LOWER(COALESCE(title, '')) LIKE LOWER(?) OR LOWER(COALESCE(owner, '')) LIKE LOWER(?))"
             q = f"%{search}%"; params += [q, q, q]
         if status:      sql += " AND status=?";      params.append(status)
         if severity:    sql += " AND severity=?";    params.append(severity)

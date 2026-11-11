@@ -1605,8 +1605,27 @@ def connect_db(db_path: Path | None = None) -> sqlite3.Connection:
     return conn
 
 
-def connect_qsse_db(db_path: Path | None = None) -> sqlite3.Connection:
-    return connect_db(db_path or get_qsse_db_path())
+def connect_domain(domain: str, db_path: Path | None = None):
+    """Abre o schema PostgreSQL do domínio, ou o SQLite correspondente.
+
+    Com RALAB_DB_ENGINE=postgres nunca abre um ficheiro SQLite. Uma transação
+    já vinculada é reutilizada para o commit do pedido poder ser anulado.
+    """
+    from app.core.db_engine import selected_engine
+    from app.core.domain_connection import bound_connection, open_domain
+
+    bound = bound_connection()
+    if bound is not None and getattr(bound, "domain", None) == domain:
+        return bound
+    if selected_engine() == "postgres":
+        return open_domain(domain, db_path)
+    if domain == "qsse":
+        return connect_db(db_path or get_qsse_db_path())
+    return connect_db(db_path or get_db_path())
+
+
+def connect_qsse_db(db_path: Path | None = None):
+    return connect_domain("qsse", db_path or get_qsse_db_path())
 
 
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
@@ -2106,6 +2125,10 @@ def _seed_alize_material_properties(conn: sqlite3.Connection) -> None:
 
 def ensure_ralab5_schema(db_path: Path | None = None) -> Path:
     path = db_path or get_db_path()
+    from app.core.db_engine import selected_engine
+
+    if selected_engine() == "postgres":
+        return path
     with connect_db(path) as conn:
         conn.executescript(RST_CORE_DDL)
         conn.executescript(PASSATION_DDL)
@@ -2462,6 +2485,15 @@ def _seed_qsse_default_meetings(conn) -> None:
 
 def ensure_qsse_schema(db_path: Path | None = None) -> Path:
     path = db_path or get_qsse_db_path()
+    from app.core.db_engine import PostgresAccessError, selected_engine
+
+    if selected_engine() == "postgres":
+        from app.core.domain_connection import relation_exists
+
+        with connect_qsse_db(path) as conn:
+            if not relation_exists(conn, "qsse_records"):
+                raise PostgresAccessError("O schema qsse não contém qsse_records.")
+        return path
     with connect_qsse_db(path) as conn:
         conn.executescript(QSSE_IMPORT_DDL)
         _seed_qsse_default_meetings(conn)

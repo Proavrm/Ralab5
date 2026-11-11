@@ -22,10 +22,10 @@ _COLUMNS = (
 )
 
 
-def _db() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(get_db_path()))
-    conn.row_factory = sqlite3.Row
-    return conn
+def _db():
+    from app.core.database import connect_domain
+
+    return connect_domain("core", get_db_path())
 
 
 def _clean(value):

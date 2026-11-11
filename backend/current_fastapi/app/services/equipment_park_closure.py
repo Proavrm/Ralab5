@@ -55,7 +55,9 @@ def pending_review_reason(code: str) -> str:
 def build_park_closure(site_scope: str = "SP") -> dict:
     """Résumé de clôture. Ne modifie aucun matériel."""
     scope = str(site_scope or "SP").strip().upper()
-    conn = sqlite3.connect(str(get_db_path()))
+    from app.services.equipment_inventory_reprise import _open_core
+
+    conn, _own = _open_core()
     conn.row_factory = sqlite3.Row
     try:
         apply_equipment_reprise_schema(conn)

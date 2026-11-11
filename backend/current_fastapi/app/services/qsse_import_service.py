@@ -24,7 +24,7 @@ from typing import Any, Iterable, Optional
 
 import openpyxl
 
-from app.core.database import get_qsse_db_path
+from app.core.database import connect_qsse_db, get_qsse_db_path
 
 
 IGNORE_SHEETS = {
@@ -103,7 +103,7 @@ class QsseImportService:
 
     def status(self) -> dict[str, Any]:
         self._ensure_schema()
-        with sqlite3.connect(self.db_path) as conn:
+        with connect_qsse_db(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             run_count = conn.execute("SELECT COUNT(*) FROM qsse_import_runs").fetchone()[0]
             record_count = conn.execute("SELECT COUNT(*) FROM qsse_records").fetchone()[0]
@@ -144,7 +144,7 @@ class QsseImportService:
             "sources": [],
         }
 
-        with sqlite3.connect(self.db_path) as conn:
+        with connect_qsse_db(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             for source in sources:
                 result = self._import_single_source(conn, source, replace_existing=replace_existing)

@@ -116,8 +116,12 @@ def months_for_phase(phase: str) -> int:
 
 
 def _ensure(conn) -> None:
+    from app.core.db_engine import selected_engine
+    from app.core.domain_connection import relation_exists
     from app.services.metrology_migration import _ensure_column
 
+    if selected_engine() == "postgres" and relation_exists(conn, "qualite_metrology_plan_phase"):
+        return
     conn.executescript(_SCHEMA)
     for table in ("qualite_metrology_plan", "qualite_metrology_reference"):
         _ensure_column(conn, table, "initial_periodicity_months", "INTEGER")

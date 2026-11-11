@@ -15,6 +15,23 @@ from openpyxl import load_workbook
 from app.core.database import get_db_path
 from app.models.qualite import STATUTS_EQ
 from app.core.database import _ensure_column
+
+
+def _refuse_sqlite_backup_write() -> None:
+    from app.core.db_engine import PostgresAccessError, selected_engine
+
+    if selected_engine() == "postgres":
+        raise PostgresAccessError(
+            "Cette reprise sauvegarde un fichier SQLite. Elle n'est pas exécutée sur PostgreSQL."
+        )
+
+
+def _open_core(conn=None):
+    if conn is not None:
+        return conn, False
+    from app.core.database import connect_domain
+
+    return connect_domain("core", get_db_path()), True
 from app.services.equipment_type_catalog import explain_equipment_type, fold_text, suggest_equipment_type
 from app.services.metrology_check_catalog import sources_dir
 
@@ -101,6 +118,10 @@ class InventoryRepriseError(Exception):
 
 
 def apply_equipment_reprise_schema(conn: sqlite3.Connection) -> None:
+    from app.core.db_engine import selected_engine
+
+    if selected_engine() == "postgres":
+        return
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS qualite_equipment_reprise_backup (
@@ -482,8 +503,7 @@ def _filters(item: dict) -> list[str]:
 def build_preview(path: Path | None = None, conn: sqlite3.Connection | None = None, site_scope: str | None = "SP") -> dict:
     scope, source = resolve_reprise_source(site_scope, path)
     rows = read_inventory_rows(source)
-    own = conn is None
-    db = conn or sqlite3.connect(str(get_db_path()))
+    db, own = _open_core(conn)
     db.row_factory = sqlite3.Row
     try:
         context = _load_context(db)
@@ -888,6 +908,8 @@ def _ensure_backup(conn: sqlite3.Connection, applied_by: Optional[str]) -> int:
 
 
 def apply_reprise(decisions: list[dict], *, safe_only: bool = False, confirmed: bool = False, applied_by: Optional[str] = None, path: Path | None = None, equipment_ids: list[int] | None = None) -> dict:
+    if confirmed:
+        _refuse_sqlite_backup_write()
     preview = build_preview(path)
     selected = set(equipment_ids or []) or None
     changes, excluded = _planned_changes(preview, safe_only=safe_only, decisions=decisions, equipment_ids=selected)
@@ -1173,6 +1195,7 @@ def rollback_batch(batch_code: str) -> dict:
 
 
 def rollback_reprise() -> dict:
+    _refuse_sqlite_backup_write()
     conn = sqlite3.connect(str(get_db_path()))
     conn.row_factory = sqlite3.Row
     try:

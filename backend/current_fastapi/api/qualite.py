@@ -881,8 +881,9 @@ def equipment_candidates(role: str = Query(...), on_date: Optional[str] = Query(
             parsed = date_cls.fromisoformat(on_date[:10])
         except ValueError as exc:
             raise HTTPException(400, "Date d'évaluation invalide.") from exc
-    conn = sqlite3.connect(str(get_db_path()))
-    conn.row_factory = sqlite3.Row
+    from app.core.database import connect_domain
+
+    conn = connect_domain("core", get_db_path())
     try:
         return list_candidates(conn, role, on_date=parsed)
     finally:
@@ -1026,9 +1027,9 @@ def change_metrology_plan_phase(
     actor = _optional_validator(authorization)
     if not actor:
         raise HTTPException(400, "Utilisateur non identifié.")
-    from app.core.database import connect_db
+    from app.core.database import connect_domain, get_db_path
 
-    conn = connect_db()
+    conn = connect_domain("core", get_db_path())
     try:
         change_plan_phase(conn, uid, data.phase, data.reason, actor)
     except StagedFrequencyError as exc:
@@ -1287,8 +1288,9 @@ def compatible_check_templates(uid: int, plan_id: Optional[int] = Query(None)):
 
 @router.get("/equipment/{uid}/usability")
 def equipment_usability(uid: int):
-    conn = sqlite3.connect(str(get_db_path()))
-    conn.row_factory = sqlite3.Row
+    from app.core.database import connect_domain
+
+    conn = connect_domain("core", get_db_path())
     try:
         row = assess_equipment(conn, uid)
     finally:

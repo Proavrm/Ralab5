@@ -248,8 +248,9 @@ def build_type_qualification(path: Path | None = None, conn: sqlite3.Connection 
     """Regroupe les matériels sans type. N'écrit rien."""
     source = path or inventory_path()
     rows = read_inventory_rows(source)
-    own = conn is None
-    db = conn or sqlite3.connect(str(get_db_path()))
+    from app.services.equipment_inventory_reprise import _open_core
+
+    db, own = _open_core(conn)
     db.row_factory = sqlite3.Row
     try:
         equipment = [
@@ -539,6 +540,9 @@ def apply_type_group(
     }
     if not confirmed:
         return plan
+    from app.services.equipment_inventory_reprise import _refuse_sqlite_backup_write
+
+    _refuse_sqlite_backup_write()
     conn = sqlite3.connect(str(get_db_path()))
     conn.row_factory = sqlite3.Row
     try:
@@ -636,6 +640,10 @@ def plan_validated_types(path: Path | None = None) -> dict:
 
 def apply_validated_types(*, confirmed: bool = False, applied_by: Optional[str] = None, path: Path | None = None, site_scope: str = "SP") -> dict:
     """Écrit un seul lot de types. Aucun autre champ n'est modifié."""
+    if confirmed:
+        from app.services.equipment_inventory_reprise import _refuse_sqlite_backup_write
+
+        _refuse_sqlite_backup_write()
     plan = plan_validated_types(path)
     public = {key: value for key, value in plan.items() if key != "selected"}
     if not confirmed:
@@ -781,7 +789,9 @@ def plan_sieve_types(path: Path | None = None) -> dict:
     for row in read_inventory_rows(source):
         inventory_rows.setdefault(norm_code(row["code"]), []).append(row.get("model_name") or "")
     etalonnage = _etalonnage_models(source)
-    conn = sqlite3.connect(str(get_db_path()))
+    from app.services.equipment_inventory_reprise import _open_core
+
+    conn, _own = _open_core()
     conn.row_factory = sqlite3.Row
     try:
         equipment = [
@@ -874,6 +884,10 @@ def plan_sieve_types(path: Path | None = None) -> dict:
 
 def apply_sieve_types(*, confirmed: bool = False, applied_by: Optional[str] = None, path: Path | None = None, site_scope: str = "SP") -> dict:
     """Écrit les 140 types de tamis validés. Aucun autre champ métier n'est modifié."""
+    if confirmed:
+        from app.services.equipment_inventory_reprise import _refuse_sqlite_backup_write
+
+        _refuse_sqlite_backup_write()
     plan = plan_sieve_types(path)
     public = {key: value for key, value in plan.items() if key != "items"}
     if not confirmed:
