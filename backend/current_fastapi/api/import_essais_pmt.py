@@ -12,6 +12,10 @@ import openpyxl
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from app.core.database import get_db_path
+from app.services.feuille_rapport_validation_service import (
+    LOCKED_RAPPORT_STATUSES,
+    is_feuille_rapport_locked,
+)
 from api.import_essais_base import (
     _resolve_affaire_context,
     ensure_hierarchy,
@@ -66,6 +70,71 @@ def _ensure_pmt_campaign_link(conn: sqlite3.Connection, campagne_id: int) -> Non
             "PMT — " + _clean(campagne["label"]),
         ),
     )
+
+
+def _same_measure(left: Any, right: Any) -> bool:
+    if left in (None, "") and right in (None, ""):
+        return True
+    try:
+        return round(float(left), 4) == round(float(right), 4)
+    except (TypeError, ValueError):
+        return _clean(left) == _clean(right)
+
+
+def _pmt_payload(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    text = _clean(raw)
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _pmt_protected(row: sqlite3.Row) -> bool:
+    if is_feuille_rapport_locked(_pmt_payload(row["resultats_json"])):
+        return True
+    return _clean(row["statut"]) in LOCKED_RAPPORT_STATUSES
+
+
+def _pmt_results_match(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    summary: dict[str, Any],
+    points: list[dict[str, Any]],
+    seuil: Any,
+) -> bool:
+    expected = {
+        "pmt_moyenne_mm": summary.get("pmt_moyenne_mm"),
+        "pmt_min_mm": summary.get("pmt_min_mm"),
+        "pmt_max_mm": summary.get("pmt_max_mm"),
+        "nombre_essais": summary.get("nombre_essais"),
+        "seuil_pmt_min_mm": seuil,
+    }
+    if not all(_same_measure(row[column], value) for column, value in expected.items()):
+        return False
+    stored = conn.execute(
+        """
+        SELECT ordre, numero_essai, diametre_moyen_tache_mm, profondeur_macrotexture_mm
+        FROM pmt_essais_points
+        WHERE pmt_id = ?
+        ORDER BY ordre, id
+        """,
+        (int(row["id"]),),
+    ).fetchall()
+    if len(stored) != len(points):
+        return False
+    for current, incoming in zip(stored, points):
+        if _clean(current["numero_essai"]) != _clean(incoming.get("numero_essai")):
+            return False
+        if not _same_measure(current["diametre_moyen_tache_mm"], incoming.get("diametre_moyen_tache_mm")):
+            return False
+        if not _same_measure(current["profondeur_macrotexture_mm"], incoming.get("profondeur_macrotexture_mm")):
+            return False
+    return True
 
 
 def _clean(value: Any) -> str:
@@ -752,12 +821,58 @@ async def import_upload(
             affaire_id = int(affaire_context["selected"]["id"])
             existing_before_upsert = conn.execute(
                 """
-                SELECT id, demande_id, campaign_id, intervention_id, reference
+                SELECT id, demande_id, campaign_id, intervention_id, reference, statut, resultats_json,
+                       pmt_moyenne_mm, pmt_min_mm, pmt_max_mm, seuil_pmt_min_mm, nombre_essais
                 FROM pmt_essais
                 WHERE import_source_file = ? AND import_source_sheet = ?
                 """,
                 (sheet["import_source_file"], sheet["import_source_sheet"]),
             ).fetchone()
+            if existing_before_upsert and _pmt_protected(existing_before_upsert):
+                pmt_id = int(existing_before_upsert["id"])
+                if not _pmt_results_match(conn, existing_before_upsert, summary, points, sheet.get("seuil_pmt_min_mm")):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            f"Conflit PMT protégé ({_clean(existing_before_upsert['statut']) or 'validé'}): "
+                            f"la feuille {sheet['import_source_sheet']} diffère du résultat historique "
+                            "et n'a pas été modifiée."
+                        ),
+                    )
+                demande_link = existing_before_upsert["demande_id"]
+                affaire_link = None
+                if demande_link is not None:
+                    affaire_row = conn.execute(
+                        "SELECT affaire_rst_id FROM demandes WHERE id = ?",
+                        (int(demande_link),),
+                    ).fetchone()
+                    affaire_link = int(affaire_row["affaire_rst_id"]) if affaire_row and affaire_row["affaire_rst_id"] is not None else None
+                point_count = conn.execute(
+                    "SELECT COUNT(*) FROM pmt_essais_points WHERE pmt_id = ?",
+                    (pmt_id,),
+                ).fetchone()[0]
+                imported.append(
+                    {
+                        "pmt_id": pmt_id,
+                        "action": "unchanged",
+                        "affaire_id": affaire_link,
+                        "demande_id": demande_link,
+                        "campagne_id": existing_before_upsert["campaign_id"],
+                        "intervention_id": existing_before_upsert["intervention_id"],
+                        "sheet": sheet["import_source_sheet"],
+                        "reference": _clean(existing_before_upsert["reference"]),
+                        "date_essai": _clean(sheet.get("date_essai_debut")),
+                        "import_uid": sheet["import_uid"],
+                        "points_imported": int(point_count or 0),
+                        "hierarchy_created": {
+                            "affaire": False,
+                            "demande": False,
+                            "campagne": False,
+                            "intervention": False,
+                        },
+                    }
+                )
+                continue
 
             anchor_date = datetime.utcnow().date()
             date_text = _clean(sheet.get("date_essai_debut"))

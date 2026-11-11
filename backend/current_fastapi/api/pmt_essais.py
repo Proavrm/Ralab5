@@ -14,6 +14,10 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.database import get_db_path
+from app.services.feuille_rapport_validation_service import (
+    LOCKED_RAPPORT_STATUSES,
+    is_feuille_rapport_locked,
+)
 
 router = APIRouter(tags=["PMT essais"])
 DB_PATH = get_db_path()
@@ -330,9 +334,17 @@ def put_runtime_values(pmt_id: int, body: PutRuntimeBody):
     resultats = json.dumps({"points": points_for_json, "summary": {}}, ensure_ascii=False)
 
     with _conn() as conn:
-        ex = conn.execute("SELECT id FROM pmt_essais WHERE id = ?", (pmt_id,)).fetchone()
+        ex = conn.execute(
+            "SELECT id, statut, resultats_json FROM pmt_essais WHERE id = ?",
+            (pmt_id,),
+        ).fetchone()
         if ex is None:
             raise HTTPException(status_code=404, detail="Essai PMT introuvable.")
+        if is_feuille_rapport_locked(_parse_resultats_payload(ex["resultats_json"])) or _clean(ex["statut"]) in LOCKED_RAPPORT_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail="Essai PMT protégé. Le résultat historique n'a pas été modifié.",
+            )
         conn.execute(
             """
             UPDATE pmt_essais SET

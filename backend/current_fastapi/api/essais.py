@@ -665,18 +665,25 @@ def _compute_result_summary(
     return None, "", ""
 
 
-def _backfill_summary_if_missing(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
-    rp, ru, rl = _compute_result_summary(
+def _has_stored_summary(row: sqlite3.Row) -> bool:
+    keys = set(row.keys())
+    principal = row["resultat_principal"] if "resultat_principal" in keys else None
+    unite = str(row["resultat_unite"] or "").strip() if "resultat_unite" in keys else ""
+    label = str(row["resultat_label"] or "").strip() if "resultat_label" in keys else ""
+    return principal is not None or bool(unite) or bool(label)
+
+
+def _summary_for_response(conn: sqlite3.Connection, row: sqlite3.Row) -> tuple:
+    """Devolve o resumo gravado. Só calcula para a resposta quando nada foi persistido."""
+    if _has_stored_summary(row):
+        return row["resultat_principal"], row["resultat_unite"], row["resultat_label"]
+    return _compute_result_summary(
         row["essai_code"],
         row["type_essai"],
         row["resultats"],
         conn=conn,
         echantillon_id=row["echantillon_id"] if "echantillon_id" in row.keys() else None,
         essai_id=row["id"] if "id" in row.keys() else None,
-    )
-    conn.execute(
-        "UPDATE essais SET resultat_principal = ?, resultat_unite = ?, resultat_label = ? WHERE id = ?",
-        (rp, ru, rl, row["id"]),
     )
 
 
@@ -1436,22 +1443,12 @@ def list_essais(
         rows = conn.execute(sql, params).fetchall()
         items = []
         for row in rows:
-            _backfill_summary_if_missing(conn, row)
             data = dict(row)
-            rp, ru, rl = _compute_result_summary(
-                data.get("essai_code"),
-                data.get("type_essai"),
-                data.get("resultats"),
-                conn=conn,
-                echantillon_id=data.get("echantillon_id"),
-                essai_id=data.get("id"),
-            )
+            rp, ru, rl = _summary_for_response(conn, row)
             data["resultat_principal"] = rp
             data["resultat_unite"] = ru
             data["resultat_label"] = rl
             items.append(_row(data))
-        if rows:
-            conn.commit()
     return items
 
 
@@ -1500,21 +1497,12 @@ def get_essai(uid: int):
         ).fetchone()
         if not row:
             raise HTTPException(404, f"Essai #{uid} introuvable")
-        _backfill_summary_if_missing(conn, row)
-        conn.commit()
         demande_id = _demande_id_for_essai(conn, uid)
         if demande_id is None:
             raise HTTPException(404, f"Essai #{uid} introuvable")
         _require_essai_module_for_parent(conn, demande_id, echantillon_id=row["echantillon_id"], intervention_id=row["intervention_id"])
         data = dict(row)
-        rp, ru, rl = _compute_result_summary(
-            data.get("essai_code"),
-            data.get("type_essai"),
-            data.get("resultats"),
-            conn=conn,
-            echantillon_id=data.get("echantillon_id"),
-            essai_id=data.get("id"),
-        )
+        rp, ru, rl = _summary_for_response(conn, row)
         data["resultat_principal"] = rp
         data["resultat_unite"] = ru
         data["resultat_label"] = rl

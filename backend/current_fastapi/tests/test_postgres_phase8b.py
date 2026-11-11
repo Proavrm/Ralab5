@@ -401,8 +401,9 @@ def test_excel_imports_and_historical_results(monkeypatch):
                 (essai_id,),
             ).fetchone()
             assert summarized["resultats"] == "{}"
-            assert summarized["resultat_label"] != "historique"
-            assert essai.get("resultat_label") != "historique"
+            assert summarized["resultat_label"] == "historique"
+            assert float(summarized["resultat_principal"]) == 9.99
+            assert essai.get("resultat_label") == "historique"
 
             outside_count = int(_pg("SELECT COUNT(*) FROM core.pmt_essais")[0])
             assert outside_count == original_count

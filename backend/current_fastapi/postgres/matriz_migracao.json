@@ -332,7 +332,7 @@
       "testes_escrita_rollback": "aprovado: gravar PL, PLD, FWD e DE, fotografia temporária, runtime PMT, importação PMT e DE, e repetição dos mesmos ficheiros, tudo revertido",
       "testes_integracao": "API de folhas, fotografias, /pmt-essais, /import-essais-pmt e /import-essais-de; ficheiro vazio, extensão inválida, Excel ilegível, folha ausente e data ausente recusados",
       "dependencias_sqlite": "nivellements.py, plans_implantation.py e import_essais_sc.py",
-      "problemas_pendentes": "Equivalência informática. A reimportação PMT com o mesmo nome de ficheiro substitui o resultado gravado. A consulta de um ensaio de laboratório reescreve o resumo. Não há versão de fórmula. Os ecrãs não foram abertos.",
+      "problemas_pendentes": "A consulta de ensaio já não grava o resumo. A reimportação de um PMT ou DE protegido devolve conflito e não altera os valores. Um PMT editável continua a ser atualizado. A abertura no browser pode recalcular o rascunho antes de uma gravação. Não há versão de fórmula. Os ecrãs não foram abertos.",
       "validacao_final": "parcialmente_validado"
     },
     {

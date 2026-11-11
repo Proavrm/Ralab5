@@ -21,9 +21,11 @@ As 79 relações históricas sem pai permanecem na Beta. A sua preservação nes
 
 Um resultado medido e o resultado calculado que foi gravado com ele devem conservar o valor da altura, mesmo que a fórmula, o coeficiente ou o arredondamento mudem depois.
 
-A auditoria da fase 8B mostra que esta regra ainda não está garantida em todo o RaLab5. A consulta de uma folha ou de um PMT não reescreve o JSON gravado. Uma folha com relatório « Validé technique », « Émis » ou « Refusé » recusa uma gravação normal. A repetição do mesmo ficheiro DE não substitui a folha já criada. Em sentido contrário, a consulta de um ensaio de laboratório reescreve as colunas de resumo com a fórmula atual, e a reimportação PMT com o mesmo nome de ficheiro substitui medições e resultados. Não existe uma tabela de versões de fórmula.
+A fase 8C separou a consulta da gravação. `GET /api/essais` e `GET /api/essais/{uid}` deixam de reescrever `resultats`, `resultat_principal`, `resultat_unite` e `resultat_label`. Se o resumo gravado existe, a resposta devolve esse valor. Se não existe, o resumo é calculado só para a resposta e não é gravado.
 
-Enquanto esta regra não estiver fechada, a futura produção não deve recalcular ensaios antigos para os « atualizar ». A proposta é guardar o resumo no momento da gravação explícita e só o voltar a calcular por uma ação identificada, sem alterar os resultados já validados.
+Uma reimportação PMT ou DE de um resultado em « Validé technique », « Émis » ou « Refusé » não o substitui. Se o Excel for diferente, a API responde 409 e os dados ficam como estavam. Um resultado ainda editável, como « Importé », continua a poder ser atualizado pela importação PMT. Não existe uma tabela de versões de fórmula.
+
+A abertura de uma folha no browser pode recalcular o rascunho e uma gravação posterior pode persistir esse cálculo. A futura produção não deve percorrer os ensaios antigos para os atualizar. O recálculo fica reservado a uma gravação explícita de um resultado ainda editável, ou a uma correção já prevista pelo estado « Correction demandée ».
 
 ## Revisão técnica em aberto
 

@@ -15,6 +15,11 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.database import get_db_path
+from app.services.feuille_rapport_validation_service import (
+    LOCKED_RAPPORT_STATUSES,
+    is_feuille_rapport_locked,
+    parse_resultats_payload,
+)
 from api.point_code_logic import allocate_next_point_code_for_scope
 from api.import_essais_base import (
     group_rows_by_temporal_gap,
@@ -58,6 +63,31 @@ def _conn() -> sqlite3.Connection:
 def _unique_reference_collision(exc: BaseException, table: str) -> bool:
     text = str(exc).lower()
     return table in text and "reference" in text
+
+
+def _same_measure(left: Any, right: Any) -> bool:
+    if left in (None, "") and right in (None, ""):
+        return True
+    try:
+        return round(float(left), 4) == round(float(right), 4)
+    except (TypeError, ValueError):
+        return _clean(left) == _clean(right)
+
+
+def _de_is_protected(resultats_json: Any, statut: Any) -> bool:
+    if is_feuille_rapport_locked(parse_resultats_payload(resultats_json)):
+        return True
+    return _clean(statut) in LOCKED_RAPPORT_STATUSES
+
+
+def _de_resume_same(resultats_json: Any, sheet_row: dict[str, Any]) -> bool:
+    resume = parse_resultats_payload(resultats_json).get("resume")
+    if not isinstance(resume, dict):
+        resume = {}
+    return all(
+        _same_measure(resume.get(key), sheet_row.get(key))
+        for key in ("moyenne_mv", "moyenne_compacite_pct", "moyenne_vides_pct", "points")
+    )
 
 
 def _clean(value: Any) -> str:
@@ -1190,6 +1220,29 @@ def _find_or_create_de_terrain_point(
         feuille_id_val = int(existing_feuille["id"]) if existing_feuille else 0
         point_id_val = int(existing_point["id"]) if existing_point else 0
         return point_id_val, feuille_id_val, False
+
+    prior = conn.execute(
+        """
+        SELECT f.id AS feuille_id, p.id AS point_id, f.resultats_json, f.statut
+        FROM series_essais_terrain s
+        JOIN feuilles_terrain f ON f.serie_id = s.id
+        LEFT JOIN points_terrain p ON p.serie_id = s.id
+        WHERE s.source_file = ? AND s.sheet_name = ? AND f.code_feuille = 'DE'
+        ORDER BY f.id DESC
+        LIMIT 1
+        """,
+        (file_name, sheet_name),
+    ).fetchone()
+    if prior and _de_is_protected(prior["resultats_json"], prior["statut"]):
+        if _de_resume_same(prior["resultats_json"], sheet_row):
+            return int(prior["point_id"] or 0), int(prior["feuille_id"]), False
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Conflit DE protégé: la feuille "
+                f"{sheet_name} diffère du résultat historique et n'a pas été modifiée."
+            ),
+        )
 
     # Resolve year/labo from intervention reference
     intervention_row = conn.execute(
