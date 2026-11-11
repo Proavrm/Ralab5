@@ -102,3 +102,15 @@ O schema `qsse` serve os registos, a importação, os rascunhos REX, as análise
 A qualidade e a metrologia leem os 1 076 equipamentos e as tabelas associadas com os mesmos identificadores. Foram criados e revertidos um equipamento, um plano, uma operação, um modelo, uma sessão com resultado, um procedimento e uma NC. A eliminação de um equipamento com sessão continua recusada. O documento 2 da operação 95 permanece, sem ficheiro e sem certificado substituto. Um certificado de teste foi carregado numa pasta temporária, associado à operação criada e revertido na base. Um ficheiro de metrologia já presente foi descarregado a partir de `storage`. As 66 e as 13 referências sem pai não foram modificadas. A aplicação confirmada da reprise histórica de inventário fica bloqueada, porque a sua salvaguarda é uma cópia de ficheiro SQLite.
 
 As consultas `SELECT 1 FROM sqlite_master` passam a consultar `information_schema`. Os parâmetros `:nome` do importador passam a `%(nome)s`. As pesquisas de equipamento, procedimento, norma interna e NC usam `LOWER` nos dois motores. A base `ralab5_beta` não foi usada. A origem não foi alterada.
+
+## Fase 5 — núcleo operacional
+
+Ponto de recuperação anterior a esta fase: `69fc80a`, etiqueta `beta-postgres-qsse-qualite-2026-11-11`. O motor predefinido continua SQLite. As provas correram só em `ralab5_beta_test`. As escritas foram revertidas, as sequências repostas e não ficou nenhum registo `2099-ZZ-9001` nem `ZZ-BETA`. A base `ralab5_beta` continua sem tabelas de negócio. As 79 referências sem pai continuam 66 + 13. As fórmulas científicas não foram executadas.
+
+`tests/test_postgres_operational.py` tem 3 testes aprovados. Com os testes PostgreSQL anteriores, o conjunto imediato fica em 15 testes aprovados.
+
+Affaires RST, contactos, demandes RST, passations e campagnes leem os mesmos identificadores que o SQLite: 53 affaires, 74 contactos, 70 demandes, 7 passations e 16 campagnes. A pesquisa ignora a caixa ASCII. Affaire, demande e campagne foram criadas, alteradas e eliminadas no repositório e pela API. O contacto e a passation foram criados, alterados e eliminados no repositório; pela API foram criados e eliminados. A alteração da passation pela API pede um plano de situação e não foi repetida. Dois documentos de demande foram criados a partir do texto e retirados, sem ficheiro. A preparação e as prestações ficaram ligadas ao PostgreSQL e ainda não foram percorridas.
+
+As três vistas operacionais existem em `core`. `v_affaires_synthese` e `v_demandes_synthese` coincidem com o SQLite. A vista de candidatos do SQLite falha em 2 observações com JSON inválido. A vista PostgreSQL conserva essas linhas e deixa o campo extraído vazio, que é o resultado de `json_extract` quando o texto não é JSON. Essas 2 linhas não foram alteradas.
+
+Intervenções, amostras, prelevamentos, ensaios, folhas, relatórios, estudos G3, ALIZÉ, PMT, os restantes cálculos e o dashboard continuam por adaptar. A migração global não está concluída.

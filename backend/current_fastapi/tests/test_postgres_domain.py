@@ -73,6 +73,10 @@ def test_translate_sqlite_phrases_used_by_transversal_modules():
         "WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name = %s"
     )
     assert exists_params == ("qualite_normes",)
+    local_now, _ = translate_sql("SELECT datetime('now', 'localtime')")
+    assert "LOCALTIMESTAMP" in local_now
+    inserted_id, _ = translate_sql("SELECT last_insert_rowid()")
+    assert inserted_id == "SELECT lastval()"
     named = named_placeholders(translate_sql("INSERT INTO qsse_records (run_id, title) VALUES (:run_id, :title)")[0])
     assert named == "INSERT INTO qsse_records (run_id, title) VALUES (%(run_id)s, %(title)s)"
     assert named_placeholders("SELECT ' :title '") == "SELECT ' :title '"

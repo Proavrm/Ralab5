@@ -8,7 +8,7 @@ import json
 import re
 from datetime import datetime
 
-from app.core.database import connect_db, ensure_ralab4_schema, get_db_path
+from app.core.database import ensure_ralab4_schema, get_db_path
 from app.models.demande_preparation import (
     DEMANDE_FAMILY_CATALOG,
     DEMANDE_MODULE_CATALOG,
@@ -82,8 +82,10 @@ class DemandePreparationRepository:
         self.db_path = db_path or get_db_path()
 
     def _connect(self):
+        from app.core.database import connect_domain
+
         ensure_ralab4_schema(self.db_path)
-        return connect_db(self.db_path)
+        return connect_domain("core", self.db_path)
 
     def _now(self) -> str:
         return datetime.now().strftime("%Y-%m-%d %H:%M:%S")

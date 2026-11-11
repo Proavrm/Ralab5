@@ -8,7 +8,7 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 
-from app.core.database import connect_db, ensure_ralab4_schema, get_db_path
+from app.core.database import ensure_ralab4_schema, get_db_path
 from app.services.demande_document_storage_service import delete_affaire_document, normalize_stored_path
 from app.repositories.reference_affaires_repository import ReferenceAffairesRepository
 from app.repositories.reference_etudes_repository import ReferenceEtudesRepository
@@ -45,7 +45,9 @@ class PassationsRepository:
         ensure_ralab4_schema(self.db_path)
 
     def _connect(self):
-        return connect_db(self.db_path)
+        from app.core.database import connect_domain
+
+        return connect_domain("core", self.db_path)
 
     def list(self, affaire_rst_id=None, source=None, operation_type=None, search=None) -> list[PassationRecord]:
         sql = """
@@ -71,17 +73,17 @@ class PassationsRepository:
         if search:
             sql += """
                 AND (
-                    p.reference LIKE ? OR
-                    a.reference LIKE ? OR
-                    p.client LIKE ? OR
-                    p.chantier LIKE ? OR
-                    p.numero_etude LIKE ? OR
-                    p.numero_affaire_nge LIKE ?
+                    LOWER(COALESCE(p.reference, '')) LIKE LOWER(?) OR
+                    LOWER(COALESCE(a.reference, '')) LIKE LOWER(?) OR
+                    LOWER(COALESCE(p.client, '')) LIKE LOWER(?) OR
+                    LOWER(COALESCE(p.chantier, '')) LIKE LOWER(?) OR
+                    LOWER(COALESCE(p.numero_etude, '')) LIKE LOWER(?) OR
+                    LOWER(COALESCE(p.numero_affaire_nge, '')) LIKE LOWER(?)
                 )
             """
             like = f"%{search}%"
             params.extend([like] * 6)
-        sql += " GROUP BY p.id ORDER BY p.date_passation DESC, p.id DESC"
+        sql += " GROUP BY p.id, a.id ORDER BY p.date_passation DESC, p.id DESC"
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         return [self._row(row) for row in rows]
@@ -98,7 +100,7 @@ class PassationsRepository:
                 LEFT JOIN passation_documents d ON d.passation_id = p.id
                 LEFT JOIN passation_actions ac ON ac.passation_id = p.id
                 WHERE p.id = ?
-                GROUP BY p.id
+                GROUP BY p.id, a.id
                 """,
                 (uid,),
             ).fetchone()

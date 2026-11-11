@@ -1303,7 +1303,7 @@ class AffaireContactService:
         return stats
 
     def sync_all_sources(self, affaire_rst_id: int | None = None) -> dict[str, Any]:
-        from app.core.database import connect_db
+        from app.core.database import connect_domain
 
         total = _empty_sync_stats()
         sources: dict[str, dict[str, int]] = {}
@@ -1320,7 +1320,7 @@ class AffaireContactService:
             ("interventions", self._sync_interventions),
         )
 
-        with connect_db(self._repo.db_path) as conn:
+        with connect_domain("core", self._repo.db_path) as conn:
             self._purge_directory_noise(conn, affaire_rst_id)
             _normalize_stored_role_prefix_contacts(conn, affaire_rst_id)
             existing_index = _build_existing_contact_index(conn, affaire_rst_id)

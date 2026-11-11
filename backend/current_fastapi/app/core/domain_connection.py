@@ -112,7 +112,14 @@ def translate_sql(sql: str) -> tuple[str, tuple | None]:
         lines.append(line)
     sql = "\n".join(lines)
     sql = re.sub(r"\s+AUTOINCREMENT\b", "", sql, flags=re.IGNORECASE)
+    sql = re.sub(
+        r"datetime\(\s*'now'\s*,\s*'localtime'\s*\)",
+        "to_char(LOCALTIMESTAMP, 'YYYY-MM-DD HH24:MI:SS')",
+        sql,
+        flags=re.IGNORECASE,
+    )
     sql = re.sub(r"\(datetime\('now'\)\)|datetime\('now'\)", _DATETIME_SQL, sql, flags=re.IGNORECASE)
+    sql = re.sub(r"\blast_insert_rowid\s*\(\s*\)", "lastval()", sql, flags=re.IGNORECASE)
     if re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", sql, flags=re.IGNORECASE):
         sql = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", sql, count=1, flags=re.IGNORECASE)
         if not re.search(r"\bON\s+CONFLICT\b", sql, flags=re.IGNORECASE):

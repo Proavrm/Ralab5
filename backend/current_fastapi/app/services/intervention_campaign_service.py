@@ -17,13 +17,11 @@ DB_PATH = get_db_path()
 GENERIC_WORKFLOW_LABEL = "Campagne -> Preparation -> Intervention -> Essai / Prelevement -> Restitution"
 
 
-def _conn() -> sqlite3.Connection:
+def _conn():
+    from app.core.database import connect_domain
+
     ensure_ralab4_schema(DB_PATH)
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+    return connect_domain("core", DB_PATH)
 
 
 def _now() -> str:

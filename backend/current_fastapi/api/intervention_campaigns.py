@@ -105,12 +105,10 @@ class InterventionCampaignUpdate(BaseModel):
 
 
 def _conn():
+    from app.core.database import connect_domain
+
     ensure_ralab4_schema(DB_PATH)
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+    return connect_domain("core", DB_PATH)
 
 
 def _next_reference(conn: sqlite3.Connection, demande_id: int) -> str:

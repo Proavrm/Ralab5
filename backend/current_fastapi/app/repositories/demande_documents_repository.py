@@ -9,7 +9,7 @@ import re
 import sqlite3
 from datetime import date, datetime
 
-from app.core.database import connect_db, get_db_path
+from app.core.database import get_db_path
 from app.services.demande_document_storage_service import delete_affaire_document, normalize_stored_path
 
 _DOCUMENTS_FOURNIS_SKIP = {"", "nan", "none", "null", "...", "—", "-"}
@@ -36,10 +36,10 @@ def parse_documents_fournis_list(text: str) -> list[str]:
 
 
 class DemandeDocumentsRepository:
-    def _connect(self) -> sqlite3.Connection:
-        conn = connect_db(get_db_path())
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self):
+        from app.core.database import connect_domain
+
+        return connect_domain("core", get_db_path())
 
     @staticmethod
     def _now() -> str:

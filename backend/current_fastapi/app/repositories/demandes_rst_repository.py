@@ -27,11 +27,9 @@ class DemandesRstRepository:
         self.db_path = db_path or get_db_path()
 
     def _connect(self):
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        return conn
+        from app.core.database import connect_domain
+
+        return connect_domain("core", self.db_path)
 
     def _table_exists(self, conn: sqlite3.Connection, table_name: str) -> bool:
         row = conn.execute(
@@ -84,12 +82,12 @@ class DemandesRstRepository:
             sql += " AND d.a_revoir = ?"
             params.append(1 if a_revoir else 0)
         if search:
-            sql += """ AND (d.reference LIKE ? OR d.numero_dst LIKE ? OR d.nature LIKE ?
-                         OR d.demandeur LIKE ? OR a.client LIKE ? OR a.chantier LIKE ?
-                         OR a.affaire_nge LIKE ? OR a.numero_etude LIKE ? OR a.site LIKE ?)"""
+            sql += """ AND (LOWER(COALESCE(d.reference, '')) LIKE LOWER(?) OR LOWER(COALESCE(d.numero_dst, '')) LIKE LOWER(?) OR LOWER(COALESCE(d.nature, '')) LIKE LOWER(?)
+                         OR LOWER(COALESCE(d.demandeur, '')) LIKE LOWER(?) OR LOWER(COALESCE(a.client, '')) LIKE LOWER(?) OR LOWER(COALESCE(a.chantier, '')) LIKE LOWER(?)
+                         OR LOWER(COALESCE(a.affaire_nge, '')) LIKE LOWER(?) OR LOWER(COALESCE(a.numero_etude, '')) LIKE LOWER(?) OR LOWER(COALESCE(a.site, '')) LIKE LOWER(?))"""
             like = f"%{search}%"
             params.extend([like] * 9)
-        sql += " GROUP BY d.id ORDER BY d.date_reception DESC, d.id DESC"
+        sql += " GROUP BY d.id, a.id ORDER BY d.date_reception DESC, d.id DESC"
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         return [self._row(r) for r in rows]
@@ -111,7 +109,7 @@ class DemandesRstRepository:
                 JOIN affaires_rst a ON a.id = d.affaire_rst_id
                 LEFT JOIN echantillons e ON e.demande_id = d.id
                 LEFT JOIN interventions i ON i.demande_id = d.id
-                WHERE d.id = ? GROUP BY d.id
+                WHERE d.id = ? GROUP BY d.id, a.id
                 """,
                 (uid,),
             ).fetchone()
@@ -653,7 +651,7 @@ class DemandesRstRepository:
             return []
         with self._connect() as conn:
             rows = conn.execute(
-                f'SELECT DISTINCT {column} FROM demandes WHERE {column} != "" ORDER BY {column}'
+                f"SELECT DISTINCT {column} FROM demandes WHERE {column} != '' ORDER BY {column}"
             ).fetchall()
         return [r[0] for r in rows if r[0]]
 

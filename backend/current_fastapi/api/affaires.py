@@ -101,10 +101,9 @@ def _normalize_key(value: str | None) -> str:
 
 @lru_cache(maxsize=1)
 def _nge_titulaire_by_key() -> dict[str, str]:
-    if not NGE_REF_DB_PATH.exists():
-        return {}
-    with sqlite3.connect(str(NGE_REF_DB_PATH)) as conn:
-        conn.row_factory = sqlite3.Row
+    from app.core.database import connect_domain
+
+    with connect_domain("reference", NGE_REF_DB_PATH) as conn:
         rows = conn.execute(
             f"""
             SELECT {FULL_AFFAIRE_CODE_SQL} AS numero_affaire_complet, titulaire
@@ -123,13 +122,12 @@ def _nge_titulaire_by_key() -> dict[str, str]:
 
 @lru_cache(maxsize=1)
 def _etude_filiale_by_key() -> dict[str, str]:
-    if not ETUDES_REF_DB_PATH.exists():
-        return {}
-    with sqlite3.connect(str(ETUDES_REF_DB_PATH)) as conn:
-        conn.row_factory = sqlite3.Row
+    from app.core.database import connect_domain
+
+    with connect_domain("reference", ETUDES_REF_DB_PATH) as conn:
         rows = conn.execute(
             """
-            SELECT nAffaire AS numero_etude, filiale
+            SELECT "nAffaire" AS numero_etude, filiale
             FROM etudes
             """
         ).fetchall()
@@ -145,13 +143,12 @@ def _etude_filiale_by_key() -> dict[str, str]:
 
 @lru_cache(maxsize=1)
 def _etude_statut_offre_by_key() -> dict[str, str]:
-    if not ETUDES_REF_DB_PATH.exists():
-        return {}
-    with sqlite3.connect(str(ETUDES_REF_DB_PATH)) as conn:
-        conn.row_factory = sqlite3.Row
+    from app.core.database import connect_domain
+
+    with connect_domain("reference", ETUDES_REF_DB_PATH) as conn:
         rows = conn.execute(
             """
-            SELECT nAffaire AS numero_etude, statuAffaire AS statut_offre
+            SELECT "nAffaire" AS numero_etude, "statuAffaire" AS statut_offre
             FROM etudes
             """
         ).fetchall()

@@ -14,11 +14,9 @@ class AffairesRstRepository:
         self.db_path = db_path or get_db_path()
 
     def _connect(self):
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        return conn
+        from app.core.database import connect_domain
+
+        return connect_domain("core", self.db_path)
 
     # ── Lecture ───────────────────────────────────────────────────────────────
 
@@ -37,7 +35,7 @@ class AffairesRstRepository:
         if titulaire:
             sql += " AND a.titulaire = ?"; params.append(titulaire)
         if search:
-            sql += " AND (a.reference LIKE ? OR a.client LIKE ? OR a.chantier LIKE ? OR a.affaire_nge LIKE ? OR a.autre_reference LIKE ? OR a.responsable LIKE ?)"
+            sql += " AND (LOWER(COALESCE(a.reference, '')) LIKE LOWER(?) OR LOWER(COALESCE(a.client, '')) LIKE LOWER(?) OR LOWER(COALESCE(a.chantier, '')) LIKE LOWER(?) OR LOWER(COALESCE(a.affaire_nge, '')) LIKE LOWER(?) OR LOWER(COALESCE(a.autre_reference, '')) LIKE LOWER(?) OR LOWER(COALESCE(a.responsable, '')) LIKE LOWER(?))"
             like = f"%{search}%"; params.extend([like]*6)
         sql += " GROUP BY a.id ORDER BY a.date_ouverture DESC, a.id DESC"
         with self._connect() as conn:

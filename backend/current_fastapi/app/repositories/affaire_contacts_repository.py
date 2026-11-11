@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
-from app.core.database import connect_db, get_db_path
+from app.core.database import get_db_path
 
 
 def _row_to_dict(row: sqlite3.Row | None) -> dict | None:
@@ -18,8 +18,10 @@ class AffaireContactsRepository:
     def __init__(self, db_path=None) -> None:
         self.db_path = db_path or get_db_path()
 
-    def _connect(self) -> sqlite3.Connection:
-        return connect_db(self.db_path)
+    def _connect(self):
+        from app.core.database import connect_domain
+
+        return connect_domain("core", self.db_path)
 
     def list_for_affaire(
         self,
@@ -375,12 +377,12 @@ class AffaireContactsRepository:
                 connection.execute(
                     """
                     INSERT INTO affaire_contact_dismissals (
-                        affaire_rst_id, listing_key, full_name, agence_code, dismissed_by
-                    ) VALUES (?, ?, ?, ?, ?)
+                        affaire_rst_id, listing_key, full_name, agence_code, dismissed_by, dismissed_at
+                    ) VALUES (?, ?, ?, ?, ?, datetime('now', 'localtime'))
                     ON CONFLICT(affaire_rst_id, listing_key) DO UPDATE SET
                         full_name = excluded.full_name,
-                        agence_code = COALESCE(NULLIF(excluded.agence_code, ''), agence_code),
-                        dismissed_by = COALESCE(NULLIF(excluded.dismissed_by, ''), dismissed_by),
+                        agence_code = COALESCE(NULLIF(excluded.agence_code, ''), affaire_contact_dismissals.agence_code),
+                        dismissed_by = COALESCE(NULLIF(excluded.dismissed_by, ''), affaire_contact_dismissals.dismissed_by),
                         dismissed_at = datetime('now', 'localtime')
                     """,
                     (

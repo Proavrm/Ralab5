@@ -4,14 +4,14 @@ from __future__ import annotations
 import sqlite3
 from datetime import date, datetime
 
-from app.core.database import connect_db, get_db_path
+from app.core.database import get_db_path
 
 
 class DemandePrestationsRepository:
-    def _connect(self) -> sqlite3.Connection:
-        conn = connect_db(get_db_path())
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self):
+        from app.core.database import connect_domain
+
+        return connect_domain("core", get_db_path())
 
     @staticmethod
     def _now() -> str:
