@@ -263,7 +263,8 @@ export default function AffairePage() {
     const so = demandes.reduce((s, d) => s + (d.nb_feuilles_so || 0), 0)
     const de = demandes.reduce((s, d) => s + (d.nb_feuilles_de || 0), 0)
     const detail = [sc > 0 && `SC: ${sc}`, so > 0 && `SO: ${so}`, de > 0 && `DE: ${de}`].filter(Boolean).join(' · ')
-    return { totalEch, totalInt, detail }
+    const interventionDetail = detail || (totalInt > 0 ? 'Sans feuille SC, SO ou DE' : 'Aucune intervention')
+    return { totalEch, totalInt, detail: interventionDetail }
   }, [demandes])
 
   const operationalView = useMemo(() => {

@@ -13,7 +13,6 @@ import psycopg
 import pytest
 from psycopg.errors import NotNullViolation
 
-from app.core.db_engine import PostgresAccessError
 from app.core.domain_connection import open_domain, translate_sql, use_bound_connection
 from app.core.postgres_engine import get_engine
 from app.models.demande import DemandeRecord
@@ -182,8 +181,8 @@ def test_competency_security_demandes_and_references_round_trip(monkeypatch):
 
         monkeypatch.setenv("RALAB_DB_ENGINE", "postgres")
         _reset_engine()
-        with pytest.raises(PostgresAccessError, match="substituição integral"):
-            ReferenceSourcesService().apply_update("affaires")
+        with pytest.raises(FileNotFoundError, match="Aucun fichier"):
+            ReferenceSourcesService().apply_update("affaires", source_path=BACKEND / "missing-reference-14c.xlsx")
 
         sample = security.get_user_by_email(next(iter(emails)))
         role_code = sample["role_code"]

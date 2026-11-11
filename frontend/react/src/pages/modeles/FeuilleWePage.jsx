@@ -82,9 +82,19 @@ function formatEssaiDateRange(startValue, endValue) {
   return start || end || null
 }
 
+const STANDARD_ESSAI_STATUTS = ['Programmé', 'En cours', 'Terminé', 'Annulé']
+
+function essaiStatutOptions(current) {
+  const value = String(current || '').trim()
+  if (value && !STANDARD_ESSAI_STATUTS.includes(value)) return [value, ...STANDARD_ESSAI_STATUTS]
+  return STANDARD_ESSAI_STATUTS
+}
+
 function getStatusFromMeta(metaLike) {
+  const current = String(metaLike?.statut || '').trim()
+  if (current && !STANDARD_ESSAI_STATUTS.includes(current)) return current
   if (toDateInputValue(metaLike?.date_fin)) return 'Terminé'
-  return metaLike?.statut || 'Programmé'
+  return current || 'Programmé'
 }
 
 function buildDisplayEssaiReference(essai, uid, isNew) {
@@ -221,7 +231,12 @@ export default function FeuilleWePage() {
   function setMeta(key, value) {
     setMetaForm((current) => {
       const next = { ...current, [key]: value }
-      if (key === 'date_fin') next.statut = value ? 'Terminé' : (next.statut || 'Programmé')
+      if (key === 'date_fin') {
+        const current = String(next.statut || '').trim()
+        if (!current || STANDARD_ESSAI_STATUTS.includes(current)) {
+          next.statut = value ? 'Terminé' : (current || 'Programmé')
+        }
+      }
       return next
     })
   }
@@ -353,7 +368,7 @@ export default function FeuilleWePage() {
                 </FG>
                 <FG label="Statut">
                   <Select value={metaForm.statut} onChange={(event) => setMeta('statut', event.target.value)} className={`w-full font-medium ${STAT_SELECT_CLS[metaForm.statut] || 'bg-surface border-border text-text'}`} tabIndex={0}>
-                    {['Programmé', 'En cours', 'Terminé', 'Annulé'].map((status) => <option key={status}>{status}</option>)}
+                    {essaiStatutOptions(metaForm.statut).map((status) => <option key={status}>{status}</option>)}
                   </Select>
                 </FG>
                 <FG label="Opérateur">

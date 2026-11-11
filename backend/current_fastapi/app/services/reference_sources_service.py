@@ -155,21 +155,18 @@ class ReferenceSourcesService:
             "message": parsed["message"],
         }
 
-    def apply_update(self, source_type: str) -> dict[str, Any]:
-        from app.core.db_engine import PostgresAccessError, selected_engine
+    def apply_update(self, source_type: str, source_path: Path | None = None) -> dict[str, Any]:
+        from app.core.db_engine import selected_engine
 
-        if selected_engine() == "postgres":
-            raise PostgresAccessError(
-                "A substituição integral de affaires ou estudos no PostgreSQL fica bloqueada. "
-                "A cópia de um ficheiro SQLite não protege essa base."
-            )
-        source_file = self._resolve_source_file(source_type)
+        source_file = self._source_from_path(source_type, source_path) if source_path else self._resolve_source_file(source_type)
         config = SOURCE_CONFIG[source_type]
         if not source_file.exists or source_file.path is None:
             raise FileNotFoundError("Aucun fichier de référence détecté pour cette source.")
 
         parsed = self._parse_source(source_type, source_file.path)
-        backup_path = self._backup_db(config["db_path"], source_type)
+        backup_path = None
+        if selected_engine() != "postgres":
+            backup_path = self._backup_db(config["db_path"], source_type)
         before_count = self._table_count(config["db_path"], config["table"])
         self._replace_table(config["db_path"], config["table"], parsed["rows"])
         after_count = self._table_count(config["db_path"], config["table"])
@@ -184,7 +181,7 @@ class ReferenceSourcesService:
             last_row_count=after_count,
             last_sheet_count=parsed["sheet_count"],
             ignored_sheet_names=parsed.get("ignored_sheet_names", []),
-            backup_path=str(backup_path),
+            backup_path="" if backup_path is None else str(backup_path),
         )
 
         return {
@@ -195,7 +192,7 @@ class ReferenceSourcesService:
             "after_count": after_count,
             "sheet_count": parsed["sheet_count"],
             "ignored_sheet_names": parsed.get("ignored_sheet_names", []),
-            "backup_path": str(backup_path),
+            "backup_path": "" if backup_path is None else str(backup_path),
             "message": f"Base {config['label']} mise à jour ({after_count} lignes).",
         }
 
@@ -242,6 +239,19 @@ class ReferenceSourcesService:
             return SourceFile(source_type, None, False, None, None)
 
         chosen = max(candidates, key=lambda p: p.stat().st_mtime)
+        stat = chosen.stat()
+        return SourceFile(
+            source_type=source_type,
+            path=chosen,
+            exists=True,
+            mtime=stat.st_mtime,
+            hash_value=self._file_hash(chosen),
+        )
+
+    def _source_from_path(self, source_type: str, path: Path) -> SourceFile:
+        chosen = Path(path)
+        if not chosen.is_file():
+            return SourceFile(source_type, None, False, None, None)
         stat = chosen.stat()
         return SourceFile(
             source_type=source_type,
@@ -446,6 +456,11 @@ class ReferenceSourcesService:
         }
 
     def _replace_table(self, db_path: Path, table_name: str, rows: list[dict[str, Any]]) -> None:
+        from app.core.db_engine import selected_engine
+
+        if selected_engine() == "postgres":
+            self._merge_reference_rows(db_path, table_name, rows)
+            return
         with self._connect(db_path) as conn:
             cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()]
             insert_cols = list(cols)
@@ -461,6 +476,53 @@ class ReferenceSourcesService:
                     f'INSERT INTO "{table_name}" ({col_sql}) VALUES ({placeholders})',
                     values,
                 )
+            conn.commit()
+
+    def _merge_reference_rows(self, db_path: Path, table_name: str, rows: list[dict[str, Any]]) -> None:
+        source_type = "affaires" if table_name == "affaires" else "etudes"
+        with self._connect(db_path) as conn:
+            columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()]
+            stored = [dict(row) for row in conn.execute(f'SELECT * FROM "{table_name}"').fetchall()]
+            by_key: dict[str, dict[str, Any]] = {}
+            for stored_row in stored:
+                key = self._business_key(source_type, stored_row)
+                if key and key not in by_key:
+                    by_key[key] = stored_row
+            source_columns = [
+                column for column in (rows[0].keys() if rows else [])
+                if column in columns and not (table_name == "etudes" and column == "id")
+            ]
+            for row in rows:
+                key = self._business_key(source_type, row)
+                if not key:
+                    continue
+                current = by_key.get(key)
+                if current is None:
+                    payload = {column: row.get(column) for column in source_columns}
+                    if table_name == "affaires":
+                        payload["id"] = self._text(row.get("id")) or key
+                    insert_columns = [column for column in payload if column in columns]
+                    placeholders = ",".join(["?"] * len(insert_columns))
+                    column_sql = ",".join(f'"{column}"' for column in insert_columns)
+                    conn.execute(
+                        f'INSERT INTO "{table_name}" ({column_sql}) VALUES ({placeholders})',
+                        [payload.get(column) for column in insert_columns],
+                    )
+                    by_key[key] = payload
+                    continue
+                changed = {
+                    column: row.get(column)
+                    for column in source_columns
+                    if column != "id" and str(current.get(column) or "") != str(row.get(column) or "")
+                }
+                if not changed:
+                    continue
+                assignments = ", ".join(f'"{column}" = ?' for column in changed)
+                conn.execute(
+                    f'UPDATE "{table_name}" SET {assignments} WHERE "id" = ?',
+                    [*changed.values(), current.get("id")],
+                )
+                current.update(changed)
             conn.commit()
 
     def _prepare_rows_for_insert(self, table_name: str, cols: list[str], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -327,7 +327,7 @@ export default function NoteTechniquePage() {
 
         {interventionError ? (
           <div className="rounded-[18px] border border-[#f2c6c6] bg-[#fcebeb] px-5 py-4 text-[13px] text-[#a32d2d]">
-            {interventionError.message || 'Impossible de charger la note technique'}
+            Cette adresse attend l’identifiant d’une intervention. Les avis techniques s’ouvrent depuis la liste des notes. {interventionError.message || 'Impossible de charger la note technique'}
           </div>
         ) : null}
 

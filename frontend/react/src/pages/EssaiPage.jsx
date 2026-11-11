@@ -142,9 +142,19 @@ function formatEssaiDateRange(startValue, endValue) {
   return start || end || null
 }
 
+const STANDARD_ESSAI_STATUTS = ['Programmé', 'En cours', 'Terminé', 'Annulé']
+
+function essaiStatutOptions(current) {
+  const value = String(current || '').trim()
+  if (value && !STANDARD_ESSAI_STATUTS.includes(value)) return [value, ...STANDARD_ESSAI_STATUTS]
+  return STANDARD_ESSAI_STATUTS
+}
+
 function getStatusFromMeta(metaLike) {
+  const current = String(metaLike?.statut || '').trim()
+  if (current && !STANDARD_ESSAI_STATUTS.includes(current)) return current
   if (toDateInputValue(metaLike?.date_fin)) return 'Terminé'
-  return metaLike?.statut || 'Programmé'
+  return current || 'Programmé'
 }
 
 function getStatusSelectClass(statut) {
@@ -442,7 +452,12 @@ export default function EssaiPage() {
   function setMeta(k, v) {
     setMetaForm(f => {
       const next = { ...f, [k]: v }
-      if (k === 'date_fin') next.statut = v ? 'Terminé' : (next.statut || 'Programmé')
+      if (k === 'date_fin') {
+        const current = String(next.statut || '').trim()
+        if (!current || STANDARD_ESSAI_STATUTS.includes(current)) {
+          next.statut = v ? 'Terminé' : (current || 'Programmé')
+        }
+      }
       return next
     })
   }
@@ -915,7 +930,7 @@ export default function EssaiPage() {
               </FG>
               <FG label="Statut">
                 <Select value={editingMeta.statut} onChange={e => setMeta('statut', e.target.value)} className={`w-full font-medium ${getStatusSelectClass(editingMeta.statut)}`} tabIndex={0}>
-                  {['Programmé','En cours','Terminé','Annulé'].map(s => <option key={s}>{s}</option>)}
+                  {essaiStatutOptions(editingMeta.statut).map(s => <option key={s}>{s}</option>)}
                 </Select>
               </FG>
               <FG label="Opérateur">

@@ -24,7 +24,9 @@ function normalizePlanImagePath(rawPath) {
 
 function buildStorageImageUrl(path) {
     if (!path) return null
-    const encoded = encodeURI(path).replace(/#/g, '%23')
+    const loadable = /\.(jpg|jpeg|png|webp|gif|bmp|tif|tiff)$/i.test(path) || path.toLowerCase().startsWith('plans/')
+    if (!loadable) return null
+    const encoded = path.split('/').map((segment) => encodeURIComponent(segment)).join('/')
     return `/api/storage/${encoded}`
 }
 

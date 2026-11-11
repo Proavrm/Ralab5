@@ -67,3 +67,7 @@ Mecanismos permanentes: atualização de Affaires, atualização de Études, atu
 Dados geridos na aplicação, sem importador novo: competências, equipamentos e metrologia, utilizadores e laboratórios, campanhas e intervenções, amostras, prélèvements e ensaios, folhas e a restante gestão operacional.
 
 Importações futuras de medições ou de ficheiros de equipamentos: ficam por desenvolver quando a arquitetura definitiva estiver definida.
+
+## Correções posteriores — fase 14C
+
+As observações acima permanecem o registo da campanha 14B. A fase 14C, ainda não gravada em commit, corrigiu depois o subtítulo « Aucune intervention », a conservação do estado `Importé`, o pedido 404 da legenda topográfica e a mensagem da rota `/g3/notes-techniques/1`. A importação Excel DST e a aplicação PostgreSQL de Affaires e Études passaram a usar o domínio `reference`. O detalhe está em `docs/RELATORIO_MIGRACAO_BETA.md`, na secção da fase 14C. A primeira abertura vazia do aviso técnico não foi reproduzida e não foi alterada.

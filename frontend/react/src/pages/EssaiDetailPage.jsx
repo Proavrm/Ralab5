@@ -319,7 +319,10 @@ export default function EssaiDetailPage() {
               <FG label="Norme"><Input value={form.norme} onChange={e => set('norme', e.target.value)} placeholder="NF P 94-050"/></FG>
               <FG label="Statut">
                 <Select value={form.statut} onChange={e => set('statut', e.target.value)} className="w-full">
-                  {(meta?.statuts_essai || ['Programmé','En cours','Terminé','Annulé']).map(s => <option key={s}>{s}</option>)}
+                  {(() => {
+                    const standard = meta?.statuts_essai || ['Programmé','En cours','Terminé','Annulé']
+                    return form.statut && !standard.includes(form.statut) ? [form.statut, ...standard] : standard
+                  })().map(s => <option key={s}>{s}</option>)}
                 </Select>
               </FG>
               <FG label="Opérateur"><Input value={form.operateur} onChange={e => set('operateur', e.target.value)}/></FG>

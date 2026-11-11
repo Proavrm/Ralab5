@@ -71,10 +71,15 @@ function normalizePlanImagePath(rawPath) {
     return path
 }
 
+function isLoadablePlanImage(path) {
+    if (!path) return false
+    if (/\.(jpg|jpeg|png|webp|gif|bmp|tif|tiff)$/i.test(path)) return true
+    return path.toLowerCase().startsWith('plans/')
+}
+
 function buildStorageImageUrl(path) {
-    if (!path) return null
-    // Encode spaces and accents safely while preserving path separators.
-    const encoded = encodeURI(path).replace(/#/g, '%23')
+    if (!isLoadablePlanImage(path)) return null
+    const encoded = path.split('/').map((segment) => encodeURIComponent(segment)).join('/')
     return `/api/storage/${encoded}`
 }
 
@@ -1159,6 +1164,7 @@ export default function PlanImplantationCanvasPage() {
                     {!imageUrl ? (
                         <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-zinc-400">
                             <p className="text-lg">Aucune image de fond</p>
+                            {imagePath ? <p className="text-sm text-zinc-300">Référence enregistrée : {imagePath}</p> : null}
                             <p className="text-sm text-zinc-500">Seleciona um ficheiro na lista "Lista" para definir o plan de fond.</p>
                             <Button variant="primary" onClick={() => refetchImageFiles()}>
                                 Atualizar lista de ficheiros

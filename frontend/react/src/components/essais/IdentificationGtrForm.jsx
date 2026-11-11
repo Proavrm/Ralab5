@@ -214,6 +214,7 @@ export default function IdentificationGtrForm({ res = {}, onChange, readOnly, es
 
   useEffect(() => {
     if (readOnly || !sourcesReady) return
+    if (essai?.uid && !visuelleTouched.current) return
     const storedClass = String(res?.classification_gtr || res?.gtr_class || '').trim()
     const storedNew = res?.gtr_nouvelle && typeof res.gtr_nouvelle === 'object' && Object.keys(res.gtr_nouvelle).length
     if ((storedClass || storedNew) && !visuelleTouched.current) return
@@ -226,7 +227,7 @@ export default function IdentificationGtrForm({ res = {}, onChange, readOnly, es
     if (snap === lastEmit.current) return
     lastEmit.current = snap
     onChange?.(payload)
-  }, [computed, designation, onChange, readOnly, sourcesReady])
+  }, [computed, designation, essai?.uid, onChange, readOnly, sourcesReady])
 
   function setDescriptionVisuelle(value) {
     visuelleTouched.current = true

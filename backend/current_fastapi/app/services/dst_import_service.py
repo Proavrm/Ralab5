@@ -33,13 +33,64 @@ class DstImportService:
         return Path(__file__).resolve().parents[2] / "data" / "dst.db"
 
     def import_excel(self, excel_path: str | Path, sheet_name: str = "ExcelMergeQuery") -> DstImportResult:
-        from app.core.db_engine import PostgresAccessError, selected_engine
+        from app.core.db_engine import selected_engine
 
-        if selected_engine() == "postgres":
-            raise PostgresAccessError(
-                "A importação Excel DST escreve o ficheiro SQLite e não é executada em PostgreSQL."
-            )
         excel_path = Path(excel_path)
+        if selected_engine() == "postgres":
+            return self._import_excel_postgres(excel_path, sheet_name)
+        return self._import_excel_sqlite(excel_path, sheet_name)
+
+    def _import_excel_postgres(self, excel_path: Path, sheet_name: str) -> DstImportResult:
+        from app.core.database import connect_domain
+        from app.core.domain_connection import relation_exists
+
+        if not excel_path.exists():
+            raise FileNotFoundError(f"Fichier Excel introuvable : {excel_path}")
+        frame = self._normalize_df(pd.read_excel(excel_path, sheet_name=sheet_name))
+        if "N° chrono" not in frame.columns:
+            raise ValueError("La colonne 'N° chrono' est absente du fichier Excel.")
+
+        result = DstImportResult(total_rows=len(frame), sheet_name=sheet_name)
+        with connect_domain("reference", self.db_path) as conn:
+            if not relation_exists(conn, self.table_name):
+                raise ValueError("A tabela DST não existe nesta base PostgreSQL.")
+            columns = [
+                name for name in self._column_names(conn)
+                if name.lower() != "id"
+            ]
+            if "N° chrono" not in columns:
+                raise ValueError("A coluna 'N° chrono' não existe na tabela DST.")
+            existing = self._existing_rows(conn, columns)
+            for _, row in frame.iterrows():
+                chrono = self._norm_cell(row.get("N° chrono"))
+                if not chrono:
+                    result.skipped += 1
+                    continue
+                payload = {
+                    column: self._norm_cell(row[column])
+                    for column in columns
+                    if column in row.index
+                }
+                current = existing.get(str(chrono))
+                if current is None:
+                    new_id = self._insert(conn, payload)
+                    result.inserted += 1
+                    if new_id:
+                        existing[str(chrono)] = {"id": new_id, **payload}
+                    continue
+                changed = {
+                    column: value
+                    for column, value in payload.items()
+                    if self._cell_changed(current.get(column), value)
+                }
+                if not changed:
+                    continue
+                self._update(conn, int(current["id"]), changed)
+                result.updated += 1
+                current.update(changed)
+        return result
+
+    def _import_excel_sqlite(self, excel_path: Path, sheet_name: str) -> DstImportResult:
         if not excel_path.exists():
             raise FileNotFoundError(f"Fichier Excel introuvable : {excel_path}")
 
@@ -114,8 +165,35 @@ class DstImportService:
                 )
 
     def _get_columns(self, conn: sqlite3.Connection) -> list[str]:
+        return [name for name in self._column_names(conn) if name != "id"]
+
+    def _column_names(self, conn) -> list[str]:
         cur = conn.execute(f"PRAGMA table_info({self._q(self.table_name)})")
-        return [str(row[1]) for row in cur.fetchall() if row[1] and row[1] != "id"]
+        return [str(row[1]) for row in cur.fetchall() if row[1]]
+
+    def _existing_rows(self, conn, columns: list[str]) -> dict[str, dict[str, Any]]:
+        quoted = ", ".join(self._q(column) for column in columns)
+        cur = conn.execute(
+            f'SELECT "id", {quoted} FROM {self._q(self.table_name)} '
+            f'WHERE {self._q("N° chrono")} IS NOT NULL'
+        )
+        found: dict[str, dict[str, Any]] = {}
+        for row in cur.fetchall():
+            chrono = self._norm_cell(row["N° chrono"])
+            if not chrono:
+                continue
+            found[str(chrono)] = {"id": int(row["id"]), **{column: row[column] for column in columns}}
+        return found
+
+    @staticmethod
+    def _cell_changed(current: Any, incoming: Any) -> bool:
+        def normalize(value: Any) -> str | None:
+            if value is None:
+                return None
+            text = str(value).strip()
+            return text or None
+
+        return normalize(current) != normalize(incoming)
 
     def _get_existing_by_chrono(self, conn: sqlite3.Connection) -> dict[str, int]:
         cols = self._get_columns(conn)

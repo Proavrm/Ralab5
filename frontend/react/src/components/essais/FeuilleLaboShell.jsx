@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
@@ -68,9 +68,19 @@ function formatEssaiDateRange(startValue, endValue) {
   return start || end || null
 }
 
+const STANDARD_ESSAI_STATUTS = ['Programmé', 'En cours', 'Terminé', 'Annulé']
+
+function essaiStatutOptions(current) {
+  const value = String(current || '').trim()
+  if (value && !STANDARD_ESSAI_STATUTS.includes(value)) return [value, ...STANDARD_ESSAI_STATUTS]
+  return STANDARD_ESSAI_STATUTS
+}
+
 function getStatusFromMeta(metaLike) {
+  const current = String(metaLike?.statut || '').trim()
+  if (current && !STANDARD_ESSAI_STATUTS.includes(current)) return current
   if (toDateInputValue(metaLike?.date_fin)) return 'Terminé'
-  return metaLike?.statut || 'Programmé'
+  return current || 'Programmé'
 }
 
 function buildDisplayEssaiReference(essai, uid, isNew) {
@@ -123,6 +133,7 @@ export default function FeuilleLaboShell({
   const [loading, setLoading] = useState(!isNew || hasEchantillon)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const resultsEdited = useRef(false)
 
   const essaiUid = String(essai?.uid || (!isNew ? uidFromPath : '') || '')
   const parentEchantillonUid = Number.parseInt(String(essai?.echantillon_id || echantillonId || ''), 10) || null
@@ -179,6 +190,7 @@ export default function FeuilleLaboShell({
         const loaded = await essaisApi.get(currentUid)
         if (cancelled) return
         setEssai(loaded)
+        resultsEdited.current = false
         setRes(applyResultats(loaded?.resultats))
         setMetaForm({
           type_essai: loaded?.type_essai || typeEssai,
@@ -210,16 +222,23 @@ export default function FeuilleLaboShell({
   function setMeta(key, value) {
     setMetaForm((current) => {
       const next = { ...current, [key]: value }
-      if (key === 'date_fin') next.statut = value ? 'Terminé' : (next.statut || 'Programmé')
+      if (key === 'date_fin') {
+        const current = String(next.statut || '').trim()
+        if (!current || STANDARD_ESSAI_STATUTS.includes(current)) {
+          next.statut = value ? 'Terminé' : (current || 'Programmé')
+        }
+      }
       return next
     })
   }
 
   function handleFormChange(payload) {
+    resultsEdited.current = true
     setRes(typeof payload === 'string' ? applyResultats(payload) : { ...res, ...payload })
   }
 
   function openEdit() {
+    resultsEdited.current = false
     setRes(applyResultats(essai?.resultats || res))
     setFormKey(`${essaiUid}-edit`)
     setEditing(true)
@@ -235,9 +254,9 @@ export default function FeuilleLaboShell({
       date_debut: toDateInputValue(metaForm.date_debut) || null,
       date_fin: toDateInputValue(metaForm.date_fin) || null,
       operateur: metaForm.operateur || '',
-      resultats: stringifyEssaiResultats(res),
       source_label: searchParams.get('source_label') || essai?.source_label || '',
     }
+    if (!essaiUid || resultsEdited.current) payload.resultats = stringifyEssaiResultats(res)
     if (essaiUid) return api.put(`/essais/${essaiUid}`, payload)
     if (!hasEchantillon && !hasIntervention) {
       throw new Error('Associer un échantillon ou une intervention pour enregistrer.')
@@ -350,7 +369,7 @@ export default function FeuilleLaboShell({
                 </FG>
                 <FG label="Statut">
                   <Select value={metaForm.statut} onChange={(event) => setMeta('statut', event.target.value)} className={`w-full font-medium ${STAT_SELECT_CLS[metaForm.statut] || 'border-border bg-surface text-text'}`} tabIndex={0}>
-                    {['Programmé', 'En cours', 'Terminé', 'Annulé'].map((status) => <option key={status}>{status}</option>)}
+                    {essaiStatutOptions(metaForm.statut).map((status) => <option key={status}>{status}</option>)}
                   </Select>
                 </FG>
                 <FG label="Opérateur">
