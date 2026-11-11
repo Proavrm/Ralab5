@@ -525,6 +525,23 @@
       "dependencias_sqlite": "o motor predefinido continua SQLite; os oito ficheiros operacionais mantiveram o mesmo conteúdo",
       "problemas_pendentes": "A migração global não está concluída. A consulta da caixa de trabalho ainda sincroniza atribuições, a lista de normas ainda prepara o referencial e a pré-visualização G3 ainda marca o livrable. G3, nivelamentos, planos, folhas de ensaio e relatórios continuam em desenvolvimento. O cartão de auditorias permanece por ligar. Não houve deployment nem transferência de produção.",
       "validacao_final": "parcialmente_validado"
+    },
+    {
+      "modulo": "Deployment",
+      "submodulo": "Fase 15, preparação OVHcloud e Cloudflare",
+      "repositorios_servicos": ["docs/PREPARACAO_DEPLOYMENT_OVHCLOUD.md", "docs/POLITICA_DADOS_PRODUCAO.md"],
+      "tabelas": ["nenhuma base foi criada ou alterada"],
+      "estado": "preparado",
+      "cobertura_codigos": {
+        "arquitetura": ["VPS Linux", "PostgreSQL 16 em 127.0.0.1", "uvicorn em 127.0.0.1:8010", "Cloudflare Tunnel", "storage persistente fora do código"],
+        "ainda_nao_executado": ["criação do VPS", "túnel", "domínio", "transferência seletiva", "systemd"]
+      },
+      "testes_leitura": "inventário do código, das variáveis e do tamanho das pastas de storage",
+      "testes_escrita_rollback": "não aplicável: não houve escrita em bases nem em documentos",
+      "testes_integracao": "não executado no servidor",
+      "dependencias_sqlite": "o motor predefinido local continua SQLite; o serviço previsto define RALAB_DB_ENGINE=postgres",
+      "problemas_pendentes": "A instalação não começou. A autenticação pública tem de ser proxy com Cloudflare Access. O xlrd ainda não está declarado para os Excel .xls de Affaires. A migração global não está concluída.",
+      "validacao_final": "preparado"
     }
   ]
 }

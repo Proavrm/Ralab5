@@ -1,11 +1,12 @@
-param(
+﻿param(
     [int]$Port = 8010,
     [switch]$Reload,
     [switch]$SkipBuild,
     [string]$ListenHost = '127.0.0.1',
     [switch]$UseProxyHeaders,
     [string]$ForwardedAllowIps = '127.0.0.1',
-    [switch]$OpenBrowser
+    [switch]$OpenBrowser,
+    [switch]$Presentation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -84,6 +85,42 @@ Assert-BetaPath -Path $env:RALAB5_QSSE_DB_PATH
 if ($env:RALAB5_METROLOGY_STORAGE) {
     Assert-BetaPath -Path $env:RALAB5_METROLOGY_STORAGE
 }
+
+# A verificação corre noutro processo. Se falhar, este processo termina antes do Uvicorn.
+$postgresCheck = Join-Path $PSScriptRoot 'assert_postgres_beta.ps1'
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $postgresCheck
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}
+
+$postgresEnv = Join-Path $repoRoot 'backend\current_fastapi\.env.postgres'
+Import-BetaDotEnv -Path $postgresEnv | Out-Null
+$env:RALAB_DB_ENGINE = 'postgres'
+$env:RALAB_DB_PURPOSE = 'development'
+$env:RALAB_ALLOW_DEV_DATABASE = '1'
+Remove-Item Env:RALAB_ALLOW_PERSISTENT_TEST_DATABASE -ErrorAction SilentlyContinue
+$expectedDb = [string]$env:POSTGRES_DB
+$urlName = (([string]$env:RALAB_DATABASE_URL) -split '/')[-1]
+$urlName = ($urlName -split '\?')[0]
+if (
+    -not $expectedDb -or
+    $urlName -ne $expectedDb -or
+    $expectedDb -eq 'ralab5_beta_test' -or
+    $expectedDb.StartsWith('ralab5_beta_tmp_')
+) {
+    Write-Host "A configuração não aponta para a base persistente de utilização normal. A Beta não foi iniciada."
+    exit 4
+}
+if ($Presentation) {
+    $env:RALAB_AUTH_MODE = 'access_key'
+    $env:RALAB_ACCESS_KEY = 'RaLab5-Demo'
+    $env:RALAB_ACCESS_KEY_ALLOWED_EMAILS = 'labo@nge.fr'
+    $env:RALAB_PRESENTATION_ADMIN_ROLE = 'admin'
+    $env:RALAB_ALLOWED_HOSTS = '*'
+    $env:RALAB_ALLOWED_ORIGINS = '*'
+    $ListenHost = '127.0.0.1'
+}
+
 $frontendDist = Join-Path $frontendDir 'dist\index.html'
 $backendRequirements = Join-Path $backendDir 'requirements.txt'
 

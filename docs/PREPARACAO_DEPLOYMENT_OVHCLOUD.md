@@ -1,0 +1,246 @@
+# Fase 15 — preparação do deployment OVHcloud
+
+Este documento prepara a instalação. Não cria o VPS, não abre contas, não configura domínio nem Cloudflare, não transfere dados e não altera as bases locais.
+
+A aplicação publicada é a RaLab5 Beta tal como está. G3, nivelamentos, planos de implantação, folhas de ensaio e relatórios continuam em desenvolvimento e não precisam de estar terminados para o deployment.
+
+O ponto de recuperação anterior é `c410816`, etiqueta `beta-postgres-isolation-2026-11-12`, no ramo `beta/0.1.0-postgresql`. O RaLab5 original permanece em `4e726ec`.
+
+## 1. Arquitetura OVHcloud e Cloudflare
+
+O utilizador chega pelo navegador, em HTTPS, sem VPN. O VPS não publica a aplicação nem o PostgreSQL na Internet. O `cloudflared` no servidor abre a ligação de saída para a Cloudflare.
+
+```text
+navegador
+    |
+    | HTTPS
+    v
+Cloudflare
+    |
+    | Cloudflare Tunnel, ligação de saída do VPS
+    v
+cloudflared no VPS
+    |
+    | HTTP apenas em 127.0.0.1:8010
+    v
+uvicorn
+    |-- frontend já construído em frontend/react/dist
+    |-- API FastAPI /api
+    |-- ficheiros em /var/lib/ralab5/storage
+    |
+    | PostgreSQL apenas em 127.0.0.1:5432
+    v
+base de produção, vazia até à transferência seletiva
+```
+
+Três árvores no disco, separadas:
+
+| Caminho | Conteúdo | Sobrevive a uma nova versão |
+| --- | --- | --- |
+| `/opt/ralab5/releases/<commit>` | código, ambiente Python e `dist` | não; cada versão tem a sua pasta |
+| `/opt/ralab5/current` | ligação para a versão em serviço | passa a apontar para a versão nova ou para a anterior |
+| `/var/lib/ralab5/storage` | documentos, fotografias, planos, referenciais e QSSE | sim |
+| `/var/lib/postgresql` | dados PostgreSQL | sim |
+| `/var/lib/ralab5/backups` | cópias locais antes de saírem do servidor | sim, e depois copiadas para fora do VPS |
+
+O código atual monta `/storage` e grava fotografias em `PROJECT_ROOT/storage`. Não há uma variável que desloque essa raiz. Na instalação, `storage` dentro da versão em serviço é uma ligação para `/var/lib/ralab5/storage`. Assim a aplicação não muda e os ficheiros não ficam dentro da pasta que uma atualização substitui.
+
+As variáveis que já existem completam essa separação:
+
+- `RALAB_REFERENCE_STORAGE=/var/lib/ralab5/storage/references`
+- `RALAB_QSSE_STORAGE=/var/lib/ralab5/storage/documents/qsse`
+- `RALAB5_METROLOGY_STORAGE=/var/lib/ralab5/storage/qualite/metrology`
+
+O túnel, quando for criado numa fase posterior, usa um ficheiro só do servidor, com valores reais no lugar dos exemplos:
+
+```yaml
+tunnel: <uuid-do-tunnel>
+credentials-file: /etc/cloudflared/<uuid-do-tunnel>.json
+
+ingress:
+  - hostname: <nome-publico>
+    service: http://127.0.0.1:8010
+  - service: http_status:404
+```
+
+O guia Windows já existente em `docs/DEPLOY_CLOUDFLARE_WINDOWS_README.md` descreve o posto atual. Não é o procedimento do VPS e não deve reutilizar o túnel nem a porta 8000 da instalação original.
+
+A autenticação pública é o modo `proxy`, com o cabeçalho de identidade da Cloudflare Access. O modo `passwordless` permanece válido só no posto de desenvolvimento. O aviso do lançador atual aplica-se na nuvem: esse modo atrás de um proxy não pode ficar exposto.
+
+## 2. Inventário de dependências
+
+Uma só porta de aplicação serve a interface e a API. O frontend de desenvolvimento, Vite na porta 5173 ou 5174, não faz parte do serviço.
+
+| Peça | Requisito visto no código | Serviço no VPS |
+| --- | --- | --- |
+| Frontend | React 18 e Vite 5; `npm run build` produz `frontend/react/dist` | ficheiros estáticos servidos pelo FastAPI |
+| Backend | FastAPI, uvicorn, Python 3.12 | `ralab5.service`, escuta `127.0.0.1:8010` |
+| PostgreSQL | imagem e instalação local já usadas na Beta: PostgreSQL 16; `psycopg`, SQLAlchemy e Alembic | escuta `127.0.0.1:5432`; papel sem superutilizador |
+| Documentos | `storage/documents`, `plans`, `qualite`, `references`, `qsse`, `essais_photos`, `feuilles_photos` | `/var/lib/ralab5/storage` |
+| Autenticação | `passwordless`, `proxy` ou `access_key` em `api/auth.py` | `proxy` com Cloudflare Access |
+| Affaires e Études | fusão pela chave de negócio; Excel em `storage/references` | o mesmo código; `.xls` de Affaires pede `xlrd` |
+| DST | importação por `N° chrono` para `reference.dst`; o Excel fica num ficheiro temporário | sem pasta permanente própria |
+| FNC/QSSE | livro em `storage/documents/qsse`, limite de 40 MB | a mesma pasta persistente |
+| Documentos gerados | `python-docx`, `python-pptx`, PyMuPDF e Pillow no servidor; no browser, `pptxgenjs`, `html-to-image`, `jsbarcode` e `qrcode` | sem LibreOffice e sem serviço de correio |
+| Cálculos | `numpy` e `scipy`, mais `pandas` e `openpyxl` | o mesmo processo da API |
+| Mapa de localização | chamada de saída a `nominatim.openstreetmap.org` | facultativa; a aplicação funciona se essa chamada falhar |
+| Correio | não há servidor SMTP no código atual | não se instala |
+
+Dependências Python de execução: `requirements.txt` e `requirements-postgres.txt`. O `xlrd` é usado para Affaires `.xls` e ainda não está declarado em `requirements.txt`. Entra na lista de instalação quando o deployment for executado; não se instala nesta fase.
+
+Variáveis do serviço, num ficheiro fora do Git, por exemplo `/etc/ralab5/ralab5.env`:
+
+```text
+RALAB_ENV=beta
+RALAB_APP_VERSION=0.1.0-beta.1
+RALAB_DB_ENGINE=postgres
+RALAB_DATABASE_URL=postgresql+psycopg://ralab5:<segredo>@127.0.0.1:5432/ralab5
+RALAB_PG_SCHEMAS=core,qsse,security,reference
+RALAB_AUTH_MODE=proxy
+RALAB_PROXY_AUTH_HEADERS=CF-Access-Authenticated-User-Email
+RALAB_JWT_SECRET=<segredo-com-pelo-menos-32-bytes>
+RALAB_ALLOWED_HOSTS=<nome-publico>
+RALAB_ALLOWED_ORIGINS=https://<nome-publico>
+RALAB_DOSSIER_MODE=pending
+RALAB_REFERENCE_STORAGE=/var/lib/ralab5/storage/references
+RALAB_QSSE_STORAGE=/var/lib/ralab5/storage/documents/qsse
+RALAB5_METROLOGY_STORAGE=/var/lib/ralab5/storage/qualite/metrology
+```
+
+Não definir `RALAB_DB_PURPOSE=test`, `RALAB_TEST_DATABASE_URL`, `RALAB_ALLOW_DEV_DATABASE` nem `RALAB_ALLOW_PERSISTENT_TEST_DATABASE`. Não apontar `RALAB_AFFAIRES_ROOT` nem `RALAB_DEMANDES_ROOT` para pastas do posto Windows. A aplicação não lê `.env.postgres` sozinha: a unidade systemd é que fornece o ambiente.
+
+O arranque confirma-se com `GET /api/status`. A resposta já inclui `status`, `frontend_built` e `auth_mode`.
+
+## 3. PostgreSQL de produção
+
+A base de produção é nova, no VPS, e nasce vazia. Não é `ralab5_beta` nem `ralab5_beta_test`, e essas bases locais não são alteradas.
+
+Ordem, quando a instalação for autorizada:
+
+1. Instalar PostgreSQL 16 e limitá-lo a `127.0.0.1:5432`.
+2. Criar o papel `ralab5`, sem superutilizador, e a base `ralab5`.
+3. Aplicar Alembic até `0002_beta_structures`. A revisão `0001` cria os schemas `core`, `qsse`, `security` e `reference`. A revisão `0002` cria as tabelas a partir de `postgres/structure.sql` e não copia linhas.
+4. Confirmar que as tabelas de negócio existem e que a contagem de linhas operacionais é zero.
+5. Só depois, e por uma decisão separada, executar a transferência seletiva.
+
+As 79 relações históricas sem pai ficam na Beta. A estrutura de produção não as recria como restrições ativas enquanto o seu destino não estiver decidido. O `downgrade` do Alembic não apaga schemas nem tabelas.
+
+O motor predefinido, sem `RALAB_DB_ENGINE`, continua SQLite. No VPS a variável fica explícita em `postgres`, para a aplicação não abrir os ficheiros SQLite.
+
+## 4. Transferência seletiva
+
+A classificação já está em `docs/POLITICA_DADOS_PRODUCAO.md`. Esta fase não a altera e não move dados.
+
+Entram quando estiverem confirmados como reais e aprovados:
+
+- affaires e demandes operacionais, com os contactos e os dossiês necessários ao funcionamento;
+- utilizadores, níveis de posto e permissões;
+- equipamentos, metrologia e o respetivo histórico aprovado;
+- QSSE/FNC aprovado;
+- referenciais aprovados, através do mecanismo permanente de Affaires, Études, DST e FNC/QSSE, e não por uma cópia cega das tabelas atuais;
+- catálogos, modelos, parâmetros e a estrutura de tabelas exigidos pela aplicação;
+- documentos cujo registo selecionado aponta para eles.
+
+Ficam de fora enquanto não houver uma confirmação explícita:
+
+- ensaios, amostras, prélèvements, folhas e medições de desenvolvimento;
+- campanhas e intervenções, que a política manda avaliar uma a uma;
+- estudos ALIZÉ e missões G3 ainda não classificados;
+- relatórios, notas e livrables gerados a partir desses ensaios e estudos;
+- as 79 relações históricas sem pai;
+- linhas de teste `ZZ-BETA` e ficheiros usados só pelos testes.
+
+A transferência futura lê a Beta, escreve na base nova e não apaga a origem. Antes dela, `tools/audit_document_paths.py` classifica os caminhos em leitura. Caminhos absolutos do Windows têm de ser reescritos para `/var/lib/ralab5/storage` no momento da cópia; até lá continuam válidos só neste computador.
+
+## 5. Armazenamento documental
+
+Medição atual da árvore Beta, sem abrir nem copiar ficheiros:
+
+| Pasta | Tamanho aproximado | Uso na produção |
+| --- | --- | --- |
+| `storage/documents` | 401 MB | documentos ligados aos registos selecionados |
+| `storage/plans` | 59 MB | planos ligados aos registos selecionados |
+| `storage/qualite` | 29 MB | metrologia e qualidade |
+| `storage/references` | 28 MB | Excel de Affaires e Études depois de aprovados |
+| `storage/qsse` | 14 MB | livros FNC/QSSE aprovados |
+| `storage/feuilles_photos` | 2,5 MB | fotografias de folhas selecionadas |
+| `storage/essais_photos` | 1,3 MB | fotografias de ensaios selecionados |
+| `backend/current_fastapi/data/*.db` | 181 MB | origem SQLite local; não é a base do VPS |
+| `storage/exports` e `storage/templates` | vazias | pastas da aplicação, criadas vazias no servidor |
+| `storage/ralab3.db`, `ralab4.db`, `ralab5.db`, `ralab_rebuilt_final.db` | vazios | não vão para o servidor |
+
+A cópia futura segue o registo, não a pasta inteira. Um ficheiro sem registo selecionado, um Excel de teste e um livrable gerado a partir de dados não confirmados ficam na Beta.
+
+## 6. Cópias e recuperação
+
+Antes de cada transferência e de cada atualização de estrutura:
+
+1. `pg_dump --format=custom` da base de produção.
+2. Cópia consistente de `/var/lib/ralab5/storage`.
+3. Guardar as duas cópias em `/var/lib/ralab5/backups` e, no mesmo dia, fora do VPS.
+
+Rotina depois da entrada em serviço: cópia diária, conservação local de 14 dias, e uma cópia fora do servidor. Um ensaio de restauração numa base temporária faz parte da aceitação; não se ensaia em cima da base de serviço.
+
+A recuperação de uma versão da aplicação é voltar a ligação `current` para a pasta anterior e reiniciar o serviço. A recuperação dos dados é restaurar o `pg_dump` e a pasta `storage` feitos imediatamente antes da mudança. O `downgrade` do Alembic não substitui essa cópia, porque não remove tabelas.
+
+## 7. Instalação, quando for autorizada
+
+Ainda não é executada.
+
+1. Criar o VPS Linux e entrar por SSH com chave. O acesso dos utilizadores ao RaLab5 não usa essa porta.
+2. Instalar PostgreSQL 16, Python 3.12, Node.js 20, `cloudflared` e as bibliotecas de compilação necessárias ao `numpy` e ao `scipy`.
+3. Criar o utilizador de sistema `ralab5`, sem acesso de superutilizador à base.
+4. Criar `/opt/ralab5/releases`, `/var/lib/ralab5/storage` e `/var/lib/ralab5/backups`.
+5. Colocar o commit escolhido em `/opt/ralab5/releases/<commit>` e apontar `/opt/ralab5/current` para ele.
+6. Ligar `<release>/storage` a `/var/lib/ralab5/storage`.
+7. Criar o ambiente virtual e instalar `requirements.txt`, `requirements-postgres.txt` e `xlrd`.
+8. Construir o frontend com `npm ci` e `npm run build`.
+9. Escrever `/etc/ralab5/ralab5.env` com os valores da secção 2. O ficheiro fica legível só pelo utilizador do serviço.
+10. Criar a base vazia e aplicar Alembic, como na secção 3.
+11. Instalar `ralab5.service` com `Restart=on-failure`, `User=ralab5`, diretório `/opt/ralab5/current/backend/current_fastapi` e o comando `uvicorn api_main:app --host 127.0.0.1 --port 8010 --proxy-headers --forwarded-allow-ips 127.0.0.1`.
+12. Confirmar `GET http://127.0.0.1:8010/api/status` no próprio VPS: `frontend_built` verdadeiro e `auth_mode` igual a `proxy`.
+13. Só então criar o túnel e a política Cloudflare Access. Até esse momento o serviço não tem nome público.
+
+Nesta preparação não há unidade systemd instalada nem túnel criado.
+
+## 8. Atualização de uma versão já instalada
+
+1. Copiar a base e o armazenamento.
+2. Colocar o commit novo numa pasta nova em `/opt/ralab5/releases`.
+3. Repetir o ambiente Python, a instalação das dependências e `npm run build`.
+4. Ligar a `storage` da pasta nova ao mesmo `/var/lib/ralab5/storage`.
+5. Aplicar `alembic upgrade head`. As revisões acrescentam estrutura; não apagam linhas.
+6. Apontar `/opt/ralab5/current` para a pasta nova e reiniciar `ralab5.service`.
+7. Verificar `/api/status` e um percurso real: login pela Cloudflare, uma affaire, uma demande e uma atualização permanente num ficheiro aprovado.
+
+Se a aplicação nova falhar e a estrutura não tiver mudado, a ligação `current` volta à pasta anterior e o serviço reinicia. Se a estrutura tiver mudado, a recuperação dos dados é a cópia feita no passo 1. Os módulos G3, nivelamentos, planos, ensaios e relatórios podem evoluir nestes mesmos passos, sem serem condição para publicar a versão atual.
+
+## 9. Checklist de segurança
+
+- O RaLab5 original não entra no servidor e não é modificado no posto.
+- As bases SQLite locais, `ralab5_beta` e `ralab5_beta_test` não são modificadas por esta preparação.
+- A base do VPS escuta só em `127.0.0.1`.
+- A API escuta só em `127.0.0.1`; o HTTPS termina na Cloudflare.
+- `RALAB_AUTH_MODE` no servidor é `proxy`, nunca `passwordless`.
+- O segredo JWT tem pelo menos 32 bytes e não fica no Git.
+- A palavra-passe do papel PostgreSQL não fica no Git.
+- `RALAB_DB_PURPOSE=test` não existe no servidor.
+- A política Cloudflare Access limita os utilizadores antes da aplicação.
+- O cabeçalho de identidade só é aceite do `cloudflared` local.
+- O armazenamento e as cópias pertencem ao utilizador `ralab5` e não são servidos fora dos caminhos que a aplicação já expõe.
+- Não se apagam documentos nem registos para preparar o servidor.
+- A primeira publicação pode entrar em serviço com as tabelas operacionais vazias. A transferência seletiva é uma decisão posterior.
+
+## 10. Recursos do VPS
+
+Medida atual a conservar: cerca de 530 MB de ficheiros em `storage` e 181 MB de SQLite. A base PostgreSQL correspondente, as cópias locais e o crescimento dos documentos pedem margem larga em relação a esse volume.
+
+| Recurso | Mínimo para ensaiar o serviço | Recomendado para o uso atual |
+| --- | --- | --- |
+| Sistema | Debian 12 ou Ubuntu 24.04 LTS | Ubuntu 24.04 LTS |
+| Processador | 2 vCPU | 4 vCPU |
+| Memória | 4 GB | 8 GB |
+| Disco | 40 GB | 80 GB SSD |
+| Rede | saída para a Cloudflare | a mesma, sem portas públicas da aplicação |
+
+Os 8 GB cobrem PostgreSQL 16, um processo uvicorn e as importações Excel com `pandas`, além de `numpy` e `scipy`, que já fazem parte da aplicação. O disco de 80 GB cobre o sistema, várias versões do código, a base, o armazenamento e duas semanas de cópias locais. O preço do catálogo OVHcloud fica para o momento em que a criação do VPS for autorizada.

@@ -7,6 +7,11 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $betaPort = 8010
+$postgresCheck = Join-Path $PSScriptRoot 'assert_postgres_beta.ps1'
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $postgresCheck
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}
 $serverLauncher = Join-Path $repoRoot 'launch_ralab5_test.cmd'
 $tunnelLauncher = Join-Path $repoRoot 'scripts\start_cloudflared_ralab5.ps1'
 $betaTunnelConfig = Join-Path $repoRoot 'scripts\cloudflared_beta.yml'
