@@ -283,11 +283,17 @@
       "repositorios_servicos": ["api/essais.py", "api/photos.py", "api/planning.py"],
       "tabelas": ["core.essais"],
       "estado": "parcialmente_validado",
-      "testes_leitura": "aprovado: 60 ensaios, mesmos identificadores e os mesmos resultado principal, unidade e etiqueta que o SQLite; a pesquisa do código em minúsculas e maiúsculas devolve o mesmo conjunto",
-      "testes_escrita_rollback": "aprovado: criar WE, GR, MB, MBF, VBS, BM, VB, LCP, EL, IPI, IM, CBR, ID, MVA, CFE e PLD na mesma amostra, com os resumos do servidor iguais à função em SQLite temporário; alterar a data do WE no planeamento; a amostra com ensaios filhos é recusada; depois eliminar",
-      "testes_integracao": "API GET, POST, PATCH e DELETE /essais, PATCH /planning/items/essai, sincronização vazia, fotografia temporária e duas atualizações concorrentes revertidas",
-      "dependencias_sqlite": "as folhas de cálculo do cliente, Proctor, ES, CS, TX, CA, MO, PH e o motor PMT continuam fora deste caminho",
-      "problemas_pendentes": "Os códigos já armazenados CA, CBRI, DF, MO, PH, PN, SO e TX foram comparados nos valores gravados, sem repetir a folha de cálculo. Ficam por percorrer o teor de água pelo rascunho, o azul por volumes, o VBS com massa húmida, o máximo da lista de testes IPI/CBR, o CFE com temperatura e o código CBRI. A interface no browser não foi aberta.",
+      "cobertura_codigos": {
+        "resumo_servidor_igual_sqlite": ["WE", "WE rascunho", "GR", "MB", "MB volumes", "MBF", "VBS", "VBS massa húmida", "BM", "VB", "LCP", "EL", "IPI", "IPI máximo da lista", "IM", "CBRI", "CBR", "CBR máximo da lista", "ID", "MVA", "CFE com EL irmão", "CFE com temperatura", "PLD"],
+        "formularios_cliente_gravados_pela_api": ["CA", "MO", "PH", "PN", "TX", "ES", "DF", "IPI", "CBRI", "CBR"],
+        "sem_resumo_de_servidor": ["CA", "MO", "PH", "PN", "TX", "ES", "SO", "DF", "PLD"],
+        "por_abrir": ["ecrãs React", "CS só no catálogo", "curvas PL PLD FWD DE", "motor PMT"]
+      },
+      "testes_leitura": "aprovado: 60 ensaios históricos iguais ao SQLite; pesquisa CBRI em minúsculas e maiúsculas devolve o mesmo conjunto",
+      "testes_escrita_rollback": "aprovado: criar os ramos de rascunho, volumes, massa húmida, máximo da lista e CFE com temperatura; gravar CA, MO, PH, PN, TX, ES, SO e DF; passar CA a En cours com operador; eliminar",
+      "testes_integracao": "API GET, POST, PUT e DELETE /essais, os mesmos caminhos de gravação dos formulários; a passagem a En cours sem operador é recusada",
+      "dependencias_sqlite": "os ecrãs React, o catálogo CS e o motor PMT continuam fora desta prova",
+      "problemas_pendentes": "Equivalência informática, sem validação normativa. O CFE com EL irmão grava o liant externo desse EL; com temperatura e sem EL grava o próprio liant. A lógica ficou por rever. Os ecrãs não foram abertos.",
       "validacao_final": "parcialmente_validado"
     },
     {
@@ -296,11 +302,17 @@
       "repositorios_servicos": ["api/feuilles_terrain.py", "api/photos.py"],
       "tabelas": ["core.feuilles_terrain", "core.series_essais_terrain", "core.points_terrain", "core.sondage_couches"],
       "estado": "parcialmente_validado",
-      "testes_leitura": "aprovado: 48 folhas, 50 séries, 62 pontos e 11 camadas, mesmos identificadores e as mesmas contagens por código que o SQLite; a pesquisa do título em minúsculas e maiúsculas encontra a folha",
-      "testes_escrita_rollback": "aprovado: criar SC, SO, VC, PLD, PL, DF, FWD, DE e PMT, ponto SC com tipo SONDAGE_CAROTTE, lista personalizada com dois usos e eliminar",
-      "testes_integracao": "API de folhas, pontos, listas personalizadas, camada e prelevamento da folha SO, e fotografia temporária",
-      "dependencias_sqlite": "pmt_essais, nivellements e plans_implantation continuam em SQLite; a folha PMT não usa esse motor",
-      "problemas_pendentes": "Os códigos históricos PA e PER coincidem na leitura e não foram criados. A camada e o prelevamento foram percorridos na folha SO. Os ecrãs de cada tipo de folha não foram abertos.",
+      "cobertura_codigos": {
+        "criadas_e_eliminadas": ["SC", "SO", "VC", "PLD", "PL", "DF", "FWD", "DE", "PMT", "PA", "PER"],
+        "payload_de_formulario": ["DF"],
+        "ponto_camada_prelevamento": ["SC", "SO"],
+        "por_abrir": ["ecrãs React", "calculadores PL", "PLD", "FWD", "DE", "PMT"]
+      },
+      "testes_leitura": "aprovado: 48 folhas, 50 séries, 62 pontos e 11 camadas iguais ao SQLite; PA e PER encontrados em minúsculas e maiúsculas",
+      "testes_escrita_rollback": "aprovado: criar PA, PER e DF, gravar o payload DF com média de eixo 21 e taxa 67, alterar o título e eliminar",
+      "testes_integracao": "API POST, PUT e DELETE /feuilles-terrain, o mesmo PUT de payload usado pela folha DF",
+      "dependencias_sqlite": "pmt_essais, nivellements e plans_implantation continuam em SQLite",
+      "problemas_pendentes": "PA e PER não têm folha dedicada: o título gravado é o próprio código. Os ecrãs e os calculadores PL, PLD, FWD, DE e PMT não foram executados.",
       "validacao_final": "parcialmente_validado"
     },
     {

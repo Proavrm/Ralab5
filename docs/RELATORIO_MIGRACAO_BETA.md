@@ -154,3 +154,15 @@ Os 60 resultados armazenados coincidem com o SQLite no identificador, no valor p
 Foram criadas as folhas SC, SO, VC, PLD, PL, DF, FWD, DE e PMT. O ponto SC ficou com o tipo SONDAGE_CAROTTE. A pesquisa do título em minúsculas e maiúsculas encontrou cada folha, incluindo « Sondage carotté ». A lista `zz_beta_texture` / `ZZ-Beta` passou a dois usos e foi eliminada. A data do ensaio WE passou a 2099-01-10. Duas atualizações concorrentes do mesmo ensaio foram revertidas e o texto original manteve-se. A eliminação da amostra com ensaios filhos foi recusada.
 
 Os códigos já presentes nos dados e não recriados nesta fase são, nos ensaios, CA, CBRI, DF, MO, PH, PN, SO e TX, e, nas folhas, PA e PER. Os seus valores armazenados foram comparados; as respetivas folhas de cálculo não foram repetidas. Continuam por validar os ramos de rascunho, volumes, massa húmida, lista de testes, temperatura, os formulários de cliente, `pmt_essais`, nivelamentos, planos de implantação, ALIZÉ, G3, o painel e os relatórios. A diferença de acentos entre `lower` do SQLite e do PostgreSQL não foi comparada nos dois motores.
+
+## Fase 7D — percursos restantes e política de dados
+
+Ponto de recuperação anterior a esta fase: `8729f89`, etiqueta `beta-postgres-essais-couverture-2026-11-11`. O motor predefinido continua SQLite. As escritas correram em `ralab5_beta_test` e foram revertidas. A base `ralab5_beta` não foi modificada. As fórmulas não foram alteradas.
+
+`tests/test_postgres_phase7d.py` tem 1 teste aprovado. Com os testes PostgreSQL anteriores, o conjunto imediato fica em 25 testes aprovados, sem falhas. São testes de API, por `POST` e `PUT /api/essais` e `PUT /api/feuilles-terrain`. O resumo do servidor foi comparado com a mesma função numa base SQLite temporária. Esta igualdade é informática. Não valida uma norma nem confirma os dados de desenvolvimento como resultados reais.
+
+Os ramos pedidos devolveram, nos dois motores: teor de água do formulário 25,00 %; teor de água só pelo rascunho 11,26 %; azul por volumes 5,00 g/kg; VBS com massa húmida 0,25 g/100g; máximo da lista IPI 9,88 %; máximo da lista CBR 70,04 %; CBRI do formulário 20,00 %; CFE com temperatura e sem EL irmão `T = 142,5 °C · Liant = 5,55 %`. CA 2,3 %, MO 20 %, pH 7,46, Proctor wOPN 11,78 % e densidade 1,786, textura « Limon argilo-sableux », equivalente de areia 80 e deflexão com média de eixo 21 e taxa 67 ficaram gravados. O servidor não resume CA, MO, PH, PN, TX, ES, SO, DF nem PLD. SO ficou ligado à intervenção. PA e PER foram criadas, encontradas em minúsculas e maiúsculas, renomeadas e eliminadas. Sem operador, En cours foi recusado.
+
+O CFE com um EL na mesma amostra continua a resumir o liant externo desse EL, como na fase 7C. Esse comportamento está registado em `docs/POLITICA_DADOS_PRODUCAO.md` e não foi modificado.
+
+Os ecrãs React não foram abertos. CS existe no catálogo e não tem módulo de cálculo. Os calculadores de PL, PLD, FWD, DE e do motor PMT, bem como nivelamentos, planos, ALIZÉ, G3 e relatórios, continuam por executar. A política de dados de produção foi escrita e nenhuma base de produção foi criada nem limpa.
