@@ -804,7 +804,7 @@ def upsert_custom_value(body: CustomValuePayload):
             INSERT INTO sondage_couche_custom_values (champ, valeur, nb_usages, created_at, updated_at)
             VALUES (?, ?, 1, ?, ?)
             ON CONFLICT(champ, valeur) DO UPDATE SET
-                nb_usages = nb_usages + 1,
+                nb_usages = sondage_couche_custom_values.nb_usages + 1,
                 updated_at = excluded.updated_at
         """, (champ, valeur, now, now))
         conn.commit()
@@ -833,7 +833,7 @@ def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = ''):
     params: list[Any] = []
 
     if normalized_code:
-        where_parts.append('UPPER(COALESCE(f.code_feuille, \"\")) = ?')
+        where_parts.append("UPPER(COALESCE(f.code_feuille, '')) = ?")
         params.append(normalized_code)
 
     if text_query:
@@ -841,16 +841,16 @@ def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = ''):
             """
             (
                 CAST(f.id AS TEXT) = ?
-                OR COALESCE(f.reference, '') LIKE ? COLLATE NOCASE
-                OR COALESCE(f.label, '') LIKE ? COLLATE NOCASE
-                OR COALESCE(i.reference, '') LIKE ? COLLATE NOCASE
-                OR COALESCE(d.reference, '') LIKE ? COLLATE NOCASE
-                OR COALESCE(c.reference, '') LIKE ? COLLATE NOCASE
+                OR LOWER(COALESCE(f.reference, '')) LIKE ?
+                OR LOWER(COALESCE(f.label, '')) LIKE ?
+                OR LOWER(COALESCE(i.reference, '')) LIKE ?
+                OR LOWER(COALESCE(d.reference, '')) LIKE ?
+                OR LOWER(COALESCE(c.reference, '')) LIKE ?
             )
             """
         )
         params.append(text_query)
-        like_value = f'%{text_query}%'
+        like_value = f'%{text_query.lower()}%'
         params.extend([like_value, like_value, like_value, like_value, like_value])
 
     where_sql = f"WHERE {' AND '.join(where_parts)}" if where_parts else ''

@@ -364,7 +364,7 @@ def _get_sibling_result_payloads(
         SELECT id, essai_code, type_essai, resultats
         FROM essais
         WHERE echantillon_id = ?
-          AND (? IS NULL OR id <> ?)
+          AND (CAST(? AS TEXT) IS NULL OR id <> CAST(? AS INTEGER))
         ORDER BY id ASC
         """,
         (echantillon_id, essai_id, essai_id),
@@ -432,7 +432,7 @@ def _get_coeff_vbs_from_sibling_gr(conn: sqlite3.Connection, echantillon_id: Opt
         FROM essais
         WHERE echantillon_id = ?
           AND UPPER(COALESCE(essai_code, '')) = 'GR'
-          AND (? IS NULL OR id <> ?)
+          AND (CAST(? AS TEXT) IS NULL OR id <> CAST(? AS INTEGER))
         ORDER BY id ASC
         """,
         (echantillon_id, essai_id, essai_id),
@@ -1414,13 +1414,13 @@ def list_essais(
                 sql += (
                     " AND ("
                     "CAST(e.id AS TEXT) = ?"
-                    " OR COALESCE(e.essai_code, '') LIKE ? COLLATE NOCASE"
-                    " OR COALESCE(ech.reference, '') LIKE ? COLLATE NOCASE"
-                    " OR COALESCE(i.reference, '') LIKE ? COLLATE NOCASE"
-                    " OR COALESCE(d.reference, '') LIKE ? COLLATE NOCASE"
+                    " OR LOWER(COALESCE(e.essai_code, '')) LIKE ?"
+                    " OR LOWER(COALESCE(ech.reference, '')) LIKE ?"
+                    " OR LOWER(COALESCE(i.reference, '')) LIKE ?"
+                    " OR LOWER(COALESCE(d.reference, '')) LIKE ?"
                     ")"
                 )
-                like_query = f"%{text_query}%"
+                like_query = f"%{text_query.lower()}%"
                 params.extend([
                     text_query,
                     like_query,

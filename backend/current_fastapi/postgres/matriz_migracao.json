@@ -283,11 +283,11 @@
       "repositorios_servicos": ["api/essais.py", "api/photos.py", "api/planning.py"],
       "tabelas": ["core.essais"],
       "estado": "parcialmente_validado",
-      "testes_leitura": "aprovado: 60 ensaios, mesmos identificadores que o SQLite; a primeira página da API coincide",
-      "testes_escrita_rollback": "aprovado: criar ligado à amostra, gravar w = 12,50 %, passar a En cours com operador, alterar a data no planeamento e eliminar",
-      "testes_integracao": "API GET, POST, PATCH e DELETE /essais, sincronização vazia e fotografia temporária",
-      "dependencias_sqlite": "nenhuma neste caminho",
-      "problemas_pendentes": "Só o resumo de teor de água foi calculado. Os outros códigos de resultado e a pesquisa com diferença de maiúsculas não foram percorridos. A sincronização foi chamada sem observações importáveis. A interface no browser não foi aberta.",
+      "testes_leitura": "aprovado: 60 ensaios, mesmos identificadores e os mesmos resultado principal, unidade e etiqueta que o SQLite; a pesquisa do código em minúsculas e maiúsculas devolve o mesmo conjunto",
+      "testes_escrita_rollback": "aprovado: criar WE, GR, MB, MBF, VBS, BM, VB, LCP, EL, IPI, IM, CBR, ID, MVA, CFE e PLD na mesma amostra, com os resumos do servidor iguais à função em SQLite temporário; alterar a data do WE no planeamento; a amostra com ensaios filhos é recusada; depois eliminar",
+      "testes_integracao": "API GET, POST, PATCH e DELETE /essais, PATCH /planning/items/essai, sincronização vazia, fotografia temporária e duas atualizações concorrentes revertidas",
+      "dependencias_sqlite": "as folhas de cálculo do cliente, Proctor, ES, CS, TX, CA, MO, PH e o motor PMT continuam fora deste caminho",
+      "problemas_pendentes": "Os códigos já armazenados CA, CBRI, DF, MO, PH, PN, SO e TX foram comparados nos valores gravados, sem repetir a folha de cálculo. Ficam por percorrer o teor de água pelo rascunho, o azul por volumes, o VBS com massa húmida, o máximo da lista de testes IPI/CBR, o CFE com temperatura e o código CBRI. A interface no browser não foi aberta.",
       "validacao_final": "parcialmente_validado"
     },
     {
@@ -296,11 +296,11 @@
       "repositorios_servicos": ["api/feuilles_terrain.py", "api/photos.py"],
       "tabelas": ["core.feuilles_terrain", "core.series_essais_terrain", "core.points_terrain", "core.sondage_couches"],
       "estado": "parcialmente_validado",
-      "testes_leitura": "aprovado: 48 folhas, 50 séries, 62 pontos e 11 camadas, mesmos identificadores que o SQLite; a primeira página da API coincide",
-      "testes_escrita_rollback": "aprovado: criar a folha SO na intervenção, ponto, camada e prelevamento, alterar o título e eliminar",
-      "testes_integracao": "API de folhas, pontos, camadas, prelevamento da camada e fotografia temporária",
-      "dependencias_sqlite": "nenhuma neste caminho",
-      "problemas_pendentes": "Só o código SO foi percorrido. As escritas das listas personalizadas e os outros códigos de folha não foram executados. A interface no browser não foi aberta.",
+      "testes_leitura": "aprovado: 48 folhas, 50 séries, 62 pontos e 11 camadas, mesmos identificadores e as mesmas contagens por código que o SQLite; a pesquisa do título em minúsculas e maiúsculas encontra a folha",
+      "testes_escrita_rollback": "aprovado: criar SC, SO, VC, PLD, PL, DF, FWD, DE e PMT, ponto SC com tipo SONDAGE_CAROTTE, lista personalizada com dois usos e eliminar",
+      "testes_integracao": "API de folhas, pontos, listas personalizadas, camada e prelevamento da folha SO, e fotografia temporária",
+      "dependencias_sqlite": "pmt_essais, nivellements e plans_implantation continuam em SQLite; a folha PMT não usa esse motor",
+      "problemas_pendentes": "Os códigos históricos PA e PER coincidem na leitura e não foram criados. A camada e o prelevamento foram percorridos na folha SO. Os ecrãs de cada tipo de folha não foram abertos.",
       "validacao_final": "parcialmente_validado"
     },
     {
