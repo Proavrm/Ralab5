@@ -63,8 +63,24 @@ class ReferenceSourcesService:
     def __init__(self) -> None:
         self._ensure_sync_db()
 
+    def _connect(self, db_path: Path):
+        from app.core.domain_connection import bound_connection, open_domain
+
+        bound = bound_connection()
+        if bound is not None:
+            return bound
+        return open_domain("reference", db_path)
+
     def _ensure_sync_db(self) -> None:
+        from app.core.db_engine import PostgresAccessError, selected_engine
+        from app.core.domain_connection import relation_exists
+
         DATA_DIR.mkdir(parents=True, exist_ok=True)
+        if selected_engine() == "postgres":
+            with self._connect(SYNC_DB_PATH) as connection:
+                if not relation_exists(connection, "reference_sync_state"):
+                    raise PostgresAccessError("reference.reference_sync_state não existe nesta base.")
+            return
         conn = sqlite3.connect(SYNC_DB_PATH)
         try:
             conn.execute(
@@ -143,6 +159,13 @@ class ReferenceSourcesService:
         }
 
     def apply_update(self, source_type: str) -> dict[str, Any]:
+        from app.core.db_engine import PostgresAccessError, selected_engine
+
+        if selected_engine() == "postgres":
+            raise PostgresAccessError(
+                "A substituição integral de affaires ou estudos no PostgreSQL fica bloqueada. "
+                "A cópia de um ficheiro SQLite não protege essa base."
+            )
         source_file = self._resolve_source_file(source_type)
         config = SOURCE_CONFIG[source_type]
         if not source_file.exists or source_file.path is None:
@@ -426,25 +449,22 @@ class ReferenceSourcesService:
         }
 
     def _replace_table(self, db_path: Path, table_name: str, rows: list[dict[str, Any]]) -> None:
-        conn = sqlite3.connect(db_path)
-        try:
-            cur = conn.cursor()
-            cols = [r[1] for r in cur.execute(f"PRAGMA table_info({table_name})").fetchall()]
+        with self._connect(db_path) as conn:
+            cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()]
             insert_cols = list(cols)
             if table_name == "etudes" and "id" in insert_cols:
                 insert_cols = [c for c in insert_cols if c != "id"]
             prepared_rows = self._prepare_rows_for_insert(table_name, insert_cols, rows)
-            cur.execute(f"DELETE FROM {table_name}")
+            conn.execute(f'DELETE FROM "{table_name}"')
             if prepared_rows:
                 placeholders = ",".join(["?"] * len(insert_cols))
                 col_sql = ",".join([f'"{c}"' for c in insert_cols])
-                values = []
-                for row in prepared_rows:
-                    values.append([row.get(col) for col in insert_cols])
-                cur.executemany(f"INSERT INTO {table_name} ({col_sql}) VALUES ({placeholders})", values)
+                values = [[row.get(col) for col in insert_cols] for row in prepared_rows]
+                conn.executemany(
+                    f'INSERT INTO "{table_name}" ({col_sql}) VALUES ({placeholders})',
+                    values,
+                )
             conn.commit()
-        finally:
-            conn.close()
 
     def _prepare_rows_for_insert(self, table_name: str, cols: list[str], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         prepared: list[dict[str, Any]] = []
@@ -464,15 +484,10 @@ class ReferenceSourcesService:
         return prepared
 
     def _table_snapshot(self, db_path: Path, table_name: str, limit: int = 5) -> dict[str, Any]:
-        conn = sqlite3.connect(db_path)
-        conn.row_factory = sqlite3.Row
-        try:
-            cur = conn.cursor()
-            cols = [r[1] for r in cur.execute(f"PRAGMA table_info({table_name})").fetchall()]
-            rows = [dict(row) for row in cur.execute(f'SELECT * FROM "{table_name}" LIMIT {int(limit)}').fetchall()]
+        with self._connect(db_path) as conn:
+            cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()]
+            rows = [dict(row) for row in conn.execute(f'SELECT * FROM "{table_name}" LIMIT {int(limit)}').fetchall()]
             return {"columns": cols, "sample_rows": rows}
-        finally:
-            conn.close()
 
     def _compute_change_summary(self, source_type: str, db_path: Path, table_name: str, parsed_rows: list[dict[str, Any]]) -> dict[str, Any]:
         existing_keys = self._existing_business_keys(source_type, db_path, table_name)
@@ -490,14 +505,9 @@ class ReferenceSourcesService:
         }
 
     def _existing_business_keys(self, source_type: str, db_path: Path, table_name: str) -> set[str]:
-        conn = sqlite3.connect(db_path)
-        conn.row_factory = sqlite3.Row
-        try:
-            cur = conn.cursor()
-            rows = [dict(row) for row in cur.execute(f'SELECT * FROM "{table_name}"').fetchall()]
+        with self._connect(db_path) as conn:
+            rows = [dict(row) for row in conn.execute(f'SELECT * FROM "{table_name}"').fetchall()]
             return {key for row in rows if (key := self._business_key(source_type, row))}
-        finally:
-            conn.close()
 
     def _business_key(self, source_type: str, row: dict[str, Any]) -> str:
         if source_type == "affaires":
@@ -532,23 +542,16 @@ class ReferenceSourcesService:
         return backup_path
 
     def _table_count(self, db_path: Path, table_name: str) -> int:
-        conn = sqlite3.connect(db_path)
-        try:
-            return int(conn.execute(f"SELECT COUNT(*) FROM {table_name}").fetchone()[0])
-        finally:
-            conn.close()
+        with self._connect(db_path) as conn:
+            return int(conn.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()[0])
 
     def _get_sync_state(self, source_type: str) -> dict[str, Any] | None:
-        conn = sqlite3.connect(SYNC_DB_PATH)
-        conn.row_factory = sqlite3.Row
-        try:
+        with self._connect(SYNC_DB_PATH) as conn:
             row = conn.execute(
                 "SELECT * FROM reference_sync_state WHERE source_type = ?",
                 (source_type,),
             ).fetchone()
             return dict(row) if row else None
-        finally:
-            conn.close()
 
     def _upsert_sync_state(
         self,
@@ -564,8 +567,7 @@ class ReferenceSourcesService:
         ignored_sheet_names: list[str],
         backup_path: str,
     ) -> None:
-        conn = sqlite3.connect(SYNC_DB_PATH)
-        try:
+        with self._connect(SYNC_DB_PATH) as conn:
             now_iso = datetime.now().isoformat(timespec="seconds")
             conn.execute(
                 """
@@ -603,8 +605,6 @@ class ReferenceSourcesService:
                 ),
             )
             conn.commit()
-        finally:
-            conn.close()
 
     @staticmethod
     def _file_hash(path: Path) -> str:

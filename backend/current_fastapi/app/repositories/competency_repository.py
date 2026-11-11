@@ -53,19 +53,37 @@ class CompetencyRepository:
         return Path(__file__).resolve().parents[2] / "data" / "security.db"
 
     def _connect(self) -> sqlite3.Connection:
-        if not self.db_path.exists():
+        from app.core.db_engine import selected_engine
+        from app.core.domain_connection import bound_connection, open_domain
+
+        bound = bound_connection()
+        if bound is not None:
+            self._ensure_schema_updates(bound)
+            return bound
+        if selected_engine() == "sqlite" and not self.db_path.exists():
             raise FileNotFoundError(
                 f"Base de competences introuvable : {self.db_path}\n"
                 "Lance d'abord le script tools/init_security_db.py"
             )
 
-        connection = sqlite3.connect(self.db_path)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
+        connection = open_domain("security", self.db_path)
         self._ensure_schema_updates(connection)
         return connection
 
     def _ensure_schema_updates(self, connection: sqlite3.Connection) -> None:
+        from app.core.db_engine import selected_engine
+        from app.core.domain_connection import relation_exists
+
+        if selected_engine() == "postgres" and relation_exists(connection, "competency_catalog"):
+            connection.executemany(
+                """
+                INSERT OR IGNORE INTO competency_levels (level_code, sort_order, label, description)
+                VALUES (?, ?, ?, ?)
+                """,
+                COMPETENCY_LEVELS,
+            )
+            connection.commit()
+            return
         connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS competency_levels (
@@ -263,7 +281,6 @@ class CompetencyRepository:
                 standard_referent,
                 standard_update_impact,
                 trainer_name,
-                rst_code,
                 is_active,
                 created_at,
                 updated_at

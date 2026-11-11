@@ -63,6 +63,8 @@ def test_translate_sqlite_phrases_used_by_transversal_modules():
     ordered, _ = translate_sql("SELECT email FROM users ORDER BY users.display_name COLLATE NOCASE")
     assert "LOWER(users.display_name)" in ordered
     assert "NOCASE" not in ordered
+    wide = "SELECT " + ", ".join(f'"col{i}"' for i in range(80)) + ' FROM dst ORDER BY "id" DESC'
+    assert translate_sql(wide)[0] == wide
     created, _ = translate_sql(
         "CREATE TABLE IF NOT EXISTS sample (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE COLLATE NOCASE, created_at TEXT DEFAULT (datetime('now')))"
     )

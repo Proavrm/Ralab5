@@ -84,3 +84,19 @@ Ponto de recuperação anterior às alterações de código: `5fb121f`, etiqueta
 `tests/test_postgres_domain.py`: 4 testes aprovados. Leituras iguais ao SQLite para utilizadores activos, papéis, regiões, agências, laboratórios, catálogos de campanha e de intervenção, affaires e estudos de referência, e contagem DST. Escritas comprovadas e depois ausentes: presença de utilizador, região `ZZTEST`, notas de laboratório e tipo de campanha `ZZTST`. O repositório legado `demandes` e `competency_repository` não entram nesta prova.
 
 A auditoria documental, só de leitura, está em `backend/current_fastapi/postgres/document_path_audit.json`. Nenhum caminho foi alterado.
+
+## Competências, segurança restante e referenciais
+
+Ponto anterior a esta fase: `41fdf5d`, etiqueta `beta-postgres-transversal-2026-11-11`. O motor predefinido continua SQLite. As provas correram só em `ralab5_beta_test`, com reversão das escritas e reposição das sequências. `tests/test_postgres_domain.py` e `tests/test_postgres_security_reference.py`: 6 testes aprovados.
+
+Competências e o repositório legado de demandes ficaram validados em leitura, criação, alteração e eliminação. A segurança ficou parcialmente validada: falta exercitar a mudança de email. Affaires, estudos, DST e sincronização ficaram parcialmente validados. A substituição integral dessas tabelas está bloqueada no PostgreSQL. A matriz está em `backend/current_fastapi/postgres/matriz_migracao.json`.
+
+O certificado de metrologia em falta é o documento 2 da operação 95, equipamento `RA CV/CA 001`, série 160697, calibração Thuel de 2016-09-08. O nome original é `CE - RA CV_PL 001 - Cale 1mm N°160697 - 080916.PDF`. Não há cópia na Beta nem na árvore original pesquisada. Os outros 47 documentos de metrologia existem localmente. Nada foi alterado.
+
+## Competências, segurança restante e referenciais
+
+Ponto anterior a esta fase: `41fdf5d`, etiqueta `beta-postgres-transversal-2026-11-11`. O motor predefinido continua SQLite. As provas correram só em `ralab5_beta_test`, com reversão das escritas e reposição das sequências. `tests/test_postgres_domain.py` e `tests/test_postgres_security_reference.py`: 6 testes aprovados.
+
+Competências e o repositório legado de demandes ficaram validados em leitura, criação, alteração e eliminação. A segurança ficou parcialmente validada: falta exercitar a mudança de email. Affaires, estudos, DST e sincronização ficaram parcialmente validados. A substituição integral dessas tabelas está bloqueada no PostgreSQL. A matriz está em `backend/current_fastapi/postgres/matriz_migracao.json`.
+
+O certificado de metrologia em falta é o documento 2 da operação 95, equipamento `RA CV/CA 001`, série 160697, calibração Thuel de 2016-09-08. O nome original é `CE - RA CV_PL 001 - Cale 1mm N°160697 - 080916.PDF`. Não há cópia na Beta nem na árvore original pesquisada. Os outros 47 documentos de metrologia existem localmente. Nada foi alterado.

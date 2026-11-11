@@ -5,7 +5,6 @@ Purpose: Build source-based prefill payloads for Affaires RST and Demandes.
 from __future__ import annotations
 
 import re
-import sqlite3
 from copy import deepcopy
 from datetime import date
 from pathlib import Path
@@ -357,20 +356,26 @@ class SourcePrefillService:
             return None
         return {"uid": int(row["id"]), "reference": row["reference"], "chantier": row["chantier"] or ""}
 
+    def _reference_connect(self, db_path: Path):
+        from app.core.domain_connection import bound_connection, open_domain
+
+        bound = bound_connection()
+        if bound is not None:
+            return bound
+        return open_domain("reference", db_path)
+
     def _get_affaire_nge_by_id(self, row_id: int) -> dict[str, Any] | None:
         if not self.affaires_db_path.exists():
             return None
-        with sqlite3.connect(str(self.affaires_db_path)) as conn:
-            conn.row_factory = sqlite3.Row
-            row = conn.execute('SELECT * FROM affaires WHERE id = ?', (row_id,)).fetchone()
+        with self._reference_connect(self.affaires_db_path) as conn:
+            row = conn.execute("SELECT * FROM affaires WHERE id = ?", (str(row_id),)).fetchone()
         return dict(row) if row else None
 
     def _get_etude_by_id(self, row_id: int) -> dict[str, Any] | None:
         if not self.etudes_db_path.exists():
             return None
-        with sqlite3.connect(str(self.etudes_db_path)) as conn:
-            conn.row_factory = sqlite3.Row
-            row = conn.execute('SELECT * FROM etudes WHERE id = ?', (row_id,)).fetchone()
+        with self._reference_connect(self.etudes_db_path) as conn:
+            row = conn.execute("SELECT * FROM etudes WHERE id = ?", (row_id,)).fetchone()
         return dict(row) if row else None
 
     @staticmethod

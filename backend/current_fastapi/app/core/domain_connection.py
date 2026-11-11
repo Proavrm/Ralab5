@@ -65,10 +65,11 @@ def refuse_original_sqlite(path: Path) -> None:
 
 
 def translate_sql(sql: str) -> tuple[str, tuple | None]:
-    """Traduz o SQL usado pelos módulos transversais.
+    """Traduz só as frases SQLite sem equivalente de sintaxe.
 
-    O segundo valor é uma substituição completa dos parâmetros quando a
-    frase SQLite não tem equivalente directo. None mantém os parâmetros.
+    LIKE não é convertido: no SQLite é insensível à caixa ASCII e no
+    PostgreSQL é sensível. INSERT OR IGNORE passa a ON CONFLICT DO NOTHING,
+    que ignora conflitos únicos, mas não erros de nulo ou de chave estrangeira.
     """
     if _PRAGMA_IGNORED.match(sql):
         return "SELECT 1", ()
@@ -84,10 +85,12 @@ def translate_sql(sql: str) -> tuple[str, tuple | None]:
         )
     lines = []
     for line in sql.splitlines():
-        if re.search(r"\bORDER\s+BY\b", line, flags=re.IGNORECASE):
+        if re.search(r"\bORDER\s+BY\b", line, flags=re.IGNORECASE) and re.search(
+            r"COLLATE\s+NOCASE", line, flags=re.IGNORECASE
+        ):
             line = re.sub(
-                r'((?:"[^"]+"|[A-Za-z_][\w\.]*)+)\s+COLLATE\s+NOCASE',
-                r"LOWER(\1)",
+                r'(?P<expr>"[^"]+"|[A-Za-z_][\w.]*)\s+COLLATE\s+NOCASE',
+                r"LOWER(\g<expr>)",
                 line,
                 flags=re.IGNORECASE,
             )
