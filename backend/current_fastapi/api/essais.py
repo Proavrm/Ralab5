@@ -133,6 +133,13 @@ def _conn():
     return conn
 
 
+def _sample_conn():
+    from app.core.database import connect_domain
+
+    ensure_ralab4_schema(DB_PATH)
+    return connect_domain("core", DB_PATH)
+
+
 def _normalize_intervention_link_id(intervention_id: Optional[int], intervention_reelle_id: Optional[int]):
     raw = intervention_id if intervention_id else intervention_reelle_id
     return int(raw) if raw else None
@@ -1149,7 +1156,7 @@ def list_echantillons(
         WHERE 1=1
     """
     params = []
-    with _conn() as conn:
+    with _sample_conn() as conn:
         if demande_id and not _echantillons_enabled(conn, demande_id):
             return []
         if demande_id:
@@ -1186,7 +1193,7 @@ def list_echantillons(
 
 @router.get("/echantillons/{uid}")
 def get_echantillon(uid: int):
-    with _conn() as conn:
+    with _sample_conn() as conn:
         row = conn.execute(
             """
             SELECT
@@ -1226,7 +1233,7 @@ def get_echantillon(uid: int):
 @router.post("/echantillons", status_code=201)
 def create_echantillon(body: EchantillonCreate):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with _conn() as conn:
+    with _sample_conn() as conn:
         _require_echantillons_enabled(conn, body.demande_id)
         (
             linked_prelevement_id,
@@ -1275,7 +1282,7 @@ def update_echantillon(uid: int, body: EchantillonUpdate):
         if key in fields and isinstance(fields[key], date):
             fields[key] = fields[key].isoformat()
     fields["updated_at"] = now
-    with _conn() as conn:
+    with _sample_conn() as conn:
         demande_id = _demande_id_for_echantillon(conn, uid)
         if demande_id is None:
             raise HTTPException(404, f"Échantillon #{uid} introuvable")
@@ -1320,7 +1327,7 @@ def update_echantillon(uid: int, body: EchantillonUpdate):
 
 @router.delete("/echantillons/{uid}", status_code=204)
 def delete_echantillon(uid: int):
-    with _conn() as conn:
+    with _sample_conn() as conn:
         demande_id = _demande_id_for_echantillon(conn, uid)
         if demande_id is None:
             raise HTTPException(404, f"Échantillon #{uid} introuvable")

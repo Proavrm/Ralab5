@@ -75,6 +75,8 @@ def test_translate_sqlite_phrases_used_by_transversal_modules():
     assert exists_params == ("qualite_normes",)
     local_now, _ = translate_sql("SELECT datetime('now', 'localtime')")
     assert "LOCALTIMESTAMP" in local_now
+    like_sql, _ = translate_sql("SELECT id FROM interventions WHERE type_intervention LIKE '%note%'")
+    assert "LIKE '%%note%%'" in like_sql
     inserted_id, _ = translate_sql("SELECT last_insert_rowid()")
     assert inserted_id == "SELECT lastval()"
     named = named_placeholders(translate_sql("INSERT INTO qsse_records (run_id, title) VALUES (:run_id, :title)")[0])

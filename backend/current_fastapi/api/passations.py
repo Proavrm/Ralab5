@@ -914,6 +914,7 @@ def _enforce_passation_site_plan(row, documents: list[dict] | None) -> None:
 
 
 @router.put("/{uid}", response_model=PassationResponseSchema)
+@router.patch("/{uid}", response_model=PassationResponseSchema)
 def update_passation(uid: int, body: PassationUpdateSchema):
     current = _repo.get_by_uid(uid)
     if not current:

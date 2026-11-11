@@ -172,7 +172,7 @@ def _placeholders(sql: str) -> str:
     while index < len(sql):
         character = sql[index]
         if quote:
-            output.append(character)
+            output.append("%%" if character == "%" else character)
             if character == quote:
                 if index + 1 < len(sql) and sql[index + 1] == quote:
                     output.append(sql[index + 1])

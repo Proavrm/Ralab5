@@ -66,13 +66,11 @@ def _urg(ech: Optional[date]) -> str:
     return "ok"
 
 
-def _conn() -> sqlite3.Connection:
+def _conn():
+    from app.core.database import connect_domain
+
     ensure_ralab4_schema(DB_PATH)
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+    return connect_domain("core", DB_PATH)
 
 
 def _norm(value: Optional[str]) -> str:
@@ -455,7 +453,7 @@ def _load_demande_items(conn: sqlite3.Connection) -> list[dict]:
             a.site_lon
         FROM demandes d
         JOIN affaires_rst a ON a.id = d.affaire_rst_id
-        ORDER BY COALESCE(d.date_reception, d.date_echeance, d.id) DESC, d.id DESC
+        ORDER BY COALESCE(d.date_reception, d.date_echeance) DESC NULLS LAST, d.id DESC
         """
     ).fetchall()
     items: list[dict] = []
@@ -514,7 +512,7 @@ def _load_campaign_items(conn: sqlite3.Connection) -> list[dict]:
         FROM campagnes c
         JOIN demandes d ON d.id = c.demande_id
         LEFT JOIN affaires_rst a ON a.id = d.affaire_rst_id
-        ORDER BY COALESCE(NULLIF(c.date_debut_prevue, ''), NULLIF(c.date_fin_prevue, ''), c.id)
+        ORDER BY COALESCE(NULLIF(c.date_debut_prevue, ''), NULLIF(c.date_fin_prevue, '')) ASC NULLS FIRST, c.id ASC
         """
     ).fetchall()
     items: list[dict] = []

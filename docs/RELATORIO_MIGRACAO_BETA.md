@@ -114,3 +114,21 @@ Affaires RST, contactos, demandes RST, passations e campagnes leem os mesmos ide
 As três vistas operacionais existem em `core`. `v_affaires_synthese` e `v_demandes_synthese` coincidem com o SQLite. A vista de candidatos do SQLite falha em 2 observações com JSON inválido. A vista PostgreSQL conserva essas linhas e deixa o campo extraído vazio, que é o resultado de `json_extract` quando o texto não é JSON. Essas 2 linhas não foram alteradas.
 
 Intervenções, amostras, prelevamentos, ensaios, folhas, relatórios, estudos G3, ALIZÉ, PMT, os restantes cálculos e o dashboard continuam por adaptar. A migração global não está concluída.
+
+## Fase 6 — contactos, documentos, preparação e intervenções
+
+Ponto de recuperação anterior a esta fase: `cedf3c0`, etiqueta `beta-postgres-operacao-2026-11-11`. O motor predefinido continua SQLite. As provas correram só em `ralab5_beta_test`. As escritas foram revertidas. Não ficou affaire `2099-ZZ-9001` nem intervenção `ZZ-BETA`. A base `ralab5_beta` continua sem tabelas de negócio. As 79 referências sem pai continuam 66 + 13.
+
+`tests/test_postgres_phase6.py` tem 2 testes aprovados. Com os testes PostgreSQL anteriores, o conjunto imediato fica em 17 testes aprovados. São testes de API, pelos mesmos caminhos que o frontend chama. A interface no browser não foi aberta.
+
+O contacto foi criado, alterado, tocado e eliminado pela API. A passation foi alterada com PATCH, com endereço da affaire e um documento do tipo Plan de situation. O ficheiro foi carregado para uma pasta temporária, associado à demande, visto na navegação e descarregado. A preparação, o módulo de intervenções e uma prestação foram gravados e lidos na mesma navegação. A intervenção foi criada na demande e na campagne, passou a En cours, apareceu no planeamento, teve a data alterada por esse feed e foi eliminada. As 100 intervenções existentes coincidem com o SQLite.
+
+O feed de planeamento lê também amostras, prelevamentos e ensaios, mas as rotas próprias desses módulos continuam em SQLite. As escritas de planeamento desses outros objetos e as operações concorrentes não foram executadas. Folhas, relatórios, G3, cálculos e dashboard continuam por adaptar.
+
+## Fase 7 — amostras e prelevamentos
+
+O motor predefinido continua SQLite. As provas correram só em `ralab5_beta_test`. As escritas foram revertidas. Não ficou affaire `2099-ZZ-9001`, amostra `ZZ-BETA` nem prelevamento `ZZ-BETA`. A base `ralab5_beta` continua sem tabelas de negócio. As 79 referências sem pai continuam 66 + 13.
+
+`tests/test_postgres_phase7.py` tem 2 testes aprovados. Com os testes PostgreSQL anteriores, o conjunto imediato fica em 19 testes aprovados. São testes de API, pelos caminhos que o frontend chama. A interface no browser não foi aberta.
+
+As 23 amostras e os 9 prelevamentos coincidem com o SQLite. A lista de amostras devolve as 23 já visíveis pelo módulo ativo. O prelevamento foi criado a partir da intervenção da demande e da campagne, passou a En cours com rececionista, recebeu e largou uma segunda intervenção. Sem rececionista, a passagem a En cours foi recusada. A amostra foi criada nessa ligação, alterada e eliminada. Com um ensaio filho, a eliminação da amostra é recusada. A demande também não se elimina enquanto a intervenção existe. Não há rota para eliminar um prelevamento. As folhas de terreno e as rotas de ensaios continuam em SQLite. O feed de planeamento mostrou os dois registos e aceitou a alteração das datas. Operações concorrentes não foram provadas.

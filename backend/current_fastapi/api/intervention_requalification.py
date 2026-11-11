@@ -77,12 +77,10 @@ class UpdatePrelevementPayload(BaseModel):
 
 
 def _conn() -> sqlite3.Connection:
+    from app.core.database import connect_domain
+
     ensure_ralab4_schema(DB_PATH)
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+    return connect_domain("core", DB_PATH)
 
 
 def _now_sql() -> str:
