@@ -7,9 +7,15 @@ import {
   serializeDfPayload,
   unwrapDfPayload,
 } from '@/lib/dfEssai'
+import { presentStoredCalculations } from '@/lib/storedResults'
 
 export default function DfForm({ res = {}, onChange, readOnly = false, norme = 'NF P 98-200-2' }) {
-  const computed = computeDfResultats(unwrapDfPayload(res))
+  const computed = presentStoredCalculations(res, computeDfResultats(unwrapDfPayload(res)), [
+    'moyenne_gauche',
+    'moyenne_axe',
+    'moyenne_droite',
+    'taux_conformes_percent',
+  ])
 
   function emit(next) {
     onChange?.(serializeDfPayload(next))

@@ -25,7 +25,7 @@ A fase 8C separou a consulta da gravação. `GET /api/essais` e `GET /api/essais
 
 Uma reimportação PMT ou DE de um resultado em « Validé technique », « Émis » ou « Refusé » não o substitui. Se o Excel for diferente, a API responde 409 e os dados ficam como estavam. Um resultado ainda editável, como « Importé », continua a poder ser atualizado pela importação PMT. Não existe uma tabela de versões de fórmula.
 
-A abertura de uma folha no browser pode recalcular o rascunho e uma gravação posterior pode persistir esse cálculo. A futura produção não deve percorrer os ensaios antigos para os atualizar. O recálculo fica reservado a uma gravação explícita de um resultado ainda editável, ou a uma correção já prevista pelo estado « Correction demandée ».
+A abertura de PL, PLD, FWD, DF, DE e PMT mostra o resumo gravado. Guardar sem alterar medições ou parâmetros não escreve de novo. Alterar uma medição de um rascunho continua a usar o calculador da própria folha. A sincronização de uma intervenção não recalcula um resumo já guardado e não altera um resultado protegido. A importação SC segue a mesma proteção: o mesmo ficheiro não cria outro registo e um ficheiro diferente não substitui uma folha protegida. A futura produção não deve percorrer os ensaios antigos para os atualizar. O recálculo fica reservado a uma edição efetiva de um resultado ainda editável, ou a uma correção pelo estado « Correction demandée ».
 
 ## Revisão técnica em aberto
 

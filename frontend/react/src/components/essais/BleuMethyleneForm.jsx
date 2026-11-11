@@ -80,6 +80,7 @@ export default function BleuMethyleneForm({ res, onChange, readOnly, essai }) {
     if (readOnly) return
     // Ne pas recalculer pour MB/MBF — le coeffCFromGR ne les concerne pas
     if (type === 'mb_0_2' || type === 'mbf_0_0125') return
+    if (res?.vbs_moyen != null || res?.vb_moyen != null) return
     emitAll(dets, type, methode, m1, m2, m3, v1, vPrime, useKao, useManualMs, manualMs, useManualDryMass)
   }, [readOnly, coeffCFromGR])
 

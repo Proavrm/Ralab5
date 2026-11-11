@@ -7,9 +7,17 @@ import {
   serializePlPayload,
   unwrapPlPayload,
 } from '@/lib/plEssai'
+import { presentStoredCalculations } from '@/lib/storedResults'
 
 export default function PlForm({ res = {}, onChange, readOnly = false, norme = 'NF P 94-117-1' }) {
-  const computed = computePlResultats(unwrapPlPayload(res))
+  const computed = presentStoredCalculations(res, computePlResultats(unwrapPlPayload(res)), [
+    'moyenne_ev1_mpa',
+    'moyenne_ev2_mpa',
+    'moyenne_rapport_ev2_ev1',
+    'valeur_min_mpa',
+    'valeur_max_mpa',
+    'taux_conformes_percent',
+  ])
 
   function emit(next) {
     onChange?.(serializePlPayload(next))

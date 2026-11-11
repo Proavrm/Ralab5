@@ -32,6 +32,11 @@ import openpyxl
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 
 from app.core.database import get_db_path
+from app.services.feuille_rapport_validation_service import (
+    LOCKED_RAPPORT_STATUSES,
+    is_feuille_rapport_locked,
+    parse_resultats_payload,
+)
 from app.core.wbs import build_sc_wbs_short, join_wbs_display
 from api.point_code_logic import allocate_next_point_code_for_scope
 from api.import_essais_base import (
@@ -51,6 +56,12 @@ from api.sc_point_schema import build_sc_point_payload
 
 
 router = APIRouter(prefix="/api/import-sc", tags=["import"])
+
+
+def _conn() -> sqlite3.Connection:
+    from app.core.database import connect_domain
+
+    return connect_domain("core", get_db_path())
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -147,7 +158,7 @@ def _build_imported_sc_sheet_map(file_hash: str, file_name: str = "") -> dict[st
 
     imported: dict[str, int] = {}
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with _conn() as conn:
         conn.row_factory = sqlite3.Row
         # 1) Import traces in feuilles_terrain.resultats_json.
         feuille_rows = conn.execute(
@@ -397,7 +408,7 @@ def _preview_sc_workbook(
         inferred_affaire_nge = normalized_from_sheets[0]
 
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with _conn() as conn:
         conn.row_factory = sqlite3.Row
         affaire_context = _resolve_sc_affaire_context(
             conn,
@@ -538,7 +549,7 @@ def _preview_sc_workbook(
     preview_candidate_sheets = list(valid_sheets)
 
     demande_groups = group_rows_by_temporal_gap(preview_candidate_sheets, 120, date_field="date_sondage")
-    with sqlite3.connect(db_path) as conn:
+    with _conn() as conn:
         conn.row_factory = sqlite3.Row
         predictions = _predict_sc_references_for_preview(conn, demande_groups, 7, labo_code="SP")
 
@@ -1026,6 +1037,49 @@ def _extract_and_save_photo(
         return None
 
 
+def _sc_reimport_decision(conn: sqlite3.Connection, file_name: str, file_hash: str) -> Optional[dict[str, Any]]:
+    """Uma reimportação do mesmo ficheiro não cria outro registo.
+
+    Um ficheiro diferente não substitui uma folha SC protegida.
+    """
+    key = _normalize_filename_key(file_name)
+    if not key:
+        return None
+    rows = conn.execute(
+        """
+        SELECT id, reference, resultats_json, statut
+        FROM feuilles_terrain
+        WHERE code_feuille = 'SC'
+        ORDER BY id DESC
+        """
+    ).fetchall()
+    for row in rows:
+        payload = parse_resultats_payload(row["resultats_json"])
+        if _normalize_filename_key(payload.get("file_name")) != key:
+            continue
+        stored_hash = _clean(payload.get("file_hash"))
+        same_file = bool(file_hash) and stored_hash == _clean(file_hash)
+        protected = is_feuille_rapport_locked(payload) or _clean(row["statut"]) in LOCKED_RAPPORT_STATUSES
+        if same_file:
+            return {
+                "status": "unchanged",
+                "action": "unchanged",
+                "created": False,
+                "feuille_id": int(row["id"]),
+                "reference": _clean(row["reference"]),
+            }
+        if protected:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Conflit SC protégé: le fichier "
+                    f"{Path(str(file_name)).name} diffère du résultat historique et n'a pas été modifié."
+                ),
+            )
+        return None
+    return None
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # PHASE 3: MATERIALIZE - Create hierarchy in DB
 # ──────────────────────────────────────────────────────────────────────────────
@@ -1049,9 +1103,12 @@ def _materialize_sc_sheet(
     """
     db_path = get_db_path()
     
-    with sqlite3.connect(db_path) as conn:
+    with _conn() as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        existing = _sc_reimport_decision(conn, str(payload.get("file_name") or ""), str(payload.get("file_hash") or ""))
+        if existing is not None:
+            return existing
         result_col = _get_essais_result_column(conn)
         essais_cols = [row[1] for row in conn.execute("PRAGMA table_info(essais)").fetchall()]
         has_reference_col = "reference" in essais_cols
@@ -1320,9 +1377,16 @@ def _materialize_sc_payloads(
     first_payload = payloads[0]
     db_path = get_db_path()
 
-    with sqlite3.connect(db_path) as conn:
+    with _conn() as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        existing = _sc_reimport_decision(
+            conn,
+            str(first_payload.get("file_name") or ""),
+            str(first_payload.get("file_hash") or ""),
+        )
+        if existing is not None:
+            return existing
 
         affaire_context = _resolve_sc_affaire_context(
             conn,
@@ -1332,6 +1396,12 @@ def _materialize_sc_payloads(
         )
         if not affaire_context.get("selected"):
             raise HTTPException(status_code=400, detail="Aucune affaire trouvée pour l'import SC")
+        selected_affaire = affaire_context.get("selected") or {}
+        affaire_nge_for_storage = (
+            _clean(selected_affaire.get("affaire_nge"))
+            or _clean((first_payload.get("meta") or {}).get("affaire_nge_raw"))
+            or "UNKNOWN"
+        )
 
         # Workbook-level hierarchy: one demande/campagne/intervention anchor for all sheets.
         # Anchor = earliest sheet date so 120-day matching favours joining an existing window that covers the lot.
@@ -1661,6 +1731,8 @@ async def preview_sc_import(
             temp_path.unlink()
         
         return preview
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1736,7 +1808,7 @@ async def materialize_sc_import(
         
         if temp_path.exists():
             temp_path.unlink()
-        
+
         if sheet_name:
             return {
                 "status": result.get("status", "success"),
@@ -1746,10 +1818,13 @@ async def materialize_sc_import(
             }
 
         return {
-            "status": "success",
+            "status": result.get("status", "success"),
+            "action": result.get("action"),
             "file_name": file.filename,
             "sheets_imported": len(payloads),
             "results": [result],
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))

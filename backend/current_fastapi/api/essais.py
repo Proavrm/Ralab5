@@ -21,6 +21,12 @@ from datetime import date, datetime
 from typing import Optional
 from app.core.database import ensure_ralab4_schema, get_db_path
 from app.core.essai_reference import build_essai_reference_from_row
+from app.services.feuille_rapport_validation_service import (
+    LOCKED_RAPPORT_STATUSES,
+    assert_feuille_rapport_editable,
+    is_feuille_rapport_locked,
+    parse_resultats_payload,
+)
 from app.services.work_assignment_service import sync_essai_assignment
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -1022,7 +1028,11 @@ def _sync_intervention_essais(conn: sqlite3.Connection, intervention_id: int) ->
         return []
 
     existing_rows = conn.execute(
-        "SELECT id, source_signature, resultats FROM essais WHERE intervention_id = ? ORDER BY id",
+        """
+        SELECT id, source_signature, resultats, resultat_principal, resultat_unite, resultat_label,
+               statut, observations, operateur, date_debut, source_label, essai_code, type_essai
+        FROM essais WHERE intervention_id = ? ORDER BY id
+        """,
         (intervention_id,),
     ).fetchall()
     existing_by_signature = {str(row["source_signature"] or ""): row for row in existing_rows if str(row["source_signature"] or "").strip()}
@@ -1030,16 +1040,15 @@ def _sync_intervention_essais(conn: sqlite3.Connection, intervention_id: int) ->
 
     for entry in entries:
         existing = existing_by_signature.get(entry["source_signature"])
-        rp, ru, rl = _compute_result_summary(
-            entry["essai_code"],
-            entry["type_essai"],
-            entry["resultats"],
-            conn=conn,
-            echantillon_id=None,
-            essai_id=int(existing["id"]) if existing else None,
-        )
-
         if existing is None:
+            rp, ru, rl = _compute_result_summary(
+                entry["essai_code"],
+                entry["type_essai"],
+                entry["resultats"],
+                conn=conn,
+                echantillon_id=None,
+                essai_id=None,
+            )
             conn.execute(
                 """
                 INSERT INTO essais (
@@ -1069,16 +1078,38 @@ def _sync_intervention_essais(conn: sqlite3.Connection, intervention_id: int) ->
             )
             continue
 
+        if is_feuille_rapport_locked(parse_resultats_payload(existing["resultats"])) or str(existing["statut"] or "").strip() in LOCKED_RAPPORT_STATUSES:
+            continue
+
         existing_resultats = str(existing["resultats"] or "").strip()
-        next_resultats = entry["resultats"] if not existing_resultats or existing_resultats == "{}" else existing_resultats
-        rp, ru, rl = _compute_result_summary(
-            entry["essai_code"],
-            entry["type_essai"],
-            next_resultats,
-            conn=conn,
-            echantillon_id=None,
-            essai_id=int(existing["id"]),
-        )
+        kept = bool(existing_resultats and existing_resultats != "{}")
+        next_resultats = existing_resultats if kept else entry["resultats"]
+        if kept:
+            rp, ru, rl = existing["resultat_principal"], existing["resultat_unite"], existing["resultat_label"]
+        else:
+            rp, ru, rl = _compute_result_summary(
+                entry["essai_code"],
+                entry["type_essai"],
+                next_resultats,
+                conn=conn,
+                echantillon_id=None,
+                essai_id=int(existing["id"]),
+            )
+        next_operateur = existing["operateur"] or entry["operateur"]
+        next_date = existing["date_debut"] or entry["date_debut"]
+        if (
+            str(existing["resultats"] or "") == str(next_resultats or "")
+            and existing["resultat_principal"] == rp
+            and str(existing["resultat_unite"] or "") == str(ru or "")
+            and str(existing["resultat_label"] or "") == str(rl or "")
+            and str(existing["observations"] or "") == str(entry["observations"] or "")
+            and str(existing["source_label"] or "") == str(entry["source_label"] or "")
+            and str(existing["essai_code"] or "") == str(entry["essai_code"] or "")
+            and str(existing["type_essai"] or "") == str(entry["type_essai"] or "")
+            and str(existing["operateur"] or "") == str(next_operateur or "")
+            and str(existing["date_debut"] or "") == str(next_date or "")
+        ):
+            continue
         conn.execute(
             """
             UPDATE essais
@@ -1595,6 +1626,12 @@ def update_essai(uid: int, body: EssaiUpdate):
         ).fetchone()
         if not current:
             raise HTTPException(404, f"Essai #{uid} introuvable")
+        assert_feuille_rapport_editable(
+            parse_resultats_payload(current["resultats"]),
+            action="modifier cet essai",
+        )
+        if str(current["statut"] or "").strip() in LOCKED_RAPPORT_STATUSES:
+            raise HTTPException(status_code=409, detail="Essai protégé. Le résultat historique n'a pas été modifié.")
         essai_code = fields.get("essai_code", current["essai_code"])
         type_essai = fields.get("type_essai", current["type_essai"])
         resultats_raw = fields.get("resultats", current["resultats"])

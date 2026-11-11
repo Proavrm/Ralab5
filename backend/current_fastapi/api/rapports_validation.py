@@ -50,9 +50,9 @@ _ESSAI_LABELS = {
 
 
 def _conn() -> sqlite3.Connection:
-    c = sqlite3.connect(str(DB_PATH))
-    c.row_factory = sqlite3.Row
-    return c
+    from app.core.database import connect_domain
+
+    return connect_domain("core", DB_PATH)
 
 
 def _clean(value: Any) -> str:

@@ -22,7 +22,7 @@ export function normalizeDeMetaAliases(meta = {}) {
 }
 
 export function toDeDraft(values = {}) {
-  return {
+  const draft = {
     meta: normalizeDeMetaAliases(values?.meta),
     points_rows: Array.isArray(values?.points_rows)
       ? values.points_rows.map((row, index) => ({
@@ -32,6 +32,10 @@ export function toDeDraft(values = {}) {
         }))
       : [],
   }
+  if (values?.resume && typeof values.resume === 'object' && !Array.isArray(values.resume)) {
+    draft.resume = values.resume
+  }
+  return draft
 }
 
 export function hasSavedDeRuntimeContent(payload = {}) {

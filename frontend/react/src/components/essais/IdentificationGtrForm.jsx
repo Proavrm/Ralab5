@@ -214,6 +214,9 @@ export default function IdentificationGtrForm({ res = {}, onChange, readOnly, es
 
   useEffect(() => {
     if (readOnly || !sourcesReady) return
+    const storedClass = String(res?.classification_gtr || res?.gtr_class || '').trim()
+    const storedNew = res?.gtr_nouvelle && typeof res.gtr_nouvelle === 'object' && Object.keys(res.gtr_nouvelle).length
+    if ((storedClass || storedNew) && !visuelleTouched.current) return
     let next = computed
     if (!String(next.description_visuelle || '').trim() && !visuelleTouched.current && designation) {
       next = { ...computed, description_visuelle: designation }

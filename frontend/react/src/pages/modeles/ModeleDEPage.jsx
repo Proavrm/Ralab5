@@ -133,6 +133,10 @@ export default function ModeleDEPage() {
       setResult({ type: 'err', msg: "Feuille vide : elle n'est pas liée à une intervention, l'enregistrement n'est pas possible." })
       return
     }
+    if (!hasUnsavedChanges) {
+      setResult({ type: 'ok', msg: 'Feuille DE inchangée. Le résultat historique est conservé.' })
+      return
+    }
     const runtimeValues = buildDeRuntimePayload(draft)
     const snapshot = runtimeValues?.meta?.equipment_snapshot
     if (snapshot?.equipment_id) {
@@ -357,6 +361,7 @@ export default function ModeleDEPage() {
             onRowChange={handleRowChange}
             onAddRow={handleAddRow}
             onRemoveRow={handleRemoveRow}
+            preserveStoredSummary={!hasUnsavedChanges}
           />
 
           {result ? (

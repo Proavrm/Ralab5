@@ -202,3 +202,17 @@ Os formulários PL, PLD, FWD e DE carregam o JSON e voltam a serializá-lo com o
 A importação SC continua em SQLite. Quando reconhece uma folha já importada, reutiliza a hierarquia existente; esta fase não a alterou. A sincronização explícita `POST /api/essais/interventions/{id}/sync` ainda pode recalcular o resumo de um ensaio de intervenção. Não é uma consulta.
 
 `tests/test_postgres_phase8c.py` tem 1 teste aprovado. Com os 27 anteriores, o conjunto fica em 28 testes aprovados, sem falhas, em 53,31 segundos. São testes de API sobre `ralab5_beta_test`, com reversão. Os ecrãs não foram abertos. A proteção histórica no servidor cobre a consulta e as reimportações PMT e DE protegidas. Não cobre a gravação feita pelo browser depois de recalcular o rascunho. A migração dos ensaios não fica completa.
+
+## Fase 8D — formulários, sincronização e importação SC
+
+Ponto de recuperação anterior a esta fase: `c963d96`. Esse commit contém a fase 8C. O `3e762be` não a continha. O motor predefinido continua SQLite. As fórmulas não foram alteradas.
+
+PL, PLD, FWD e DF deixam de serializar o cálculo ao abrir a folha. O ecrã mostra as médias gravadas. Se o utilizador guarda sem alterar medições ou parâmetros, a folha não é reescrita. Uma alteração continua a passar pelo calculador da própria folha. DE e PMT conservam o resumo gravado na abertura e só o voltam a calcular numa gravação com alterações. A identificação GTR e o azul de metileno deixam de reenviar o cálculo ao abrir quando o resultado já está gravado. A teor de água não reenviava o cálculo ao abrir.
+
+`POST /api/essais/interventions/{id}/sync` continua a criar um ensaio em falta. Se o ensaio já tem resultados, o resumo gravado fica no lugar. Uma repetição sem alteração não muda `updated_at`. Um ensaio com relatório « Validé technique » não é alterado pela sincronização. A gravação normal desse ensaio responde 409. « Correction demandée », pelo endpoint de validação, reabre a edição e acrescenta uma entrada ao histórico. A gravação seguinte volta a calcular. A ligação desse endpoint passou para `connect_domain`, para não escrever no SQLite quando o motor é PostgreSQL.
+
+A importação SC usa a mesma ligação. A pré-visualização e a materialização do livro foram executadas. O mesmo ficheiro responde `action: unchanged` e não cria outra folha. Um ficheiro diferente, com a folha em « Validé technique », responde 409 e conserva o vazio 7,77. O caminho do livro não definia o nome de armazenamento da fotografia; passou a usar a mesma regra da folha individual. Um SC ainda editável, importado com outro ficheiro, pode continuar a criar outra folha.
+
+O auxiliar de apresentação foi executado em Node: 7,77 permanece visível enquanto não há edição, e o cálculo novo aparece depois da edição. Os ecrãs React não foram abertos. Uma interface ligada a PostgreSQL teria de escrever fora de uma transação revertida, e `ralab5_beta` tem de permanecer vazia.
+
+`tests/test_postgres_phase8d.py` tem 1 teste aprovado. Com os 28 anteriores, o conjunto fica em 29 testes aprovados, sem falhas, em 58,54 segundos. A proteção histórica não fica completa: os ecrãs não foram percorridos, um SC editável com outro ficheiro pode criar outra folha, e não há versão de fórmula. A migração dos ensaios não fica completa.

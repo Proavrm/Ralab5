@@ -12,6 +12,16 @@ import {
 } from '../../services/pmtModelWorkStore'
 import { createDefaultPmtDraft } from '../../lib/pmt/draft'
 import { normalizePmtRuntimeValues } from '../../lib/pmt/normalize'
+import { presentStoredSummary } from '@/lib/storedResults'
+
+function hydratePmtDraft(values) {
+  const source = values && typeof values === 'object' ? values : {}
+  const storedResume = source.resume && typeof source.resume === 'object' && !Array.isArray(source.resume)
+    ? source.resume
+    : null
+  const normalized = normalizePmtRuntimeValues(source)
+  return storedResume ? { ...normalized, resume: storedResume } : normalized
+}
 import {
   computeDiameterFromPmtAndVolume,
   computePmtFromDiameterAndVolume,
@@ -203,19 +213,20 @@ export default function ModelePMTPage() {
     [models, selectedModelId]
   )
   const isModelLocked = false
-  const summary = useMemo(
+  const liveSummary = useMemo(
     () => summarizePmtRows(draft?.points_rows || [], draft?.meta?.criteria_pmt_min),
     [draft]
   )
+  const currentSnapshot = useMemo(() => JSON.stringify({
+    reference: String(reference || ''),
+    draft: draft || {},
+  }), [reference, draft])
+  const hasUnsavedChanges = Boolean(savedSnapshot) && currentSnapshot !== savedSnapshot
+  const summary = presentStoredSummary(draft?.resume, liveSummary, !hasUnsavedChanges)
   const computedConformite = useMemo(
     () => computePmtConformiteValue(summary, draft?.meta?.criteria_pmt_min),
     [summary, draft?.meta?.criteria_pmt_min]
   )
-  const currentSnapshot = useMemo(() => JSON.stringify({
-    reference: String(reference || ''),
-    draft: normalizePmtRuntimeValues(draft || {}),
-  }), [reference, draft])
-  const hasUnsavedChanges = Boolean(savedSnapshot) && currentSnapshot !== savedSnapshot
   const validationInfo = useMemo(
     () => getPmtValidationInfo({
       statut: pmtValidationMeta.statut,
@@ -307,14 +318,14 @@ export default function ModelePMTPage() {
     ;(async () => {
       try {
         const data = await pmtEssaisApi.getByReference(match.reference)
-        const importedDraft = normalizePmtRuntimeValues(data?.runtime_values || {})
+        const importedDraft = hydratePmtDraft(data?.runtime_values || {})
         const nextMeta = {
           ...(importedDraft?.meta || {}),
           demande_id: data?.demande_id || importedDraft?.meta?.demande_id || '',
           intervention_id: data?.intervention_id || importedDraft?.meta?.intervention_id || '',
           campaign_id: data?.campaign_id || importedDraft?.meta?.campaign_id || '',
         }
-        const hydratedDraft = normalizePmtRuntimeValues({ ...importedDraft, meta: nextMeta })
+        const hydratedDraft = hydratePmtDraft({ ...importedDraft, meta: nextMeta })
         const loadedId = String(data?.id || '').trim()
         const nextRef = cleanModelReference(match.reference)
         setSelectedEssaiId(loadedId)
@@ -339,6 +350,10 @@ export default function ModelePMTPage() {
       setResult({ type: 'err', message: 'Ouvrez un essai PMT depuis le sélecteur avant d’enregistrer.' })
       return
     }
+    if (!hasUnsavedChanges) {
+      setResult({ type: 'ok', message: 'Feuille PMT inchangée. Le résultat historique est conservé.' })
+      return
+    }
     const normalized = normalizePmtRuntimeValues(draft)
     void (async () => {
       try {
@@ -360,14 +375,14 @@ export default function ModelePMTPage() {
     }
     try {
       const data = await pmtEssaisApi.getByReference(ref)
-      const importedDraft = normalizePmtRuntimeValues(data?.runtime_values || {})
+      const importedDraft = hydratePmtDraft(data?.runtime_values || {})
       const nextMeta = {
         ...(importedDraft?.meta || {}),
         demande_id: data?.demande_id || importedDraft?.meta?.demande_id || '',
         intervention_id: data?.intervention_id || importedDraft?.meta?.intervention_id || '',
         campaign_id: data?.campaign_id || importedDraft?.meta?.campaign_id || '',
       }
-      const hydratedDraft = normalizePmtRuntimeValues({ ...importedDraft, meta: nextMeta })
+      const hydratedDraft = hydratePmtDraft({ ...importedDraft, meta: nextMeta })
       const loadedId = String(data?.id || '').trim()
       const nextRef = cleanModelReference(ref)
       setSelectedEssaiId(loadedId)

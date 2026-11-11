@@ -16,6 +16,7 @@ import {
 import { TrialEquipmentSelect } from '@/components/essais/TrialEquipmentSelect'
 import { hasPositionCode, normalizePositionCodes, togglePositionCode } from '@/lib/positionCodes'
 import { computeDeSummary } from '@/services/modelWorkLocalStore'
+import { presentStoredSummary } from '@/lib/storedResults'
 
 const SOURCE_TONE_CLS = {
   manual: 'border-l-4 border-l-[#7fc998] bg-[#f7fcf9]',
@@ -167,10 +168,11 @@ export default function DeFeuilleWorksheet({
   onRowChange,
   onAddRow,
   onRemoveRow,
+  preserveStoredSummary = false,
 }) {
   const meta = draft?.meta || {}
   const pointsRows = Array.isArray(draft?.points_rows) ? draft.points_rows : []
-  const summary = computeDeSummary(pointsRows)
+  const summary = presentStoredSummary(draft?.resume, computeDeSummary(pointsRows), preserveStoredSummary)
   const computedConformite = computeDeConformiteValue(
     summary?.moyenne_vides_pct,
     meta?.criteria_void_min,

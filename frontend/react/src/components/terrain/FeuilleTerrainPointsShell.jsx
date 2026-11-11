@@ -99,7 +99,7 @@ export default function FeuilleTerrainPointsShell({
           throw new Error(`Cette feuille terrain n’est pas une feuille ${normalizedCode}.`)
         }
         const loadedPayload = data?.payload && typeof data.payload === 'object' ? data.payload : {}
-        const hydrated = serializePayload(unwrapPayload(loadedPayload, { essaiId: String(uid), feuille: data }))
+        const hydrated = unwrapPayload(loadedPayload, { essaiId: String(uid), feuille: data })
         setFeuilleData(data)
         setPayload(hydrated)
         setSavedSnapshot(JSON.stringify(hydrated || {}))
@@ -133,6 +133,10 @@ export default function FeuilleTerrainPointsShell({
   async function handleSave() {
     if (!uid) {
       setResult({ type: 'err', msg: 'Créez cette feuille depuis une intervention pour l’enregistrer.' })
+      return
+    }
+    if (!hasUnsavedChanges) {
+      setResult({ type: 'ok', msg: `Feuille ${normalizedCode} inchangée. Le résultat historique est conservé.` })
       return
     }
     setSaving(true)

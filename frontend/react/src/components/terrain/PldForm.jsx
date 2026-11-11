@@ -6,9 +6,15 @@ import {
   serializePldPayload,
   unwrapPldPayload,
 } from '@/lib/pldEssai'
+import { presentStoredCalculations } from '@/lib/storedResults'
 
 export default function PldForm({ res = {}, onChange, readOnly = false, norme = 'NF P 94-117-2' }) {
-  const computed = computePldResultats(unwrapPldPayload(res))
+  const computed = presentStoredCalculations(res, computePldResultats(unwrapPldPayload(res)), [
+    'moyenne_ev2_mpa',
+    'valeur_min_mpa',
+    'valeur_max_mpa',
+    'taux_conformes_percent',
+  ])
 
   function emit(next) {
     onChange?.(serializePldPayload(next))

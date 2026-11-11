@@ -7,9 +7,13 @@ import {
   hydrateFwdPayload,
   serializeFwdPayload,
 } from '@/lib/fwdEssai'
+import { presentStoredCalculations } from '@/lib/storedResults'
 
 export default function FwdForm({ res = {}, onChange, readOnly = false, norme = '' }) {
-  const computed = computeFwdResultats(hydrateFwdPayload(res))
+  const computed = presentStoredCalculations(res, computeFwdResultats(hydrateFwdPayload(res)), [
+    'moyenne_deflexion_mm',
+    'taux_conformes_percent',
+  ])
 
   function emit(next) {
     onChange?.(serializeFwdPayload(next))
