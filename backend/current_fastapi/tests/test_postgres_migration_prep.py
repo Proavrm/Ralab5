@@ -212,15 +212,11 @@ def test_sql_audit_finds_sqlite_specific_statements():
 
 
 def _test_database_url() -> str | None:
-    if os.environ.get("RALAB_TEST_DATABASE_URL"):
-        return os.environ["RALAB_TEST_DATABASE_URL"]
-    env_file = BACKEND / ".env.postgres"
-    if not env_file.exists():
+    if not (BACKEND / ".env.postgres").exists():
         return None
-    for line in env_file.read_text(encoding="utf-8").splitlines():
-        if line.startswith("RALAB_TEST_DATABASE_URL="):
-            return line.split("=", 1)[1].strip()
-    return None
+    from tests.postgres_isolation import disposable_sqlalchemy_url
+
+    return disposable_sqlalchemy_url()
 
 
 def test_postgres_transaction_rolls_back_and_stays_invisible():

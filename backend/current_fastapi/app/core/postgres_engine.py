@@ -47,6 +47,10 @@ def database_url(purpose: str = "development") -> str:
         raise PostgresAccessError(f"Falta a URL PostgreSQL para {purpose}.")
     if url.startswith("sqlite"):
         raise PostgresAccessError("A camada PostgreSQL recusa uma URL SQLite.")
+    if purpose == "test":
+        database_name = url.rsplit("/", 1)[-1].split("?")[0]
+        if database_name in {"ralab5_beta", "ralab5_beta_test"} or not database_name.startswith("ralab5_beta_tmp_"):
+            raise PostgresAccessError(f"A finalidade de teste recusa a base persistente {database_name}.")
     normalized = url.replace("/", os.sep)
     if ORIGINAL_MARKER in normalized and BETA_MARKER not in normalized:
         raise PostgresAccessError("A URL aponta para a instalação RaLab5 original.")

@@ -2774,7 +2774,13 @@ async def qsse_refresh_live(
     if len(content) > QSSE_LIVE_WORKBOOK_SIZE_LIMIT:
         raise HTTPException(status_code=400, detail="Fichier trop volumineux (max 40 Mo).")
 
-    target_dir = QSSE_LIVE_WORKBOOK_ROOT / str(source_year)
+    import os
+
+    override = os.environ.get("RALAB_QSSE_STORAGE", "").strip()
+    if os.environ.get("RALAB_DB_PURPOSE", "").strip().lower() == "test" and not override:
+        raise HTTPException(status_code=409, detail="Le test QSSE exige un dossier temporaire.")
+    workbook_root = Path(override) if override else QSSE_LIVE_WORKBOOK_ROOT
+    target_dir = workbook_root / str(source_year)
     target_dir.mkdir(parents=True, exist_ok=True)
     workbook_path = target_dir / safe_name
     workbook_path.write_bytes(content)

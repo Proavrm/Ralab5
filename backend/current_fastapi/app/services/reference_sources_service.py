@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import sqlite3
 from dataclasses import dataclass
@@ -16,6 +17,17 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 DATA_DIR = PROJECT_ROOT / "backend" / "current_fastapi" / "data"
 STORAGE_DIR = PROJECT_ROOT / "storage"
 REFERENCE_DIR = STORAGE_DIR / "references"
+
+
+def reference_root() -> Path:
+    override = os.environ.get("RALAB_REFERENCE_STORAGE", "").strip()
+    if os.environ.get("RALAB_DB_PURPOSE", "").strip().lower() == "test" and not override:
+        from app.core.db_engine import PostgresAccessError
+
+        raise PostgresAccessError("O teste de referências exige um diretório temporário.")
+    if override:
+        return Path(override)
+    return REFERENCE_DIR
 SYNC_DB_PATH = DATA_DIR / "reference_sync.db"
 
 AFFAIRES_DB_PATH = DATA_DIR / "affaires.db"
@@ -120,6 +132,10 @@ class ReferenceSourcesService:
         source_file = self._resolve_source_file(source_type)
         config = SOURCE_CONFIG[source_type]
         stored = self._get_sync_state(source_type)
+        if source_file.path is not None:
+            from app.core.domain_connection import assert_test_input_file
+
+            assert_test_input_file(source_file.path)
         if not source_file.exists or source_file.path is None:
             return {
                 "source_type": source_type,
@@ -162,6 +178,12 @@ class ReferenceSourcesService:
         config = SOURCE_CONFIG[source_type]
         if not source_file.exists or source_file.path is None:
             raise FileNotFoundError("Aucun fichier de référence détecté pour cette source.")
+        from app.core.domain_connection import assert_connection_is_disposable, assert_test_input_file
+
+        assert_test_input_file(source_file.path)
+        if selected_engine() == "postgres":
+            with self._connect(config["db_path"]) as probe:
+                assert_connection_is_disposable(probe)
 
         parsed = self._parse_source(source_type, source_file.path)
         backup_path = None
@@ -226,12 +248,11 @@ class ReferenceSourcesService:
     def _resolve_source_file(self, source_type: str) -> SourceFile:
         config = SOURCE_CONFIG[source_type]
         candidates: list[Path] = []
-        target_dir = REFERENCE_DIR / config["relative_dir"].relative_to("references")
+        target_dir = reference_root() / config["relative_dir"].relative_to("references")
         if target_dir.exists():
             for pattern in config["patterns"]:
                 candidates.extend(sorted(target_dir.glob(pattern)))
-        if not candidates:
-            # Fallback: search recursively under storage only.
+        if not candidates and not os.environ.get("RALAB_REFERENCE_STORAGE", "").strip():
             if STORAGE_DIR.exists():
                 for pattern in config["patterns"]:
                     candidates.extend(sorted(STORAGE_DIR.rglob(pattern)))
@@ -281,6 +302,7 @@ class ReferenceSourcesService:
             if header_row_idx is None:
                 continue
             header = [self._clean_header(v) for v in raw.iloc[header_row_idx].tolist()]
+            header_names = {item for item in header if item}
             data = raw.iloc[header_row_idx + 1 :].copy()
             data.columns = header
             data = data.dropna(how="all")
@@ -319,27 +341,33 @@ class ReferenceSourcesService:
                 last_titulaire = titulaire
 
                 composite_id = f"{sheet_name}-{int(original_index) + 1}"
-                rows.append(
-                    {
-                        "id": composite_id,
-                        "n°affaire": n_affaire,
-                        "code_agence": code_agence,
-                        "libellé": libelle,
-                        "titulaire": titulaire,
-                        "gsa": self._text(row.get("GSA")),
-                        "ehtp": self._text(row.get("EHTP")),
-                        "nge_routes": self._text(row.get("NGE ROUTES")),
-                        "nge_gc": self._text(row.get("NGE GC")),
-                        "lyaudet": self._text(row.get("LYAUDET")),
-                        "nge_e.s.": self._text(row.get("NGE E.S.")),
-                        "nge_transitions": self._text(row.get("NGE Transitions")),
-                        "responsable": self._text(row.get("Responsable")),
-                        "marche_n°": self._text(row.get("Marché n°")) or self._text(row.get("MARCHE N°")),
-                        "compte_bancaire": self._text(row.get("Compte bancaire")),
-                        "observations": self._text(row.get("Observations")) or self._text(row.get("OBSERVATIONS")),
-                        "source_sheet": sheet_name,
-                    }
+                payload = {
+                    "id": composite_id,
+                    "n°affaire": n_affaire,
+                    "code_agence": code_agence,
+                    "libellé": libelle,
+                    "titulaire": titulaire,
+                    "source_sheet": sheet_name,
+                }
+                self._copy_present_columns(
+                    payload,
+                    row,
+                    header_names,
+                    (
+                        ("gsa", ("GSA",)),
+                        ("ehtp", ("EHTP",)),
+                        ("nge_routes", ("NGE ROUTES",)),
+                        ("nge_gc", ("NGE GC",)),
+                        ("lyaudet", ("LYAUDET",)),
+                        ("nge_e.s.", ("NGE E.S.",)),
+                        ("nge_transitions", ("NGE Transitions",)),
+                        ("responsable", ("Responsable",)),
+                        ("marche_n°", ("Marché n°", "MARCHE N°")),
+                        ("compte_bancaire", ("Compte bancaire",)),
+                        ("observations", ("Observations", "OBSERVATIONS")),
+                    ),
                 )
+                rows.append(payload)
             parsed_sheets.append(sheet_name)
 
         return {
@@ -377,6 +405,7 @@ class ReferenceSourcesService:
         if header_row_idx is None:
             raise ValueError("Impossible de trouver la ligne d'entête dans le fichier Études.")
         headers = [self._clean_header(v) for v in raw.iloc[header_row_idx].tolist()]
+        header_names = {item for item in headers if item}
         data = raw.iloc[header_row_idx + 1 :].copy()
         data.columns = headers
         data = data.dropna(how="all")
@@ -391,34 +420,40 @@ class ReferenceSourcesService:
             if self._is_summary_row(n_affaire, nom_affaire):
                 continue
 
-            rows.append(
-                {
-                    "id": None,
-                    "nAffaire": n_affaire,
-                    "direction": self._text(row.get("Direction")),
-                    "filiale": self._text(row.get("Filiale")),
-                    "orga1": self._text(row.get("Orga 1")),
-                    "orga2": self._text(row.get("Orga 2")),
-                    "nomAffaire": nom_affaire,
-                    "pays": self._text(row.get("Pays")),
-                    "dept": self._text(row.get("Dépt")),
-                    "ville": self._text(row.get("Ville")),
-                    "maitreOuvrage": self._text(row.get("Maitre d'ouvrage")),
-                    "maitreOuvre": self._text(row.get("Maitre d'œuvre")),
-                    "formatReponse": self._text(row.get("Format de réponse")),
-                    "mandataire": self._text(row.get("Mandataire")),
-                    "membresGroupement": self._text(row.get("Membres Groupement")),
-                    "taxonimie": self._text(row.get("Taxonomie")),
-                    "dateCandidature": self._text(row.get("Date candidature")),
-                    "dateReceptionDossier": self._text(row.get("Date réception dossier")),
-                    "datePremierRO": self._text(row.get("Date première RO")),
-                    "dateDernierRO": self._text(row.get("Date dernière RO")),
-                    "heureRemise": self._text(row.get("Heure de remise")),
-                    "respEtude": self._text(row.get("Resp. Etude")),
-                    "statuAffaire": self._text(row.get("Statut affaire")),
-                    "dateInformationAttribution": self._text(row.get("Date information attribution")),
-                }
+            payload = {
+                "id": None,
+                "nAffaire": n_affaire,
+                "direction": self._text(row.get("Direction")),
+                "filiale": self._text(row.get("Filiale")),
+                "nomAffaire": nom_affaire,
+            }
+            self._copy_present_columns(
+                payload,
+                row,
+                header_names,
+                (
+                    ("orga1", ("Orga 1",)),
+                    ("orga2", ("Orga 2",)),
+                    ("pays", ("Pays",)),
+                    ("dept", ("Dépt",)),
+                    ("ville", ("Ville",)),
+                    ("maitreOuvrage", ("Maitre d'ouvrage",)),
+                    ("maitreOuvre", ("Maitre d'œuvre",)),
+                    ("formatReponse", ("Format de réponse",)),
+                    ("mandataire", ("Mandataire",)),
+                    ("membresGroupement", ("Membres Groupement",)),
+                    ("taxonimie", ("Taxonomie",)),
+                    ("dateCandidature", ("Date candidature",)),
+                    ("dateReceptionDossier", ("Date réception dossier",)),
+                    ("datePremierRO", ("Date première RO",)),
+                    ("dateDernierRO", ("Date dernière RO",)),
+                    ("heureRemise", ("Heure de remise",)),
+                    ("respEtude", ("Resp. Etude",)),
+                    ("statuAffaire", ("Statut affaire",)),
+                    ("dateInformationAttribution", ("Date information attribution",)),
+                ),
             )
+            rows.append(payload)
 
         return {
             "row_count": len(rows),
@@ -594,7 +629,12 @@ class ReferenceSourcesService:
 
     def _backup_db(self, db_path: Path, source_type: str) -> Path:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        backups_dir = DATA_DIR / "backups"
+        override = os.environ.get("RALAB_SQLITE_DATA_DIR", "").strip()
+        backups_dir = (Path(override) if override else DATA_DIR) / "backups"
+        if os.environ.get("RALAB_DB_PURPOSE", "").strip().lower() == "test" and not override:
+            from app.core.db_engine import PostgresAccessError
+
+            raise PostgresAccessError("A cópia de segurança de teste não pode escrever na pasta operacional.")
         backups_dir.mkdir(parents=True, exist_ok=True)
         backup_path = backups_dir / f"{db_path.stem}_{source_type}_{timestamp}.db"
         shutil.copy2(db_path, backup_path)
@@ -672,6 +712,13 @@ class ReferenceSourcesService:
             for chunk in iter(lambda: fh.read(1024 * 1024), b""):
                 h.update(chunk)
         return h.hexdigest()
+
+    def _copy_present_columns(self, payload: dict[str, Any], row, header_names: set[str], mapping) -> None:
+        """Copia só colunas cujo cabeçalho existe no ficheiro."""
+        for key, labels in mapping:
+            present = next((label for label in labels if label in header_names), None)
+            if present is not None:
+                payload[key] = self._text(row.get(present))
 
     @staticmethod
     def _format_mtime(mtime: float | None) -> str | None:

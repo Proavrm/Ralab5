@@ -38,11 +38,9 @@ def _reset_engine() -> None:
 
 
 def _postgres(monkeypatch):
-    monkeypatch.setenv("RALAB_DB_ENGINE", "postgres")
-    monkeypatch.setenv("RALAB_DB_PURPOSE", "test")
-    for line in (BACKEND / ".env.postgres").read_text(encoding="utf-8").splitlines():
-        if line.startswith("RALAB_TEST_DATABASE_URL="):
-            monkeypatch.setenv("RALAB_TEST_DATABASE_URL", line.split("=", 1)[1].strip())
+    from tests.postgres_isolation import activate_disposable_postgres
+
+    activate_disposable_postgres(monkeypatch)
     _reset_engine()
 
 

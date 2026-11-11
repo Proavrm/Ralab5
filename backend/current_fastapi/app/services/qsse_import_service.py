@@ -144,7 +144,12 @@ class QsseImportService:
             "sources": [],
         }
 
+        from app.core.domain_connection import assert_connection_is_disposable, assert_test_input_file
+
+        for source in sources:
+            assert_test_input_file(Path(source.path))
         with connect_qsse_db(self.db_path) as conn:
+            assert_connection_is_disposable(conn)
             conn.row_factory = sqlite3.Row
             for source in sources:
                 result = self._import_single_source(conn, source, replace_existing=replace_existing)

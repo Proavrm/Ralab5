@@ -72,6 +72,56 @@ def refuse_original_sqlite(path: Path) -> None:
         raise PostgresAccessError("A ligação recusa um ficheiro da instalação RaLab5 original.")
 
 
+def assert_disposable_when_testing(name: str) -> None:
+    """Um teste não escreve em ralab5_beta nem em ralab5_beta_test."""
+    if os.environ.get("RALAB_DB_PURPOSE", "").strip().lower() != "test":
+        return
+    if os.environ.get("RALAB_ALLOW_PERSISTENT_TEST_DATABASE") == "1":
+        return
+    if name in {"ralab5_beta", "ralab5_beta_test", "postgres"} or not str(name).startswith("ralab5_beta_tmp_"):
+        raise PostgresAccessError(f"Um teste não pode usar a base persistente {name}.")
+
+
+def assert_connection_is_disposable(connection) -> None:
+    if selected_engine() != "postgres":
+        return
+    if os.environ.get("RALAB_DB_PURPOSE", "").strip().lower() != "test":
+        return
+    row = connection.execute("SELECT current_database()").fetchone()
+    assert_disposable_when_testing(str(row[0]))
+
+
+def assert_test_input_file(path: Path) -> None:
+    """Ficheiros de teste não podem ser os Excel ou as bases operacionais."""
+    if os.environ.get("RALAB_DB_PURPOSE", "").strip().lower() != "test":
+        return
+    resolved = Path(path).resolve()
+    project = Path(__file__).resolve().parents[4]
+    for root in (project / "storage", project / "backend" / "current_fastapi" / "data"):
+        root = root.resolve()
+        if resolved == root or root in resolved.parents:
+            raise PostgresAccessError("Um teste não pode usar um ficheiro operacional como entrada.")
+
+
+def resolve_test_sqlite_path(path: Path) -> Path:
+    refuse_original_sqlite(path)
+    operational = Path(__file__).resolve().parents[2] / "data"
+    resolved = path.resolve()
+    try:
+        relative = resolved.relative_to(operational.resolve())
+    except ValueError:
+        return path
+    override = os.environ.get("RALAB_SQLITE_DATA_DIR", "").strip()
+    if os.environ.get("RALAB_DB_PURPOSE", "").strip().lower() == "test" and not override:
+        raise PostgresAccessError("A comparação SQLite de um teste precisa de uma cópia descartável.")
+    if not override:
+        return path
+    target = Path(override) / relative
+    if not target.exists():
+        raise PostgresAccessError("A cópia SQLite descartável não contém o ficheiro pedido.")
+    return target
+
+
 def translate_sql(sql: str) -> tuple[str, tuple | None]:
     """Traduz só as frases SQLite sem equivalente de sintaxe.
 
@@ -270,6 +320,7 @@ class PostgresDomainConnection:
         self._rollback_on_success = rollback_on_success
         self.domain = domain
         self.row_factory = None
+        self._context_depth = 0
 
     def execute(self, sql: str, params=None) -> CompatCursor:
         translated, replacement = translate_sql(sql)
@@ -320,16 +371,20 @@ class PostgresDomainConnection:
             self._raw.close()
 
     def __enter__(self):
+        self._context_depth += 1
         return self
 
     def __exit__(self, exc_type, exc, tb) -> bool:
+        self._context_depth = max(0, self._context_depth - 1)
+        outermost = self._context_depth == 0
         try:
-            if exc_type is not None or self._rollback_on_success:
+            if exc_type is not None or (outermost and self._rollback_on_success):
                 self.rollback()
-            else:
+            elif outermost:
                 self.commit()
         finally:
-            self.close()
+            if outermost:
+                self.close()
         return False
 
     def _inserted_id(self, sql: str) -> int | None:
@@ -411,8 +466,7 @@ def open_domain(domain: str, sqlite_path: Path | str | None = None, *, purpose: 
             raise PostgresAccessError("A reversão controlada aplica-se apenas ao PostgreSQL de testes.")
         if sqlite_path is None:
             raise PostgresAccessError(f"Falta o caminho SQLite do domínio {domain}.")
-        path = Path(sqlite_path)
-        refuse_original_sqlite(path)
+        path = resolve_test_sqlite_path(Path(sqlite_path))
         connection = sqlite3.connect(str(path))
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -429,6 +483,7 @@ def open_domain(domain: str, sqlite_path: Path | str | None = None, *, purpose: 
         )
         if not allowed:
             raise PostgresAccessError(f"Esta fase só aceita ralab5_beta_test ou uma base temporária; recebeu {name}.")
+        assert_disposable_when_testing(name)
         raw.execute(f"SET search_path TO {SCHEMAS[domain]}, public")
     except Exception:
         raw.close()

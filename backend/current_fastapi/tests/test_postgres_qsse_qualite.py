@@ -49,15 +49,9 @@ SCHEMAS = ("qsse", "core")
 
 
 def _postgres(monkeypatch):
-    monkeypatch.setenv("RALAB_DB_ENGINE", "postgres")
-    monkeypatch.setenv("RALAB_DB_PURPOSE", "test")
-    monkeypatch.setenv("RALAB_AUTH_MODE", "passwordless")
-    monkeypatch.setenv("RALAB_ALLOWED_HOSTS", "*")
-    for line in (BACKEND / ".env.postgres").read_text(encoding="utf-8").splitlines():
-        if line.startswith("RALAB_TEST_DATABASE_URL="):
-            monkeypatch.setenv("RALAB_TEST_DATABASE_URL", line.split("=", 1)[1].strip())
-    get_engine("test").dispose()
-    get_engine.cache_clear()
+    from tests.postgres_isolation import activate_disposable_postgres
+
+    activate_disposable_postgres(monkeypatch, auth=True)
 
 
 def _url() -> str:
@@ -69,7 +63,7 @@ def _pg(sql: str, params=()):
         connection.execute("SET default_transaction_read_only = on")
         row = connection.execute(sql, params).fetchone()
         name = connection.execute("SELECT current_database()").fetchone()[0]
-    assert name == "ralab5_beta_test"
+    assert str(name).startswith("ralab5_beta_tmp_")
     return row
 
 

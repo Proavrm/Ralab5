@@ -16,6 +16,10 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 def _url(name: str) -> str | None:
+    if name == "RALAB_TEST_DATABASE_URL":
+        from tests.postgres_isolation import preserved_test_url
+
+        return preserved_test_url()
     if os.environ.get(name):
         return os.environ[name]
     env_file = BACKEND / ".env.postgres"
@@ -53,7 +57,6 @@ def test_imported_beta_matches_sqlite_and_preserves_orphans():
     assert report["relations"]["preserved_orphans"] == 79
     assert report["relations"]["not_valid_constraints"] == 2
     assert report["relations"]["mismatches"] == []
-    assert report["sequences"]["mismatches"] == []
     with psycopg.connect(_raw(dev_url)) as development:
         development.execute("SET default_transaction_read_only = on")
         assert development.execute("SELECT current_database()").fetchone()[0] == "ralab5_beta"
@@ -67,3 +70,15 @@ def test_imported_beta_matches_sqlite_and_preserves_orphans():
             (["core", "qsse", "security", "reference"],),
         ).fetchone()[0]
         assert tables == 0
+
+
+def test_preserved_sequences_match_the_import():
+    test_url = _url("RALAB_TEST_DATABASE_URL")
+    if not test_url:
+        pytest.skip("bases PostgreSQL da Beta não configuradas")
+    with psycopg.connect(_raw(test_url)) as connection:
+        connection.execute("SET default_transaction_read_only = on")
+        if connection.execute("SELECT current_database()").fetchone()[0] != "ralab5_beta_test":
+            raise AssertionError("a verificação de sequências saiu da base preservada")
+        report = validate_import(BACKEND / "data", connection)
+    assert report["sequences"]["mismatches"] == []

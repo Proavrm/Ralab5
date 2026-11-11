@@ -42,16 +42,22 @@ class DstImportService:
 
     def _import_excel_postgres(self, excel_path: Path, sheet_name: str) -> DstImportResult:
         from app.core.database import connect_domain
-        from app.core.domain_connection import relation_exists
+        from app.core.domain_connection import (
+            assert_connection_is_disposable,
+            assert_test_input_file,
+            relation_exists,
+        )
 
         if not excel_path.exists():
             raise FileNotFoundError(f"Fichier Excel introuvable : {excel_path}")
+        assert_test_input_file(excel_path)
         frame = self._normalize_df(pd.read_excel(excel_path, sheet_name=sheet_name))
         if "N° chrono" not in frame.columns:
             raise ValueError("La colonne 'N° chrono' est absente du fichier Excel.")
 
         result = DstImportResult(total_rows=len(frame), sheet_name=sheet_name)
         with connect_domain("reference", self.db_path) as conn:
+            assert_connection_is_disposable(conn)
             if not relation_exists(conn, self.table_name):
                 raise ValueError("A tabela DST não existe nesta base PostgreSQL.")
             columns = [

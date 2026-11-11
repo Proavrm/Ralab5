@@ -1,8 +1,8 @@
 """Importação repetível de SQLite para PostgreSQL.
 
 Por omissão só lê e produz um plano. Não altera os ficheiros SQLite.
-A transferência só escreve na base ralab5_beta_test e só quando
-execute_import() é chamada explicitamente.
+A transferência só escreve em ralab5_beta_test ou numa base
+ralab5_beta_tmp_*, e só quando execute_import() é chamada explicitamente.
 """
 from __future__ import annotations
 
@@ -34,8 +34,10 @@ def assert_beta_source(data_dir: Path) -> None:
 
 def assert_test_target(connection: psycopg.Connection) -> None:
     name = connection.execute("SELECT current_database()").fetchone()[0]
-    if name != ALLOWED_TARGET:
-        raise RuntimeError(f"A transferência só pode escrever em {ALLOWED_TARGET}; recebeu {name}.")
+    if name != ALLOWED_TARGET and not str(name).startswith("ralab5_beta_tmp_"):
+        raise RuntimeError(
+            f"A transferência só pode escrever em {ALLOWED_TARGET} ou numa base ralab5_beta_tmp_*; recebeu {name}."
+        )
 
 
 def build_plan(data_dir: Path) -> dict:

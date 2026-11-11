@@ -1596,7 +1596,9 @@ def connect_db(db_path: Path | None = None) -> sqlite3.Connection:
             "RALAB_DB_ENGINE=postgres recusa uma ligação SQLite. "
             "Os módulos ainda não adaptados não podem arrancar neste modo."
         )
-    path = db_path or get_db_path()
+    from app.core.domain_connection import resolve_test_sqlite_path
+
+    path = resolve_test_sqlite_path(db_path or get_db_path())
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row

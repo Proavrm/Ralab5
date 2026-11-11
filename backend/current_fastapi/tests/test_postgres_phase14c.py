@@ -1,6 +1,6 @@
 """Atualizações permanentes Affaires, Études, DST e FNC/QSSE em PostgreSQL.
 
-As escritas ficam numa base ralab5_beta_tmp_14c e são revertidas.
+As escritas ficam na base descartável ralab5_beta_tmp_suite e são revertidas.
 """
 from __future__ import annotations
 
@@ -18,50 +18,15 @@ from app.services.qsse_import_service import QsseImportService, WorkbookSource
 from app.services.reference_sources_service import ReferenceSourcesService
 from tests.test_postgres_operational import BACKEND, _postgres
 
-TARGET = "ralab5_beta_tmp_14c"
-
-
-def _env() -> dict[str, str]:
-    values: dict[str, str] = {}
-    for line in (BACKEND / ".env.postgres").read_text(encoding="utf-8").splitlines():
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
-    return values
-
-
-def _admin_url(database: str) -> str:
-    values = _env()
-    return (
-        f"postgresql://{values['POSTGRES_SUPERUSER']}:{values['POSTGRES_SUPER_PASSWORD']}"
-        f"@{values['POSTGRES_HOST']}:{values['POSTGRES_PORT']}/{database}"
-    )
-
-
-def _ensure_tmp() -> None:
-    with psycopg.connect(_admin_url("postgres"), autocommit=True) as connection:
-        sessions = connection.execute(
-            "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = 'ralab5_beta_test'"
-        ).fetchone()[0]
-        if sessions:
-            raise RuntimeError("ralab5_beta_test tem sessões; a cópia foi interrompida")
-        exists = connection.execute(
-            "SELECT 1 FROM pg_database WHERE datname = %s", (TARGET,)
-        ).fetchone()
-        if not exists:
-            connection.execute(f'CREATE DATABASE "{TARGET}" WITH TEMPLATE ralab5_beta_test OWNER ralab5_beta')
+TARGET = "ralab5_beta_tmp_suite"
 
 
 def _use_tmp(monkeypatch) -> str:
     _postgres(monkeypatch)
-    _ensure_tmp()
     current = os.environ["RALAB_TEST_DATABASE_URL"]
-    if "ralab5_beta_test" not in current:
-        raise RuntimeError("a URL de teste não aponta para ralab5_beta_test")
-    monkeypatch.setenv("RALAB_TEST_DATABASE_URL", current.replace("ralab5_beta_test", TARGET, 1))
-    get_engine.cache_clear()
-    return os.environ["RALAB_TEST_DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://", 1)
+    if TARGET not in current:
+        raise RuntimeError("a URL de teste não aponta para a base descartável")
+    return current.replace("postgresql+psycopg://", "postgresql://", 1)
 
 
 def _row(url: str, sql: str, params=()):

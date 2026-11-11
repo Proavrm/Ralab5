@@ -25,14 +25,9 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 def _postgres(monkeypatch):
-    monkeypatch.setenv("RALAB_DB_ENGINE", "postgres")
-    monkeypatch.setenv("RALAB_DB_PURPOSE", "test")
-    env_file = BACKEND / ".env.postgres"
-    if env_file.exists():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            if line.startswith("RALAB_TEST_DATABASE_URL="):
-                monkeypatch.setenv("RALAB_TEST_DATABASE_URL", line.split("=", 1)[1].strip())
-    get_engine.cache_clear()
+    from tests.postgres_isolation import activate_disposable_postgres
+
+    activate_disposable_postgres(monkeypatch)
 
 
 def _counts() -> dict[str, int]:

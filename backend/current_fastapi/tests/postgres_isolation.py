@@ -1,0 +1,132 @@
+"""Base PostgreSQL e cópias SQLite descartáveis para a suite de testes.
+
+ralab5_beta e ralab5_beta_test não recebem escritas desta suite.
+"""
+from __future__ import annotations
+
+import shutil
+import tempfile
+from pathlib import Path
+
+import psycopg
+
+BACKEND = Path(__file__).resolve().parents[1]
+DATA_DIR = BACKEND / "data"
+SUITE_DATABASE = "ralab5_beta_tmp_suite"
+UPDATE_DATABASE = "ralab5_beta_tmp_14d"
+SQLITE_NAMES = (
+    "security.db",
+    "etudes.db",
+    "affaires.db",
+    "reference_sync.db",
+    "dst.db",
+    "ralab5.db",
+    "demandes.db",
+    "qsse.db",
+)
+_SQLITE_DIR: Path | None = None
+
+
+def _values() -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in (BACKEND / ".env.postgres").read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def preserved_test_url() -> str:
+    url = _values()["RALAB_TEST_DATABASE_URL"]
+    name = url.rsplit("/", 1)[-1].split("?")[0]
+    if name != "ralab5_beta_test":
+        raise RuntimeError("A URL preservada não é ralab5_beta_test.")
+    return url
+
+
+def _admin(database: str):
+    values = _values()
+    return psycopg.connect(
+        host=values["POSTGRES_HOST"],
+        port=int(values["POSTGRES_PORT"]),
+        user=values["POSTGRES_SUPERUSER"],
+        password=values["POSTGRES_SUPER_PASSWORD"],
+        dbname=database,
+        autocommit=True,
+    )
+
+
+def ensure_database(name: str) -> None:
+    if name in {"ralab5_beta", "ralab5_beta_test", "postgres"} or not name.startswith("ralab5_beta_tmp_"):
+        raise RuntimeError(f"Nome de base recusado: {name}")
+    with _admin("postgres") as connection:
+        if connection.execute("SELECT current_database()").fetchone()[0] != "postgres":
+            raise RuntimeError("Ligação de manutenção inesperada.")
+        exists = connection.execute(
+            "SELECT 1 FROM pg_database WHERE datname = %s",
+            (name,),
+        ).fetchone()
+        if exists:
+            return
+        sessions = connection.execute(
+            "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = 'ralab5_beta_test'"
+        ).fetchone()[0]
+        if sessions:
+            raise RuntimeError("ralab5_beta_test tem sessões; a cópia foi interrompida.")
+        connection.execute(f'CREATE DATABASE "{name}" WITH TEMPLATE ralab5_beta_test OWNER ralab5_beta')
+
+
+def disposable_sqlalchemy_url(name: str = SUITE_DATABASE) -> str:
+    ensure_database(name)
+    return preserved_test_url().replace("/ralab5_beta_test", f"/{name}", 1)
+
+
+def sqlite_copy_dir() -> Path:
+    global _SQLITE_DIR
+    if _SQLITE_DIR is None:
+        _SQLITE_DIR = Path(tempfile.mkdtemp(prefix="ralab5-beta-14d-sqlite-"))
+        for filename in SQLITE_NAMES:
+            shutil.copy2(DATA_DIR / filename, _SQLITE_DIR / filename)
+    return _SQLITE_DIR
+
+
+def activate_disposable_postgres(monkeypatch, *, auth: bool = False, database: str = SUITE_DATABASE) -> str:
+    monkeypatch.setenv("RALAB_DB_ENGINE", "postgres")
+    monkeypatch.setenv("RALAB_DB_PURPOSE", "test")
+    monkeypatch.delenv("RALAB_ALLOW_DEV_DATABASE", raising=False)
+    monkeypatch.delenv("RALAB_ALLOW_PERSISTENT_TEST_DATABASE", raising=False)
+    if auth:
+        monkeypatch.setenv("RALAB_AUTH_MODE", "passwordless")
+        monkeypatch.setenv("RALAB_ALLOWED_HOSTS", "*")
+    monkeypatch.setenv("RALAB_SQLITE_DATA_DIR", str(sqlite_copy_dir()))
+    url = disposable_sqlalchemy_url(database)
+    monkeypatch.setenv("RALAB_TEST_DATABASE_URL", url)
+    from app.core.postgres_engine import get_engine
+
+    try:
+        get_engine("test").dispose()
+    except Exception:
+        pass
+    get_engine.cache_clear()
+    return url
+
+
+def drop_campaign_databases() -> None:
+    global _SQLITE_DIR
+    if not (BACKEND / ".env.postgres").exists():
+        return
+    with _admin("postgres") as connection:
+        for name in (SUITE_DATABASE, UPDATE_DATABASE):
+            connection.execute(
+                """
+                SELECT pg_terminate_backend(pid)
+                FROM pg_stat_activity
+                WHERE datname = %s AND pid <> pg_backend_pid()
+                """,
+                (name,),
+            )
+            connection.execute(f'DROP DATABASE IF EXISTS "{name}"')
+    if _SQLITE_DIR is not None and _SQLITE_DIR.exists():
+        shutil.rmtree(_SQLITE_DIR, ignore_errors=True)
+        _SQLITE_DIR = None

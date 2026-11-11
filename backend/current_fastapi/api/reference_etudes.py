@@ -30,9 +30,16 @@ def _save_uploaded_etudes_file(uploaded_file: UploadFile) -> Path:
     if not filename.lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Le fichier Études doit être au format .xlsx")
 
-    ETUDES_REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
+    from app.core.db_engine import PostgresAccessError
+    from app.services.reference_sources_service import reference_root
+
+    try:
+        target_dir = reference_root() / "etudes"
+    except PostgresAccessError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    target_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    target_path = ETUDES_REFERENCE_DIR / f"DEPA_Tableau de bord_upload_{timestamp}.xlsx"
+    target_path = target_dir / f"DEPA_Tableau de bord_upload_{timestamp}.xlsx"
     payload = uploaded_file.file.read()
 
     if not payload:

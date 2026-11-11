@@ -16,15 +16,27 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 AFFAIRES_REFERENCE_DIR = PROJECT_ROOT / "storage" / "references" / "affaires"
 
 
+def _affaires_reference_dir() -> Path:
+    from app.core.db_engine import PostgresAccessError
+    from app.services.reference_sources_service import reference_root
+
+    try:
+        root = reference_root()
+    except PostgresAccessError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return root / "affaires"
+
+
 def _save_uploaded_affaires_file(uploaded_file: UploadFile) -> Path:
     filename = (uploaded_file.filename or "").strip().lower()
     if not (filename.endswith(".xlsx") or filename.endswith(".xls")):
         raise HTTPException(status_code=400, detail="Le fichier Affaires doit être au format .xlsx ou .xls")
 
-    AFFAIRES_REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
+    target_dir = _affaires_reference_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
     extension = ".xlsx" if filename.endswith(".xlsx") else ".xls"
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    target_path = AFFAIRES_REFERENCE_DIR / f"LISTE AFFAIRES_upload_{timestamp}{extension}"
+    target_path = target_dir / f"LISTE AFFAIRES_upload_{timestamp}{extension}"
     payload = uploaded_file.file.read()
     if not payload:
         raise HTTPException(status_code=400, detail="Fichier vide")

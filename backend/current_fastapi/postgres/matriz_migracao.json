@@ -469,7 +469,7 @@
       "testes_escrita_rollback": "aprovado em tests/test_postgres_phase14c.py sobre ralab5_beta_tmp_14c: atualização e criação sem duplicar, repetição estável, ficheiro incompleto rejeitado ou sem efeito, campos não presentes no ficheiro conservados, sem sqlite3.connect",
       "testes_integracao": "os botões Preview Excel e Mettre à jour DB ficam desativados até haver um ficheiro; Importer Excel DST e Actualiser source abrem um seletor. O carregamento no navegador não foi feito porque grava em storage/references da Beta",
       "dependencias_sqlite": "o percurso SQLite de Affaires e Études mantém a substituição integral e a cópia de segurança. O percurso PostgreSQL faz a correspondência pela chave de negócio já existente e não apaga linhas ausentes do ficheiro",
-      "problemas_pendentes": "Não foram criados importadores para competências, equipamentos, utilizadores, laboratórios, campanhas, intervenções, amostras, ensaios ou folhas. As importações futuras de medições ficam por definir. O carregamento pela interface ainda escreve o ficheiro em storage/references.",
+      "problemas_pendentes": "Não foram criados importadores para competências, equipamentos, utilizadores, laboratórios, campanhas, intervenções, amostras, ensaios ou folhas. As importações futuras de medições ficam por definir. Fora dos testes, o carregamento continua a usar storage/references. Na fase 14D um teste sem diretório temporário é recusado antes de escrever.",
       "validacao_final": "parcialmente_validado"
     },
     {
@@ -506,6 +506,24 @@
       "testes_integracao": "navegador sobre Vite 5174 e API 8010; a suite PostgreSQL reunida teve 47 aprovações e a verificação de integridade passou isolada depois da reposição das sequências",
       "dependencias_sqlite": "o motor predefinido continua SQLite; o armazenamento documental da Beta não recebeu ficheiros",
       "problemas_pendentes": "Não existe ensaio em Brouillon. O registo de auditorias está por ligar. A pré-visualização G3 continua a marcar o livrable. A migração global não está concluída e não houve deployment.",
+      "validacao_final": "parcialmente_validado"
+    },
+    {
+      "modulo": "Estabilização dos testes",
+      "submodulo": "Fase 14D",
+      "repositorios_servicos": ["tests/postgres_isolation.py", "tests/test_postgres_phase14d.py", "app/core/domain_connection.py", "api/essais.py", "app/services/reference_sources_service.py"],
+      "tabelas": ["ralab5_beta_tmp_suite", "ralab5_beta_tmp_14d", "core.essais", "reference.affaires", "reference.etudes", "reference.dst", "qsse.qsse_records"],
+      "estado": "parcialmente_validado",
+      "cobertura_codigos": {
+        "isolamento": ["bases ralab5_beta_tmp_* para escritas", "cópias SQLite descartáveis", "recusa de ralab5_beta e ralab5_beta_test quando a finalidade é teste", "recusa de ficheiros em storage e data"],
+        "atualizacoes": ["seleção, pré-visualização, atualização, repetição, duplicados, ficheiro inválido, campos manuais e ausência de eliminação para Affaires, Études, DST e FNC/QSSE"],
+        "folha_id": ["gravação sem alteração da folha 959 não muda updated_at nem resultats"]
+      },
+      "testes_leitura": "a comparação da base preservada mantém 19163 linhas, 79 relações históricas e sequências alinhadas",
+      "testes_escrita_rollback": "as duas execuções consecutivas da suite terminaram com 52 aprovações, sem reposição manual; as bases temporárias foram eliminadas no fecho",
+      "testes_integracao": "os mesmos pedidos HTTP da interface, com ficheiros e armazenamento só em diretório temporário",
+      "dependencias_sqlite": "o motor predefinido continua SQLite; os oito ficheiros operacionais mantiveram o mesmo conteúdo",
+      "problemas_pendentes": "A migração global não está concluída. A consulta da caixa de trabalho ainda sincroniza atribuições, a lista de normas ainda prepara o referencial e a pré-visualização G3 ainda marca o livrable. G3, nivelamentos, planos, folhas de ensaio e relatórios continuam em desenvolvimento. O cartão de auditorias permanece por ligar. Não houve deployment nem transferência de produção.",
       "validacao_final": "parcialmente_validado"
     }
   ]

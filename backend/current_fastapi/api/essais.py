@@ -1610,6 +1610,24 @@ def create_essai(body: EssaiCreate):
     return get_essai(int(uid))
 
 
+def _same_essai_value(left, right) -> bool:
+    if left is None and right in (None, ""):
+        return True
+    if right is None and left in (None, ""):
+        return True
+    return str(left).strip() == str(right).strip()
+
+
+def _essai_fields_changed(stored, fields: dict) -> bool:
+    names = set(stored.keys())
+    for key, value in fields.items():
+        if key == "updated_at" or key not in names:
+            continue
+        if not _same_essai_value(stored[key], value):
+            return True
+    return False
+
+
 @router.patch("/{uid}")
 @router.put("/{uid}")
 def update_essai(uid: int, body: EssaiUpdate):
@@ -1618,7 +1636,6 @@ def update_essai(uid: int, body: EssaiUpdate):
     for key in ("date_debut", "date_fin"):
         if key in fields and isinstance(fields[key], date):
             fields[key] = fields[key].isoformat()
-    fields["updated_at"] = now
     with _conn() as conn:
         current = conn.execute(
             "SELECT essai_code, type_essai, resultats, echantillon_id, intervention_id, operateur, statut FROM essais WHERE id = ?",
@@ -1658,6 +1675,11 @@ def update_essai(uid: int, body: EssaiUpdate):
                     status_code=400,
                     detail="Impossible de passer l'essai à ce statut sans opérateur assigné.",
                 )
+
+        stored = conn.execute("SELECT * FROM essais WHERE id = ?", (uid,)).fetchone()
+        if stored is not None and not _essai_fields_changed(stored, fields):
+            return get_essai(uid)
+        fields["updated_at"] = now
 
         clause = ", ".join(f"{key} = ?" for key in fields)
         demande_id = _demande_id_for_essai(conn, uid)
