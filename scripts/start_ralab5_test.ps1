@@ -6,7 +6,9 @@
     [switch]$UseProxyHeaders,
     [string]$ForwardedAllowIps = '127.0.0.1',
     [switch]$OpenBrowser,
-    [switch]$Presentation
+    [switch]$Presentation,
+    [switch]$Proxy,
+    [string]$PublicHostname = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -111,6 +113,10 @@ if (
     Write-Host "A configuração não aponta para a base persistente de utilização normal. A Beta não foi iniciada."
     exit 4
 }
+if ($Presentation -and $Proxy) {
+    Write-Host "A apresentação e o acesso Cloudflare não podem arrancar no mesmo processo."
+    exit 1
+}
 if ($Presentation) {
     $env:RALAB_AUTH_MODE = 'access_key'
     $env:RALAB_ACCESS_KEY = 'RaLab5-Demo'
@@ -119,6 +125,32 @@ if ($Presentation) {
     $env:RALAB_ALLOWED_HOSTS = '*'
     $env:RALAB_ALLOWED_ORIGINS = '*'
     $ListenHost = '127.0.0.1'
+}
+if ($Proxy) {
+    $defaultJwt = 'ralab5-dev-jwt-secret-2026-minimum-32-bytes'
+    if ([string]::IsNullOrWhiteSpace($env:RALAB_JWT_SECRET) -or $env:RALAB_JWT_SECRET -eq $defaultJwt) {
+        Write-Host "Falta um RALAB_JWT_SECRET próprio da Beta. O acesso remoto não foi iniciado."
+        exit 1
+    }
+    $env:RALAB_AUTH_MODE = 'proxy'
+    $env:RALAB_REQUIRE_PROXY_IDENTITY = '1'
+    $env:RALAB_PROXY_AUTH_HEADERS = 'Cf-Access-Authenticated-User-Email'
+    $ListenHost = '127.0.0.1'
+    $UseProxyHeaders = $true
+    $allowedHosts = @('localhost', '127.0.0.1')
+    $allowedOrigins = @(
+        'http://127.0.0.1:8010',
+        'http://localhost:8010',
+        'http://127.0.0.1:5174',
+        'http://localhost:5174'
+    )
+    if (-not [string]::IsNullOrWhiteSpace($PublicHostname)) {
+        $allowedHosts += $PublicHostname.Trim().ToLowerInvariant()
+        $allowedOrigins += "https://$($PublicHostname.Trim().ToLowerInvariant())"
+    }
+    $env:RALAB_ALLOWED_HOSTS = ($allowedHosts -join ',')
+    $env:RALAB_ALLOWED_ORIGINS = ($allowedOrigins -join ',')
+    Write-Host "Autenticação remota: Cloudflare Access. O modo passwordless não é usado neste arranque."
 }
 
 $frontendDist = Join-Path $frontendDir 'dist\index.html'

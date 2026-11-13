@@ -1,8 +1,10 @@
 """Lecture et écriture du référentiel normatif. Ne modifie pas qualite_standards."""
 from __future__ import annotations
 
+import secrets
 import sqlite3
 from datetime import datetime
+from pathlib import Path
 
 from app.core.database import get_db_path
 from app.models.norme_referentiel import (
@@ -118,25 +120,22 @@ def _latest_edition(editions: list[dict]) -> dict | None:
 
 class NormeReferentielRepository:
     def ensure_ready(self) -> dict[str, int]:
+        """Prépare le schéma. Une consultation ne passe pas par ici."""
         connection = _connect()
         try:
             stats = apply_norme_referentiel_schema(connection)
-            from app.services.norme_application_catalog import sync_norme_applications
-            from app.services.norme_conformite import (
-                sync_essai_applications,
-                sync_laboratory_references,
-                sync_official_consultations,
-            )
-            stats["applications"] = sync_norme_applications(connection)["references"]
-            stats["essai_applications"] = sync_essai_applications(connection)["prepared"]
-            stats["verifications"] = sync_official_consultations(connection)["stored"]
-            stats["laboratory_references"] = sync_laboratory_references(connection)["norms"]
-            from app.services.norme_normative_families import ensure_normative_family_migration
-            stats["family_migration"] = ensure_normative_family_migration(connection)["applied"]
-            from app.services.norme_reference_links import refresh_reference_links
-            stats["reference_links"] = refresh_reference_links(connection)["updated"]
             connection.commit()
             return stats
+        finally:
+            connection.close()
+
+    def _classify_references(self) -> None:
+        """Classe les codes déjà enregistrés. Réservé aux créations et modifications."""
+        connection = _connect()
+        try:
+            from app.services.norme_reference_links import refresh_reference_links
+            refresh_reference_links(connection)
+            connection.commit()
         finally:
             connection.close()
 
@@ -181,6 +180,7 @@ class NormeReferentielRepository:
             reference_gap = any(item["edition_id"] != confirmed["uid"] for item in gaps)
         essai_applications = self._essai_applications_for(connection, norme_id) if include_documents else []
         applications = self._applications_for(connection, norme_id) if include_documents else []
+        official_status, official_source = self._official_status(connection, latest["uid"] if latest else None)
         if confirmed:
             for item in essai_applications:
                 item["reference_gap"] = item.get("edition_id") != confirmed["uid"]
@@ -210,7 +210,10 @@ class NormeReferentielRepository:
             "family_codes": [item["code"] for item in normative],
             "family_labels": [item["label"] for item in normative],
             "family_unmapped": [],
-            "official_status": self._official_status(connection, latest["uid"] if latest else None),
+            "official_status": official_status,
+            "official_status_source": official_source,
+            "edition_alignment": self._edition_alignment(latest, confirmed),
+            **self._suivi_summary(connection, norme_id, editions, int(reference_id) if confirmed else None),
             **self._technical_summary(connection, norme_id),
             "created_at": row["created_at"] or "",
             "updated_at": row["updated_at"] or "",
@@ -221,6 +224,7 @@ class NormeReferentielRepository:
             "applications": applications,
             "essai_applications": essai_applications,
             "verifications": self._verifications_for(connection, norme_id) if include_documents else [],
+            "suivi_journal": self._suivi_journal(connection, norme_id, editions) if include_documents else [],
             "revues": self._revues_for(connection, norme_id) if include_documents else [],
         }
 
@@ -273,37 +277,169 @@ class NormeReferentielRepository:
             for row in rows
         ]
 
-    def _official_status(self, connection: sqlite3.Connection, edition_id: int | None) -> str:
-        if not edition_id:
-            return "non_verifiee"
+    def _verification_rows(self, connection: sqlite3.Connection, norme_id: int | None = None, edition_id: int | None = None):
+        where = []
+        params: list = []
+        if norme_id is not None:
+            where.append("norme_id = ?")
+            params.append(norme_id)
+        if edition_id is not None:
+            where.append("edition_id = ?")
+            params.append(edition_id)
+        clause = f"WHERE {' AND '.join(where)}" if where else ""
         try:
-            manual = connection.execute(
-                """
-                SELECT official_status FROM qualite_norme_verifications
-                WHERE edition_id = ? AND source_url = 'manuel'
-                ORDER BY id DESC LIMIT 1
+            return connection.execute(
+                f"""
+                SELECT id, norme_id, edition_id, official_status, source_url, source_name,
+                       edition_label, verified_at, verified_by, source_link, follow_up,
+                       replacement_reference, reserves, created_at
+                FROM qualite_norme_verifications
+                {clause}
+                ORDER BY id
                 """,
-                (edition_id,),
-            ).fetchone()
-            rows = connection.execute(
-                "SELECT official_status FROM qualite_norme_verifications WHERE edition_id = ?",
-                (edition_id,),
+                params,
             ).fetchall()
-        except sqlite3.OperationalError:
-            return "non_verifiee"
-        if manual is not None:
-            return manual["official_status"] or "non_verifiee"
+        except Exception:
+            try:
+                return connection.execute(
+                    f"""
+                    SELECT id, norme_id, edition_id, official_status, source_url, source_name,
+                           edition_label, verified_at, replacement_reference, reserves, created_at
+                    FROM qualite_norme_verifications
+                    {clause}
+                    ORDER BY id
+                    """,
+                    params,
+                ).fetchall()
+            except Exception:
+                return []
+
+    def _official_status(self, connection: sqlite3.Connection, edition_id: int | None) -> tuple[str, str]:
+        if not edition_id:
+            return "non_verifiee", "absent"
+        rows = [
+            row for row in self._verification_rows(connection, edition_id=edition_id)
+            if (row["follow_up"] if "follow_up" in row.keys() else None) != "en_cours"
+        ]
+        manual = [row for row in rows if (row["source_url"] or "") == "manuel"]
+        if manual:
+            return manual[-1]["official_status"] or "non_verifiee", "manuel"
         statuses = {row["official_status"] for row in rows}
         for code in ("annulee", "remplacee", "en_vigueur"):
             if code in statuses:
-                return code
-        return "non_verifiee"
+                return code, "verification"
+        if any((row["follow_up"] if "follow_up" in row.keys() else None) == "confirmee" for row in rows):
+            return "non_verifiee", "verification"
+        return "non_verifiee", "absent"
+
+    def _suivi_summary(self, connection: sqlite3.Connection, norme_id: int, editions: list[dict], reference_id: int | None) -> dict:
+        rows = self._verification_rows(connection, norme_id=norme_id)
+        concluded = []
+        opened = []
+        for row in rows:
+            follow = row["follow_up"] if "follow_up" in row.keys() else None
+            if follow == "en_cours":
+                opened.append(row)
+                continue
+            official = follow == "confirmee" or (
+                (row["source_url"] or "") not in {"", "manuel"}
+                and row["official_status"] in {"en_vigueur", "annulee", "remplacee"}
+            )
+            if official:
+                concluded.append(row)
+        last_confirmed = concluded[-1] if concluded else None
+        last_open = opened[-1] if opened else None
+        if last_confirmed and (last_open is None or int(last_confirmed["id"]) >= int(last_open["id"])):
+            state = "verifiee"
+        elif last_open is not None:
+            state = "en_cours"
+        else:
+            state = "a_verifier"
+        in_force = [row for row in concluded if row["official_status"] == "en_vigueur" and row["edition_id"]]
+        proposed = in_force[-1] if in_force else None
+        proposed_id = int(proposed["edition_id"]) if proposed else None
+        latest = _latest_edition(editions)
+        verified_id = int(last_confirmed["edition_id"]) if last_confirmed and last_confirmed["edition_id"] else None
+        return {
+            "suivi_state": state,
+            "reference_decision_needed": proposed_id is not None and proposed_id != reference_id,
+            "newer_edition_pending": bool(verified_id and latest and latest["uid"] != verified_id),
+            "proposed_edition_id": proposed_id,
+        }
+
+    def _suivi_journal(self, connection: sqlite3.Connection, norme_id: int, editions: list[dict]) -> list[dict]:
+        by_edition = {item["uid"]: item for item in editions}
+        entries = []
+        for row in self._verification_rows(connection, norme_id=norme_id):
+            follow = row["follow_up"] if "follow_up" in row.keys() else None
+            if follow == "en_cours":
+                operation = "Vérification en cours"
+            elif follow == "confirmee" or (row["source_url"] or "") not in {"", "manuel"}:
+                operation = "Vérification"
+            else:
+                operation = "Saisie sur la fiche"
+            link = row["source_link"] if "source_link" in row.keys() else None
+            if not link and (row["source_url"] or "") not in {"", "manuel"} and not str(row["source_url"] or "").startswith("suivi:"):
+                link = row["source_url"]
+            edition = by_edition.get(int(row["edition_id"])) if row["edition_id"] else None
+            entries.append({
+                "uid": f"verification-{row['id']}",
+                "date": row["verified_at"] or row["created_at"] or "",
+                "operation": operation,
+                "edition": (row["edition_label"] or "") or (edition.get("issue_date") if edition else "") or "",
+                "official_status": None if follow == "en_cours" else row["official_status"],
+                "actor": row["verified_by"] if "verified_by" in row.keys() else None,
+                "source": row["source_name"],
+                "source_link": link,
+                "observations": row["reserves"],
+                "previous_edition": "",
+                "new_edition": "",
+            })
+        try:
+            decisions = connection.execute(
+                """
+                SELECT id, decided_at, decided_by, observations, previous_label, new_label, created_at
+                FROM qualite_norme_decisions
+                WHERE norme_id = ?
+                ORDER BY id
+                """,
+                (norme_id,),
+            ).fetchall()
+        except Exception:
+            decisions = []
+        for row in decisions:
+            entries.append({
+                "uid": f"decision-{row['id']}",
+                "date": row["decided_at"] or row["created_at"] or "",
+                "operation": "Décision de référence entreprise",
+                "edition": row["new_label"] or "",
+                "official_status": None,
+                "actor": row["decided_by"],
+                "source": "Décision de l'entreprise",
+                "source_link": None,
+                "observations": row["observations"],
+                "previous_edition": row["previous_label"] or "Aucune",
+                "new_edition": row["new_label"] or "",
+            })
+        entries.sort(key=lambda item: (item["date"] or "", item["uid"]), reverse=True)
+        return entries
+
+    def _edition_alignment(self, latest: dict | None, reference: dict | None) -> str:
+        latest_id = latest["uid"] if latest else None
+        reference_id = reference["uid"] if reference else None
+        if latest_id and reference_id:
+            return "differente" if latest_id != reference_id else "identique"
+        if not latest_id and not reference_id:
+            return "absente"
+        if not reference_id:
+            return "reference_absente"
+        return "derniere_absente"
 
     def _documents_summary(self, connection: sqlite3.Connection, norme_id: int) -> dict:
         try:
             rows = connection.execute(
                 """
-                SELECT relative_path, location, verification_status
+                SELECT relative_path, location, verification_status, origin, file_name
                 FROM qualite_norme_documents
                 WHERE norme_id = ?
                 ORDER BY relative_path, id
@@ -311,26 +447,54 @@ class NormeReferentielRepository:
                 (norme_id,),
             ).fetchall()
         except sqlite3.OperationalError:
-            return {"document_state": "non_reference", "document_paths": []}
+            return {
+                "document_state": "non_reference",
+                "document_paths": [],
+                "document_depot_names": [],
+                "document_depot_available": False,
+            }
         if not rows:
-            return {"document_state": "non_reference", "document_paths": []}
-        states = {row["verification_status"] or "reference_non_verifie" for row in rows}
-        paths = []
+            return {
+                "document_state": "non_reference",
+                "document_paths": [],
+                "document_depot_names": [],
+                "document_depot_available": False,
+            }
+        depot_names: list[str] = []
+        historical_paths: list[str] = []
+        historical_states: set[str] = set()
         for row in rows:
+            status = row["verification_status"] or "reference_non_verifie"
+            if (row["origin"] or "") == "depot" and (row["file_name"] or "").strip():
+                name = row["file_name"].strip()
+                if name not in depot_names:
+                    depot_names.append(name)
+                continue
             path = (row["relative_path"] or row["location"] or "").strip()
-            if path and path not in paths:
-                paths.append(path)
-        if "adresse_incorrecte" in states:
-            state = "adresse_incorrecte"
-        elif "reference_non_verifie" in states:
-            state = "reference_non_verifie"
-        elif "verifie" in states:
-            state = "verifie"
-        elif states == {"indisponible"}:
-            state = "indisponible"
+            if path and path not in historical_paths:
+                historical_paths.append(path)
+            historical_states.add(status)
+        if historical_states:
+            if "adresse_incorrecte" in historical_states:
+                state = "adresse_incorrecte"
+            elif "reference_non_verifie" in historical_states:
+                state = "reference_non_verifie"
+            elif "verifie" in historical_states:
+                state = "verifie"
+            elif historical_states == {"indisponible"}:
+                state = "indisponible"
+            else:
+                state = "reference_non_verifie"
+        elif depot_names:
+            state = "depot_disponible"
         else:
-            state = "reference_non_verifie"
-        return {"document_state": state, "document_paths": paths}
+            state = "non_reference"
+        return {
+            "document_state": state,
+            "document_paths": depot_names + historical_paths,
+            "document_depot_names": depot_names,
+            "document_depot_available": bool(depot_names),
+        }
 
     def _coverage_for(self, connection: sqlite3.Connection, norme_id: int) -> dict:
         try:
@@ -506,7 +670,6 @@ class NormeReferentielRepository:
 
     def conformity(self) -> dict:
         from app.services.norme_conformite import conformity_board
-        self.ensure_ready()
         connection = _connect()
         try:
             return conformity_board(connection)
@@ -583,7 +746,6 @@ class NormeReferentielRepository:
         ]
 
     def list(self, search: str | None = None, family: str | None = None, attention: bool = False) -> list[dict]:
-        self.ensure_ready()
         connection = _connect()
         try:
             sql = """
@@ -639,7 +801,6 @@ class NormeReferentielRepository:
             connection.close()
 
     def get(self, uid: int) -> dict | None:
-        self.ensure_ready()
         connection = _connect()
         try:
             row = connection.execute("SELECT * FROM qualite_normes WHERE id = ?", (uid,)).fetchone()
@@ -664,6 +825,7 @@ class NormeReferentielRepository:
             uid = int(cur.lastrowid)
         finally:
             connection.close()
+        self._classify_references()
         return self.get(uid)
 
     def update(self, uid: int, data: NormeUpdateSchema) -> dict | None:
@@ -687,10 +849,10 @@ class NormeReferentielRepository:
                 connection.commit()
         finally:
             connection.close()
+        self._classify_references()
         return self.get(uid)
 
     def list_familles(self) -> list[dict]:
-        self.ensure_ready()
         connection = _connect()
         try:
             rows = connection.execute(
@@ -771,26 +933,162 @@ class NormeReferentielRepository:
             connection.close()
         return self.get(norme_id)
 
-    def _official_reference_edition(self, connection: sqlite3.Connection, norme_id: int) -> int | None:
+    def _edition_caption(self, edition: sqlite3.Row | dict | None) -> str:
+        if edition is None:
+            return ""
+        issue = edition["issue_date"] if edition["issue_date"] else ""
+        label = edition["version_label"] if "version_label" in edition.keys() else ""
+        return issue or label or ""
+
+    def record_verification(self, norme_id: int, data) -> dict | None:
+        """Ajoute une vérification. N'écrit rien tant que cette méthode n'est pas appelée."""
+        self.ensure_ready()
+        follow = (data.follow_up or "").strip()
+        if follow not in {"en_cours", "confirmee"}:
+            raise NormeReferentielError("Le suivi doit être commencé ou confirmé.")
+        actor = (data.verified_by or "").strip()
+        if not actor:
+            raise NormeReferentielError("Le responsable de la vérification est obligatoire.")
+        status = data.official_status or "non_verifiee"
+        if status not in {"en_vigueur", "annulee", "remplacee", "non_verifiee"}:
+            raise NormeReferentielError("Statut officiel inconnu.")
+        replacement = (data.replacement_reference or "").strip()
+        if follow == "confirmee":
+            if data.edition_id is None:
+                raise NormeReferentielError("L'édition vérifiée est obligatoire.")
+            if not (data.source_name or "").strip():
+                raise NormeReferentielError("La source de vérification est obligatoire.")
+            if not (data.verified_at or "").strip():
+                raise NormeReferentielError("La date de vérification est obligatoire.")
+            if status == "remplacee" and not replacement:
+                raise NormeReferentielError("Une norme remplacée exige la référence de remplacement constatée.")
+            if status != "remplacee":
+                replacement = ""
+        else:
+            status = "non_verifiee"
+            replacement = ""
+        connection = _connect()
         try:
-            rows = connection.execute(
-                """
-                SELECT v.edition_id, e.issue_date
-                FROM qualite_norme_verifications v
-                JOIN qualite_norme_editions e ON e.id = v.edition_id
-                WHERE v.norme_id = ? AND v.official_status = 'en_vigueur' AND v.edition_id IS NOT NULL
-                """,
+            norm = connection.execute(
+                "SELECT id, canonical_code, reference_edition_id FROM qualite_normes WHERE id = ?",
                 (norme_id,),
-            ).fetchall()
-        except sqlite3.OperationalError:
-            return None
-        if not rows:
-            return None
-        best = max(rows, key=lambda row: (row["issue_date"] or "", int(row["edition_id"])))
-        return int(best["edition_id"])
+            ).fetchone()
+            if norm is None:
+                return None
+            edition = None
+            if data.edition_id is not None:
+                edition = self._edition_on_norme(connection, norme_id, int(data.edition_id))
+                if edition is None:
+                    raise NormeReferentielError("L'édition vérifiée doit appartenir à cette norme.")
+            before_reference = norm["reference_edition_id"]
+            connection.execute(
+                """
+                INSERT INTO qualite_norme_verifications (
+                    norme_id, edition_id, reference_texte, edition_label, publication_date,
+                    official_status, replacement_reference, source_name, source_url, source_link,
+                    verified_at, verified_by, follow_up, result, reserves
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    norme_id,
+                    None if edition is None else int(edition["id"]),
+                    norm["canonical_code"],
+                    self._edition_caption(edition),
+                    None if edition is None else edition["issue_date"],
+                    status,
+                    replacement or None,
+                    (data.source_name or "").strip() or None,
+                    f"suivi:{secrets.token_hex(8)}",
+                    (data.source_url or "").strip() or None,
+                    (data.verified_at or "").strip() or None,
+                    actor,
+                    follow,
+                    "Vérification commencée" if follow == "en_cours" else "Vérification enregistrée par le responsable",
+                    (data.observations or "").strip() or None,
+                ),
+            )
+            after = connection.execute(
+                "SELECT reference_edition_id FROM qualite_normes WHERE id = ?",
+                (norme_id,),
+            ).fetchone()
+            if after["reference_edition_id"] != before_reference:
+                raise NormeReferentielError("Une vérification ne modifie pas la référence entreprise.")
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return self.get(norme_id)
+
+    def decide_reference_edition(self, norme_id: int, edition_id: int, decided_by: str, observations: str | None, decided_at: str | None) -> dict | None:
+        """Enregistre une décision explicite. Les décisions précédentes restent en historique."""
+        self.ensure_ready()
+        actor = (decided_by or "").strip()
+        if not actor:
+            raise NormeReferentielError("Le responsable de la décision est obligatoire.")
+        when = (decided_at or "").strip() or datetime.now().date().isoformat()
+        connection = _connect()
+        try:
+            norm = connection.execute(
+                "SELECT id, reference_edition_id FROM qualite_normes WHERE id = ?",
+                (norme_id,),
+            ).fetchone()
+            if norm is None:
+                return None
+            edition = self._edition_on_norme(connection, norme_id, int(edition_id))
+            if edition is None:
+                raise NormeReferentielError("L'édition de référence doit appartenir à cette norme.")
+            previous_id = norm["reference_edition_id"]
+            if previous_id is not None and int(previous_id) == int(edition["id"]):
+                raise NormeReferentielError("Cette édition est déjà la référence entreprise.")
+            previous = None
+            if previous_id is not None:
+                previous = connection.execute(
+                    "SELECT issue_date, version_label FROM qualite_norme_editions WHERE id = ?",
+                    (int(previous_id),),
+                ).fetchone()
+            connection.execute(
+                """
+                INSERT INTO qualite_norme_decisions (
+                    norme_id, previous_edition_id, previous_label, new_edition_id, new_label,
+                    decided_at, decided_by, observations
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    norme_id,
+                    None if previous_id is None else int(previous_id),
+                    self._edition_caption(previous) or ("Aucune" if previous_id is None else ""),
+                    int(edition["id"]),
+                    self._edition_caption(edition),
+                    when,
+                    actor,
+                    (observations or "").strip() or None,
+                ),
+            )
+            connection.execute(
+                """
+                UPDATE qualite_normes
+                SET reference_edition_id = ?, reference_basis = 'manuel', reference_source = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    int(edition["id"]),
+                    "Décision de l'entreprise enregistrée par le responsable",
+                    datetime.now().isoformat(timespec="seconds"),
+                    norme_id,
+                ),
+            )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return self.get(norme_id)
 
     def set_reference_edition(self, norme_id: int, edition_id: int | None) -> dict | None:
-        """Choisit l'édition de référence. Ne change pas le cycle de vie des éditions."""
+        """Enregistre la décision d'entreprise. Une vérification ne choisit pas l'édition."""
         self.ensure_ready()
         connection = _connect()
         try:
@@ -799,26 +1097,18 @@ class NormeReferentielRepository:
                 return None
             if edition_id is not None and self._edition_on_norme(connection, norme_id, edition_id) is None:
                 raise NormeReferentielError("L'édition de référence doit appartenir à cette norme.")
-            official = self._official_reference_edition(connection, norme_id)
-            if official is not None and edition_id != official:
-                raise NormeReferentielError(
-                    "L'édition de référence du laboratoire est l'édition officiellement en vigueur."
-                )
-            basis = "verification" if official is not None else "manuel"
-            source = None if official is not None else "Choix enregistré sur la fiche"
-            if official is not None:
-                current = connection.execute(
-                    "SELECT reference_source FROM qualite_normes WHERE id = ?",
-                    (norme_id,),
-                ).fetchone()
-                source = current["reference_source"] if current else None
+            source = (
+                "Référence entreprise retirée sur la fiche"
+                if edition_id is None
+                else "Décision de l'entreprise enregistrée sur la fiche"
+            )
             connection.execute(
                 """
                 UPDATE qualite_normes
-                SET reference_edition_id = ?, reference_basis = ?, reference_source = ?, updated_at = ?
+                SET reference_edition_id = ?, reference_basis = 'manuel', reference_source = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (edition_id, basis, source, datetime.now().isoformat(timespec="seconds"), norme_id),
+                (edition_id, source, datetime.now().isoformat(timespec="seconds"), norme_id),
             )
             connection.commit()
         finally:
@@ -826,7 +1116,6 @@ class NormeReferentielRepository:
         return self.get(norme_id)
 
     def inventory_norms(self) -> list[dict]:
-        self.ensure_ready()
         connection = _connect()
         try:
             norms = connection.execute("SELECT id, canonical_code FROM qualite_normes").fetchall()
@@ -996,7 +1285,6 @@ class NormeReferentielRepository:
 
     def duplicates(self) -> list[dict]:
         """Signale les références normalisées partagées. Ne fusionne rien."""
-        self.ensure_ready()
         connection = _connect()
         try:
             normes = connection.execute("SELECT id, canonical_code, title, issuer FROM qualite_normes ORDER BY id").fetchall()
@@ -1149,6 +1437,93 @@ class NormeReferentielRepository:
         finally:
             connection.close()
         return next((item for item in documents if item["relative_path"] == relative), None)
+
+    def deposit_pdf(
+        self,
+        norme_id: int,
+        content: bytes,
+        original_name: str,
+        edition_id: int | None = None,
+    ) -> dict | None:
+        """Enregistre un PDF dans le dépôt local et son chemin interne en base."""
+        from app.services.norme_document_depot import absolute_depot_path, prepare_pdf
+
+        original = prepare_pdf(content, original_name)
+        self.ensure_ready()
+        connection = _connect()
+        written: Path | None = None
+        committed = False
+        try:
+            norme = connection.execute(
+                "SELECT id, canonical_code FROM qualite_normes WHERE id = ?",
+                (norme_id,),
+            ).fetchone()
+            if norme is None:
+                return None
+            if edition_id is not None and self._edition_on_norme(connection, norme_id, edition_id) is None:
+                raise NormeReferentielError("L'édition n'appartient pas à cette norme.")
+            relative = f"{int(norme_id)}/{secrets.token_hex(12)}.pdf"
+            written = absolute_depot_path(relative)
+            written.parent.mkdir(parents=True, exist_ok=True)
+            written.write_bytes(content)
+            cursor = connection.execute(
+                """
+                INSERT INTO qualite_norme_documents (
+                    norme_id, edition_id, label, location, relative_path, file_name,
+                    verification_status, document_kind, origin, reference_texte
+                ) VALUES (?, ?, ?, ?, ?, ?, 'verifie', 'pdf', 'depot', ?)
+                """,
+                (
+                    norme_id,
+                    edition_id,
+                    original,
+                    relative,
+                    relative,
+                    original,
+                    norme["canonical_code"],
+                ),
+            )
+            document_id = int(cursor.lastrowid)
+            connection.commit()
+            committed = True
+            documents = self._documents_for(connection, norme_id)
+            found = next((item for item in documents if item["uid"] == document_id), None)
+            if found is None:
+                raise NormeReferentielError("Le PDF a été enregistré mais n'a pas pu être relu.")
+            return found
+        except Exception:
+            if not committed and written is not None and written.is_file():
+                written.unlink()
+            raise
+        finally:
+            connection.close()
+
+    def open_deposited_file(self, norme_id: int, document_id: int) -> tuple[Path, dict] | None:
+        """Ouvre uniquement un PDF déposé. Les adresses historiques restent fermées."""
+        from app.services.norme_document_depot import DEPOT_ORIGIN, absolute_depot_path
+
+        connection = _connect()
+        try:
+            norme = connection.execute(
+                "SELECT id FROM qualite_normes WHERE id = ?",
+                (norme_id,),
+            ).fetchone()
+            if norme is None:
+                return None
+            documents = self._documents_for(connection, norme_id)
+            document = next((item for item in documents if item["uid"] == document_id), None)
+            if document is None:
+                return None
+            if document.get("origin") != DEPOT_ORIGIN:
+                raise NormeReferentielError(
+                    "Ce document est une adresse historique. Il n'est pas ouvert depuis le dépôt."
+                )
+            path = absolute_depot_path(document.get("relative_path") or "")
+            if not path.is_file():
+                raise NormeReferentielError("Le PDF déposé est introuvable.")
+            return path, document
+        finally:
+            connection.close()
 
     def set_manual_status(self, norme_id: int, official_status: str) -> dict | None:
         """Enregistre le statut choisi sur la fiche. Ne change pas le cycle déclaré de l'édition."""

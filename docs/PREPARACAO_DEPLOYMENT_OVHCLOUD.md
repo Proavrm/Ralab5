@@ -2,6 +2,8 @@
 
 Este documento prepara a instalação. Não cria o VPS, não abre contas, não configura domínio nem Cloudflare, não transfere dados e não altera as bases locais.
 
+Os scripts e a ordem executável estão em `deploy/ovhcloud/ORDEM.md`. Nenhum deles corre nesta fase.
+
 A aplicação publicada é a RaLab5 Beta tal como está. G3, nivelamentos, planos de implantação, folhas de ensaio e relatórios continuam em desenvolvimento e não precisam de estar terminados para o deployment.
 
 O ponto de recuperação anterior é `c410816`, etiqueta `beta-postgres-isolation-2026-11-12`, no ramo `beta/0.1.0-postgresql`. O RaLab5 original permanece em `4e726ec`.
@@ -86,7 +88,7 @@ Uma só porta de aplicação serve a interface e a API. O frontend de desenvolvi
 | Mapa de localização | chamada de saída a `nominatim.openstreetmap.org` | facultativa; a aplicação funciona se essa chamada falhar |
 | Correio | não há servidor SMTP no código atual | não se instala |
 
-Dependências Python de execução: `requirements.txt` e `requirements-postgres.txt`. O `xlrd` é usado para Affaires `.xls` e ainda não está declarado em `requirements.txt`. Entra na lista de instalação quando o deployment for executado; não se instala nesta fase.
+Dependências Python de execução: `requirements.txt` e `requirements-postgres.txt`. O `xlrd` está em `requirements.txt` porque a leitura dos ficheiros `.xls` de Affaires e Études o usa em execução. O frontend fica fixado por `frontend/react/package-lock.json`.
 
 Variáveis do serviço, num ficheiro fora do Git, por exemplo `/etc/ralab5/ralab5.env`:
 
@@ -94,18 +96,26 @@ Variáveis do serviço, num ficheiro fora do Git, por exemplo `/etc/ralab5/ralab
 RALAB_ENV=beta
 RALAB_APP_VERSION=0.1.0-beta.1
 RALAB_DB_ENGINE=postgres
-RALAB_DATABASE_URL=postgresql+psycopg://ralab5:<segredo>@127.0.0.1:5432/ralab5
+RALAB_DB_PURPOSE=production
+RALAB_PRODUCTION_DATABASE_URL=postgresql+psycopg://ralab5:<segredo>@127.0.0.1:5432/ralab5
 RALAB_PG_SCHEMAS=core,qsse,security,reference
 RALAB_AUTH_MODE=proxy
-RALAB_PROXY_AUTH_HEADERS=CF-Access-Authenticated-User-Email
+RALAB_REQUIRE_PROXY_IDENTITY=1
+RALAB_PROXY_AUTH_HEADERS=Cf-Access-Authenticated-User-Email
 RALAB_JWT_SECRET=<segredo-com-pelo-menos-32-bytes>
 RALAB_ALLOWED_HOSTS=<nome-publico>
 RALAB_ALLOWED_ORIGINS=https://<nome-publico>
 RALAB_DOSSIER_MODE=pending
+RALAB_STORAGE_ROOT=/var/lib/ralab5/storage
+RALAB_AFFAIRES_ROOT=/var/lib/ralab5/storage/affaires
+RALAB_DEMANDES_ROOT=/var/lib/ralab5/storage/demandes
 RALAB_REFERENCE_STORAGE=/var/lib/ralab5/storage/references
 RALAB_QSSE_STORAGE=/var/lib/ralab5/storage/documents/qsse
 RALAB5_METROLOGY_STORAGE=/var/lib/ralab5/storage/qualite/metrology
+RALAB_NORMES_DEPOT=/var/lib/ralab5/storage/qualite/normes-depot
 ```
+
+`RALAB_DATABASE_URL` não fica no serviço. O Alembic, no momento da instalação, recebe essa variável só no processo que aplica a estrutura. `RALAB_DB_PURPOSE=production` lê `RALAB_PRODUCTION_DATABASE_URL` e só aceita a base chamada `ralab5`.
 
 Não definir `RALAB_DB_PURPOSE=test`, `RALAB_TEST_DATABASE_URL`, `RALAB_ALLOW_DEV_DATABASE` nem `RALAB_ALLOW_PERSISTENT_TEST_DATABASE`. Não apontar `RALAB_AFFAIRES_ROOT` nem `RALAB_DEMANDES_ROOT` para pastas do posto Windows. A aplicação não lê `.env.postgres` sozinha: a unidade systemd é que fornece o ambiente.
 
@@ -118,14 +128,15 @@ A base de produção é nova, no VPS, e nasce vazia. Não é `ralab5_beta` nem `
 Ordem, quando a instalação for autorizada:
 
 1. Instalar PostgreSQL 16 e limitá-lo a `127.0.0.1:5432`.
-2. Criar o papel `ralab5`, sem superutilizador, e a base `ralab5`.
-3. Aplicar Alembic até `0002_beta_structures`. A revisão `0001` cria os schemas `core`, `qsse`, `security` e `reference`. A revisão `0002` cria as tabelas a partir de `postgres/structure.sql` e não copia linhas.
-4. Confirmar que as tabelas de negócio existem e que a contagem de linhas operacionais é zero.
-5. Só depois, e por uma decisão separada, executar a transferência seletiva.
+2. Criar o papel `ralab5`, sem superutilizador, e a base `ralab5`. O serviço usa `RALAB_DB_PURPOSE=production`.
+3. Aplicar Alembic até `0003_install_objects`. A revisão `0001` cria os schemas. A revisão `0002` cria as tabelas a partir de `postgres/structure.sql`. A revisão `0003` cria as três vistas operacionais, os índices das normas e as duas restrições `NOT VALID` já presentes na Beta. Nenhuma revisão copia linhas.
+4. Correr a semente `app.services.install_reference_seed`. Ela insere níveis de posto, competências, papéis, a organização inicial, as famílias normativas e os tipos de campanha e de intervenção quando essas chaves ainda não existem. Não cria utilizadores nem affaires.
+5. Confirmar que `core.affaires_rst` e `security.users` estão a zero e que os níveis de posto existem.
+6. Só depois, e por uma decisão separada, executar a transferência seletiva.
 
-As 79 relações históricas sem pai ficam na Beta. A estrutura de produção não as recria como restrições ativas enquanto o seu destino não estiver decidido. O `downgrade` do Alembic não apaga schemas nem tabelas.
+As duas restrições históricas entram como `NOT VALID`, tal como na Beta. Não são validadas e não reconstroem as 79 referências sem pai. O `downgrade` do Alembic não apaga schemas nem tabelas.
 
-O motor predefinido, sem `RALAB_DB_ENGINE`, continua SQLite. No VPS a variável fica explícita em `postgres`, para a aplicação não abrir os ficheiros SQLite.
+O RaLab5 original, sem `RALAB_DB_ENGINE`, continua em SQLite. Na Beta e no VPS a variável fica explícita em `postgres`.
 
 ## 4. Transferência seletiva
 

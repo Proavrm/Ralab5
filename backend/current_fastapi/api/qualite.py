@@ -12,7 +12,8 @@ import zipfile
 from pathlib import Path
 from typing import Optional, Any
 from pydantic import BaseModel
-from fastapi import APIRouter, Header, HTTPException, Query, Depends, UploadFile, File
+from fastapi import APIRouter, Header, HTTPException, Query, Depends, UploadFile, File, Form
+from fastapi.responses import FileResponse
 from app.models.qualite import (
     EquipmentCreateSchema, EquipmentUpdateSchema, EquipmentResponseSchema,
     EquipmentQualifySchema, EquipmentSuggestionApplySchema, EquipmentBulkResultSchema,
@@ -87,7 +88,9 @@ from app.models.norme_referentiel import (
     NormeDuplicateGroupSchema,
     NormeResponseSchema,
     NormeUpdateSchema,
+    ReferenceDecisionSchema,
     ReferenceEditionSchema,
+    VerificationWriteSchema,
 )
 from app.repositories.norme_referentiel_repository import NormeReferentielError, NormeReferentielRepository
 from app.services.norme_excel_import import plan_norme_workbook
@@ -1717,6 +1720,24 @@ def set_norme_reference_edition(uid: int, data: ReferenceEditionSchema):
     return NormeResponseSchema(**row)
 
 
+@router.post("/normes/{uid}/verifications", response_model=NormeResponseSchema)
+def record_norme_verification(uid: int, data: VerificationWriteSchema):
+    row = _norme_or_400(lambda: _normes.record_verification(uid, data))
+    if not row:
+        raise HTTPException(404, "Norme non trouvée")
+    return NormeResponseSchema(**row)
+
+
+@router.post("/normes/{uid}/edition-reference/decision", response_model=NormeResponseSchema)
+def decide_norme_reference_edition(uid: int, data: ReferenceDecisionSchema):
+    row = _norme_or_400(lambda: _normes.decide_reference_edition(
+        uid, data.edition_id, data.decided_by, data.observations, data.decided_at,
+    ))
+    if not row:
+        raise HTTPException(404, "Norme non trouvée")
+    return NormeResponseSchema(**row)
+
+
 @router.put("/normes/{uid}", response_model=NormeResponseSchema)
 def update_norme(uid: int, data: NormeUpdateSchema):
     row = _normes.update(uid, data)
@@ -1777,6 +1798,39 @@ def set_norme_document_status(uid: int, document_id: int, data: DocumentStatusSc
     if not updated:
         raise HTTPException(404, "Document non trouvé")
     return DocumentResponseSchema(**updated)
+
+
+@router.post("/normes/{uid}/documents/depot", response_model=DocumentResponseSchema, status_code=201)
+async def deposit_norme_document(
+    uid: int,
+    file: UploadFile = File(...),
+    edition_id: Optional[int] = Form(None),
+):
+    content = await file.read()
+    created = _norme_or_400(
+        lambda: _normes.deposit_pdf(uid, content, file.filename or "document.pdf", edition_id)
+    )
+    if not created:
+        raise HTTPException(404, "Norme non trouvée")
+    return DocumentResponseSchema(**created)
+
+
+@router.get("/normes/{uid}/documents/{document_id}/fichier")
+def read_norme_document_file(
+    uid: int,
+    document_id: int,
+    telechargement: bool = Query(False),
+):
+    opened = _norme_or_400(lambda: _normes.open_deposited_file(uid, document_id))
+    if not opened:
+        raise HTTPException(404, "Document non trouvé")
+    path, document = opened
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=document.get("file_name") or "norme.pdf",
+        content_disposition_type="attachment" if telechargement else "inline",
+    )
 
 
 @router.post("/normes/{uid}/documents/chemin", response_model=DocumentResponseSchema, status_code=201)

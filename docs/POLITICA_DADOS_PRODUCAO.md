@@ -39,6 +39,14 @@ A abertura de PL, PLD, FWD, DF, DE e PMT mostra o resumo gravado. Guardar sem al
 
 Quando um ensaio CFE tem um ensaio EL na mesma amostra, o resumo do servidor usa o liant externo desse EL. O valor próprio do CFE deixa de aparecer no resumo. Sem EL associado, e com temperatura de prélèvement, o resumo usa o liant do próprio CFE e a temperatura. Esta lógica não foi alterada e fica para validação técnica específica antes de qualquer mudança.
 
+## Três instalações
+
+O RaLab5 original continua em SQLite, na pasta irmã, e não recebe esta preparação.
+
+A RaLab5 Beta corre em PostgreSQL na base local `ralab5_beta`. Essa base contém o trabalho de desenvolvimento, incluindo ensaios e medições.
+
+A produção futura corre em PostgreSQL na base `ralab5`, no servidor. Recebe a estrutura, os referenciais de instalação e, mais tarde, só os dados operacionais aprovados. A exclusão abaixo mantém-se.
+
 ## O que esta fase não faz
 
-Não há limpeza da Beta. Não há criação nem esvaziamento da futura base de produção. O motor predefinido continua SQLite. A base `ralab5_beta` permanece sem tabelas de negócio.
+Não há limpeza da Beta. Não há criação da base de produção no servidor. Os ensaios, as medições, os resultados de desenvolvimento, as campanhas e intervenções por avaliar, os estudos ALIZÉ, as missões G3 e os relatórios gerados a partir desses dados continuam fora da base inicial de produção.

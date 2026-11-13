@@ -1,0 +1,18 @@
+[Unit]
+Description=RaLab5 Beta
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=ralab5
+Group=ralab5
+WorkingDirectory=/opt/ralab5/current/backend/current_fastapi
+EnvironmentFile=/etc/ralab5/ralab5.env
+ExecStart=/opt/ralab5/current/backend/current_fastapi/.venv/bin/python -m uvicorn api_main:app --host 127.0.0.1 --port 8010 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

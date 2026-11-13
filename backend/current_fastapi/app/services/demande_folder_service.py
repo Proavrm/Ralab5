@@ -64,8 +64,12 @@ class DemandeFolderService:
         if self._root:
             return self._root
 
-        # 1. Variable d'environnement
         env = os.environ.get("RALAB_DEMANDES_ROOT", "").strip()
+        production = os.environ.get("RALAB_DB_PURPOSE", "").strip().lower() == "production"
+        if production:
+            root = Path(env) if env else Path(os.environ.get("RALAB_STORAGE_ROOT", "/var/lib/ralab5/storage")) / "demandes"
+            root.mkdir(parents=True, exist_ok=True)
+            return root
         if env:
             p = Path(env)
             if p.exists():

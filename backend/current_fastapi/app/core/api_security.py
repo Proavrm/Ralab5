@@ -65,21 +65,21 @@ def _normalize_request_host(value: str) -> str:
 
 
 def can_use_local_username_hint(request: Request | None) -> bool:
-    """Aligné sur api.auth._can_use_local_windows_hint — dev local sous RALAB_AUTH_MODE=proxy."""
+    """Aligné sur api.auth._can_use_local_windows_hint — dev local sous RALAB_AUTH_MODE=proxy.
+
+    Le tunnel joint 127.0.0.1 : l'IP cliente ne suffit pas. Le Host demandé
+    et la connexion TCP doivent être locaux. X-Forwarded-Host est ignoré.
+    """
     if request is None:
         return False
-    candidates = [
-        request.headers.get("x-forwarded-host", ""),
-        request.headers.get("host", ""),
-    ]
-    if request.client and request.client.host:
-        candidates.append(request.client.host)
-    normalized = {
-        _normalize_request_host(candidate)
-        for candidate in candidates
-        if candidate and _normalize_request_host(candidate)
-    }
-    return bool(normalized & LOCAL_USERNAME_HINT_HOSTS)
+    if os.environ.get("RALAB_REQUIRE_PROXY_IDENTITY", "").strip() == "1":
+        return False
+    host = _normalize_request_host(request.headers.get("host", ""))
+    if host not in LOCAL_USERNAME_HINT_HOSTS:
+        return False
+    if not request.client or not request.client.host:
+        return False
+    return _normalize_request_host(request.client.host) in LOCAL_USERNAME_HINT_HOSTS
 
 
 def is_public_api_route(method: str, path: str, request: Request | None = None) -> bool:

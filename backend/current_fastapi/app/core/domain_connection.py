@@ -72,6 +72,25 @@ def refuse_original_sqlite(path: Path) -> None:
         raise PostgresAccessError("A ligação recusa um ficheiro da instalação RaLab5 original.")
 
 
+def accept_postgres_database(name: str, purpose: str) -> None:
+    """A produção só abre a base ralab5. O posto local mantém a regra atual."""
+    if purpose == "production":
+        if os.environ.get("RALAB_ALLOW_DEV_DATABASE") == "1":
+            raise PostgresAccessError("A produção não aceita RALAB_ALLOW_DEV_DATABASE.")
+        if name != "ralab5":
+            raise PostgresAccessError(f"A produção só aceita a base ralab5; recebeu {name}.")
+        return
+    allowed = (
+        name == "ralab5_beta_test"
+        or str(name).startswith("ralab5_beta_tmp_")
+        or os.environ.get("RALAB_ALLOW_DEV_DATABASE") == "1"
+    )
+    if not allowed:
+        raise PostgresAccessError(
+            f"Esta fase só aceita ralab5_beta_test ou uma base temporária; recebeu {name}."
+        )
+
+
 def assert_disposable_when_testing(name: str) -> None:
     """Um teste não escreve em ralab5_beta nem em ralab5_beta_test."""
     if os.environ.get("RALAB_DB_PURPOSE", "").strip().lower() != "test":
@@ -476,13 +495,7 @@ def open_domain(domain: str, sqlite_path: Path | str | None = None, *, purpose: 
     raw = get_engine(chosen).raw_connection()
     try:
         name = raw.execute("SELECT current_database()").fetchone()[0]
-        allowed = (
-            name == "ralab5_beta_test"
-            or name.startswith("ralab5_beta_tmp_")
-            or os.environ.get("RALAB_ALLOW_DEV_DATABASE") == "1"
-        )
-        if not allowed:
-            raise PostgresAccessError(f"Esta fase só aceita ralab5_beta_test ou uma base temporária; recebeu {name}.")
+        accept_postgres_database(name, chosen)
         assert_disposable_when_testing(name)
         raw.execute(f"SET search_path TO {SCHEMAS[domain]}, public")
     except Exception:

@@ -89,7 +89,7 @@ function StatsBar({ stats }) {
     { n: stats.procedures_total,     label: 'Procédures',      cls: '' },
     { n: stats.normes_total,         label: 'Normes',          cls: '' },
     { n: stats.editions_total,       label: 'Éditions',        cls: '' },
-    { n: stats.normes_a_suivre,      label: 'À confirmer',     cls: stats.normes_a_suivre > 0 ? 'text-[#854f0b]' : '' },
+    { n: stats.normes_a_suivre,      label: 'Cycle de vie à confirmer', cls: stats.normes_a_suivre > 0 ? 'text-[#854f0b]' : '' },
     { n: stats.nc_open,              label: 'NC ouvertes',     cls: stats.nc_open > 0 ? 'text-[#a32d2d]' : '' },
   ]
   return (

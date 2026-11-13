@@ -6,8 +6,6 @@ et de la validation technique d'une méthode.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
-
 from app.repositories.norme_referentiel_repository import normalize_reference
 
 TECHNICAL_STATES = (
@@ -294,56 +292,13 @@ def sync_official_consultations(connection: sqlite3.Connection) -> dict:
 
 
 def sync_laboratory_references(connection: sqlite3.Connection) -> dict:
-    """L'édition officiellement en vigueur la plus récente devient la référence du laboratoire.
+    """Ne change plus l'édition de référence.
 
-    Ne change pas le cycle de vie des éditions, ni les méthodes d'essai.
+    Une vérification en vigueur signale une édition. Elle ne décide pas
+    de la référence d'entreprise. Seul set_reference_edition le fait.
     """
-    rows = connection.execute(
-        """
-        SELECT v.norme_id, v.edition_id, v.source_name, v.verified_at, e.issue_date
-        FROM qualite_norme_verifications v
-        JOIN qualite_norme_editions e ON e.id = v.edition_id
-        WHERE v.official_status = 'en_vigueur'
-          AND v.norme_id IS NOT NULL
-          AND v.edition_id IS NOT NULL
-        """
-    ).fetchall()
-    best: dict[int, dict] = {}
-    for row in rows:
-        key = (row["issue_date"] or "", int(row["edition_id"]))
-        current = best.get(int(row["norme_id"]))
-        if current is None or key > current["key"]:
-            source = " · ".join(part for part in (row["source_name"], row["verified_at"]) if part)
-            best[int(row["norme_id"])] = {
-                "edition_id": int(row["edition_id"]),
-                "source": source,
-                "key": key,
-            }
-    updated = 0
-    now = datetime.now().isoformat(timespec="seconds")
-    for norme_id, item in best.items():
-        current = connection.execute(
-            "SELECT reference_edition_id, reference_basis, reference_source FROM qualite_normes WHERE id = ?",
-            (norme_id,),
-        ).fetchone()
-        if current is None:
-            continue
-        if (
-            current["reference_edition_id"] == item["edition_id"]
-            and (current["reference_basis"] or "") == "verification"
-            and (current["reference_source"] or "") == item["source"]
-        ):
-            continue
-        connection.execute(
-            """
-            UPDATE qualite_normes
-            SET reference_edition_id = ?, reference_basis = 'verification', reference_source = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (item["edition_id"], item["source"], now, norme_id),
-        )
-        updated += 1
-    return {"norms": len(best), "updated": updated}
+    del connection
+    return {"norms": 0, "updated": 0}
 
 
 def _verification_dict(row: sqlite3.Row) -> dict:
@@ -359,9 +314,13 @@ def _verification_dict(row: sqlite3.Row) -> dict:
         "replacement_reference": row["replacement_reference"],
         "source_name": row["source_name"],
         "source_url": row["source_url"],
+        "source_link": row["source_link"] if "source_link" in row.keys() else None,
+        "verified_by": row["verified_by"] if "verified_by" in row.keys() else None,
+        "follow_up": row["follow_up"] if "follow_up" in row.keys() else None,
         "verified_at": row["verified_at"],
         "result": row["result"],
         "reserves": row["reserves"],
+        "observations": row["reserves"],
     }
 
 

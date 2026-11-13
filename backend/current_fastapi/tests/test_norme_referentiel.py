@@ -124,6 +124,7 @@ def test_same_code_is_not_merged_and_is_only_reported(db_path):
     _insert_standard(db_path, code="NF P 94-050", title="Teneur en eau", status="En vigueur")
     _insert_standard(db_path, code="NF P94-050", title="Autre libellé non équivalent", status="En vigueur")
     repository = NormeReferentielRepository()
+    repository.ensure_ready()
     normes = repository.list()
     assert len(normes) == 2
     groups = repository.duplicates()
@@ -161,6 +162,7 @@ def test_new_edition_does_not_change_the_previous_one(db_path):
 def test_confirmed_edition_survives_a_later_legacy_update(db_path):
     created = StandardRepository().create(StandardCreateSchema(code="NF P 11-300", title="GTR", status="En vigueur"))
     repository = NormeReferentielRepository()
+    repository.ensure_ready()
     migrated = repository.list()
     assert len(migrated) == 1
     edition = migrated[0]["editions"][0]
@@ -208,6 +210,15 @@ def test_legacy_endpoints_and_dashboard_counts_stay_on_qualite_standards(db_path
     assert stats.status_code == 200
     assert stats.json()["standards_total"] == 1
 
+    before_migration = client.get("/api/qualite/normes")
+    assert before_migration.status_code == 200
+    assert before_migration.json() == []
+    migration = connect_db(db_path)
+    try:
+        apply_norme_referentiel_schema(migration)
+        migration.commit()
+    finally:
+        migration.close()
     normes = client.get("/api/qualite/normes")
     assert normes.status_code == 200
     body = normes.json()

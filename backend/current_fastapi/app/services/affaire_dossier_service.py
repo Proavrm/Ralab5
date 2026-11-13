@@ -209,6 +209,12 @@ class AffaireDossierService:
 
     def get_root(self) -> Path | None:
         env_value = os.environ.get("RALAB_AFFAIRES_ROOT", "").strip()
+        if os.environ.get("RALAB_DB_PURPOSE", "").strip().lower() == "production":
+            candidate = Path(env_value) if env_value else Path(
+                os.environ.get("RALAB_STORAGE_ROOT", "/var/lib/ralab5/storage")
+            ) / "affaires"
+            candidate.mkdir(parents=True, exist_ok=True)
+            return candidate
         if env_value:
             candidate = Path(env_value)
             if candidate.exists() and candidate.is_dir():

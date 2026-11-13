@@ -11,6 +11,13 @@ from app.repositories.norme_referentiel_repository import (
     _latest_edition,
 )
 from app.models.norme_referentiel import EditionWriteSchema
+from app.services.norme_application_catalog import sync_norme_applications
+from app.services.norme_conformite import (
+    OFFICIAL_CONSULTATIONS,
+    sync_essai_applications,
+    sync_laboratory_references,
+    sync_official_consultations,
+)
 from app.services.norme_document_inventory import preview_inventory
 from app.services.norme_documentary_class import parse_documentary_class
 from app.services.norme_normative_families import decide_family, reclassify_normative_families
@@ -266,33 +273,53 @@ def test_official_notice_does_not_validate_method_or_change_formula(tmp_path, mo
     finally:
         connection.close()
 
-    repository.ensure_ready()
+    untouched = repository.get(norme["uid"])
+    assert untouched["verifications"] == []
+    assert untouched["reference_edition_id"] is None
+    assert untouched["official_status_source"] == "absent"
+    assert untouched["essai_applications"] == []
+    connection = connect_db(db_path)
+    try:
+        stored = sync_official_consultations(connection)
+        ignored = sync_laboratory_references(connection)
+        connection.commit()
+    finally:
+        connection.close()
+    assert stored["stored"] == len(OFFICIAL_CONSULTATIONS)
+    assert ignored == {"norms": 0, "updated": 0}
     detail = repository.get(norme["uid"])
     states = {item["official_status"] for item in detail["verifications"]}
     assert "annulee" in states
     assert "en_vigueur" in states
     assert detail["latest_edition"]["issue_date"] == "2025-01-24"
     assert detail["official_status"] == "en_vigueur"
+    assert detail["official_status_source"] == "verification"
     assert all(edition["lifecycle"] == "a_confirmer" for edition in detail["editions"])
     assert all(not edition["lifecycle_verified"] for edition in detail["editions"])
-    reference = next(edition for edition in detail["editions"] if edition["issue_date"] == "2025-01-24")
+    current = next(edition for edition in detail["editions"] if edition["issue_date"] == "2025-01-24")
     historical = next(edition for edition in detail["editions"] if edition["issue_date"] == "1992-09-01")
-    assert detail["reference_edition_id"] == reference["uid"]
-    assert detail["reference_basis"] == "verification"
-    assert historical["uid"] != detail["reference_edition_id"]
-    assert len(detail["editions"]) == 2
+    assert detail["reference_edition_id"] is None
+    assert detail["edition_alignment"] == "reference_absente"
+    chosen = repository.set_reference_edition(norme["uid"], historical["uid"])
+    assert chosen["reference_edition_id"] == historical["uid"]
+    assert chosen["reference_basis"] == "manuel"
+    assert chosen["latest_edition"]["uid"] == current["uid"]
+    assert chosen["edition_alignment"] == "differente"
+    assert len(chosen["editions"]) == 2
+    connection = connect_db(db_path)
+    try:
+        sync_norme_applications(connection)
+        sync_essai_applications(connection)
+        connection.commit()
+    finally:
+        connection.close()
+    detail = repository.get(norme["uid"])
+    assert detail["reference_edition_id"] == historical["uid"]
     gtr = next(item for item in detail["essai_applications"] if item["reference_texte"] == "NF P 11-300")
     assert gtr["technical_state"] == "methode_a_mettre_a_jour"
     assert gtr["edition_id"] is None
     assert gtr["reference_gap"] is True
     assert gtr["validated_by"] is None
-    try:
-        repository.set_reference_edition(norme["uid"], historical["uid"])
-        replaced = False
-    except NormeReferentielError:
-        replaced = True
-    assert replaced
-    assert repository.get(norme["uid"])["reference_edition_id"] == reference["uid"]
 
     try:
         repository.update_essai_application(gtr["uid"], EssaiApplicationUpdateSchema(technical_state="methode_validee"))

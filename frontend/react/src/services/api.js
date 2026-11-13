@@ -895,6 +895,8 @@ export const qualiteApi = {
       familles: () => api.get('/qualite/normes/familles'),
       setFamilles: (id, codes) => api.put(`/qualite/normes/${Number(id)}/familles`, { codes }),
       setReferenceEdition: (id, editionId) => api.put(`/qualite/normes/${Number(id)}/edition-reference`, { edition_id: editionId }),
+      recordVerification: (id, data) => api.post(`/qualite/normes/${Number(id)}/verifications`, data),
+      decideReference: (id, data) => api.post(`/qualite/normes/${Number(id)}/edition-reference/decision`, data),
       inventoryPreview: () => api.get('/qualite/normes/documents/inventaire'),
       applyInventoryFamilies: () => api.post('/qualite/normes/familles/depuis-inventaire', {}),
       applyInventoryDocuments: () => api.post('/qualite/normes/documents/depuis-inventaire', {}),
@@ -904,6 +906,12 @@ export const qualiteApi = {
       dossier: () => api.get('/qualite/normes/dossier'),
       createDocument: (id, data) => api.post(`/qualite/normes/${Number(id)}/documents`, data),
       registerDocumentPath: (id, data) => api.post(`/qualite/normes/${Number(id)}/documents/chemin`, data),
+      deposit: (id, file, editionId) => {
+          const form = new FormData()
+          form.append('file', file)
+          if (editionId) form.append('edition_id', String(editionId))
+          return api.postForm(`/qualite/normes/${Number(id)}/documents/depot`, form)
+      },
       setStatus: (id, officialStatus) => api.put(`/qualite/normes/${Number(id)}/statut`, { official_status: officialStatus }),
       setDocumentStatus: (id, documentId, verificationStatus) => api.put(`/qualite/normes/${Number(id)}/documents/${Number(documentId)}/statut`, { verification_status: verificationStatus }),
       updateDocument: (id, documentId, data) => api.put(`/qualite/normes/${Number(id)}/documents/${Number(documentId)}`, data),

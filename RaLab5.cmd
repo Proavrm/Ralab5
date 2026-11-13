@@ -19,7 +19,8 @@ echo 5. Apresentacao ^(labo@nge.fr / RaLab5-Demo, admin demo^)
 echo.
 echo PostgreSQL, base persistente ralab5_beta. ralab5_beta_test nao e utilizada.
 echo.
-echo Opcoes 1 e 2: build + http://localhost:8010 ^(ficheiros em dist^)
+echo Opcao 1: build + http://localhost:8010
+echo Opcao 2: build + https://ralab5-test.ralaboratory.com ^(Cloudflare Access^)
 echo Opcao 3: edita src e abre http://localhost:5174 ^(hot reload^)
 echo Opcao 5: tunnel trycloudflare — email labo@nge.fr, passe RaLab5-Demo
 echo Depois da opcao 1 ou 2, podes pedir abertura automatica do browser.

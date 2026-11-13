@@ -1,0 +1,9 @@
+# Exemplo para o futuro VPS. Não criar o túnel nesta fase.
+# O túnel de teste do posto Windows não é reutilizado.
+tunnel: CHANGE_ME_TUNNEL_UUID
+credentials-file: /etc/cloudflared/CHANGE_ME_TUNNEL_UUID.json
+
+ingress:
+  - hostname: CHANGE_ME_PUBLIC_HOSTNAME
+    service: http://127.0.0.1:8010
+  - service: http_status:404

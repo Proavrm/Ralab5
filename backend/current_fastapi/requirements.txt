@@ -4,6 +4,7 @@ uvicorn[standard]>=0.29,<1     # servidor ASGI com auto-reload
 pydantic>=2.0,<3               # schemas e validação (incluído no FastAPI)
 pandas>=2.0,<3                 # importação Excel
 openpyxl>=3.1                  # engine Excel para pandas
+xlrd>=2.0.1,<3                 # ficheiros .xls de Affaires e Études
 numpy>=1.26,<3                 # calculs Alizé (matrices)
 scipy>=1.11,<2                 # Bessel / multicouche Burmister
 

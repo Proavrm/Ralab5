@@ -368,6 +368,25 @@ class ReferenceEditionSchema(BaseModel):
     edition_id: Optional[int] = None
 
 
+class ReferenceDecisionSchema(BaseModel):
+    edition_id: int
+    decided_by: str
+    observations: Optional[str] = None
+    decided_at: Optional[str] = None
+
+
+class VerificationWriteSchema(BaseModel):
+    edition_id: Optional[int] = None
+    official_status: str = "non_verifiee"
+    source_name: Optional[str] = None
+    source_url: Optional[str] = None
+    verified_at: Optional[str] = None
+    verified_by: str
+    observations: Optional[str] = None
+    replacement_reference: Optional[str] = None
+    follow_up: str
+
+
 class ApplicationResponseSchema(BaseModel):
     essai_code: str
     essai_label: str = ""
@@ -400,9 +419,27 @@ class VerificationResponseSchema(BaseModel):
     replacement_reference: Optional[str] = None
     source_name: Optional[str] = None
     source_url: str = ""
+    source_link: Optional[str] = None
+    verified_by: Optional[str] = None
+    follow_up: Optional[str] = None
     verified_at: Optional[str] = None
     result: Optional[str] = None
     reserves: Optional[str] = None
+    observations: Optional[str] = None
+
+
+class SuiviJournalSchema(BaseModel):
+    uid: str
+    date: str = ""
+    operation: str
+    edition: str = ""
+    official_status: Optional[str] = None
+    actor: Optional[str] = None
+    source: Optional[str] = None
+    source_link: Optional[str] = None
+    observations: Optional[str] = None
+    previous_edition: str = ""
+    new_edition: str = ""
 
 
 class EssaiApplicationResponseSchema(BaseModel):
@@ -461,6 +498,8 @@ class NormeResponseSchema(BaseModel):
     work_list: bool = True
     document_state: str = "non_reference"
     document_paths: list[str] = []
+    document_depot_names: list[str] = []
+    document_depot_available: bool = False
     procedure_state: str = "sans_essai"
     feuille_state: str = "sans_essai"
     feuilles: list[str] = []
@@ -470,6 +509,12 @@ class NormeResponseSchema(BaseModel):
     family_labels: list[str] = []
     family_unmapped: list[str] = []
     official_status: str = "non_verifiee"
+    official_status_source: str = "absent"
+    edition_alignment: str = "absente"
+    suivi_state: str = "a_verifier"
+    reference_decision_needed: bool = False
+    newer_edition_pending: bool = False
+    proposed_edition_id: Optional[int] = None
     technical_states: list[str] = []
     intervention: bool = False
     familles: list[FamilleResponseSchema] = []
@@ -482,6 +527,7 @@ class NormeResponseSchema(BaseModel):
     applications: list[ApplicationResponseSchema] = []
     essai_applications: list[EssaiApplicationResponseSchema] = []
     verifications: list[VerificationResponseSchema] = []
+    suivi_journal: list[SuiviJournalSchema] = []
     revues: list[RevueResponseSchema] = []
 
 

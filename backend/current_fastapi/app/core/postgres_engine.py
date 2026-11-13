@@ -1,7 +1,6 @@
 """Ligação PostgreSQL opcional.
 
-O motor predefinido da aplicação continua a ser SQLite. Este módulo só é
-usado quando um módulo adaptado pede explicitamente PostgreSQL.
+O motor predefinido do RaLab5 original continua a ser SQLite. A Beta e a produção futura usam PostgreSQL quando a finalidade está explícita.
 """
 from __future__ import annotations
 

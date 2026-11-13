@@ -435,19 +435,21 @@ def _normalize_request_host(value: str) -> str:
 
 
 def _can_use_local_windows_hint(request: Request) -> bool:
-    candidates = [
-        request.headers.get("x-forwarded-host", ""),
-        request.headers.get("host", ""),
-    ]
-    if request.client and request.client.host:
-        candidates.append(request.client.host)
+    """Passwordless só no browser local.
 
-    normalized_candidates = {
-        _normalize_request_host(candidate)
-        for candidate in candidates
-        if candidate and _normalize_request_host(candidate)
-    }
-    return bool(normalized_candidates & LOCAL_USERNAME_HINT_HOSTS)
+    O túnel Cloudflare liga-se a 127.0.0.1, por isso o IP do cliente não chega
+    para autorizar o modo local. O Host pedido tem de ser local e a ligação
+    TCP também. Um X-Forwarded-Host enviado pelo cliente é ignorado.
+    Com RALAB_REQUIRE_PROXY_IDENTITY, nem o localhost salta o Cloudflare Access.
+    """
+    if os.environ.get("RALAB_REQUIRE_PROXY_IDENTITY", "").strip() == "1":
+        return False
+    host = _normalize_request_host(request.headers.get("host", ""))
+    if host not in LOCAL_USERNAME_HINT_HOSTS:
+        return False
+    if not request.client or not request.client.host:
+        return False
+    return _normalize_request_host(request.client.host) in LOCAL_USERNAME_HINT_HOSTS
 
 
 def _resolve_request_auth_context(request: Request) -> tuple[str, str]:

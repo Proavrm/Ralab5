@@ -17,7 +17,7 @@ const LIFECYCLE_LABELS = {
   publiee: 'Publiée',
   remplacee: 'Remplacée',
   annulee: 'Annulée',
-  a_confirmer: 'À confirmer',
+  a_confirmer: 'Cycle de vie à confirmer',
 }
 
 const LIFECYCLE_CLASS = {
@@ -29,15 +29,15 @@ const LIFECYCLE_CLASS = {
 }
 
 const DECLARED_SHORT = {
-  publiee: 'À jour',
+  publiee: 'Déclarée publiée',
   annulee: 'Annulée',
   a_confirmer: 'À préciser',
 }
 
 const DECLARED_LONG = {
-  publiee: 'Déclaré à jour dans le fichier',
-  annulee: 'Déclarée annulée dans le fichier',
-  a_confirmer: 'Déclaration à préciser',
+  publiee: 'Statut déclaré dans le fichier : publiée. Ce n\'est pas une vérification officielle.',
+  annulee: 'Statut déclaré dans le fichier : annulée. Ce n\'est pas une vérification officielle.',
+  a_confirmer: 'Statut déclaré dans le fichier : à préciser. Ce n\'est pas le cycle de vie.',
 }
 
 const ORIGIN_LABELS = {
@@ -55,7 +55,7 @@ const COLUMNS = [
   { key: 'family', label: 'Famille', width: 200 },
   { key: 'version', label: 'Dernière édition', width: 130 },
   { key: 'date', label: 'Date de publication', width: 140 },
-  { key: 'status', label: 'Statut normatif', width: 140 },
+  { key: 'status', label: 'Statut officiel', width: 160 },
   { key: 'document', label: 'Document normatif', width: 280 },
   { key: 'procedure', label: 'Procédure', width: 150 },
   { key: 'feuille', label: 'Feuille d\'essai', width: 220 },
@@ -89,16 +89,29 @@ const DOCUMENT_LABELS = {
   verifie: 'Vérifié',
   adresse_incorrecte: 'Adresse incorrecte',
   indisponible: 'Indisponible',
+  depot_disponible: 'PDF déposé',
 }
 
 function documentText(row) {
-  const paths = row?.document_paths || []
-  if (!paths.length) return DOCUMENT_LABELS.non_reference
-  const address = paths.join(' · ')
-  if (row.document_state === 'verifie' || row.document_state === 'adresse_incorrecte') {
-    return `${address} · ${DOCUMENT_LABELS[row.document_state]}`
+  const depot = row?.document_depot_names || []
+  const historical = (row?.document_paths || []).filter((path) => !depot.includes(path))
+  const parts = []
+  if (depot.length) parts.push(`PDF déposé : ${depot.join(' · ')}`)
+  if (historical.length) {
+    let address = historical.join(' · ')
+    if (row.document_state === 'verifie' || row.document_state === 'adresse_incorrecte') {
+      address = `${address} · ${DOCUMENT_LABELS[row.document_state]}`
+    }
+    parts.push(address)
   }
-  return address
+  if (!parts.length) return DOCUMENT_LABELS[row?.document_state] || DOCUMENT_LABELS.non_reference
+  return parts.join(' · ')
+}
+
+function officialStatusText(row) {
+  const label = OFFICIAL_LABELS[row?.official_status] || OFFICIAL_LABELS.non_verifiee
+  if (row?.official_status_source === 'manuel') return `Saisie · ${label}`
+  return label
 }
 
 const COVERAGE_LABELS = {
@@ -131,6 +144,28 @@ const OFFICIAL_LABELS = {
   remplacee: 'Remplacée',
   annulee: 'Annulée',
   non_verifiee: 'Non vérifié',
+}
+
+const VEILLE_FILTERS = [
+  { id: 'a_verifier', label: 'Normes à vérifier' },
+  { id: 'en_cours', label: 'Vérifications en cours' },
+  { id: 'verifiee', label: 'Normes vérifiées' },
+  { id: 'nouvelle', label: 'Nouvelles éditions à examiner' },
+  { id: 'reference', label: 'Édition de référence entreprise à actualiser' },
+]
+
+function veilleMatch(row, filter) {
+  if (filter === 'a_verifier') return (row?.suivi_state || 'a_verifier') === 'a_verifier'
+  if (filter === 'en_cours') return row?.suivi_state === 'en_cours'
+  if (filter === 'verifiee') return row?.suivi_state === 'verifiee'
+  if (filter === 'nouvelle') return Boolean(row?.newer_edition_pending)
+  if (filter === 'reference') return Boolean(row?.reference_decision_needed)
+  return true
+}
+
+function editionCaption(edition) {
+  if (!edition) return 'Aucune'
+  return publicationDate(edition) || editionYear(edition) || edition.version_label || 'Édition sans date'
 }
 
 const ROLE_LABELS = {
@@ -294,33 +329,6 @@ function labReferenceText(row) {
   return publicationDate(edition) || editionYear(edition) || 'Non définie'
 }
 
-function windowsPath(value) {
-  return String(value || '').trim().replace(/^"|"$/g, '').replace(/\//g, '\\').replace(/\\+$/, '')
-}
-
-function interpretPastedPath(raw, root) {
-  const text = windowsPath(raw)
-  if (!text) return { ok: false, message: 'Indiquez le chemin complet du PDF.' }
-  const rootNorm = windowsPath(root)
-  let relative = ''
-  if (rootNorm && text.toLowerCase().startsWith(`${rootNorm.toLowerCase()}\\`)) {
-    relative = text.slice(rootNorm.length + 1)
-  } else {
-    const marker = '\\normes\\'
-    const index = text.toLowerCase().lastIndexOf(marker)
-    if (index >= 0) relative = text.slice(index + marker.length)
-  }
-  if (relative.toLowerCase().startsWith('normes\\')) relative = relative.slice('normes\\'.length)
-  const name = relative ? relative.split('\\').pop() : ''
-  if (!relative || relative.endsWith('\\') || !name || !name.includes('.')) {
-    return {
-      ok: false,
-      message: 'Ce chemin ne correspond pas au dossier Normes. Corrigez-le : il doit contenir le dossier Normes, ou commencer par le dossier configuré sur cet ordinateur.',
-    }
-  }
-  return { ok: true, relative_path: relative, file_name: name }
-}
-
 function connectedAccountName() {
   try {
     const stored = JSON.parse(window.localStorage.getItem('ralab_user') || 'null')
@@ -394,7 +402,7 @@ function versionText(edition) {
 }
 
 function editionTags(row, edition) {
-  if (row?.reference_edition_id && edition.uid === row.reference_edition_id) return ' · référence du laboratoire'
+  if (row?.reference_edition_id && edition.uid === row.reference_edition_id) return ' · référence entreprise'
   return ''
 }
 
@@ -452,7 +460,7 @@ function sortValue(row, key) {
   if (key === 'family') return familyText(row)
   if (key === 'version') return editionYear(edition)
   if (key === 'date') return edition?.issue_date || edition?.issue_date_raw || ''
-  if (key === 'status') return OFFICIAL_LABELS[row.official_status] || OFFICIAL_LABELS.non_verifiee
+  if (key === 'status') return officialStatusText(row)
   if (key === 'document') return documentText(row)
   if (key === 'procedure') return procedureLabel(row.procedure_state)
   if (key === 'feuille') return feuilleLabel(row)
@@ -531,6 +539,44 @@ function Section({ title, children, action }) {
   )
 }
 
+function Fold({ title, action, children }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <section className="border-t border-border pt-3">
+      <div className="flex items-center justify-between gap-2">
+        <button type="button" className="text-left text-[11px] font-medium text-text-muted uppercase tracking-wide" onClick={() => setOpen((value) => !value)}>
+          {open ? '▾' : '▸'} {title}
+        </button>
+        {open ? action : null}
+      </div>
+      {open && <div className="mt-2">{children}</div>}
+    </section>
+  )
+}
+
+const SUIVI_LABELS = {
+  a_verifier: 'À vérifier',
+  en_cours: 'Vérification en cours',
+  verifiee: 'Vérifiée',
+}
+
+function sameText(left, right) {
+  return String(left || '').trim().localeCompare(String(right || '').trim(), 'fr', { sensitivity: 'accent' }) === 0
+}
+
+function latestConfirmedVerification(row) {
+  return (row?.suivi_journal || []).find((item) => item.operation === 'Vérification') || null
+}
+
+function editionOfficialLabel(row, edition) {
+  const found = (row?.verifications || []).filter((item) => (
+    item.edition_id === edition?.uid && item.follow_up !== 'en_cours' && item.source_url !== 'manuel'
+  ))
+  const last = found[found.length - 1]
+  if (!last) return ''
+  return last.official_label || OFFICIAL_LABELS[last.official_status] || ''
+}
+
 function FormGroup({ label, children, full }) {
   return (
     <div className={full ? 'col-span-2 flex flex-col gap-1' : 'flex flex-col gap-1'}>
@@ -549,6 +595,23 @@ export default function NormesReferentiel() {
   const [declared, setDeclared] = useState('')
   const [verification, setVerification] = useState('')
   const [referenceFilter, setReferenceFilter] = useState('')
+  const [veilleFilter, setVeilleFilter] = useState('')
+  const [verifyEditionId, setVerifyEditionId] = useState('')
+  const [verifyStatus, setVerifyStatus] = useState('en_vigueur')
+  const [verifySource, setVerifySource] = useState('')
+  const [verifyLink, setVerifyLink] = useState('')
+  const [verifyDate, setVerifyDate] = useState('')
+  const [verifyBy, setVerifyBy] = useState('')
+  const [verifyNotes, setVerifyNotes] = useState('')
+  const [verifyReplacement, setVerifyReplacement] = useState('')
+  const [verifyFormOpen, setVerifyFormOpen] = useState(false)
+  const [depositFormOpen, setDepositFormOpen] = useState(false)
+  const [aliasFormOpen, setAliasFormOpen] = useState(false)
+  const [decisionFor, setDecisionFor] = useState(null)
+  const [decisionEditionId, setDecisionEditionId] = useState('')
+  const [decisionBy, setDecisionBy] = useState('')
+  const [decisionNote, setDecisionNote] = useState('')
+  const [decisionDate, setDecisionDate] = useState('')
   const [documentFilter, setDocumentFilter] = useState('')
   const [cobazFilter, setCobazFilter] = useState('')
   const [procedureFilter, setProcedureFilter] = useState('')
@@ -567,7 +630,9 @@ export default function NormesReferentiel() {
   const [aliasOrigin, setAliasOrigin] = useState('manuel')
   const [formError, setFormError] = useState('')
   const [copyNotice, setCopyNotice] = useState('')
-  const [documentPath, setDocumentPath] = useState('')
+  const [depositFile, setDepositFile] = useState(null)
+  const [depositInputKey, setDepositInputKey] = useState(0)
+  const [depositDragOver, setDepositDragOver] = useState(false)
   const [documentEditionId, setDocumentEditionId] = useState('')
   const [showDuplicates, setShowDuplicates] = useState(false)
 
@@ -588,12 +653,6 @@ export default function NormesReferentiel() {
     queryKey: ['qualite-norme-familles'],
     queryFn: () => qualiteApi.normes.familles(),
   })
-  const dossierQuery = useQuery({
-    queryKey: ['qualite-normes-dossier'],
-    queryFn: () => qualiteApi.normes.dossier(),
-  })
-  const configuredRoot = dossierQuery.data?.root || ''
-
   async function copyDocumentPath(relative) {
     const joined = composedNormesPath(connectedAccountName(), relative)
     if (!joined.ok) {
@@ -615,10 +674,70 @@ export default function NormesReferentiel() {
   const referenceEdition = selected ? shownEdition(selected) : null
   const selectedEdition = editions.find((edition) => edition.uid === editionId) || referenceEdition
 
+  function chooseDepositFile(file) {
+    if (!file) {
+      setDepositFile(null)
+      return
+    }
+    const name = String(file.name || '').toLowerCase()
+    if (!name.endsWith('.pdf')) {
+      setDepositFile(null)
+      setFormError('Format non supporté. Déposez un PDF.')
+      return
+    }
+    setFormError('')
+    setDepositFile(file)
+  }
+
+  async function openDepositedDocument(item, download) {
+    if (!selected?.uid) return
+    const token = window.localStorage.getItem('ralab_token')
+    const query = download ? '?telechargement=1' : ''
+    const response = await fetch(`/api/qualite/normes/${selected.uid}/documents/${item.uid}/fichier${query}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'same-origin',
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      setFormError(body.detail || 'Document indisponible')
+      return
+    }
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    if (download) {
+      const link = window.document.createElement('a')
+      link.href = url
+      link.download = item.file_name || 'norme.pdf'
+      link.click()
+    } else {
+      window.open(url, '_blank', 'noopener')
+    }
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+  }
+
   useEffect(() => {
     setEditionId(null)
     setAliasReference('')
     setFamiliesOpen(false)
+    setDepositFile(null)
+    setDocumentEditionId('')
+    setDepositDragOver(false)
+    setVerifyEditionId('')
+    setVerifyStatus('en_vigueur')
+    setVerifySource('')
+    setVerifyLink('')
+    setVerifyDate(new Date().toISOString().slice(0, 10))
+    setVerifyBy('')
+    setVerifyNotes('')
+    setVerifyReplacement('')
+    setVerifyFormOpen(false)
+    setDepositFormOpen(false)
+    setAliasFormOpen(false)
+    setDecisionFor(null)
+    setDecisionEditionId('')
+    setDecisionBy('')
+    setDecisionNote('')
+    setDecisionDate(new Date().toISOString().slice(0, 10))
   }, [selectedId])
 
   const familles = Array.isArray(famillesQuery.data) ? famillesQuery.data : []
@@ -651,6 +770,7 @@ export default function NormesReferentiel() {
       if (essaiFilter === 'non' && row.essai_count > 0) return false
       if (interventionFilter === 'oui' && !row.intervention) return false
       if (interventionFilter === 'non' && row.intervention) return false
+      if (veilleFilter && !veilleMatch(row, veilleFilter)) return false
       return true
     })
     const direction = sort.direction === 'desc' ? -1 : 1
@@ -661,7 +781,7 @@ export default function NormesReferentiel() {
       if (a && !b) return -1
       return String(a).localeCompare(String(b), 'fr', { numeric: true, sensitivity: 'base' }) * direction || left.uid - right.uid
     })
-  }, [rows, search, includeHistory, familyCode, subfamilyCode, declared, verification, referenceFilter, documentFilter, cobazFilter, procedureFilter, feuilleFilter, essaiFilter, interventionFilter, sort, familles])
+  }, [rows, search, includeHistory, familyCode, subfamilyCode, declared, verification, referenceFilter, documentFilter, cobazFilter, procedureFilter, feuilleFilter, essaiFilter, interventionFilter, veilleFilter, sort, familles])
 
   function refresh() {
     qc.invalidateQueries({ queryKey: ['qualite-normes'] })
@@ -717,15 +837,12 @@ export default function NormesReferentiel() {
       const saved = normModal?.uid
         ? await qualiteApi.normes.update(normModal.uid, payload)
         : await qualiteApi.normes.create(payload)
-      const path = String(normModal?.document_path || '').trim()
-      if (path && saved?.uid) {
+      const file = normModal?.deposit_file || null
+      if (file && saved?.uid) {
         try {
-          await qualiteApi.normes.registerDocumentPath(saved.uid, {
-            raw_path: path,
-            root: dossierQuery.data?.root || null,
-          })
+          await qualiteApi.normes.deposit(saved.uid, file, null)
         } catch (error) {
-          return { saved, pathError: error.message || 'Chemin non enregistré' }
+          return { saved, pathError: error.message || 'PDF non déposé' }
         }
       }
       return { saved }
@@ -744,16 +861,12 @@ export default function NormesReferentiel() {
       const saved = editionModal?.uid
         ? await qualiteApi.normes.updateEdition(selected.uid, editionModal.uid, payload)
         : await qualiteApi.normes.createEdition(selected.uid, payload)
-      const path = String(editionModal?.document_path || '').trim()
-      if (path && saved?.uid) {
+      const file = editionModal?.deposit_file || null
+      if (file && saved?.uid) {
         try {
-          await qualiteApi.normes.registerDocumentPath(selected.uid, {
-            raw_path: path,
-            edition_id: saved.uid,
-            root: dossierQuery.data?.root || null,
-          })
+          await qualiteApi.normes.deposit(selected.uid, file, saved.uid)
         } catch (error) {
-          return { saved, pathError: error.message || 'Chemin non enregistré' }
+          return { saved, pathError: error.message || 'PDF non déposé' }
         }
       }
       return { saved }
@@ -767,16 +880,17 @@ export default function NormesReferentiel() {
     onError: (error) => setFormError(error.message || 'Enregistrement impossible'),
   })
 
-  const saveDocumentPath = useMutation({
-    mutationFn: (payload) => qualiteApi.normes.registerDocumentPath(selected.uid, payload),
+  const depositDocument = useMutation({
+    mutationFn: ({ file, editionId }) => qualiteApi.normes.deposit(selected.uid, file, editionId),
     onSuccess: () => {
       refresh()
-      setDocumentPath('')
+      setDepositFile(null)
+      setDepositInputKey((current) => current + 1)
       setDocumentEditionId('')
-      setCopyNotice('Chemin enregistré. Le PDF n\'a pas été transféré.')
+      setCopyNotice('PDF déposé.')
       setFormError('')
     },
-    onError: (error) => setFormError(error.message || 'Chemin non enregistré'),
+    onError: (error) => setFormError(error.message || 'Dépôt impossible'),
   })
 
   const saveAlias = useMutation({
@@ -801,9 +915,25 @@ export default function NormesReferentiel() {
   })
 
   const saveReference = useMutation({
-    mutationFn: (nextEditionId) => qualiteApi.normes.setReferenceEdition(selected.uid, nextEditionId),
-    onSuccess: () => refresh(),
+    mutationFn: (payload) => qualiteApi.normes.decideReference(selected.uid, payload),
+    onSuccess: () => {
+      refresh()
+      setDecisionFor(null)
+      setDecisionNote('')
+      setFormError('')
+    },
     onError: (error) => setFormError(error.message || 'Référence impossible'),
+  })
+
+  const saveVerification = useMutation({
+    mutationFn: (payload) => qualiteApi.normes.recordVerification(selected.uid, payload),
+    onSuccess: () => {
+      refresh()
+      setVerifyNotes('')
+      setVerifyReplacement('')
+      setFormError('')
+    },
+    onError: (error) => setFormError(error.message || 'Vérification impossible'),
   })
 
   const saveOfficialStatus = useMutation({
@@ -820,7 +950,7 @@ export default function NormesReferentiel() {
 
   function openCreateNorm() {
     setFormError('')
-    setNormModal({ canonical_code: '', title: '', issuer: '', technical_family: '', cobaz_listed: false, document_path: '' })
+    setNormModal({ canonical_code: '', title: '', issuer: '', technical_family: '', cobaz_listed: false, deposit_file: null })
   }
 
   function openEditNorm() {
@@ -833,7 +963,7 @@ export default function NormesReferentiel() {
       issuer: selected.issuer || '',
       technical_family: selected.technical_family || '',
       cobaz_listed: Boolean(selected.cobaz_listed),
-      document_path: '',
+      deposit_file: null,
     })
   }
 
@@ -858,7 +988,7 @@ export default function NormesReferentiel() {
       replacement_date_text: '',
       replacement_reference: '',
       replacement_note: '',
-      document_path: '',
+      deposit_file: null,
     })
   }
 
@@ -888,7 +1018,7 @@ export default function NormesReferentiel() {
       source_file: edition.source_file || '',
       source_sheet: edition.source_sheet || '',
       source_row: edition.source_row || '',
-      document_path: '',
+      deposit_file: null,
     })
   }
 
@@ -957,7 +1087,7 @@ export default function NormesReferentiel() {
           )}
           <Select value={declared} onChange={(event) => setDeclared(event.target.value)} className="text-sm">
             <option value="">Statut déclaré</option>
-            <option value="publiee">À jour</option>
+            <option value="publiee">Déclarée publiée</option>
             <option value="annulee">Annulée</option>
             <option value="a_confirmer">À préciser</option>
           </Select>
@@ -1013,6 +1143,29 @@ export default function NormesReferentiel() {
           </label>
           <span className="text-xs text-text-muted">{visibleRows.length} / {rows.length}</span>
           <Button size="sm" variant="primary" className="ml-auto" onClick={openCreateNorm}>+ Norme</Button>
+        </div>
+
+        <div className="px-4 py-2 border-b border-border bg-surface">
+          <div className="flex items-baseline justify-between gap-3 flex-wrap">
+            <h2 className="text-[13px] font-semibold">Veille normative</h2>
+            <p className="text-[11px] text-text-muted">Le cycle de vie importé « À confirmer » n&apos;est pas une non-conformité. Une norme en vigueur peut encore attendre une décision d&apos;entreprise.</p>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {VEILLE_FILTERS.map((item) => {
+              const count = rows.filter((row) => veilleMatch(row, item.id)).length
+              const active = veilleFilter === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`px-2 py-1 rounded-full border text-[12px] ${active ? 'border-text bg-background font-semibold' : 'border-border text-text'}`}
+                  onClick={() => setVeilleFilter(active ? '' : item.id)}
+                >
+                  {item.label} · {count}
+                </button>
+              )
+            })}
+          </div>
         </div>
 
         {duplicates.length > 0 && (
@@ -1095,9 +1248,14 @@ export default function NormesReferentiel() {
                   <td className="px-2 py-2"><div className="truncate" title={editionDesignation(row, edition)}>{editionDesignation(row, edition) || '—'}</div></td>
                   <td className="px-2 py-2 text-xs"><div className="max-h-16 overflow-auto whitespace-pre-wrap break-words" title={edition?.objet || ''}>{edition?.objet || '—'}</div></td>
                   <td className="px-2 py-2 text-xs"><div className="truncate" title={row.excel_class || familyText(row)}>{familyText(row)}</div></td>
-                  <td className="px-2 py-2 text-xs"><div className="truncate">{editionYear(edition) || 'Date non renseignée'}</div></td>
+                  <td className="px-2 py-2 text-xs">
+                    <div className="truncate">{editionYear(edition) || 'Date non renseignée'}</div>
+                    {row.edition_alignment === 'differente' && (
+                      <div className="truncate text-[10px] text-text-muted" title="Édition de référence différente de la dernière édition connue">Édition de référence différente de la dernière édition connue</div>
+                    )}
+                  </td>
                   <td className="px-2 py-2 text-xs"><div className="truncate">{publicationDate(edition) || '—'}</div></td>
-                  <td className="px-2 py-2 text-xs"><div className="truncate">{OFFICIAL_LABELS[row.official_status] || OFFICIAL_LABELS.non_verifiee}</div></td>
+                  <td className="px-2 py-2 text-xs"><div className="truncate" title={officialStatusText(row)}>{officialStatusText(row)}</div></td>
                   <td className="px-2 py-2 text-xs"><div className="truncate" title={documentText(row)}>{documentText(row)}</div></td>
                   <td className="px-2 py-2 text-xs"><div className="truncate">{procedureLabel(row.procedure_state)}</div></td>
                   <td className="px-2 py-2 text-xs">
@@ -1134,30 +1292,29 @@ export default function NormesReferentiel() {
             <span className="text-xs font-medium text-text-muted uppercase tracking-wide">Fiche norme</span>
             <button type="button" onClick={() => setSelectedId(null)} className="text-text-muted hover:text-text text-lg leading-none">×</button>
           </div>
-          <div className="p-4 flex flex-col gap-3">
+          <div key={selected.uid} className="p-4 flex flex-col gap-3">
             <div>
-              <div className="text-nge font-bold">{selected.canonical_code}</div>
-              <div className="text-[14px] font-semibold mt-0.5">{selected.title}</div>
+              <div className="text-nge text-[16px] font-bold leading-tight">{selected.canonical_code}</div>
+              {shownEdition(selected)?.european_index && shownEdition(selected)?.french_index && !sameText(shownEdition(selected).european_index, shownEdition(selected).french_index) && (
+                <p className="text-[12px] text-text-muted mt-1">EN {shownEdition(selected).european_index} · NF {shownEdition(selected).french_index}</p>
+              )}
+              <div className="text-[14px] font-semibold mt-1">{editionDesignation(selected, shownEdition(selected))}</div>
+              {shownEdition(selected)?.objet && (
+                <p className="text-[12px] text-text mt-1 whitespace-pre-wrap break-words">{shownEdition(selected).objet}</p>
+              )}
             </div>
 
-            <Section title="Identification" action={<Button size="sm" onClick={openEditNorm}>Modifier l&apos;identité</Button>}>
+            <Section title="Identification" action={<Button size="sm" onClick={openEditNorm}>Modifier</Button>}>
               {selected.reference_role && selected.reference_role !== 'norme' && (
                 <>
-                  <Field label="Type" value={roleLabel(selected)} />
+                  <Field label="Type de référence" value={roleLabel(selected)} />
                   <Field label="Référence principale" value={principalReference(selected)} />
                 </>
               )}
-              <Field label="Référence EN" value={shownEdition(selected)?.european_index || '—'} />
-              <Field label="Référence NF" value={shownEdition(selected)?.french_index || '—'} />
-              <Field label="Désignation" value={editionDesignation(selected, shownEdition(selected))} />
-              <div className="mb-2">
-                <span className="text-[10px] text-text-muted">Objet</span>
-                <p className="text-[12px] whitespace-pre-wrap break-words">{shownEdition(selected)?.objet || '—'}</p>
-              </div>
-              <Field label="Famille(s) normative(s)" value={familyText(selected)} />
-              <Field label="Catégorie technique d'origine" value={selected.technical_family} />
-              <Field label="Classement documentaire d'origine" value={selected.excel_class} />
-              <Field label="Classement normatif" value={shownEdition(selected)?.classification_code} />
+              <span className="text-[10px] text-text-muted">Famille(s) normative(s)</span>
+              {shownEdition(selected)?.classification_code && (
+                <Field label="Classement normatif" value={shownEdition(selected).classification_code} />
+              )}
               {(() => {
                 const chosen = parentFamilies.filter((family) => (
                   (selected.familles || []).some((item) => item.code === family.code || item.parent_code === family.code)
@@ -1199,142 +1356,297 @@ export default function NormesReferentiel() {
                   </div>
                 )
               })()}
-              {(selected.aliases || []).length > 0 && (
-                <div className="mt-2">
-                  <span className="text-[10px] text-text-muted">Références alternatives</span>
-                  <ul className="mt-1 flex flex-col gap-1">
-                    {selected.aliases.map((alias) => (
-                      <li key={alias.uid} className="flex items-center justify-between gap-2 text-[12px]">
-                        <span>{alias.reference} <span className="text-text-muted">({ORIGIN_LABELS[alias.origin] || alias.origin})</span></span>
-                        <button type="button" className="text-text-muted hover:text-danger" onClick={() => { if (window.confirm(`Retirer la référence ${alias.reference} ?`)) deleteAlias.mutate(alias.uid) }}>Retirer</button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <div className="flex gap-1 mt-2">
-                <Input value={aliasReference} onChange={(event) => setAliasReference(event.target.value)} placeholder="Autre graphie" className="flex-1" />
-                <Select value={aliasOrigin} onChange={(event) => setAliasOrigin(event.target.value)} className="text-sm">
-                  <option value="manuel">Saisie</option>
-                  <option value="autre">Autre</option>
-                </Select>
-              </div>
-              <Button size="sm" className="mt-2" disabled={!aliasReference.trim() || saveAlias.isPending} onClick={() => saveAlias.mutate({ reference: aliasReference.trim(), origin: aliasOrigin })}>
-                Ajouter la référence
-              </Button>
             </Section>
 
-            <Section title="Dernière édition connue" action={<Button size="sm" onClick={() => shownEdition(selected) && openEditEdition(shownEdition(selected))}>Modifier</Button>}>
-              <Field label="Édition" value={editionYear(shownEdition(selected)) || 'Date non renseignée'} />
-              <Field label="Date de publication" value={publicationDate(shownEdition(selected))} />
-              {referenceEdition?.issue_date_raw && !referenceEdition?.issue_date && (
-                <p className="text-[11px] text-[#854f0b] -mt-1 mb-2">Date d&apos;origine non interprétée : {referenceEdition.issue_date_raw}</p>
+            <Section title="Situation normative">
+              <div className="grid grid-cols-1 gap-1 mb-2">
+                <Field label="Dernière édition connue" value={editionCaption(latestKnownEdition(selected))} />
+                <Field label="Statut officiel" value={officialStatusText(selected)} />
+                <Field label="Édition de référence entreprise" value={labEdition(selected) ? editionCaption(labEdition(selected)) : 'Non définie'} />
+              </div>
+              {selected.edition_alignment === 'differente' && (
+                <p className="text-[12px] mb-2">Édition de référence différente de la dernière édition connue</p>
               )}
-              <div className="grid grid-cols-2 gap-2 mb-2">
-                <div>
-                  <span className="text-[10px] text-text-muted">Statut déclaré dans le fichier</span>
-                  <div className="mt-1"><DeclaredBadge code={referenceEdition?.declared_lifecycle} /></div>
-                  <p className="text-[11px] text-text-muted mt-1">{DECLARED_LONG[referenceEdition?.declared_lifecycle] || 'Aucun statut déclaré.'}</p>
+              {selected.edition_alignment === 'reference_absente' && (
+                <p className="text-[11px] text-text-muted mb-2">Édition de référence entreprise non définie. La dernière édition connue reste affichée.</p>
+              )}
+              {selected.edition_alignment === 'derniere_absente' && (
+                <p className="text-[11px] text-text-muted mb-2">Dernière édition connue non renseignée. Ce n&apos;est pas une différence entre éditions.</p>
+              )}
+              {selected.edition_alignment === 'absente' && (
+                <p className="text-[11px] text-text-muted mb-2">Dernière édition connue et édition de référence entreprise non renseignées.</p>
+              )}
+              {selected.reference_decision_needed && (
+                <p className="text-[12px] font-medium mb-2">Mise à jour de la référence entreprise à examiner</p>
+              )}
+              {decisionFor === 'situation' ? (
+                <div className="flex flex-col gap-2">
+                  <FormGroup label="Nouvelle édition">
+                    <Select value={decisionEditionId} onChange={(event) => setDecisionEditionId(event.target.value)} className="text-sm">
+                      <option value="">Choisir</option>
+                      {(selected.editions || []).map((edition) => (
+                        <option key={edition.uid} value={edition.uid}>{editionCaption(edition)}</option>
+                      ))}
+                    </Select>
+                  </FormGroup>
+                  <Field label="Édition précédente" value={labEdition(selected) ? editionCaption(labEdition(selected)) : 'Non définie'} />
+                  <FormGroup label="Date de la décision">
+                    <Input type="date" value={decisionDate} onChange={(event) => setDecisionDate(event.target.value)} />
+                  </FormGroup>
+                  <FormGroup label="Responsable">
+                    <Input value={decisionBy} onChange={(event) => setDecisionBy(event.target.value)} />
+                  </FormGroup>
+                  <FormGroup label="Motif ou observations">
+                    <Input value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} />
+                  </FormGroup>
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={() => setDecisionFor(null)}>Annuler</Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={saveReference.isPending || !decisionBy.trim() || !decisionDate || !decisionEditionId}
+                      onClick={() => {
+                        if (!window.confirm('Enregistrer cette édition comme référence entreprise ?')) return
+                        saveReference.mutate({
+                          edition_id: Number(decisionEditionId),
+                          decided_by: decisionBy.trim(),
+                          observations: decisionNote.trim() || null,
+                          decided_at: decisionDate,
+                        })
+                      }}
+                    >
+                      Enregistrer la décision
+                    </Button>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-[10px] text-text-muted">Statut normatif</span>
-                  <Select
-                    value={selected.official_status || 'non_verifiee'}
-                    onChange={(event) => saveOfficialStatus.mutate(event.target.value)}
-                    disabled={saveOfficialStatus.isPending}
-                    className="mt-1 w-full text-sm"
-                  >
-                    <option value="non_verifiee">Non vérifié</option>
+              ) : (
+                <Button size="sm" onClick={() => {
+                  setDecisionFor('situation')
+                  setDecisionEditionId(String(selected.proposed_edition_id || labEdition(selected)?.uid || latestKnownEdition(selected)?.uid || ''))
+                }}>
+                  Définir comme édition de référence entreprise
+                </Button>
+              )}
+            </Section>
+
+            <Section title="Veille normative">
+              {latestConfirmedVerification(selected) ? (
+                <div className="grid grid-cols-1 gap-1">
+                  <Field label="Dernière vérification" value={formatFrenchDate(latestConfirmedVerification(selected).date) || latestConfirmedVerification(selected).date} />
+                  <Field label="Statut constaté" value={OFFICIAL_LABELS[latestConfirmedVerification(selected).official_status] || latestConfirmedVerification(selected).official_status || '—'} />
+                  <Field label="Vérifié par" value={latestConfirmedVerification(selected).actor || '—'} />
+                  <Field label="Source" value={latestConfirmedVerification(selected).source || '—'} />
+                </div>
+              ) : (
+                <p className="text-[12px] text-text-muted mb-2">Aucune vérification enregistrée</p>
+              )}
+              <Field label="Suivi" value={SUIVI_LABELS[selected.suivi_state] || SUIVI_LABELS.a_verifier} />
+              <p className="text-[11px] text-text-muted mb-2">La vérification constate un statut. Elle ne change pas la référence entreprise.</p>
+              {!verifyFormOpen ? (
+                <Button size="sm" onClick={() => setVerifyFormOpen(true)}>Nouvelle vérification</Button>
+              ) : (
+              <>
+              <div className="grid grid-cols-2 gap-2">
+                <FormGroup label="Édition vérifiée">
+                  <Select value={verifyEditionId} onChange={(event) => setVerifyEditionId(event.target.value)} className="text-sm">
+                    <option value="">Choisir</option>
+                    {(selected.editions || []).map((edition) => (
+                      <option key={edition.uid} value={edition.uid}>{editionCaption(edition)}</option>
+                    ))}
+                  </Select>
+                </FormGroup>
+                <FormGroup label="Statut officiel constaté">
+                  <Select value={verifyStatus} onChange={(event) => setVerifyStatus(event.target.value)} className="text-sm">
                     <option value="en_vigueur">En vigueur</option>
                     <option value="annulee">Annulée</option>
                     <option value="remplacee">Remplacée</option>
+                    <option value="non_verifiee">Non vérifiée</option>
                   </Select>
-                </div>
+                </FormGroup>
+                <FormGroup label="Source de vérification">
+                  <Input value={verifySource} onChange={(event) => setVerifySource(event.target.value)} />
+                </FormGroup>
+                <FormGroup label="Lien de la source">
+                  <Input value={verifyLink} onChange={(event) => setVerifyLink(event.target.value)} />
+                </FormGroup>
+                <FormGroup label="Date de vérification">
+                  <Input type="date" value={verifyDate} onChange={(event) => setVerifyDate(event.target.value)} />
+                </FormGroup>
+                <FormGroup label="Vérifié par">
+                  <Input value={verifyBy} onChange={(event) => setVerifyBy(event.target.value)} />
+                </FormGroup>
+                {verifyStatus === 'remplacee' && (
+                  <FormGroup label="Référence de remplacement" full>
+                    <Input value={verifyReplacement} onChange={(event) => setVerifyReplacement(event.target.value)} />
+                  </FormGroup>
+                )}
+                <FormGroup label="Observations" full>
+                  <Input value={verifyNotes} onChange={(event) => setVerifyNotes(event.target.value)} />
+                </FormGroup>
               </div>
-              <Field label="Date de révision prévue" value={formatFrenchDate(referenceEdition?.review_project_date)} />
-              <Field label="Annulation" value={referenceEdition?.cancellation_date_text} />
-              <Field label="Remplacement" value={[referenceEdition?.replacement_reference, referenceEdition?.replacement_date_text].filter(Boolean).join(' — ')} />
-              <Field label="Édition de référence du laboratoire" value={labReferenceText(selected)} />
-              {selected.reference_source && (
-                <p className="text-[11px] text-text-muted -mt-1 mb-2">{selected.reference_source}</p>
+              <div className="flex flex-wrap gap-2 mt-2">
+                <Button size="sm" onClick={() => setVerifyFormOpen(false)}>Annuler</Button>
+                <Button
+                  size="sm"
+                  disabled={saveVerification.isPending || !verifyBy.trim()}
+                  onClick={() => {
+                    if (!window.confirm('Commencer la vérification de cette norme ?')) return
+                    saveVerification.mutate({
+                      edition_id: verifyEditionId ? Number(verifyEditionId) : null,
+                      official_status: 'non_verifiee',
+                      source_name: verifySource.trim() || null,
+                      source_url: verifyLink.trim() || null,
+                      verified_at: verifyDate || null,
+                      verified_by: verifyBy.trim(),
+                      observations: verifyNotes.trim() || null,
+                      follow_up: 'en_cours',
+                    })
+                  }}
+                >
+                  Commencer la vérification
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={saveVerification.isPending || !verifyBy.trim() || !verifySource.trim() || !verifyDate || !verifyEditionId || (verifyStatus === 'remplacee' && !verifyReplacement.trim())}
+                  onClick={() => {
+                    const edition = (selected.editions || []).find((item) => item.uid === Number(verifyEditionId))
+                    const label = OFFICIAL_LABELS[verifyStatus] || verifyStatus
+                    if (!window.confirm(`Enregistrer la vérification de ${editionCaption(edition)} : ${label} ?`)) return
+                    saveVerification.mutate({
+                      edition_id: Number(verifyEditionId),
+                      official_status: verifyStatus,
+                      source_name: verifySource.trim(),
+                      source_url: verifyLink.trim() || null,
+                      verified_at: verifyDate,
+                      verified_by: verifyBy.trim(),
+                      observations: verifyNotes.trim() || null,
+                      replacement_reference: verifyStatus === 'remplacee' ? verifyReplacement.trim() : null,
+                      follow_up: 'confirmee',
+                    })
+                  }}
+                >
+                  Enregistrer la vérification
+                </Button>
+              </div>
+              </>
               )}
-              <Field label="Observations" value={shownEdition(selected)?.notes} />
-              {(selected.revues || []).length > 0 && (
-                <div className="mt-2">
-                  <span className="text-[10px] text-text-muted">Observations conservées pour revue</span>
-                  <ul className="mt-1 flex flex-col gap-1">
-                    {selected.revues.map((revue) => (
-                      <li key={revue.uid} className="text-[12px]">{revueText(revue) || revue.kind}</li>
+              {(selected.suivi_journal || []).length > 0 && (
+                <details className="mt-3">
+                  <summary className="cursor-pointer text-[12px] text-text-muted">Historique des vérifications et décisions ({selected.suivi_journal.length})</summary>
+                  <ul className="mt-2 flex flex-col gap-2">
+                    {selected.suivi_journal.map((item) => (
+                      <li key={item.uid} className="text-[12px] border-t border-border pt-1">
+                        <div className="font-medium">{item.date || '—'} — {item.operation}</div>
+                        <div>{selected.canonical_code}{item.edition ? ` · ${item.edition}` : ''}</div>
+                        {item.official_status && <div>État constaté : {OFFICIAL_LABELS[item.official_status] || item.official_status}</div>}
+                        {item.operation === 'Décision de référence entreprise' && (
+                          <div>Référence : {item.previous_edition || 'Aucune'} → {item.new_edition || '—'}</div>
+                        )}
+                        {item.actor && <div>Responsable : {item.actor}</div>}
+                        {item.source && <div>Source : {item.source}</div>}
+                        {item.source_link && <div className="break-all">Lien : {item.source_link}</div>}
+                        {item.observations && <div>Observations : {item.observations}</div>}
+                      </li>
                     ))}
                   </ul>
-                </div>
+                </details>
               )}
             </Section>
-
-            {(selected.applications || []).length > 0 && (
-            <Section title="Essais associés">
-              {(selected.applications || []).map((item) => (
-                <div key={item.essai_code} className="mb-3 border-b border-border pb-2">
-                  <div className="text-[13px] font-medium">{item.essai_code} — {item.essai_label}</div>
-                  <Field label="Méthode" value={item.methode} />
-                  <Field label="Procédure" value={item.procedure_state === 'identifiee' ? (item.procedure_ref || 'Identifiée') : 'À créer'} />
-                  <div className="flex flex-col gap-0.5 mb-2 last:mb-0 min-w-0">
-                    <span className="text-[10px] text-text-muted">Feuille d'essai</span>
-                    {item.feuille_state === 'identifiee' ? (
-                      <BlankFeuilleLink code={item.essai_code} label={item.feuille_ref || item.essai_code} className="text-left text-[13px] font-medium underline underline-offset-2" />
-                    ) : (
-                      <span className="text-[13px] font-medium">À identifier / créer</span>
-                    )}
-                  </div>
-                  {item.reference_gap && <p className="text-[12px]">Application technique à vérifier</p>}
-                </div>
-              ))}
-            </Section>
-            )}
-
-            {(selected.verifications || []).some((item) => item.source_url !== 'manuel') && (
-            <Section title="Vérification officielle">
-              {(selected.verifications || []).filter((item) => item.source_url !== 'manuel').map((item) => (
-                <div key={item.uid} className="mb-2 text-[12px]">
-                  <div className="font-medium">{item.official_label || item.official_status} — {item.edition_label}</div>
-                  <p>{item.result}</p>
-                  {item.replacement_reference && <p>Remplacement signalé : {item.replacement_reference}. Non appliqué au calcul.</p>}
-                  <p className="text-text-muted">{item.source_name} · {item.verified_at}</p>
-                  {item.source_url && <p className="break-all text-text-muted">{item.source_url}</p>}
-                  {item.reserves && <p className="text-text-muted">{item.reserves}</p>}
-                </div>
-              ))}
-            </Section>
-            )}
 
             <Section title="Documents associés">
-              <Field label="Liste COBAZ" value={selected.cobaz_listed ? 'Oui' : 'Non'} />
-              {(selected.documents || []).length === 0 && (
-                <p className="text-[12px] text-text-muted mb-2">Aucun document référencé.</p>
-              )}
-              <ul className="flex flex-col gap-2">
-                {(selected.documents || []).map((document) => {
-                  const address = document.relative_path || document.location || '—'
-                  const confirmed = document.verification_status === 'verifie' || document.verification_status === 'adresse_incorrecte'
-                  return (
-                    <li key={document.uid} className="text-[12px] break-all">
-                      <div>{address}</div>
-                      {confirmed && <div>{DOCUMENT_LABELS[document.verification_status]}</div>}
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        <Button size="sm" onClick={() => copyDocumentPath(document.relative_path || document.location)}>Copier le chemin</Button>
-                        <Button size="sm" disabled={saveDocumentStatus.isPending} onClick={() => saveDocumentStatus.mutate({ documentId: document.uid, verificationStatus: 'verifie' })}>Adresse correcte</Button>
-                        <Button size="sm" disabled={saveDocumentStatus.isPending} onClick={() => saveDocumentStatus.mutate({ documentId: document.uid, verificationStatus: 'adresse_incorrecte' })}>Adresse incorrecte</Button>
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
+              {(() => {
+                const documents = selected.documents || []
+                const deposited = documents.filter((item) => item.origin === 'depot')
+                const depositedNames = new Set(deposited.map((item) => String(item.file_name || '').trim().toLocaleLowerCase('fr')).filter(Boolean))
+                const historical = documents.filter((item) => item.origin !== 'depot')
+                const matchesDepositedName = (item) => depositedNames.has(String(item.file_name || '').trim().toLocaleLowerCase('fr'))
+                const historicalAside = deposited.length ? historical.filter(matchesDepositedName) : []
+                const historicalPrimary = historical.filter((item) => !historicalAside.includes(item))
+                const editionText = (item) => {
+                  const edition = (selected.editions || []).find((candidate) => candidate.uid === item.edition_id)
+                  if (!edition) return ''
+                  return publicationDate(edition) || editionYear(edition) || ''
+                }
+                return (
+                  <>
+                    {deposited.length === 0 && historicalPrimary.length === 0 && (
+                      <p className="text-[12px] text-text-muted mb-2">Aucun document référencé.</p>
+                    )}
+                    {deposited.length > 0 && (
+                      <p className="text-[11px] text-text-muted mb-2">PDF déposé dans RaLab5. Le dépôt ne confirme pas la validité officielle de l&apos;édition.</p>
+                    )}
+                    <ul className="flex flex-col gap-2">
+                      {deposited.map((item) => (
+                        <li key={item.uid} className="text-[12px] break-all">
+                          <div className="font-medium">{item.file_name || item.label || 'PDF'}</div>
+                          {editionText(item) && <div className="text-text-muted">Édition {editionText(item)}</div>}
+                          <div className="text-text-muted">{DOCUMENT_LABELS[item.verification_status] || 'PDF déposé'}</div>
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            <Button size="sm" onClick={() => openDepositedDocument(item, false)}>Consulter</Button>
+                            <Button size="sm" onClick={() => openDepositedDocument(item, true)}>Télécharger</Button>
+                          </div>
+                        </li>
+                      ))}
+                      {historicalPrimary.map((item) => (
+                        <li key={item.uid} className="text-[12px] break-all">
+                          <div>{item.relative_path || item.location || item.file_name || 'Référence documentaire'}</div>
+                          <p className="text-text-muted">Référence documentaire historique. Le fichier n&apos;est pas déposé sur le serveur.</p>
+                          {item.verification_status && <div>{DOCUMENT_LABELS[item.verification_status] || item.verification_status}</div>}
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            <Button size="sm" onClick={() => copyDocumentPath(item.relative_path || item.location)}>Copier le chemin</Button>
+                            <Button size="sm" disabled={saveDocumentStatus.isPending} onClick={() => saveDocumentStatus.mutate({ documentId: item.uid, verificationStatus: 'verifie' })}>Adresse correcte</Button>
+                            <Button size="sm" disabled={saveDocumentStatus.isPending} onClick={() => saveDocumentStatus.mutate({ documentId: item.uid, verificationStatus: 'adresse_incorrecte' })}>Adresse incorrecte</Button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    {historicalAside.length > 0 && (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-[12px] text-text-muted">Chemins historiques ({historicalAside.length})</summary>
+                        <ul className="mt-2 flex flex-col gap-2">
+                          {historicalAside.map((item) => (
+                            <li key={item.uid} className="text-[12px] break-all">
+                              <div>{item.relative_path || item.location || item.file_name}</div>
+                              <p className="text-text-muted">Conservé comme référence d&apos;origine. Le PDF déposé est le document consultable.</p>
+                              <Button size="sm" className="mt-1" onClick={() => copyDocumentPath(item.relative_path || item.location)}>Copier le chemin</Button>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </>
+                )
+              })()}
               {copyNotice && <p className="mt-2 text-[12px] break-all">{copyNotice}</p>}
+              {!depositFormOpen ? (
+                <Button size="sm" className="mt-2" onClick={() => setDepositFormOpen(true)}>Déposer un PDF</Button>
+              ) : (
               <div className="mt-3 flex flex-col gap-2">
-                <Input value={documentPath} onChange={(event) => setDocumentPath(event.target.value)} placeholder="Coller un chemin depuis l'Explorateur" />
-                {documentPath.trim() && !interpretPastedPath(documentPath, configuredRoot).ok && (
-                  <p className="text-[11px] text-danger">{interpretPastedPath(documentPath, configuredRoot).message}</p>
-                )}
+                <Button size="sm" onClick={() => { setDepositFormOpen(false); setDepositFile(null) }}>Annuler</Button>
+                <label
+                  className={`flex flex-col gap-1 rounded border border-dashed px-3 py-3 text-[12px] ${depositDragOver ? 'border-nge bg-[#eeeffe]' : 'border-border'}`}
+                  onDragOver={(event) => {
+                    event.preventDefault()
+                    setDepositDragOver(true)
+                  }}
+                  onDragLeave={() => setDepositDragOver(false)}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    setDepositDragOver(false)
+                    chooseDepositFile(event.dataTransfer.files?.[0] || null)
+                  }}
+                >
+                  <span>Déposer un PDF, ou le sélectionner</span>
+                  <input
+                    key={depositInputKey}
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    className="text-[12px]"
+                    onChange={(event) => chooseDepositFile(event.target.files?.[0] || null)}
+                  />
+                  {depositFile && <span className="text-text-muted">{depositFile.name}</span>}
+                </label>
                 <Select value={documentEditionId} onChange={(event) => setDocumentEditionId(event.target.value)} className="text-sm">
                   <option value="">Édition non associée</option>
                   {(selected.editions || []).map((edition) => (
@@ -1343,19 +1655,19 @@ export default function NormesReferentiel() {
                 </Select>
                 <Button
                   size="sm"
-                  disabled={!interpretPastedPath(documentPath, configuredRoot).ok || saveDocumentPath.isPending}
-                  onClick={() => saveDocumentPath.mutate({
-                    raw_path: documentPath.trim(),
-                    edition_id: documentEditionId ? Number(documentEditionId) : null,
-                    root: configuredRoot || null,
+                  disabled={!depositFile || depositDocument.isPending || ((selected.editions || []).length > 0 && !documentEditionId)}
+                  onClick={() => depositDocument.mutate({
+                    file: depositFile,
+                    editionId: documentEditionId ? Number(documentEditionId) : null,
                   })}
                 >
-                  Enregistrer le chemin
+                  Déposer le PDF
                 </Button>
               </div>
+              )}
             </Section>
 
-            <Section title="Historique des éditions" action={<Button size="sm" onClick={openCreateEdition}>+ Édition</Button>}>
+            <Fold title={`Historique des éditions (${history.length})`} action={<Button size="sm" onClick={openCreateEdition}>+ Édition</Button>}>
               {history.length === 0 && <p className="text-[12px] text-text-muted">Aucune édition enregistrée.</p>}
               <ul className="flex flex-col gap-1">
                 {history.map((edition) => (
@@ -1373,6 +1685,9 @@ export default function NormesReferentiel() {
                         {edition.designation || 'Désignation non distinguée'}
                         {edition.objet ? ` · ${edition.objet}` : ''}
                       </p>
+                      {editionOfficialLabel(selected, edition) && (
+                        <p className="text-[11px] text-text-muted">Statut officiel : {editionOfficialLabel(selected, edition)}</p>
+                      )}
                       {edition.replacement_reference && (
                         <p className="text-[11px] text-text-muted">Remplacée par {edition.replacement_reference}</p>
                       )}
@@ -1382,35 +1697,136 @@ export default function NormesReferentiel() {
                     </button>
                     {selectedEdition?.uid === edition.uid && (
                       <div className="px-2 py-2 text-[12px]">
-                        <Field label="Référence EN" value={edition.european_index} />
-                        <Field label="Référence NF" value={edition.french_index} />
-                        <Button
-                          size="sm"
-                          disabled={saveReference.isPending || selected.reference_edition_id === edition.uid || (selected.reference_basis === 'verification' && selected.reference_edition_id !== edition.uid)}
-                          onClick={() => saveReference.mutate(edition.uid)}
-                        >
-                          {selected.reference_edition_id === edition.uid ? 'Édition de référence du laboratoire' : 'Définir comme édition de référence du laboratoire'}
-                        </Button>
+                        {edition.european_index && !sameText(edition.european_index, edition.french_index) && (
+                          <Field label="Référence EN" value={edition.european_index} />
+                        )}
+                        {edition.french_index && !sameText(edition.european_index, edition.french_index) && (
+                          <Field label="Référence NF" value={edition.french_index} />
+                        )}
+                        {selected.reference_edition_id === edition.uid && (
+                          <p className="text-[12px] font-medium">Édition de référence entreprise</p>
+                        )}
+                        <Button size="sm" onClick={() => openEditEdition(edition)}>Modifier cette édition</Button>
                       </div>
                     )}
                   </li>
                 ))}
               </ul>
-            </Section>
+            </Fold>
 
-            <Section title="Traçabilité">
-              <Field label="Fichier d'origine" value={selectedEdition?.source_file} />
-              <Field label="Feuille" value={selectedEdition?.source_sheet} />
-              <Field label="Ligne" value={selectedEdition?.source_row} />
+            <Fold title="Informations complémentaires">
+              {selected.technical_family && <Field label="Catégorie technique d'origine" value={selected.technical_family} />}
+              {selected.excel_class && <Field label="Classement documentaire d'origine" value={selected.excel_class} />}
+              {(selected.aliases || []).length > 0 && (
+                <div className="mb-2">
+                  <span className="text-[10px] text-text-muted">Références alternatives</span>
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {selected.aliases.map((alias) => (
+                      <li key={alias.uid} className="flex items-center justify-between gap-2 text-[12px]">
+                        <span>{alias.reference} <span className="text-text-muted">({ORIGIN_LABELS[alias.origin] || alias.origin})</span></span>
+                        <button type="button" className="text-text-muted hover:text-danger" onClick={() => { if (window.confirm(`Retirer la référence ${alias.reference} ?`)) deleteAlias.mutate(alias.uid) }}>Retirer</button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {!aliasFormOpen ? (
+                <Button size="sm" onClick={() => setAliasFormOpen(true)}>Ajouter une référence</Button>
+              ) : (
+                <div className="mt-2">
+                  <div className="flex gap-1">
+                    <Input value={aliasReference} onChange={(event) => setAliasReference(event.target.value)} placeholder="Autre graphie" className="flex-1" />
+                    <Select value={aliasOrigin} onChange={(event) => setAliasOrigin(event.target.value)} className="text-sm">
+                      <option value="manuel">Saisie</option>
+                      <option value="autre">Autre</option>
+                    </Select>
+                  </div>
+                  <div className="flex gap-2 mt-2">
+                    <Button size="sm" onClick={() => setAliasFormOpen(false)}>Annuler</Button>
+                    <Button size="sm" disabled={!aliasReference.trim() || saveAlias.isPending} onClick={() => saveAlias.mutate({ reference: aliasReference.trim(), origin: aliasOrigin })}>
+                      Ajouter la référence
+                    </Button>
+                  </div>
+                </div>
+              )}
+              <Field label="Liste COBAZ" value={selected.cobaz_listed ? 'Oui' : 'Non'} />
+              {referenceEdition?.declared_lifecycle && (
+                <div className="mb-2">
+                  <span className="text-[10px] text-text-muted">Statut déclaré dans le fichier</span>
+                  <div className="mt-1"><DeclaredBadge code={referenceEdition.declared_lifecycle} /></div>
+                  <p className="text-[11px] text-text-muted mt-1">{DECLARED_LONG[referenceEdition.declared_lifecycle]}</p>
+                </div>
+              )}
+              <div className="mb-2">
+                <span className="text-[10px] text-text-muted">Saisie de statut</span>
+                <Select
+                  value={selected.official_status || 'non_verifiee'}
+                  onChange={(event) => saveOfficialStatus.mutate(event.target.value)}
+                  disabled={saveOfficialStatus.isPending}
+                  className="mt-1 w-full text-sm"
+                >
+                  <option value="non_verifiee">Non vérifié (saisie)</option>
+                  <option value="en_vigueur">En vigueur (saisie)</option>
+                  <option value="annulee">Annulée (saisie)</option>
+                  <option value="remplacee">Remplacée (saisie)</option>
+                </Select>
+                {selected.official_status_source === 'manuel' && (
+                  <p className="text-[11px] text-text-muted mt-1">Saisie sur la fiche. Ce n&apos;est pas une vérification officielle.</p>
+                )}
+              </div>
+              {referenceEdition?.issue_date_raw && !referenceEdition?.issue_date && (
+                <p className="text-[11px] text-[#854f0b] mb-2">Date d&apos;origine non interprétée : {referenceEdition.issue_date_raw}</p>
+              )}
+              {referenceEdition?.review_project_date && <Field label="Date de révision prévue" value={formatFrenchDate(referenceEdition.review_project_date)} />}
+              {referenceEdition?.cancellation_date_text && <Field label="Annulation" value={referenceEdition.cancellation_date_text} />}
+              {(referenceEdition?.replacement_reference || referenceEdition?.replacement_date_text) && (
+                <Field label="Remplacement" value={[referenceEdition?.replacement_reference, referenceEdition?.replacement_date_text].filter(Boolean).join(' — ')} />
+              )}
+              {shownEdition(selected)?.notes && <Field label="Observations" value={shownEdition(selected).notes} />}
+              {selected.reference_source && <p className="text-[11px] text-text-muted mb-2">{selected.reference_source}</p>}
+              {(selected.revues || []).length > 0 && (
+                <div className="mb-2">
+                  <span className="text-[10px] text-text-muted">Observations conservées pour revue</span>
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {selected.revues.map((revue) => (
+                      <li key={revue.uid} className="text-[12px]">{revueText(revue) || revue.kind}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {(selected.applications || []).length > 0 && (
+                <div className="mb-2">
+                  <span className="text-[10px] text-text-muted">Essais associés</span>
+                  {(selected.applications || []).map((item) => (
+                    <div key={item.essai_code} className="mt-2 border-t border-border pt-2">
+                      <div className="text-[13px] font-medium">{item.essai_code} — {item.essai_label}</div>
+                      <Field label="Méthode" value={item.methode} />
+                      <Field label="Procédure" value={item.procedure_state === 'identifiee' ? (item.procedure_ref || 'Identifiée') : 'À créer'} />
+                      <div className="mb-1">
+                        <span className="text-[10px] text-text-muted">Feuille d&apos;essai</span>
+                        {item.feuille_state === 'identifiee' ? (
+                          <BlankFeuilleLink code={item.essai_code} label={item.feuille_ref || item.essai_code} className="block text-left text-[13px] font-medium underline underline-offset-2" />
+                        ) : (
+                          <span className="block text-[13px] font-medium">À identifier / créer</span>
+                        )}
+                      </div>
+                      {item.reference_gap && <p className="text-[12px]">Application technique à vérifier</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {selectedEdition?.source_file && <Field label="Fichier d'origine" value={selectedEdition.source_file} />}
+              {selectedEdition?.source_sheet && <Field label="Feuille" value={selectedEdition.source_sheet} />}
+              {selectedEdition?.source_row && <Field label="Ligne" value={selectedEdition.source_row} />}
               {lines.length > 1 && (
                 <Field label="Lignes regroupées" value={lines.map((line) => `${line.sheet} ${line.row}`).join(' · ')} />
               )}
-              <Field label="Importé le" value={formatFrenchDate(selectedEdition?.created_at)} />
-              <Field label="Création du registre" value={formatFrenchDate(selected.created_at)} />
-              <Field label="Dernière modification du registre" value={formatFrenchDate(selected.updated_at)} />
-              <Field label="Dernière modification de l'édition" value={formatFrenchDate(selectedEdition?.updated_at)} />
+              {selectedEdition?.created_at && <Field label="Importé le" value={formatFrenchDate(selectedEdition.created_at)} />}
+              {selected.created_at && <Field label="Création du registre" value={formatFrenchDate(selected.created_at)} />}
+              {selected.updated_at && <Field label="Dernière modification du registre" value={formatFrenchDate(selected.updated_at)} />}
+              {selectedEdition?.updated_at && <Field label="Dernière modification de l'édition" value={formatFrenchDate(selectedEdition.updated_at)} />}
               <p className="text-[11px] text-text-muted">La date de publication reste celle de l&apos;édition. Elle n&apos;est pas remplacée par une date de modification.</p>
-            </Section>
+            </Fold>
             {formError && !normModal && !editionModal && <p className="text-[12px] text-danger">{formError}</p>}
           </div>
         </div>
@@ -1441,21 +1857,15 @@ export default function NormesReferentiel() {
                   Présente dans la liste COBAZ
                 </label>
               </FormGroup>
-              <FormGroup label="Chemin du PDF, si connu" full>
-                <Input value={normModal.document_path || ''} onChange={(event) => setNormModal({ ...normModal, document_path: event.target.value })} placeholder="Coller le chemin complet depuis l'Explorateur" />
-                {normModal.document_path?.trim() && (
-                  <span className={`text-[11px] ${interpretPastedPath(normModal.document_path, configuredRoot).ok ? 'text-text-muted' : 'text-danger'}`}>
-                    {interpretPastedPath(normModal.document_path, configuredRoot).ok
-                      ? `Sera enregistré : ${interpretPastedPath(normModal.document_path, configuredRoot).relative_path}`
-                      : interpretPastedPath(normModal.document_path, configuredRoot).message}
-                  </span>
-                )}
+              <FormGroup label="PDF, si disponible" full>
+                <input type="file" accept="application/pdf,.pdf" className="text-[12px]" onChange={(event) => setNormModal({ ...normModal, deposit_file: event.target.files?.[0] || null })} />
+                {normModal.deposit_file && <span className="text-[11px] text-text-muted">{normModal.deposit_file.name}</span>}
               </FormGroup>
             </div>
             {formError && <p className="text-[12px] text-danger pt-2">{formError}</p>}
             <div className="flex justify-end gap-2 pt-3">
               <Button onClick={() => setNormModal(null)}>Annuler</Button>
-              <Button variant="primary" onClick={submitNorm} disabled={!normModal.canonical_code.trim() || !normModal.title.trim() || saveNorm.isPending || (Boolean(normModal.document_path?.trim()) && !interpretPastedPath(normModal.document_path, configuredRoot).ok)}>Enregistrer</Button>
+              <Button variant="primary" onClick={submitNorm} disabled={!normModal.canonical_code.trim() || !normModal.title.trim() || saveNorm.isPending}>Enregistrer</Button>
             </div>
           </>
         )}
@@ -1477,7 +1887,7 @@ export default function NormesReferentiel() {
               <FormGroup label="Statut déclaré dans le fichier">
                 <Select value={editionModal.declared_lifecycle} onChange={(event) => setEditionModal({ ...editionModal, declared_lifecycle: event.target.value })} className="w-full">
                   <option value="">—</option>
-                  <option value="publiee">À jour</option>
+                  <option value="publiee">Déclarée publiée</option>
                   <option value="annulee">Annulée</option>
                   <option value="a_confirmer">À préciser</option>
                 </Select>
@@ -1526,15 +1936,9 @@ export default function NormesReferentiel() {
               <FormGroup label="Observations" full>
                 <textarea value={editionModal.notes} onChange={(event) => setEditionModal({ ...editionModal, notes: event.target.value })} rows={2} className="w-full px-3 py-2 border border-border rounded text-sm bg-bg outline-none focus:border-nge resize-y" />
               </FormGroup>
-              <FormGroup label="Chemin du PDF de cette édition, si connu" full>
-                <Input value={editionModal.document_path || ''} onChange={(event) => setEditionModal({ ...editionModal, document_path: event.target.value })} placeholder="Coller le chemin complet depuis l'Explorateur" />
-                {editionModal.document_path?.trim() && (
-                  <span className={`text-[11px] ${interpretPastedPath(editionModal.document_path, configuredRoot).ok ? 'text-text-muted' : 'text-danger'}`}>
-                    {interpretPastedPath(editionModal.document_path, configuredRoot).ok
-                      ? `Sera enregistré : ${interpretPastedPath(editionModal.document_path, configuredRoot).relative_path}`
-                      : interpretPastedPath(editionModal.document_path, configuredRoot).message}
-                  </span>
-                )}
+              <FormGroup label="PDF de cette édition, si disponible" full>
+                <input type="file" accept="application/pdf,.pdf" className="text-[12px]" onChange={(event) => setEditionModal({ ...editionModal, deposit_file: event.target.files?.[0] || null })} />
+                {editionModal.deposit_file && <span className="text-[11px] text-text-muted">{editionModal.deposit_file.name}</span>}
               </FormGroup>
               <FormGroup label="Texte d'origine (à jour / remplacement)" full>
                 <textarea value={editionModal.replacement_note} onChange={(event) => setEditionModal({ ...editionModal, replacement_note: event.target.value })} rows={2} className="w-full px-3 py-2 border border-border rounded text-sm bg-bg outline-none focus:border-nge resize-y" />
@@ -1549,7 +1953,7 @@ export default function NormesReferentiel() {
             {formError && <p className="text-[12px] text-danger pt-2">{formError}</p>}
             <div className="flex justify-end gap-2 pt-3">
               <Button onClick={() => setEditionModal(null)}>Annuler</Button>
-              <Button variant="primary" onClick={submitEdition} disabled={saveEdition.isPending || (Boolean(editionModal.document_path?.trim()) && !interpretPastedPath(editionModal.document_path, configuredRoot).ok)}>Enregistrer</Button>
+              <Button variant="primary" onClick={submitEdition} disabled={saveEdition.isPending}>Enregistrer</Button>
             </div>
           </>
         )}

@@ -235,7 +235,9 @@ def test_application_links_do_not_change_existing_essais(tmp_path, monkeypatch):
         )
         connection.commit()
         before = connection.execute("SELECT norme FROM essais").fetchone()["norme"]
-        repository.ensure_ready()
+        from app.services.norme_application_catalog import sync_norme_applications
+        sync_norme_applications(connection)
+        connection.commit()
         links = connection.execute(
             "SELECT reference_texte, norme_id, conformity FROM qualite_norme_applications WHERE essai_code = 'ID' ORDER BY reference_texte"
         ).fetchall()
