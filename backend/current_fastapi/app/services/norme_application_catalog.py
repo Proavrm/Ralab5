@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 import sqlite3
 
+from app.core.domain_connection import DatabaseOperationalError
+
 from app.repositories.norme_referentiel_repository import normalize_reference
 
 _REFERENCE = re.compile(
@@ -108,7 +110,7 @@ def sync_norme_applications(connection: sqlite3.Connection) -> dict:
             index[key].append(int(row["norme_id"]))
     try:
         procedures = connection.execute("SELECT code, title, notes, file_path FROM qualite_procedures").fetchall()
-    except sqlite3.OperationalError:
+    except DatabaseOperationalError:
         procedures = []
     inserted = 0
     for entry in ESSAI_REFERENCES:

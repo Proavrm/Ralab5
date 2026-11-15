@@ -46,7 +46,7 @@ function FR({ label, value }) {
   )
 }
 
-export default function TeneurEnEauForm({ res = {}, onChange, readOnly = false }) {
+export default function TeneurEnEauForm({ res = {}, onChange, readOnly = false, essai = null }) {
   const initial = unwrapWeResultats(res)
   const [usage, setUsage] = useState(initial.usage)
   const [methode, setMethode] = useState(initial.methode)
@@ -138,6 +138,9 @@ export default function TeneurEnEauForm({ res = {}, onChange, readOnly = false }
                 role="balance"
                 value={equipment?.balance?.code || ''}
                 snapshot={equipment?.balance || null}
+                essaiUid={essai?.uid}
+                echantillonId={essai?.echantillon_id}
+                interventionId={essai?.intervention_id}
                 onSelect={(choice) => setGear('balance', choice)}
                 placeholder="Aucune balance sélectionnée"
               />
@@ -147,6 +150,9 @@ export default function TeneurEnEauForm({ res = {}, onChange, readOnly = false }
                 role="etuve"
                 value={equipment?.etuve?.code || ''}
                 snapshot={equipment?.etuve || null}
+                essaiUid={essai?.uid}
+                echantillonId={essai?.echantillon_id}
+                interventionId={essai?.intervention_id}
                 onSelect={(choice) => setGear('etuve', choice)}
                 placeholder="Aucune étuve sélectionnée"
               />

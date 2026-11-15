@@ -415,7 +415,12 @@ export default function ModeleVisiteChantierPage() {
         ) : null}
 
         {!isPreview ? (
-          <EssaiCorrectionBanner validation={validationInfo} essaiLabel="visite chantier" />
+          <EssaiCorrectionBanner
+            validation={validationInfo}
+            essaiLabel="visite chantier"
+            reportId={feuilleUid ? `VC:${feuilleUid}` : ''}
+            onReload={() => qc.invalidateQueries({ queryKey: ['feuille-visite-chantier', feuilleUid] })}
+          />
         ) : null}
 
         {loading ? (

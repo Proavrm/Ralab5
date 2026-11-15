@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.database import connect_db, ensure_ralab5_schema
+from app.core.database import connect_db
 from app.models.norme_referentiel import EditionWriteSchema, NormeCreateSchema
 from app.repositories.norme_referentiel_repository import NormeReferentielError, NormeReferentielRepository
 from app.services.norme_document_path import full_windows_path, interpret_pasted_path
@@ -57,10 +57,8 @@ def test_pasted_windows_path_keeps_the_relative_folder_and_the_file_name():
     assert refused["ok"] is False
 
 
-def test_links_keep_each_reference_and_do_not_invent_one_from_a_file_name(tmp_path, monkeypatch):
-    path = tmp_path / "references.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
+def test_links_keep_each_reference_and_do_not_invent_one_from_a_file_name(db_path):
+    path = db_path
     repository = NormeReferentielRepository()
     base = repository.create(NormeCreateSchema(canonical_code="NF EN 12697 - 22", title="Orniérage"))
     amended = repository.create(NormeCreateSchema(canonical_code="NF EN 12697 - 22+A1", title="Orniérage amendé"))
@@ -118,7 +116,7 @@ def test_links_keep_each_reference_and_do_not_invent_one_from_a_file_name(tmp_pa
     with pytest.raises(NormeReferentielError):
         repository.register_document_path(base["uid"], r"C:\temp\note.pdf")
     assert repository.get(other["uid"])["documents"] == []
-    connection = connect_db(path)
+    connection = connect_db()
     try:
         assert connection.execute("SELECT COUNT(*) FROM qualite_normes").fetchone()[0] == before
         assert connection.execute("SELECT COUNT(*) FROM qualite_norme_editions").fetchone()[0] == 3

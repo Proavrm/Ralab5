@@ -19,7 +19,7 @@ class ReferenceEtudesRepository:
     def _connect(self):
         from app.core.database import connect_domain
 
-        return connect_domain("reference", self.db_path)
+        return connect_domain("reference")
 
     def list_rows(self, search: str = "", limit: int = 500) -> list[dict[str, Any]]:
         search_text = (search or "").strip()

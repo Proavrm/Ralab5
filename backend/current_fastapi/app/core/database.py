@@ -20,6 +20,8 @@ RALAB4_DB_PATH_ENV = "RALAB4_DB_PATH"
 RALAB5_QSSE_DB_PATH_ENV = "RALAB5_QSSE_DB_PATH"
 RALAB4_QSSE_DB_PATH_ENV = "RALAB4_QSSE_DB_PATH"
 
+# Os blocos DDL abaixo são históricos SQLite e não são executados.
+# RaLab5-Beta exige PostgreSQL; o schema operacional é criado pelas migrações Postgres.
 RST_CORE_DDL = """
 CREATE TABLE IF NOT EXISTS affaires_rst (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1588,59 +1590,51 @@ def get_qsse_db_path() -> Path:
     return DATA_DIR / DEFAULT_QSSE_DB_NAME
 
 
-def connect_db(db_path: Path | None = None) -> sqlite3.Connection:
-    from app.core.db_engine import PostgresAccessError, selected_engine
+def connect_db(db_path: Path | None = None):
+    """Abre o schema core PostgreSQL. Recusa qualquer referência SQLite."""
+    from app.core.db_engine import refuse_sqlite_reference, selected_engine
 
-    if selected_engine() == "postgres":
-        raise PostgresAccessError(
-            "RALAB_DB_ENGINE=postgres recusa uma ligação SQLite. "
-            "Os módulos ainda não adaptados não podem arrancar neste modo."
-        )
-    from app.core.domain_connection import resolve_test_sqlite_path
-
-    path = resolve_test_sqlite_path(db_path or get_db_path())
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+    selected_engine()
+    if db_path is not None:
+        refuse_sqlite_reference(db_path)
+    return connect_domain("core")
 
 
 def connect_domain(domain: str, db_path: Path | None = None):
-    """Abre o schema PostgreSQL do domínio, ou o SQLite correspondente.
+    """Abre o schema PostgreSQL do domínio.
 
-    Com RALAB_DB_ENGINE=postgres nunca abre um ficheiro SQLite. Uma transação
-    já vinculada é reutilizada para o commit do pedido poder ser anulado.
+    Uma transação já vinculada é reutilizada para o commit do pedido poder
+    ser anulado. Um caminho SQLite é recusado; não há fallback.
     """
-    from app.core.db_engine import selected_engine
+    from app.core.db_engine import refuse_sqlite_reference
     from app.core.domain_connection import bound_connection, open_domain
 
+    if db_path is not None:
+        refuse_sqlite_reference(db_path)
     bound = bound_connection()
     if bound is not None and getattr(bound, "domain", None) == domain:
         return bound
-    if selected_engine() == "postgres":
-        return open_domain(domain, db_path)
-    if domain == "qsse":
-        return connect_db(db_path or get_qsse_db_path())
-    return connect_db(db_path or get_db_path())
+    return open_domain(domain)
 
 
 def connect_qsse_db(db_path: Path | None = None):
-    return connect_domain("qsse", db_path or get_qsse_db_path())
+    from app.core.db_engine import refuse_sqlite_reference
+
+    if db_path is not None:
+        refuse_sqlite_reference(db_path)
+    return connect_domain("qsse")
 
 
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
-    rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
-    return {str(row[1]) for row in rows}
+    from app.core.domain_connection import table_columns
+
+    return table_columns(conn, table_name)
 
 
 def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
-    row = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-        (table_name,),
-    ).fetchone()
-    return row is not None
+    from app.core.domain_connection import relation_exists
+
+    return relation_exists(conn, table_name)
 
 
 def _parse_json_dict(raw_value: object) -> dict[str, object]:
@@ -2126,388 +2120,49 @@ def _seed_alize_material_properties(conn: sqlite3.Connection) -> None:
 
 
 def ensure_ralab5_schema(db_path: Path | None = None) -> Path:
-    path = db_path or get_db_path()
-    from app.core.db_engine import selected_engine
+    from app.core.db_engine import refuse_sqlite_reference
+    from app.core.postgres_engine import assert_postgres_operational
+    from app.services.essai_lifecycle import ensure_essai_lifecycle_schema
 
-    if selected_engine() == "postgres":
-        return path
-    with connect_db(path) as conn:
-        conn.executescript(RST_CORE_DDL)
-        conn.executescript(PASSATION_DDL)
-        conn.executescript(DEMANDE_CONFIGURATION_DDL)
-        conn.executescript(LAB_WORKFLOW_DDL)
-        conn.executescript(PMT_WORKFLOW_DDL)
-        conn.executescript(QSSE_IMPORT_DDL)
-        conn.executescript(WORK_INBOX_DDL)
-        conn.executescript(FEUILLE_MISSION_DDL)
-        conn.executescript(QUALITE_DDL)
-        conn.executescript(G3_DDL)
-        conn.executescript(CALCULS_DDL)
-        _seed_alize_material_properties(conn)
-        conn.executescript(AVIS_TECHNIQUE_DDL)
-        conn.executescript(AFFAIRE_CONTACTS_DDL)
-        _ensure_column(conn, "g3_documents", "uploaded_at", "TEXT")
-        conn.executescript(AFFAIRE_CONTACT_DISMISSALS_DDL)
-        _ensure_generic_essais_parent_schema(conn)
-        _ensure_pmt_essais_harmonized_schema(conn)
-
-        _ensure_column(conn, "prelevements", "date_reception_labo", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "prelevements", "description", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "prelevements", "quantite", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "prelevements", "receptionnaire", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "prelevements", "intervention_id", "INTEGER REFERENCES interventions(id) ON DELETE SET NULL")
-        _ensure_column(conn, "prelevements", "point_terrain_id", "INTEGER")
-        _ensure_column(conn, "prelevements", "sondage_couche_id", "INTEGER")
-        _ensure_column(conn, "prelevements", "ignore_sondage_couche_match", "INTEGER NOT NULL DEFAULT 0")
-        _ensure_column(conn, "pmt_essais_points", "position_g", "INTEGER NOT NULL DEFAULT 0")
-        _ensure_column(conn, "pmt_essais_points", "position_a", "INTEGER NOT NULL DEFAULT 0")
-        _ensure_column(conn, "pmt_essais_points", "position_d", "INTEGER NOT NULL DEFAULT 0")
-        _ensure_column(conn, "pmt_essais_points", "position_codes_json", "TEXT NOT NULL DEFAULT '[]'")
-
-        _ensure_column(conn, "campagnes", "code", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "designation", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "zone_scope", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "temporalite", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "programme_specifique", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "nb_points_prevus", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "types_essais_prevus", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "date_debut_prevue", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "date_fin_prevue", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "priorite", "TEXT NOT NULL DEFAULT 'Normale'")
-        _ensure_column(conn, "campagnes", "responsable_technique", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "attribue_a", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "criteres_controle", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "livrables_attendus", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "zone_type", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "comparison_group", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "pk_debut", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "pk_fin", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "voie", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "sens", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "cote", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "planche", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "longueur_ml", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "zone_transition", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "responsable_innovation", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "responsable_travaux", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "responsable_controle", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "responsable_suivi", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "campagnes", "intervention_plan", "TEXT NOT NULL DEFAULT ''")
-
-        _ensure_column(conn, "echantillons", "prelevement_id", "INTEGER REFERENCES prelevements(id) ON DELETE SET NULL")
-        _ensure_column(conn, "echantillons", "intervention_id", "INTEGER REFERENCES interventions(id) ON DELETE SET NULL")
-        _ensure_column(conn, "echantillons", "auto_reason", "TEXT NOT NULL DEFAULT ''")
-
-        _ensure_column(conn, "interventions", "campagne_id", "INTEGER REFERENCES campagnes(id) ON DELETE SET NULL")
-        _ensure_column(conn, "interventions", "finalite", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "interventions", "zone", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "interventions", "heure_debut", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "interventions", "heure_fin", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "interventions", "nature_reelle", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "interventions", "prelevement_id", "INTEGER REFERENCES prelevements(id) ON DELETE SET NULL")
-        _ensure_column(conn, "interventions", "tri_comment", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "interventions", "tri_updated_at", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "interventions", "date_fin", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "interventions", "date_envoi", "TEXT NOT NULL DEFAULT ''")
-
-        _ensure_column(conn, "demande_preparations", "type_intervention_prevu", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "finalite", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "zone_localisation", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "materiau_objet", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "objectif_mission", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "responsable_referent", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "attribue_a", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "priorite", "TEXT NOT NULL DEFAULT 'Normale'")
-        _ensure_column(conn, "demande_preparations", "date_prevue", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "nb_points_prevus", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "types_essais_prevus", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "criteres_conformite", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "livrables_attendus", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "remarques", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "familles_prevues", "TEXT NOT NULL DEFAULT '[]'")
-        _ensure_column(conn, "demande_preparations", "comparison_group", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "responsable_innovation", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "responsable_travaux", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "responsable_controle", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "responsable_suivi", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_preparations", "reference", "TEXT NOT NULL DEFAULT ''")
-
-        _ensure_column(conn, "passations", "workflow_status", "TEXT NOT NULL DEFAULT 'Brouillon'")
-        _ensure_column(conn, "passations", "workflow_decision", "TEXT NOT NULL DEFAULT 'À décider'")
-        _ensure_column(conn, "passations", "workflow_decision_comment", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "passations", "workflow_decided_by", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "passations", "workflow_decided_at", "TEXT")
-        _ensure_column(conn, "passations", "types_essais_prevus", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "passations", "livrables_attendus", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "passations", "criteres_conformite", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "passation_structured_needs", "description", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "passations", "demande_destinataire_email", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "passations", "demande_destinataire_name", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "passations", "date_debut_travaux_prevue", "TEXT")
-
-        _ensure_column(conn, "demande_documents", "stored_path", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "passation_documents", "stored_path", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demande_documents", "uploaded_at", "TEXT")
-        _ensure_column(conn, "passation_documents", "uploaded_at", "TEXT")
-
-        _ensure_column(conn, "affaires_rst", "site", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "affaire_contacts", "agence_code", "TEXT NOT NULL DEFAULT 'RA'")
-        _ensure_column(conn, "affaire_contacts", "region_code", "TEXT NOT NULL DEFAULT 'ARS'")
-        if _table_exists(conn, "affaire_contacts"):
-            conn.execute(
-                """
-                UPDATE affaire_contacts
-                SET agence_code = 'RA',
-                    region_code = 'ARS'
-                WHERE trim(COALESCE(agence_code, '')) = ''
-                   OR trim(COALESCE(region_code, '')) = ''
-                """
-            )
-        _ensure_column(conn, "affaires_rst", "numero_etude", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "affaires_rst", "filiale", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "affaires_rst", "statut_offre", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "affaires_rst", "autre_reference", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "affaires_rst", "dossier_nom", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "affaires_rst", "dossier_path", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "affaires_rst", "date_debut_travaux_prevue", "TEXT")
-        _ensure_column(conn, "affaires_rst", "adresse_ouvrage", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "affaires_rst", "maitre_ouvrage", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "affaires_rst", "maitre_oeuvre", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "affaires_rst", "site_lat", "REAL")
-        _ensure_column(conn, "affaires_rst", "site_lon", "REAL")
-        _ensure_column(conn, "affaires_rst", "site_geocode_label", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "passations", "maitre_ouvrage", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "passations", "maitre_oeuvre", "TEXT NOT NULL DEFAULT ''")
-        if _table_exists(conn, "affaires_rst"):
-            conn.execute(
-                """
-                UPDATE affaires_rst
-                SET maitre_ouvrage = client
-                WHERE trim(COALESCE(maitre_ouvrage, '')) = ''
-                  AND trim(COALESCE(client, '')) != ''
-                  AND client != 'Non communiqué'
-                """
-            )
-        if _table_exists(conn, "passations"):
-            conn.execute(
-                """
-                UPDATE passations
-                SET maitre_ouvrage = client
-                WHERE trim(COALESCE(maitre_ouvrage, '')) = ''
-                  AND trim(COALESCE(client, '')) != ''
-                """
-            )
-
-        _ensure_column(conn, "demandes", "domaine_etude", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demandes", "type_prestation_attendue", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demandes", "documents_fournis", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demandes", "lien_pieces_jointes", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demandes", "service_interne", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demandes", "societe_interne", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demandes", "urgence_source", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "demandes", "passation_source_id", "INTEGER REFERENCES passations(id) ON DELETE SET NULL")
-        _ensure_column(conn, "demandes", "passation_module_code", "TEXT NOT NULL DEFAULT ''")
-
-        _ensure_column(conn, "points_terrain", "x", "REAL")
-        _ensure_column(conn, "points_terrain", "y", "REAL")
-        _ensure_column(conn, "points_terrain", "z", "REAL")
-        _ensure_column(conn, "points_terrain", "plan_canvas_x", "REAL")
-        _ensure_column(conn, "points_terrain", "plan_canvas_y", "REAL")
-
-        _ensure_column(conn, "qualite_equipment", "m_tare", "REAL")
-        _ensure_column(conn, "qualite_equipment", "volume_cm3", "REAL")
-        _ensure_column(conn, "qualite_equipment", "division", "TEXT")
-        _ensure_column(conn, "qualite_equipment", "precision", "TEXT")
-        _ensure_column(conn, "qualite_equipment", "capacite", "REAL")
-        _ensure_column(conn, "qualite_equipment", "sensibilite", "REAL")
-        _ensure_column(conn, "qualite_equipment", "facteur_k", "REAL")
-
-        _ensure_column(conn, "qsse_records", "date_saisie", "TEXT NOT NULL DEFAULT ''")
-
-        _ensure_column(conn, "pmt_essais", "essai_id", "INTEGER")
-        _ensure_column(conn, "pmt_essais", "import_source_file", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "import_source_sheet", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "import_uid", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "imported_at", "TEXT")
-        _ensure_column(conn, "pmt_essais", "code_essai", "TEXT NOT NULL DEFAULT 'PMT'")
-        _ensure_column(conn, "pmt_essais", "norme", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "chrono", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "reference_affaire", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "date_redaction", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "laboratoire", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "produit_controle", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "numero_formule", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "lieu_fabrication", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "date_essai_texte", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "date_essai_debut", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "date_essai_fin", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "date_mise_en_oeuvre_texte", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "date_mise_en_oeuvre_debut", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "date_mise_en_oeuvre_fin", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "epaisseur_couche_texte", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "epaisseur_couche_cm", "REAL")
-        _ensure_column(conn, "pmt_essais", "conditions_meteorologiques", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "atelier_mise_en_oeuvre", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "volume_materiau_texte", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "volume_materiau_m3", "REAL")
-        _ensure_column(conn, "pmt_essais", "volume_materiau_mm3", "REAL")
-        _ensure_column(conn, "pmt_essais", "volume_materiau_cm3", "REAL")
-        _ensure_column(conn, "pmt_essais", "source_criteres", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "definition_criteres", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "seuil_pmt_min_mm", "REAL")
-        _ensure_column(conn, "pmt_essais", "pourcentage_conformite_min", "REAL")
-        _ensure_column(conn, "pmt_essais", "nombre_essais", "INTEGER")
-        _ensure_column(conn, "pmt_essais", "pmt_moyenne_mm", "REAL")
-        _ensure_column(conn, "pmt_essais", "pmt_min_mm", "REAL")
-        _ensure_column(conn, "pmt_essais", "pmt_max_mm", "REAL")
-        _ensure_column(conn, "pmt_essais", "pmt_ecart_type_mm", "REAL")
-        _ensure_column(conn, "pmt_essais", "pourcentage_valeurs_conformes", "REAL")
-        _ensure_column(conn, "pmt_essais", "nombre_points_conformes", "INTEGER")
-        _ensure_column(conn, "pmt_essais", "nombre_points_non_conformes", "INTEGER")
-        _ensure_column(conn, "pmt_essais", "conclusion_excel_texte", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "conclusion_calculee", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "conclusion_finale", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "commentaire", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "signataire_nom", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "signataire_fonction", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "visa_texte", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "pmt_essais", "donnees_entete_json", "TEXT NOT NULL DEFAULT '{}'")
-        _ensure_column(conn, "pmt_essais", "donnees_synthese_json", "TEXT NOT NULL DEFAULT '{}'")
-
-        _ensure_column(conn, "alize_layers", "frequence", "REAL")
-        _ensure_column(conn, "alize_layers", "bibliotheque", "TEXT NOT NULL DEFAULT 'NF P98-086 2019'")
-        _ensure_column(conn, "alize_layers", "assise", "INTEGER NOT NULL DEFAULT 0")
-        _ensure_column(conn, "alize_layers", "meta_json", "TEXT NOT NULL DEFAULT '{}'")
-
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_echantillons_prelevement_id ON echantillons(prelevement_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_echantillons_intervention_id ON echantillons(intervention_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_interventions_prelevement_id ON interventions(prelevement_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_interventions_campagne_id ON interventions(campagne_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_prelevements_intervention_id ON prelevements(intervention_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_prelevements_point_terrain_id ON prelevements(point_terrain_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_prelevements_sondage_couche_id ON prelevements(sondage_couche_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_pmt_essais_import_uid ON pmt_essais(import_uid)")
-        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_pmt_essais_import_source_sheet ON pmt_essais(import_source_file, import_source_sheet)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_demandes_passation_source_id ON demandes(passation_source_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_passation_participants_passation ON passation_participants(passation_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_passation_perimeter_items_passation ON passation_perimeter_items(passation_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_passation_responsibility_items_passation ON passation_responsibility_items(passation_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_passation_startup_items_passation ON passation_startup_items(passation_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_passation_structured_needs_passation ON passation_structured_needs(passation_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_passation_demande_preparation_items_passation ON passation_demande_preparation_items(passation_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_passation_generated_demandes_passation ON passation_generated_demandes(passation_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_passation_generated_demandes_demande ON passation_generated_demandes(demande_id)")
-
-        _ensure_historical_sondage_prelevement_links(conn)
-
-        for code, nom, region, agence in DEFAULT_LABS:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO laboratoires (code, nom, region, actif)
-                VALUES (?, ?, ?, 1)
-                """,
-                (code, nom, region),
-            )
-
-        _ensure_column(conn, "laboratoires", "address", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "laboratoires", "report_header", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "laboratoires", "lat", "REAL")
-        _ensure_column(conn, "laboratoires", "lon", "REAL")
-        _ensure_column(conn, "laboratoires", "coords_updated_at", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "laboratoires", "responsable_email", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "laboratoires", "notes", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "laboratoires", "agence_code", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "qualite_equipment", "labo_code", "TEXT NOT NULL DEFAULT ''")
-        from app.services.metrology_migration import apply_metrology_phase1
-        apply_metrology_phase1(conn)
-        from app.services.norme_referentiel_migration import apply_norme_referentiel_schema
-        apply_norme_referentiel_schema(conn)
-        from app.services.equipment_inventory_reprise import apply_equipment_reprise_schema
-        apply_equipment_reprise_schema(conn)
-
-        for code, nom, region, agence in DEFAULT_LABS:
-            conn.execute(
-                """
-                UPDATE laboratoires
-                SET region = ?, agence_code = ?
-                WHERE upper(code) = ?
-                """,
-                (region, agence, code.upper()),
-            )
-        _seed_laboratoires_geo(conn)
-        _seed_laboratoires_rst_regions(conn)
-        _purge_obsolete_laboratoires(conn)
-        _seed_campaign_type_catalog(conn)
-        _seed_intervention_type_catalog(conn)
-
-        conn.commit()
-
-    _apply_startup_lab_code_renames()
-    return path
+    if db_path is not None:
+        refuse_sqlite_reference(db_path)
+    assert_postgres_operational()
+    with connect_domain("core") as conn:
+        ensure_essai_lifecycle_schema(conn)
+    return get_db_path() if db_path is None else Path(db_path)
 
 
 def ensure_ralab4_schema(db_path: Path | None = None) -> Path:
-    """Alias legacy — préférer ensure_ralab5_schema()."""
+    """Alias histórico do nome RaLab4. Abre o schema PostgreSQL, não SQLite."""
     return ensure_ralab5_schema(db_path)
 
 
-def _seed_qsse_default_meetings(conn) -> None:
-    """Seed MVP: prochaine Réunion exploitation FNC (10/12/2026)."""
-    reference = "FNC-REU-2026-12"
-    existing = conn.execute(
-        "SELECT id FROM qsse_meetings WHERE reference = ? LIMIT 1",
-        (reference,),
-    ).fetchone()
-    if existing:
-        return
-    conn.execute(
-        """
-        INSERT INTO qsse_meetings (
-            reference, title, meeting_type, statut,
-            date_debut, date_fin, lieu, labo_code, organisateur,
-            ordre_du_jour, notes, source_year
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            reference,
-            "Réunion exploitation FNC",
-            "exploitation",
-            "Planifie",
-            "2026-12-10",
-            "2026-12-10",
-            "",
-            "",
-            "QSSE",
-            "Revue FNC ouvertes, coûts, REX, plan d'actions exploitation",
-            "Prochaine réunion exploitation FNC — créée automatiquement (MVP planning QSSE).",
-            2026,
-        ),
+def _ensure_ralab5_schema_sqlite_historical(db_path: Path | None = None) -> Path:
+    """DDL SQLite histórico. Não é chamado pelo runtime PostgreSQL."""
+    from app.core.db_engine import PostgresAccessError
+
+    raise PostgresAccessError(
+        "O DDL SQLite histórico não é utilizado. RaLab5-Beta exige PostgreSQL."
     )
 
 
 def ensure_qsse_schema(db_path: Path | None = None) -> Path:
-    path = db_path or get_qsse_db_path()
-    from app.core.db_engine import PostgresAccessError, selected_engine
+    from app.core.db_engine import PostgresAccessError, refuse_sqlite_reference
+    from app.core.domain_connection import relation_exists
 
-    if selected_engine() == "postgres":
-        from app.core.domain_connection import relation_exists
-
-        with connect_qsse_db(path) as conn:
-            if not relation_exists(conn, "qsse_records"):
-                raise PostgresAccessError("O schema qsse não contém qsse_records.")
-        return path
-    with connect_qsse_db(path) as conn:
-        conn.executescript(QSSE_IMPORT_DDL)
-        _seed_qsse_default_meetings(conn)
-        conn.commit()
-    return path
+    if db_path is not None:
+        refuse_sqlite_reference(db_path)
+    with connect_qsse_db() as conn:
+        if not relation_exists(conn, "qsse_records"):
+            raise PostgresAccessError("O schema qsse não contém qsse_records.")
+    return get_qsse_db_path()
 
 
 def list_laboratoires(db_path: Path | None = None) -> list[dict]:
     from app.repositories.laboratoires_repository import LaboratoiresRepository
 
     ensure_ralab5_schema(db_path)
-    return [_laboratoire_to_dict(row) for row in LaboratoiresRepository(db_path).list_all()]
+    return [_laboratoire_to_dict(row) for row in LaboratoiresRepository().list_all()]
 
 
 def _laboratoire_to_dict(row) -> dict:

@@ -1,4 +1,11 @@
 import RapportLaboShell, { formatNumber, valueOrEmpty } from '@/components/rapports/RapportLaboShell'
+import GRChart from '@/components/essais/GRChart'
+
+function granulometryRows(res) {
+  if (Array.isArray(res?.tamis_global) && res.tamis_global.length) return res.tamis_global
+  if (Array.isArray(res?.tamis) && res.tamis.length) return res.tamis
+  return []
+}
 
 export default function RapportGrPage() {
   return (
@@ -31,7 +38,7 @@ export default function RapportGrPage() {
                 </tr>
               </thead>
               <tbody>
-                {(Array.isArray(res?.tamis_global) && res.tamis_global.length ? res.tamis_global : (res?.tamis || [])).map((row, index) => (
+                {granulometryRows(res).map((row, index) => (
                   <tr key={row.d ?? index}>
                     <td>{formatNumber(row.d)}</td>
                     <td>{formatNumber(row.retained_g ?? row.r)}</td>
@@ -39,11 +46,18 @@ export default function RapportGrPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+              </table>
+            </section>
+          <section className="rapport-section rapport-gr-chart">
+            <h2>3/ <span>COURBE GRANULOMETRIQUE</span></h2>
+            <GRChart
+              calcs={granulometryRows(res)}
+              emptyLabel="Données granulométriques insuffisantes pour tracer la courbe."
+            />
           </section>
           {Array.isArray(res?.equipment_snapshots?.tamis) && res.equipment_snapshots.tamis.length ? (
             <section className="rapport-section">
-              <h2>3/ <span>MATERIEL UTILISE</span></h2>
+              <h2>4/ <span>MATERIEL UTILISE</span></h2>
               <table className="rapport-table">
                 <thead>
                   <tr>

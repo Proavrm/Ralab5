@@ -448,7 +448,7 @@ export default function GranulometrieForm({ res, onChange, readOnly, essai = nul
               <FR label="Ms totale" value={res.ms_total != null ? `${res.ms_total} g` : cutoffGlobal.msTotal != null ? `${cutoffGlobal.msTotal} g` : null} />
             </div>
           </Card>
-          <SieveEquipmentSelect snapshots={sieveSnapshots} onChange={onSieves} gridOpenings={currentGridOpenings()} trialId={essai?.uid} readOnly />
+          <SieveEquipmentSelect snapshots={sieveSnapshots} onChange={onSieves} gridOpenings={currentGridOpenings()} trialId={essai?.uid} essaiUid={essai?.uid} echantillonId={essai?.echantillon_id} interventionId={essai?.intervention_id} readOnly />
           <Card title="Reconstitution globale">
             <div className="flex gap-2 mb-3 flex-wrap">
               {(res.passant_20 ?? cutoffGlobal.rows.find(x => Number(x.d) === 20)?.passant) != null && (
@@ -481,7 +481,7 @@ export default function GranulometrieForm({ res, onChange, readOnly, essai = nul
             <FR label="Ms (g)" value={res.ms ? `${res.ms} g` : null} />
             </div>
         </Card>
-        <SieveEquipmentSelect snapshots={sieveSnapshots} onChange={onSieves} gridOpenings={currentGridOpenings()} trialId={essai?.uid} readOnly />
+        <SieveEquipmentSelect snapshots={sieveSnapshots} onChange={onSieves} gridOpenings={currentGridOpenings()} trialId={essai?.uid} essaiUid={essai?.uid} echantillonId={essai?.echantillon_id} interventionId={essai?.intervention_id} readOnly />
         <Card title="Courbe granulométrique">
           <div className="flex gap-2 mb-3 flex-wrap">
             {p80 !== null && <div className="px-4 py-2 bg-[#eaf3de] border border-[#b5d88a] rounded text-center">
@@ -535,7 +535,7 @@ export default function GranulometrieForm({ res, onChange, readOnly, essai = nul
           <span className="text-[12px] text-text-muted">{GR_MODELES[modele].length} tamis de base</span>
         </div>
       </Card>
-      <SieveEquipmentSelect snapshots={sieveSnapshots} onChange={onSieves} gridOpenings={currentGridOpenings()} trialId={essai?.uid} readOnly={false} />
+      <SieveEquipmentSelect snapshots={sieveSnapshots} onChange={onSieves} gridOpenings={currentGridOpenings()} trialId={essai?.uid} essaiUid={essai?.uid} echantillonId={essai?.echantillon_id} interventionId={essai?.intervention_id} readOnly={false} />
 
       {modePreparation === 'directe' ? (
         <>

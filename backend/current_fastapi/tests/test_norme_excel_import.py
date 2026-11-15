@@ -7,7 +7,7 @@ from pathlib import Path
 
 from openpyxl import Workbook
 
-from app.core.database import connect_db, ensure_ralab5_schema
+from app.core.database import connect_db
 from app.services.norme_excel_import import apply_norme_plan, plan_norme_workbook
 
 WORKBOOK = Path(__file__).resolve().parents[3] / "storage" / "qualite" / "normes-import" / "normes-20261020-093719.xlsx"
@@ -63,11 +63,9 @@ def _workbook_bytes() -> bytes:
     return buffer.getvalue()
 
 
-def test_plan_groups_editions_without_writing(tmp_path, monkeypatch):
-    path = tmp_path / "normes.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    connection = connect_db(path)
+def test_plan_groups_editions_without_writing(db_path):
+    path = db_path
+    connection = connect_db()
     try:
         before = connection.execute("SELECT COUNT(*) FROM qualite_normes").fetchone()[0]
         plan = plan_norme_workbook(_workbook_bytes(), connection, source_name="exemple.xlsx")
@@ -106,11 +104,9 @@ def test_plan_groups_editions_without_writing(tmp_path, monkeypatch):
     assert all(alias["reference"] != "P 98 - 818 - 11" for alias in affinity["aliases"])
 
 
-def test_apply_is_idempotent_on_a_temporary_database(tmp_path, monkeypatch):
-    path = tmp_path / "normes.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    connection = connect_db(path)
+def test_apply_is_idempotent_on_a_temporary_database(db_path):
+    path = db_path
+    connection = connect_db()
     try:
         plan = plan_norme_workbook(_workbook_bytes(), connection, source_name="exemple.xlsx")
         first = apply_norme_plan(connection, plan)
@@ -147,15 +143,12 @@ def test_apply_is_idempotent_on_a_temporary_database(tmp_path, monkeypatch):
     assert standards == 0
 
 
-def test_document_location_can_change_without_losing_the_link(tmp_path, monkeypatch):
+def test_document_location_can_change_without_losing_the_link(db_path):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from api import qualite as qualite_api
 
-    path = tmp_path / "normes.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
     app = FastAPI()
     app.include_router(qualite_api.router, prefix="/api/qualite")
     client = TestClient(app)

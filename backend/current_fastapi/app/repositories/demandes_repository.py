@@ -55,7 +55,7 @@ class DemandesRepository:
     def _connect(self):
         from app.core.database import connect_domain
 
-        return connect_domain("reference", self.db_path)
+        return connect_domain("reference")
 
     def _ensure_db(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)

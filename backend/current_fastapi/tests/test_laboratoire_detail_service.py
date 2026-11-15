@@ -1,4 +1,5 @@
 from app.repositories.laboratoires_repository import LaboratoireRecord
+from app.repositories.org_repository import AgenceRecord, OrgRegionRecord
 from app.services.laboratoire_detail_service import build_laboratoire_detail
 from app.services.laboratoire_org_catalog import agence_for_lab, user_service_matches_lab
 
@@ -31,7 +32,22 @@ class _Row:
         return self._data[key]
 
 
-def test_user_service_matches_lab_scope() -> None:
+def _default_org_cache() -> dict:
+    return {
+        "regions": {"ARS": OrgRegionRecord(code="ARS", label="Auvergne-Rhône-Saône")},
+        "agences": {
+            "RA": AgenceRecord(code="RA", label="Rhône-Ain", region_code="ARS"),
+            "AUV": AgenceRecord(code="AUV", label="Auvergne", region_code="ARS"),
+        },
+        "lab_agence": {"SP": "RA", "PDC": "AUV"},
+    }
+
+
+def test_user_service_matches_lab_scope(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.services.laboratoire_org_catalog._load_org_cache",
+        _default_org_cache,
+    )
     assert user_service_matches_lab("SP", "SP", "ARS", "RA")
     assert user_service_matches_lab("PDC", "PDC", "ARS", "AUV")
     assert user_service_matches_lab("RA", "SP", "ARS", "RA")
@@ -66,6 +82,10 @@ def test_equipment_stats_keeps_the_opened_laboratory(monkeypatch) -> None:
 
 
 def test_build_laboratoire_detail_staff_and_scope(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.services.laboratoire_org_catalog._load_org_cache",
+        _default_org_cache,
+    )
     users = [
         _Row(
             email="chef.sp@example.com",

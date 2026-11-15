@@ -21,12 +21,16 @@ from datetime import date, datetime
 from typing import Optional
 from app.core.database import ensure_ralab4_schema, get_db_path
 from app.core.essai_reference import build_essai_reference_from_row
-from app.services.feuille_rapport_validation_service import (
-    LOCKED_RAPPORT_STATUSES,
-    assert_feuille_rapport_editable,
-    is_feuille_rapport_locked,
-    parse_resultats_payload,
+from app.services.essai_lifecycle import (
+    KIND_ESSAI,
+    assert_subject_writable,
+    is_subject_locked,
+    merge_lifecycle_payload_fields,
+    public_lifecycle,
+    touch_working_copy,
 )
+from app.services.feuille_rapport_validation_service import parse_resultats_payload
+from app.services.essai_labo_context import EquipmentLabMismatch, assert_trial_equipment_lab
 from app.services.work_assignment_service import sync_essai_assignment
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -127,13 +131,14 @@ class EssaiUpdate(BaseModel):
     operateur: Optional[str] = None
     observations: Optional[str] = None
     source_label: Optional[str] = None
+    write_generation: Optional[int] = None
 
 
 def _conn():
     from app.core.database import connect_domain
 
-    ensure_ralab4_schema(DB_PATH)
-    conn = connect_domain("core", DB_PATH)
+    ensure_ralab4_schema()
+    conn = connect_domain("core")
     _ensure_essais_result_columns(conn)
     return conn
 
@@ -141,8 +146,8 @@ def _conn():
 def _sample_conn():
     from app.core.database import connect_domain
 
-    ensure_ralab4_schema(DB_PATH)
-    return connect_domain("core", DB_PATH)
+    ensure_ralab4_schema()
+    return connect_domain("core")
 
 
 def _normalize_intervention_link_id(intervention_id: Optional[int], intervention_reelle_id: Optional[int]):
@@ -232,7 +237,9 @@ def _resolve_echantillon_links(
 
 
 def _ensure_essais_result_columns(conn: sqlite3.Connection) -> None:
-    cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(essais)").fetchall()}
+    from app.core.domain_connection import table_columns
+
+    cols = table_columns(conn, "essais")
     if "resultat_principal" not in cols:
         conn.execute("ALTER TABLE essais ADD COLUMN resultat_principal REAL")
     if "resultat_unite" not in cols:
@@ -1078,7 +1085,7 @@ def _sync_intervention_essais(conn: sqlite3.Connection, intervention_id: int) ->
             )
             continue
 
-        if is_feuille_rapport_locked(parse_resultats_payload(existing["resultats"])) or str(existing["statut"] or "").strip() in LOCKED_RAPPORT_STATUSES:
+        if is_subject_locked(conn, KIND_ESSAI, int(existing["id"])):
             continue
 
         existing_resultats = str(existing["resultats"] or "").strip()
@@ -1307,7 +1314,7 @@ def create_echantillon(body: EchantillonCreate):
                 _fmt(body.date_reception_labo), body.observations, now, now,
             ),
         )
-        uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        uid = conn.execute("SELECT lastval()").fetchone()[0]
     return get_echantillon(int(uid))
 
 
@@ -1537,6 +1544,7 @@ def get_essai(uid: int):
         data["resultat_principal"] = rp
         data["resultat_unite"] = ru
         data["resultat_label"] = rl
+        data.update(public_lifecycle(KIND_ESSAI, data))
     return _row(data)
 
 
@@ -1557,6 +1565,15 @@ def create_essai(body: EssaiCreate):
             echantillon_id=parent_id if parent_kind == "echantillon" else None,
             intervention_id=parent_id if parent_kind == "intervention" else None,
         )
+        try:
+            assert_trial_equipment_lab(
+                conn,
+                body.resultats,
+                echantillon_id=body.echantillon_id,
+                intervention_id=body.intervention_id,
+            )
+        except EquipmentLabMismatch as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         rp, ru, rl = _compute_result_summary(
             body.essai_code,
             body.type_essai,
@@ -1580,7 +1597,7 @@ def create_essai(body: EssaiCreate):
                 rp, ru, rl, now, now,
             ),
         )
-        uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        uid = conn.execute("SELECT lastval()").fetchone()[0]
         assignment_row = conn.execute(
             """
             SELECT
@@ -1636,6 +1653,7 @@ def update_essai(uid: int, body: EssaiUpdate):
     for key in ("date_debut", "date_fin"):
         if key in fields and isinstance(fields[key], date):
             fields[key] = fields[key].isoformat()
+    expected_generation = fields.pop("write_generation", None)
     with _conn() as conn:
         current = conn.execute(
             "SELECT essai_code, type_essai, resultats, echantillon_id, intervention_id, operateur, statut FROM essais WHERE id = ?",
@@ -1643,15 +1661,30 @@ def update_essai(uid: int, body: EssaiUpdate):
         ).fetchone()
         if not current:
             raise HTTPException(404, f"Essai #{uid} introuvable")
-        assert_feuille_rapport_editable(
-            parse_resultats_payload(current["resultats"]),
+        assert_subject_writable(
+            conn,
+            KIND_ESSAI,
+            uid,
             action="modifier cet essai",
+            expected_generation=expected_generation,
         )
-        if str(current["statut"] or "").strip() in LOCKED_RAPPORT_STATUSES:
-            raise HTTPException(status_code=409, detail="Essai protégé. Le résultat historique n'a pas été modifié.")
         essai_code = fields.get("essai_code", current["essai_code"])
         type_essai = fields.get("type_essai", current["type_essai"])
         resultats_raw = fields.get("resultats", current["resultats"])
+        if "resultats" in fields:
+            fields["resultats"] = merge_lifecycle_payload_fields(fields["resultats"], current["resultats"])
+            resultats_raw = fields["resultats"]
+            try:
+                assert_trial_equipment_lab(
+                    conn,
+                    resultats_raw,
+                    previous_payload=current["resultats"],
+                    essai_uid=uid,
+                    echantillon_id=current["echantillon_id"],
+                    intervention_id=current["intervention_id"],
+                )
+            except EquipmentLabMismatch as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         rp, ru, rl = _compute_result_summary(
             essai_code,
             type_essai,
@@ -1687,6 +1720,7 @@ def update_essai(uid: int, body: EssaiUpdate):
             raise HTTPException(404, f"Essai #{uid} introuvable")
         _require_essai_module_for_parent(conn, demande_id, echantillon_id=current["echantillon_id"], intervention_id=current["intervention_id"])
         conn.execute(f"UPDATE essais SET {clause} WHERE id = ?", list(fields.values()) + [uid])
+        touch_working_copy(conn, KIND_ESSAI, uid)
         assignment_row = conn.execute(
             """
             SELECT
@@ -1726,6 +1760,7 @@ def delete_essai(uid: int):
         if not current:
             raise HTTPException(404, f"Essai #{uid} introuvable")
         _require_essai_module_for_parent(conn, demande_id, echantillon_id=current["echantillon_id"], intervention_id=current["intervention_id"])
+        assert_subject_writable(conn, KIND_ESSAI, uid, action="supprimer cet essai")
         cur = conn.execute("DELETE FROM essais WHERE id = ?", (uid,))
     if not cur.rowcount:
         raise HTTPException(404, f"Essai #{uid} introuvable")

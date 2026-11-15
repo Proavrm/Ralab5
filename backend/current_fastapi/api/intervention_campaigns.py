@@ -107,8 +107,8 @@ class InterventionCampaignUpdate(BaseModel):
 def _conn():
     from app.core.database import connect_domain
 
-    ensure_ralab4_schema(DB_PATH)
-    return connect_domain("core", DB_PATH)
+    ensure_ralab4_schema()
+    return connect_domain("core")
 
 
 def _next_reference(conn: sqlite3.Connection, demande_id: int) -> str:
@@ -216,7 +216,7 @@ def create_intervention_campaign(body: InterventionCampaignCreate):
                 now,
             ),
         )
-        uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        uid = conn.execute("SELECT lastval()").fetchone()[0]
         row = conn.execute("SELECT * FROM campagnes WHERE id = ?", (uid,)).fetchone()
     return _to_dict(row)
 

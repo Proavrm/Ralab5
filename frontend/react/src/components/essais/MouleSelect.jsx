@@ -1,6 +1,9 @@
 import { TrialEquipmentSelect } from '@/components/essais/TrialEquipmentSelect'
 
-export function MouleSelect({ value, snapshot = null, onSelect, disabled, placeholder = 'Choisir…' }) {
+export function MouleSelect({
+  value, snapshot = null, onSelect, disabled, placeholder = 'Choisir…',
+  essaiUid = '', echantillonId = null, interventionId = null,
+}) {
   return (
     <TrialEquipmentSelect
       role="moule"
@@ -8,6 +11,9 @@ export function MouleSelect({ value, snapshot = null, onSelect, disabled, placeh
       snapshot={snapshot}
       disabled={disabled}
       placeholder={placeholder}
+      essaiUid={essaiUid}
+      echantillonId={echantillonId}
+      interventionId={interventionId}
       technicalKeys={['m_tare', 'volume_cm3']}
       onSelect={(choice) => {
         if (!choice) {
@@ -28,7 +34,10 @@ export function MouleSelect({ value, snapshot = null, onSelect, disabled, placeh
   )
 }
 
-export function AnnauSelect({ value, snapshot = null, onSelect, disabled, placeholder = 'Anneau…' }) {
+export function AnnauSelect({
+  value, snapshot = null, onSelect, disabled, placeholder = 'Anneau…',
+  essaiUid = '', echantillonId = null, interventionId = null,
+}) {
   return (
     <TrialEquipmentSelect
       role="anneau"
@@ -36,6 +45,9 @@ export function AnnauSelect({ value, snapshot = null, onSelect, disabled, placeh
       snapshot={snapshot}
       disabled={disabled}
       placeholder={placeholder}
+      essaiUid={essaiUid}
+      echantillonId={echantillonId}
+      interventionId={interventionId}
       technicalKeys={['facteur_k']}
       onSelect={(choice) => {
         if (!choice) {

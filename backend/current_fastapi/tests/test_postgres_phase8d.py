@@ -6,7 +6,14 @@ import json
 from app.core.domain_connection import open_domain, use_bound_connection
 from tests.test_postgres_operational import MARKER, SQLITE, _http, _postgres, _restore_sequences, _sequences, _signature
 from tests.test_postgres_phase7c import _login_headers, _post
-from tests.test_postgres_phase8b import _purge_phase8b, _upload, _xlsx
+from tests.test_postgres_phase8b import (
+    _assert_guard_unchanged,
+    _lifecycle_guard,
+    _purge_phase8b,
+    _upload,
+    _validate_report,
+    _xlsx,
+)
 
 SC_FILE = "zz-beta-8d-sc.xlsx"
 
@@ -32,7 +39,7 @@ def test_sync_and_sc_keep_historical_results(monkeypatch):
     )
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             status, affaire, raw = _post("/api/affaires", headers, {
@@ -99,18 +106,10 @@ def test_sync_and_sc_keep_historical_results(monkeypatch):
             status, consulted, raw = _http("GET", f"/api/essais/{essai_id}", headers=headers)
             assert status == 200 and consulted["resultat_label"] == "historique", raw[:300]
 
-            stored = json.loads(kept["resultats"])
-            stored["rapport_status"] = "Validé technique"
-            stored["validation_status"] = "Validé technique"
-            stored["report_status"] = "Validé technique"
-            core.execute(
-                """
-                UPDATE essais
-                SET resultats = ?, updated_at = '2099-08-08 08:08:08'
-                WHERE id = ?
-                """,
-                (json.dumps(stored), essai_id),
-            )
+            _validate_report(headers, f"ESSAI:{essai_id}", "WE historique")
+            essai_guard = _lifecycle_guard(core, "essais", essai_id)
+            assert essai_guard["lifecycle_status"] == "Validé technique"
+            assert essai_guard["current_immutable_revision_id"]
             core.execute(
                 "UPDATE interventions SET observations = ? WHERE id = ?",
                 (json.dumps({
@@ -129,13 +128,14 @@ def test_sync_and_sc_keep_historical_results(monkeypatch):
             ).fetchone()
             assert float(protected["resultat_principal"]) == 7.77
             assert protected["resultat_label"] == "historique"
-            assert protected["updated_at"] == "2099-08-08 08:08:08"
+            _assert_guard_unchanged(essai_guard, _lifecycle_guard(core, "essais", essai_id))
             status, _refused, raw = _http(
                 "PATCH", f"/api/essais/{essai_id}", headers=headers,
                 body=json.dumps({"resultats": json.dumps({"w_moyen": 3})}).encode(),
                 content_type="application/json",
             )
             assert status == 409, raw[:300]
+            _assert_guard_unchanged(essai_guard, _lifecycle_guard(core, "essais", essai_id))
 
             status, decision, raw = _http(
                 "POST", f"/api/rapports/validation/ESSAI:{essai_id}/status", headers=headers,
@@ -188,16 +188,9 @@ def test_sync_and_sc_keep_historical_results(monkeypatch):
             )
             assert status == 200 and repeated_sc["action"] == "unchanged", raw[:500]
             assert core.execute("SELECT COUNT(*) FROM feuilles_terrain WHERE code_feuille = 'SC'").fetchone()[0] == before_count
-            payload = json.loads(stored_sc["resultats_json"])
-            payload["rapport_status"] = "Validé technique"
-            core.execute(
-                """
-                UPDATE feuilles_terrain
-                SET statut = 'Validé technique', resultats_json = ?, updated_at = '2099-08-08 08:08:08'
-                WHERE id = ?
-                """,
-                (json.dumps(payload), feuille_id),
-            )
+            _validate_report(headers, f"SC:{feuille_id}", "SC historique")
+            sc_guard = _lifecycle_guard(core, "feuilles_terrain", feuille_id)
+            assert sc_guard["lifecycle_status"] == "Validé technique"
             status, _conflict, raw = _upload(
                 "/api/import-sc/materialize", headers, SC_FILE, changed,
                 {"affaire_rst_id": affaire["uid"], "affaire_reference": MARKER},
@@ -208,7 +201,7 @@ def test_sync_and_sc_keep_historical_results(monkeypatch):
                 (feuille_id,),
             ).fetchone()
             assert "7.77" in kept_sc["resultats_json"]
-            assert kept_sc["updated_at"] == "2099-08-08 08:08:08"
+            _assert_guard_unchanged(sc_guard, _lifecycle_guard(core, "feuilles_terrain", feuille_id))
             assert core.execute("SELECT COUNT(*) FROM feuilles_terrain WHERE code_feuille = 'SC'").fetchone()[0] == before_count
     finally:
         core.close()

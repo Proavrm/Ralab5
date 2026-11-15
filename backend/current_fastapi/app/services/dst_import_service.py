@@ -38,7 +38,9 @@ class DstImportService:
         excel_path = Path(excel_path)
         if selected_engine() == "postgres":
             return self._import_excel_postgres(excel_path, sheet_name)
-        return self._import_excel_sqlite(excel_path, sheet_name)
+        from app.core.db_engine import PostgresAccessError
+
+        raise PostgresAccessError("A importação DST recusa SQLite. O motor operacional é PostgreSQL.")
 
     def _import_excel_postgres(self, excel_path: Path, sheet_name: str) -> DstImportResult:
         from app.core.database import connect_domain
@@ -56,7 +58,7 @@ class DstImportService:
             raise ValueError("La colonne 'N° chrono' est absente du fichier Excel.")
 
         result = DstImportResult(total_rows=len(frame), sheet_name=sheet_name)
-        with connect_domain("reference", self.db_path) as conn:
+        with connect_domain("reference") as conn:
             assert_connection_is_disposable(conn)
             if not relation_exists(conn, self.table_name):
                 raise ValueError("A tabela DST não existe nesta base PostgreSQL.")
@@ -97,59 +99,15 @@ class DstImportService:
         return result
 
     def _import_excel_sqlite(self, excel_path: Path, sheet_name: str) -> DstImportResult:
-        if not excel_path.exists():
-            raise FileNotFoundError(f"Fichier Excel introuvable : {excel_path}")
+        from app.core.db_engine import PostgresAccessError
 
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-
-        df = pd.read_excel(excel_path, sheet_name=sheet_name)
-        df = self._normalize_df(df)
-
-        if "N° chrono" not in df.columns:
-            raise ValueError("La colonne 'N° chrono' est absente du fichier Excel.")
-
-        result = DstImportResult(total_rows=len(df), sheet_name=sheet_name)
-        result.db_created = not self.db_path.exists()
-
-        with sqlite3.connect(str(self.db_path)) as conn:
-            conn.row_factory = sqlite3.Row
-
-            if not self._table_exists(conn):
-                self._create_table(conn, df)
-                result.table_created = True
-
-            self._ensure_columns(conn, df)
-            db_columns  = self._get_columns(conn)
-            existing    = self._get_existing_by_chrono(conn)
-
-            for _, row in df.iterrows():
-                chrono = self._norm_cell(row.get("N° chrono"))
-                if not chrono:
-                    result.skipped += 1
-                    continue
-
-                payload = {col: self._norm_cell(row[col]) for col in db_columns if col in row.index}
-
-                if chrono in existing:
-                    self._update(conn, existing[chrono], payload)
-                    result.updated += 1
-                else:
-                    new_id = self._insert(conn, payload)
-                    result.inserted += 1
-                    if new_id:
-                        existing[chrono] = new_id
-
-            conn.commit()
-
-        return result
+        raise PostgresAccessError("A importação DST recusa SQLite. O motor operacional é PostgreSQL.")
 
     # ── helpers ────────────────────────────────
     def _table_exists(self, conn: sqlite3.Connection) -> bool:
-        cur = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-            (self.table_name,),
-        )
-        return cur.fetchone() is not None
+        from app.core.domain_connection import relation_exists
+
+        return relation_exists(conn, self.table_name)
 
     def _create_table(self, conn: sqlite3.Connection, df: pd.DataFrame) -> None:
         cols_sql = ['"id" INTEGER PRIMARY KEY AUTOINCREMENT']
@@ -174,8 +132,9 @@ class DstImportService:
         return [name for name in self._column_names(conn) if name != "id"]
 
     def _column_names(self, conn) -> list[str]:
-        cur = conn.execute(f"PRAGMA table_info({self._q(self.table_name)})")
-        return [str(row[1]) for row in cur.fetchall() if row[1]]
+        from app.core.domain_connection import table_columns
+
+        return sorted(table_columns(conn, self.table_name))
 
     def _existing_rows(self, conn, columns: list[str]) -> dict[str, dict[str, Any]]:
         quoted = ", ".join(self._q(column) for column in columns)

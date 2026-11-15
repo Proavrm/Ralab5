@@ -255,11 +255,14 @@ def _criterion_status(adm: float | None, calc: float | None, sens: str) -> tuple
 
 class CalculsRepository:
     def __init__(self, db_path: Path | None = None):
-        self.db_path = db_path or get_db_path()
-        ensure_ralab5_schema(self.db_path)
+        if db_path is not None:
+            from app.core.db_engine import refuse_sqlite_reference
+            refuse_sqlite_reference(db_path)
+        self.db_path = None
+        ensure_ralab5_schema()
 
     def _connect(self):
-        return connect_domain("core", self.db_path)
+        return connect_domain("core")
 
     def _next_reference(self, conn, type_calcul: str) -> str:
         year = datetime.utcnow().year
@@ -947,11 +950,9 @@ class CalculsRepository:
         return self.get(calculation_id)
 
     def _unlink_calcul_from_avis(self, conn, calculation_id: int) -> None:
-        tables = {
-            row[0]
-            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-        }
-        if "avis_instances" not in tables:
+        from app.core.domain_connection import relation_exists
+
+        if not relation_exists(conn, "avis_instances"):
             return
         rows = conn.execute(
             "SELECT id, linked_calcul_ids_json, contents_json FROM avis_instances"
@@ -1051,7 +1052,7 @@ class CalculsRepository:
         now = _now()
         with self._connect() as conn:
             conn.execute(
-                "INSERT OR IGNORE INTO alize_projects (calculation_id, updated_at) VALUES (?, ?)",
+                "INSERT INTO alize_projects (calculation_id, updated_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
                 (calculation_id, now),
             )
             sets = []

@@ -21,7 +21,7 @@
  *   'ID'   — Identification GTR (agrège les autres)
  * ─────────────────────────────────────────────────────────────────────────────
  */
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, feuillesTerrainApi } from '@/services/api'
@@ -38,6 +38,9 @@ import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/Fich
 import TeneurEnEauForm from '@/components/essais/TeneurEnEauForm'
 import GranulometrieForm from '@/components/essais/GranulometrieForm'
 import { sieveFinalizationBlock } from '@/lib/sieveBeforeUse'
+import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
+import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
+import { getFeuilleValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 import BleuMethyleneForm from '@/components/essais/BleuMethyleneForm'
 import LimitesAtterbergForm from '@/components/essais/LimitesAtterbergForm'
 import IdentificationGtrForm from '@/components/essais/IdentificationGtrForm'
@@ -191,11 +194,12 @@ function buildDisplayEssaiReference(essai, uid, isNew) {
 // TODO: adapter nb_det et structure selon le contexte (ex: Proctor = 5 points)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-function TeneurEnEau({ res, onChange, readOnly }) {
+function TeneurEnEau({ res, onChange, readOnly, essai = null }) {
   return (
     <TeneurEnEauForm
       res={res}
       readOnly={readOnly}
+      essai={essai}
       onChange={(values) => onChange(JSON.stringify(values))}
     />
   )
@@ -661,6 +665,7 @@ export default function EssaiPage() {
 
   function openEdit() {
     if (isNew) return
+    if (isRecordLocked(currentEssai, getFeuilleValidationInfo(currentEssai))) return
     setMetaForm(buildMetaFromEssai(currentEssai, initMeta))
     setResJson(essai.resultats || '{}')
     setEditing(true)
@@ -776,7 +781,11 @@ export default function EssaiPage() {
       }
     : essai
 
-  const editingMeta = editing
+  const validationInfo = useMemo(() => getFeuilleValidationInfo(currentEssai), [currentEssai])
+  const isLocked = isRecordLocked(currentEssai, validationInfo)
+  const canEdit = editing && !isLocked
+
+  const editingMeta = canEdit
     ? {
         statut: getStatusFromMeta({
           statut: metaForm.statut ?? currentEssai?.statut,
@@ -799,9 +808,9 @@ export default function EssaiPage() {
         : ''
   )
   const readOnlyDates = formatEssaiDateRange(currentEssai?.date_debut, currentEssai?.date_fin)
-  const displayStatus = editing ? editingMeta?.statut : getStatusFromMeta(currentEssai)
+  const displayStatus = canEdit ? editingMeta?.statut : getStatusFromMeta(currentEssai)
 
-  const res       = parseRes(editing ? (resJson ?? currentEssai?.resultats) : currentEssai?.resultats)
+  const res       = parseRes(canEdit ? (resJson ?? currentEssai?.resultats) : currentEssai?.resultats)
   const EssaiForm = ESSAI_FORMS[currentEssai?.essai_code] || ESSAI_FORMS[currentEssai?.code_essai]
 
   // Résultat principal à afficher dans le header (par type)
@@ -855,7 +864,7 @@ export default function EssaiPage() {
             🔗 Intervention
           </Button>
         ) : null}
-        {editing ? (
+        {canEdit ? (
           <>
             <Button onClick={() => {
               if (isNew) { navigateBackWithFallback(navigate, searchParams, fallbackReturnTo) }
@@ -866,7 +875,7 @@ export default function EssaiPage() {
             </Button>
             {saveError ? <span className="text-[12px] text-danger max-w-[280px]">{saveError}</span> : null}
           </>
-        ) : (
+        ) : isLocked ? null : (
           <Button size="sm" variant="primary" onClick={openEdit} tabIndex={0}>✏️ Modifier</Button>
         )}
       </FicheTopbar>
@@ -921,9 +930,26 @@ export default function EssaiPage() {
           </div>
         )}
 
+        {!isNew ? (
+          <>
+            <EssaiLifecycleBar
+              validation={validationInfo}
+              lifecycle={currentEssai}
+              reportId={uid ? `ESSAI:${uid}` : ''}
+              onReload={() => qc.invalidateQueries({ queryKey: ['essai', String(uid)] })}
+            />
+            <EssaiCorrectionBanner
+              validation={validationInfo}
+              essaiLabel={`essai ${String(currentEssai?.essai_code || currentEssai?.code_essai || '').toUpperCase() || 'labo'}`}
+              reportId={uid ? `ESSAI:${uid}` : ''}
+              onReload={() => qc.invalidateQueries({ queryKey: ['essai', String(uid)] })}
+            />
+          </>
+        ) : null}
+
         {/* Card infos — référence + échantillon */}
         <Card>
-          {editing ? (
+          {canEdit ? (
             <div className="grid grid-cols-3 gap-3">
               <FG label="Échantillon lié">
                 <Input value={currentEssai.ech_ref || currentEssai.echantillon_reference || currentEssai.intervention_reference || currentEssai.source_label || ''} readOnly className="text-text-muted" tabIndex={-1} />
@@ -1004,7 +1030,7 @@ export default function EssaiPage() {
 
         {/* Formulaire de saisie */}
         {EssaiForm ? (
-          <EssaiForm res={res} onChange={setResJson} readOnly={!editing} essai={currentEssai} />
+          <EssaiForm res={res} onChange={setResJson} readOnly={!canEdit} essai={currentEssai} />
         ) : (
           <Card>
             <div className="text-center py-6">

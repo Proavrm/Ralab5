@@ -94,6 +94,35 @@ export function buildStorageUrl(storedPath) {
   return `/api/storage/${encoded}`
 }
 
+/** Fetch an authenticated API file and return a blob: URL (revoke when done). */
+export async function fetchAuthorizedBlobUrl(url) {
+  const target = String(url || '').trim()
+  if (!target) return ''
+  const headers = {}
+  const token = getToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch(target, { headers, credentials: 'same-origin' })
+  if (res.status === 401) {
+    clearAuthSession()
+    window.location.href = '/login'
+    const expired = new Error('Session expirée')
+    expired.status = 401
+    throw expired
+  }
+  if (!res.ok) {
+    const message = res.status === 403
+      ? 'Accès refusé'
+      : res.status === 404
+        ? 'Fichier introuvable'
+        : `Photo ${res.status}`
+    const error = new Error(message)
+    error.status = res.status
+    throw error
+  }
+  const blob = await res.blob()
+  return URL.createObjectURL(blob)
+}
+
 /** Fetch a storage file with Bearer auth and return a blob: URL (revoke when done). */
 export async function fetchAuthorizedStorageBlobUrl(storedPath) {
   const url = buildStorageUrl(storedPath)
@@ -788,7 +817,20 @@ export const qualiteApi = {
       applyTypeGroup: (payload) => api.post('/qualite/equipment/type-qualification/apply', payload),
   },
   equipmentCandidates: {
-      list: (role, onDate = '') => api.get(`/qualite/equipment-candidates?role=${encodeURIComponent(role)}${onDate ? `&on_date=${encodeURIComponent(onDate)}` : ''}`),
+      list: (role, context = {}) => {
+          const params = new URLSearchParams({ role: String(role || '') })
+          const onDate = typeof context === 'string' ? context : context?.onDate
+          const essaiUid = typeof context === 'object' && context ? context.essaiUid : ''
+          const echantillonId = typeof context === 'object' && context ? context.echantillonId : null
+          const interventionId = typeof context === 'object' && context ? context.interventionId : null
+          const demandeId = typeof context === 'object' && context ? context.demandeId : null
+          if (onDate) params.set('on_date', onDate)
+          if (essaiUid) params.set('essai_uid', String(essaiUid))
+          if (echantillonId) params.set('echantillon_id', String(echantillonId))
+          if (interventionId) params.set('intervention_id', String(interventionId))
+          if (demandeId) params.set('demande_id', String(demandeId))
+          return api.get(`/qualite/equipment-candidates?${params.toString()}`)
+      },
   },
   equipmentOptions: {
       list: (params = {}) => {
@@ -1021,6 +1063,18 @@ export const rapportsValidationApi = {
   list: (params = {}) => api.get('/rapports/validation?' + new URLSearchParams(params)),
   updateStatus: (reportId, body) =>
     api.post(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/status`, body),
+  validate: (reportId, body) =>
+    api.post(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/validate`, body),
+  unlock: (reportId, body) =>
+    api.post(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/unlock`, body),
+  issue: (reportId, body) =>
+    api.post(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/issue`, body),
+  revisions: (reportId) =>
+    api.get(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/revisions`),
+  revision: (reportId, revisionNo) =>
+    api.get(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/revisions/${encodeURIComponent(String(revisionNo))}`),
+  diffRevisions: (reportId, leftNo, rightNo) =>
+    api.get(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/revisions/${encodeURIComponent(String(leftNo))}/diff/${encodeURIComponent(String(rightNo))}`),
   refreshPreview: (reportId) =>
     api.post(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/preview`, {}),
   getDossierEmails: (reportId) =>

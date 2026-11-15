@@ -5,8 +5,20 @@ import RapportFooter from '@/components/rapports/RapportFooter'
 import RapportHeader from '@/components/rapports/RapportHeader'
 import RapportToolbar from '@/components/rapports/RapportToolbar'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
+import RapportPrintMeta from '@/components/rapports/RapportPrintMeta'
+import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
 import { feuillesTerrainApi } from '@/services/api'
 import { resolveReturnTo } from '@/lib/detailNavigation'
+import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
+import {
+  buildValidationReportId,
+  formatRevisionDateFr,
+  hydrateFeuilleFromRevision,
+  isMissingHistoricalRevision,
+  isUnvalidatedStatus,
+  todayPrintDateFr,
+  useHistoricalReport,
+} from '@/lib/rapportRevision'
 import { useReportAutoPrint } from '@/lib/reportAutoPrint'
 import '@/styles/rapport-nge.css'
 import '@/styles/rapport-de.css'
@@ -43,6 +55,8 @@ export default function RapportTerrainShell({
   const params = useParams()
   const [searchParams] = useSearchParams()
   const normalizedCode = String(code || '').trim().toUpperCase()
+  const sourceFamily = String(searchParams.get('source_family') || searchParams.get('source_kind') || '').trim().toLowerCase()
+  const isLabEssaiIdentifier = sourceFamily === 'essai'
   const feuilleUid = String(
     params.essaiId
     || searchParams.get('feuille_uid')
@@ -50,6 +64,10 @@ export default function RapportTerrainShell({
     || searchParams.get('essai_id')
     || '',
   ).trim()
+  const reportId = isLabEssaiIdentifier
+    ? buildValidationReportId({ kind: 'essai', code: normalizedCode, subjectId: feuilleUid })
+    : buildValidationReportId({ kind: 'feuille', code: normalizedCode, subjectId: feuilleUid })
+  const historicalState = useHistoricalReport(searchParams, reportId)
   const returnTo = resolveReturnTo(
     searchParams,
     feuilleUid
@@ -60,12 +78,50 @@ export default function RapportTerrainShell({
   const [payload, setPayload] = useState({})
   const [loading, setLoading] = useState(Boolean(feuilleUid))
   const [error, setError] = useState('')
+  const [limitations, setLimitations] = useState([])
 
-  useReportAutoPrint(searchParams)
+  useReportAutoPrint(searchParams, !loading && !historicalState.loading && !historicalState.error)
 
   useEffect(() => {
     let cancelled = false
     async function load() {
+      if (isLabEssaiIdentifier) {
+        setFeuille(null)
+        setPayload({})
+        setLimitations([])
+        setError(
+          `Cet identifiant correspond à un essai laboratoire (${normalizedCode}), pas à une feuille de terrain. `
+          + 'Le rapport PL/PLD consulte uniquement les feuilles de terrain, sans créer de feuille fictive.',
+        )
+        setLoading(false)
+        return
+      }
+
+      if (historicalState.historical) {
+        if (historicalState.loading) {
+          setLoading(true)
+          return
+        }
+        if (historicalState.error || !historicalState.revision) {
+          setFeuille(null)
+          setPayload({})
+          setError(historicalState.error || `Version historique introuvable pour ${normalizedCode}.`)
+          setLimitations([])
+          setLoading(false)
+          return
+        }
+        const hydrated = hydrateFeuilleFromRevision(historicalState.revision)
+        const raw = hydrated?.payload && typeof hydrated.payload === 'object' ? hydrated.payload : {}
+        const unwrapped = unwrapPayload(raw, { essaiId: feuilleUid, feuille: hydrated, historical: true })
+        const notes = [...(historicalState.limitations || [])]
+        setFeuille(hydrated)
+        setPayload(unwrapped)
+        setLimitations(notes)
+        setError('')
+        setLoading(false)
+        return
+      }
+
       if (!feuilleUid) {
         setLoading(false)
         return
@@ -78,6 +134,8 @@ export default function RapportTerrainShell({
         const unwrapped = unwrapPayload(raw, { essaiId: feuilleUid, feuille: loaded })
         setFeuille(loaded)
         setPayload(computePayload(unwrapped))
+        setLimitations([])
+        setError('')
       } catch (err) {
         if (cancelled) return
         setError(err?.message || `Impossible de charger le rapport ${normalizedCode}.`)
@@ -87,13 +145,14 @@ export default function RapportTerrainShell({
     }
     load()
     return () => { cancelled = true }
-  }, [feuilleUid, normalizedCode])
+  }, [feuilleUid, normalizedCode, isLabEssaiIdentifier, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision])
 
   const headerDate = payload?.date_essai || payload?.header?.test_date || feuille?.date_feuille
   const siteTitle = payload?.partie_ouvrage
     || payload?.header?.site
     || payload?.header?.zone
     || payload?.section_controlee
+    || feuille?.chantier
     || ''
   const conclusion = conclusionFromPayload
     ? conclusionFromPayload(payload, feuille)
@@ -104,6 +163,19 @@ export default function RapportTerrainShell({
       functionName: 'Technicien',
       comments: typeof payload?.conclusion === 'string' ? payload.conclusion : (payload?.conclusion?.comments || ''),
     }
+  const unvalidated = !historicalState.historical && isUnvalidatedStatus(
+    feuille?.lifecycle_status || payload?.rapport_status || payload?.validation_status,
+  )
+  if (!loading && isMissingHistoricalRevision(historicalState)) {
+    return (
+      <RapportHistoricalUnavailable
+        error={historicalState.error || error}
+        revisionNo={historicalState.revisionNo}
+        reportReference={feuilleUid ? `${normalizedCode}-${feuilleUid}` : normalizedCode}
+        feuilleTarget={returnTo}
+      />
+    )
+  }
 
   return (
     <RapportPageShell
@@ -119,6 +191,14 @@ export default function RapportTerrainShell({
         {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
         <main className="rapport-page rapport-page-a4 rapport-de-page" id={`rapport-${normalizedCode.toLowerCase()}-printable`}>
           <div className="rapport-print-frame rapport-de-frame">
+            <RapportRevisionBanner
+              historical={historicalState.historical}
+              unvalidated={unvalidated}
+              revisionNo={historicalState.revisionNo}
+              validatedAt={historicalState.revision?.validated_at}
+              validatedBy={historicalState.revision?.validated_by_label || historicalState.revision?.validated_by_email}
+              limitations={limitations}
+            />
             <RapportHeader
               reportTypeLabel={`${normalizedCode} n°`}
               reportNumber={feuille?.reference || feuilleUid}
@@ -129,13 +209,18 @@ export default function RapportTerrainShell({
               subtitle={subtitle}
               standardLabel={standardLabel}
             />
-            {typeof children === 'function' ? children({ feuille, payload }) : children}
+            {typeof children === 'function' ? children({ feuille, payload, historical: historicalState.historical }) : children}
             <RapportConclusionBlock
               controlLabel={conclusion.controlLabel || 'Contrôle'}
               conformityLabel={conclusion.conformityLabel || ''}
               name={conclusion.name || ''}
               functionName={conclusion.functionName || ''}
               comments={conclusion.comments || ''}
+            />
+            <RapportPrintMeta
+              revisionNo={historicalState.revisionNo}
+              validatedAt={formatRevisionDateFr(historicalState.revision?.validated_at)}
+              printDate={todayPrintDateFr()}
             />
             <RapportFooter documentCode={documentCode} />
           </div>

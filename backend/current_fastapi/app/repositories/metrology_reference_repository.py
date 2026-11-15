@@ -25,7 +25,7 @@ _COLUMNS = (
 def _db():
     from app.core.database import connect_domain
 
-    return connect_domain("core", get_db_path())
+    return connect_domain("core")
 
 
 def _clean(value):

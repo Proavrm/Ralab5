@@ -17,10 +17,13 @@ from tests.test_postgres_phase7c import _login_headers, _post
 from tests.test_postgres_phase8b import (
     DE_FILE,
     PMT_FILE,
+    _assert_guard_unchanged,
     _de_workbook,
+    _lifecycle_guard,
     _purge_phase8b,
     _pmt_workbook,
     _upload,
+    _validate_report,
     _xlsx,
 )
 
@@ -49,7 +52,7 @@ def test_historical_results_stay_unchanged(monkeypatch):
     )
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             status, affaire, raw = _post("/api/affaires", headers, {
@@ -88,15 +91,10 @@ def test_historical_results_stay_unchanged(monkeypatch):
             assert after_get["resultats_json"] == consulted["resultats_json"]
             assert after_get["updated_at"] == consulted["updated_at"]
 
-            stored_json["rapport_status"] = "Validé technique"
-            core.execute(
-                """
-                UPDATE pmt_essais
-                SET statut = 'Validé technique', resultats_json = ?, updated_at = '2099-08-08 08:08:08'
-                WHERE id = ?
-                """,
-                (json.dumps(stored_json, ensure_ascii=False), pmt_id),
-            )
+            _validate_report(headers, f"PMT:{pmt_id}", "PMT historique")
+            guard = _lifecycle_guard(core, "pmt_essais", pmt_id)
+            assert guard["lifecycle_status"] == "Validé technique"
+            assert guard["current_immutable_revision_id"]
             protected_average = core.execute(
                 "SELECT pmt_moyenne_mm FROM pmt_essais WHERE id = ?",
                 (pmt_id,),
@@ -106,11 +104,12 @@ def test_historical_results_stay_unchanged(monkeypatch):
             )
             assert status == 200 and identical["imported"][0]["action"] == "unchanged", raw[:500]
             kept = core.execute(
-                "SELECT pmt_moyenne_mm, updated_at, statut FROM pmt_essais WHERE id = ?",
+                "SELECT pmt_moyenne_mm, updated_at, statut, lifecycle_status FROM pmt_essais WHERE id = ?",
                 (pmt_id,),
             ).fetchone()
             assert float(kept["pmt_moyenne_mm"]) == float(protected_average)
-            assert kept["updated_at"] == "2099-08-08 08:08:08"
+            assert kept["lifecycle_status"] == "Validé technique"
+            _assert_guard_unchanged(guard, _lifecycle_guard(core, "pmt_essais", pmt_id))
             status, conflict, raw = _upload(
                 "/api/import-essais-pmt/import-upload", headers, PMT_FILE, pmt_changed, {"sheet_name": "PMT1"},
             )
@@ -120,7 +119,7 @@ def test_historical_results_stay_unchanged(monkeypatch):
                 (pmt_id,),
             ).fetchone()
             assert float(kept["pmt_moyenne_mm"]) == float(protected_average)
-            assert kept["updated_at"] == "2099-08-08 08:08:08"
+            _assert_guard_unchanged(guard, _lifecycle_guard(core, "pmt_essais", pmt_id))
             status, _runtime, raw = _http(
                 "PUT", f"/api/pmt-essais/{pmt_id}/runtime-values", headers=headers,
                 body=json.dumps({"runtime_values": {"meta": {"observations": "ZZ-BETA"}, "points_rows": [{
@@ -129,6 +128,7 @@ def test_historical_results_stay_unchanged(monkeypatch):
                 content_type="application/json",
             )
             assert status == 409, raw[:300]
+            _assert_guard_unchanged(guard, _lifecycle_guard(core, "pmt_essais", pmt_id))
 
             status, de_imported, raw = _upload(
                 "/api/import-essais-de/import-sheet-upload", headers, DE_FILE, de_bytes,
@@ -152,27 +152,32 @@ def test_historical_results_stay_unchanged(monkeypatch):
 
             payload = json.loads(feuille_after["resultats_json"])
             payload["resume"]["moyenne_compacite_pct"] = 7.77
-            payload["rapport_status"] = "Validé technique"
             core.execute(
                 "UPDATE feuilles_terrain SET resultats_json = ? WHERE id = ?",
                 (json.dumps(payload, ensure_ascii=False), feuille_id),
             )
+            _validate_report(headers, f"DE:{feuille_id}", "DE historique")
+            feuille_guard = _lifecycle_guard(core, "feuilles_terrain", feuille_id)
+            assert feuille_guard["lifecycle_status"] == "Validé technique"
             status, repeated, raw = _upload(
                 "/api/import-essais-de/import-sheet-upload", headers, DE_FILE, de_bytes,
                 {"sheet_name": "ZZ-BETA-8B", "affaire_reference": MARKER},
             )
             assert status == 200 and repeated["created"]["terrain"] is False, raw[:500]
+            _assert_guard_unchanged(feuille_guard, _lifecycle_guard(core, "feuilles_terrain", feuille_id))
             status, _blocked, raw = _http(
                 "PUT", f"/api/feuilles-terrain/{feuille_id}", headers=headers,
                 body=json.dumps({"payload": {"resume": {"moyenne_compacite_pct": 1}}}).encode(),
                 content_type="application/json",
             )
             assert status == 409, raw[:300]
+            _assert_guard_unchanged(feuille_guard, _lifecycle_guard(core, "feuilles_terrain", feuille_id))
             status, de_conflict, raw = _upload(
                 "/api/import-essais-de/import-sheet-upload", headers, DE_FILE, de_changed,
                 {"sheet_name": "ZZ-BETA-8B", "affaire_reference": MARKER},
             )
             assert status == 409 and b"Conflit DE" in raw, raw[:400]
+            _assert_guard_unchanged(feuille_guard, _lifecycle_guard(core, "feuilles_terrain", feuille_id))
             kept_feuille = json.loads(core.execute(
                 "SELECT resultats_json FROM feuilles_terrain WHERE id = ?",
                 (feuille_id,),

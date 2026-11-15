@@ -64,7 +64,7 @@ class OrgRepository:
         bound = bound_connection()
         if bound is not None and getattr(bound, "domain", None) == "core":
             return bound
-        return open_domain("core", self.db_path)
+        return open_domain("core")
 
     def ensure_schema(self, conn: sqlite3.Connection) -> None:
         conn.executescript(ORG_DDL)
@@ -267,7 +267,7 @@ def _rename_security_service_code(old: str, new: str, security_db_path: Path | N
         return 0
 
     updated = 0
-    with open_domain("security", security_db_path) as conn:
+    with open_domain("security") as conn:
         tables = [
             str(row[0])
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")

@@ -164,6 +164,7 @@ export default function DeFeuilleWorksheet({
   equipmentOptions = [],
   equipmentLoading = false,
   equipmentError = '',
+  interventionId = null,
   onMetaChange,
   onRowChange,
   onAddRow,
@@ -227,6 +228,7 @@ export default function DeFeuilleWorksheet({
               role="gammadensimetre"
               value={meta.gammadensimetre || ''}
               snapshot={meta.equipment_snapshot || null}
+              interventionId={interventionId}
               onSelect={handleGammadensimetreChange}
               placeholder="Sélectionner un gammadensimètre"
             />

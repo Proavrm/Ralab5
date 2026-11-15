@@ -69,8 +69,8 @@ def _urg(ech: Optional[date]) -> str:
 def _conn():
     from app.core.database import connect_domain
 
-    ensure_ralab4_schema(DB_PATH)
-    return connect_domain("core", DB_PATH)
+    ensure_ralab4_schema()
+    return connect_domain("core")
 
 
 def _norm(value: Optional[str]) -> str:

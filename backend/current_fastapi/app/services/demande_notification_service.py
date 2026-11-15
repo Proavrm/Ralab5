@@ -37,7 +37,7 @@ def queue_mock_email(
             now,
         ),
     )
-    return int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+    return int(conn.execute("SELECT lastval()").fetchone()[0])
 
 
 def notify_demande_created_from_passation(

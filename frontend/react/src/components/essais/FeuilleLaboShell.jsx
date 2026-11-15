@@ -11,6 +11,9 @@ import {
 } from '@/lib/essaiFeuilleRoutes'
 import { api, essaisApi } from '@/services/api'
 import { sieveFinalizationBlock } from '@/lib/sieveBeforeUse'
+import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
+import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
+import { getFeuilleValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 
 const STAT_CLS = {
   Programmé: 'bg-[#e6f1fb] text-[#185fa5]',
@@ -139,7 +142,27 @@ export default function FeuilleLaboShell({
   const parentEchantillonUid = Number.parseInt(String(essai?.echantillon_id || echantillonId || ''), 10) || null
   const parentInterventionUid = Number.parseInt(String(essai?.intervention_id || interventionId || ''), 10) || null
   const childReturnTo = buildLocationTarget(location)
-  const displayStatus = editing ? getStatusFromMeta(metaForm) : getStatusFromMeta(essai || metaForm)
+  const validationInfo = useMemo(() => getFeuilleValidationInfo(essai), [essai])
+  const isLocked = isRecordLocked(essai, validationInfo)
+  const canEdit = editing && !isLocked
+  const reportId = essaiUid ? `ESSAI:${essaiUid}` : ''
+
+  async function reloadEssai() {
+    const currentUid = String(params.uid || '').trim()
+    if (!currentUid || currentUid === 'new') return
+    const loaded = await essaisApi.get(currentUid)
+    setEssai(loaded)
+    if (!resultsEdited.current) setRes(applyResultats(loaded?.resultats))
+    setMetaForm({
+      type_essai: loaded?.type_essai || typeEssai,
+      norme: loaded?.norme || norme,
+      statut: loaded?.statut || 'Programmé',
+      operateur: loaded?.operateur || '',
+      date_debut: toDateInputValue(loaded?.date_debut),
+      date_fin: toDateInputValue(loaded?.date_fin),
+    })
+  }
+  const displayStatus = canEdit ? getStatusFromMeta(metaForm) : getStatusFromMeta(essai || metaForm)
   const hero = heroFromResultats ? heroFromResultats(res) : null
   const readOnlyDates = formatEssaiDateRange(essai?.date_debut, essai?.date_fin)
   const currentEssai = essai || {
@@ -238,6 +261,7 @@ export default function FeuilleLaboShell({
   }
 
   function openEdit() {
+    if (isLocked) return
     resultsEdited.current = false
     setRes(applyResultats(essai?.resultats || res))
     setFormKey(`${essaiUid}-edit`)
@@ -336,7 +360,7 @@ export default function FeuilleLaboShell({
           </Button>
         ) : null}
         <Button size="sm" variant="secondary" onClick={openReport} tabIndex={0}>Imprimer / Rapport</Button>
-        {editing ? (
+        {canEdit ? (
           <>
             <Button onClick={() => {
               if (isNew && !essaiUid) navigateBackWithFallback(navigate, searchParams, fallbackReturnTo)
@@ -350,7 +374,7 @@ export default function FeuilleLaboShell({
               {saving ? '…' : '✓ Enregistrer'}
             </Button>
           </>
-        ) : (
+        ) : isLocked ? null : (
           <Button size="sm" variant="primary" onClick={openEdit} tabIndex={0}>✏️ Modifier</Button>
         )}
       </FicheTopbar>
@@ -361,8 +385,25 @@ export default function FeuilleLaboShell({
             <div className="rounded-lg border border-[#f0a0a0] bg-[#fcebeb] px-4 py-3 text-sm text-[#a32d2d]">{error}</div>
           ) : null}
 
+          {essaiUid ? (
+            <>
+              <EssaiLifecycleBar
+                validation={validationInfo}
+                lifecycle={essai}
+                reportId={reportId}
+                onReload={reloadEssai}
+              />
+              <EssaiCorrectionBanner
+                validation={validationInfo}
+                essaiLabel={`essai ${String(code || '').toUpperCase() || 'labo'}`}
+                reportId={reportId}
+                onReload={reloadEssai}
+              />
+            </>
+          ) : null}
+
           <Card>
-            {editing ? (
+            {canEdit ? (
               <div className="grid grid-cols-3 gap-3">
                 <FG label="Échantillon lié">
                   <Input value={currentEssai.ech_ref || currentEssai.echantillon_reference || currentEssai.intervention_reference || currentEssai.source_label || ''} readOnly className="text-text-muted" tabIndex={-1} />
@@ -421,8 +462,8 @@ export default function FeuilleLaboShell({
             key={formKey}
             res={res}
             onChange={handleFormChange}
-            readOnly={!editing}
-            essai={essai || { echantillon_id: hasEchantillon ? echantillonId : null, uid: essaiUid, designation: linkedEchantillon?.designation || '' }}
+            readOnly={!canEdit}
+            essai={essai || { echantillon_id: hasEchantillon ? echantillonId : null, intervention_id: hasIntervention ? interventionId : null, uid: essaiUid, designation: linkedEchantillon?.designation || '' }}
           />
         </div>
       </FicheMain>

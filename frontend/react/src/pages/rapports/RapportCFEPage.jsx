@@ -6,6 +6,15 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { essaisApi } from "@/services/api";
 import { resolveReturnTo } from "@/lib/detailNavigation";
+import RapportRevisionBanner from "@/components/rapports/RapportRevisionBanner";
+import RapportHistoricalUnavailable from "@/components/rapports/RapportHistoricalUnavailable";
+import {
+    buildValidationReportId,
+    hydrateEssaiFromRevision,
+    isMissingHistoricalRevision,
+    isUnvalidatedStatus,
+    useHistoricalReport,
+} from "@/lib/rapportRevision";
 import { parseEssaiResultats } from "@/lib/essaiFeuilleRoutes";
 import { readRapportEmbedParams } from "@/lib/rapportEmbedParams";
 
@@ -577,16 +586,42 @@ function RapportCFEPage({ report: reportFromProps }) {
     const params = useParams();
     const [searchParams] = useSearchParams();
     const essaiId = String(params.essaiId || searchParams.get("essai_id") || searchParams.get("source_uid") || "").trim();
+    const reportId = buildValidationReportId({ kind: "essai", code: "CFE", subjectId: essaiId });
+    const historicalState = useHistoricalReport(searchParams, reportId);
     const returnTo = resolveReturnTo(searchParams, essaiId ? `/modeles/cfe/${encodeURIComponent(essaiId)}` : "/modeles/cfe");
     const { isEmbed, hideToolbar } = readRapportEmbedParams(searchParams);
     const [loadedReport, setLoadedReport] = useState(null);
     const [loading, setLoading] = useState(Boolean(essaiId && /^\d+$/.test(essaiId)));
+    const [error, setError] = useState("");
 
     useEffect(() => {
         let cancelled = false;
         async function loadEssai() {
             if (reportFromProps) {
                 setLoadedReport(reportFromProps);
+                setLoading(false);
+                return;
+            }
+            if (historicalState.historical) {
+                if (historicalState.loading) {
+                    setLoading(true);
+                    return;
+                }
+                if (historicalState.error || !historicalState.revision) {
+                    setLoadedReport({ essai: { reference: "CFE" }, mesures: [] });
+                    setError(historicalState.error || "Version historique introuvable pour CFE.");
+                    setLoading(false);
+                    return;
+                }
+                const hydrated = hydrateEssaiFromRevision(historicalState.revision);
+                const fromSnapshot = reportFromResultats(hydrated?.resultats);
+                if (!fromSnapshot) {
+                    setLoadedReport({ essai: { reference: "CFE" }, mesures: [] });
+                    setError("Le snapshot de cette version ne contient pas de données CFE suffisantes.");
+                } else {
+                    setLoadedReport(fromSnapshot);
+                    setError("");
+                }
                 setLoading(false);
                 return;
             }
@@ -609,16 +644,32 @@ function RapportCFEPage({ report: reportFromProps }) {
         }
         loadEssai();
         return () => { cancelled = true; };
-    }, [essaiId, reportFromProps]);
+    }, [essaiId, reportFromProps, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision]);
 
     const report = useMemo(
-        () => reportFromProps || loadedReport || (essaiId ? { essai: { reference: "CFE" }, mesures: [] } : FALLBACK_REPORT),
-        [reportFromProps, loadedReport, essaiId],
+        () => {
+            if (reportFromProps) return reportFromProps
+            if (historicalState.historical) {
+                return loadedReport || { essai: { reference: "CFE" }, mesures: [] }
+            }
+            return loadedReport || (essaiId ? { essai: { reference: "CFE" }, mesures: [] } : FALLBACK_REPORT)
+        },
+        [reportFromProps, loadedReport, essaiId, historicalState.historical],
     );
-    const essai = report.essai || FALLBACK_REPORT.essai;
+    const essai = report.essai || (historicalState.historical ? { reference: "CFE" } : FALLBACK_REPORT.essai);
     const measures = getReportMeasures(report);
     const siteLines = splitSiteTitle(essai.chantier);
     const isConforme = essai.conformite_globale !== false;
+    if (!loading && isMissingHistoricalRevision(historicalState)) {
+        return (
+            <RapportHistoricalUnavailable
+                error={historicalState.error || error}
+                revisionNo={historicalState.revisionNo}
+                reportReference={essaiId ? `CFE-${essaiId}` : "CFE"}
+                feuilleTarget={returnTo}
+            />
+        );
+    }
 
     return (
         <div className={`rapport-cfe-shell${isEmbed ? ' rapport-page-shell-embedded' : ''}`}>
@@ -628,9 +679,19 @@ function RapportCFEPage({ report: reportFromProps }) {
                 <button type="button" onClick={() => navigate(returnTo)}>Retour</button>
                 <button type="button" onClick={() => window.print()}>Imprimer / PDF</button>
                 {loading ? <span>Chargement…</span> : null}
+                {error ? <span>{error}</span> : null}
                 {essaiId ? <span>Essai {essaiId}</span> : null}
             </div>
             ) : null}
+            <RapportRevisionBanner
+                historical={Boolean(historicalState.historical)}
+                unvalidated={!historicalState.historical && isUnvalidatedStatus(essai?.lifecycle_status || essai?.rapport_status)}
+                revisionNo={historicalState.revisionNo}
+                validatedAt={historicalState.revision?.validated_at}
+                validatedBy={historicalState.revision?.validated_by_label || historicalState.revision?.validated_by_email}
+                limitations={historicalState.limitations}
+                error={historicalState.error || error}
+            />
             <article className="rapport-cfe-page" aria-label="Rapport CFE">
                 <svg className="rapport-cfe-svg" viewBox="0 0 1191 1684" role="img" aria-label="Compte rendu CFE">
                     <rect x="0" y="0" width="1191" height="1684" fill="#ffffff" />

@@ -1,5 +1,13 @@
 import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
+import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
+import {
+  buildValidationReportId,
+  hydrateFeuilleFromRevision,
+  isMissingHistoricalRevision,
+  useHistoricalReport,
+} from '@/lib/rapportRevision'
 import RapportConclusionBlock from '@/components/rapports/RapportConclusionBlock'
 import RapportFooter from '@/components/rapports/RapportFooter'
 import RapportHeader from '@/components/rapports/RapportHeader'
@@ -19,13 +27,28 @@ function valueOrDash(value) {
 export default function TerrainEssaiRapportPage({ code: codeProp = 'FWD' }) {
   const [searchParams] = useSearchParams()
   const code = String(searchParams.get('essai_code') || codeProp || 'FWD').toUpperCase()
-  const essaiId = String(searchParams.get('essai_id') || 'draft').trim()
+  const essaiId = String(searchParams.get('essai_id') || searchParams.get('source_uid') || 'draft').trim()
+  const reportId = buildValidationReportId({ kind: 'feuille', code, subjectId: essaiId })
+  const historicalState = useHistoricalReport(searchParams, reportId)
   const config = useMemo(() => getTerrainEssaiConfig(code), [code])
-  const draft = useMemo(() => readTerrainDraft(code, essaiId), [code, essaiId])
-  useReportAutoPrint(searchParams)
+  const liveDraft = useMemo(() => readTerrainDraft(code, essaiId), [code, essaiId])
+  const draft = historicalState.historical && historicalState.revision
+    ? (hydrateFeuilleFromRevision(historicalState.revision).payload || {})
+    : liveDraft
+  useReportAutoPrint(searchParams, !historicalState.loading && !historicalState.error)
 
   if (!config) {
     return <div className="p-8 text-center">Rapport `{code}` indisponible.</div>
+  }
+
+  if (!historicalState.loading && isMissingHistoricalRevision(historicalState)) {
+    return (
+      <RapportHistoricalUnavailable
+        error={historicalState.error}
+        revisionNo={historicalState.revisionNo}
+        reportReference={`${config.code}-${essaiId}`}
+      />
+    )
   }
 
   const header = draft.header || {}
@@ -34,6 +57,14 @@ export default function TerrainEssaiRapportPage({ code: codeProp = 'FWD' }) {
     <RapportPageShell
       toolbar={<RapportToolbar reportReference={`${config.code}-${essaiId}`} />}
     >
+      <RapportRevisionBanner
+        historical={historicalState.historical}
+        revisionNo={historicalState.revisionNo}
+        validatedAt={historicalState.revision?.validated_at}
+        validatedBy={historicalState.revision?.validated_by_label || historicalState.revision?.validated_by_email}
+        limitations={historicalState.limitations}
+        error={historicalState.historical ? historicalState.error : ''}
+      />
       <RapportHeader
         reportTypeLabel={`${config.code} n°`}
         reportNumber={header.intervention_ref || essaiId}

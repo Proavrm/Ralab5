@@ -4,6 +4,7 @@ import {
   enableRapportDossierExport,
   printRapportDossier,
 } from '@/lib/rapportDossierExport'
+import { photosPendingInDocument } from '@/components/rapports/AuthorizedReportPhoto'
 
 export function useReportAutoPrint(searchParams, ready = true, options = {}) {
   const dossier = Boolean(options.dossier)
@@ -17,7 +18,16 @@ export function useReportAutoPrint(searchParams, ready = true, options = {}) {
       return undefined
     }
 
-    const timer = window.setTimeout(() => {
+    let cancelled = false
+    let attempts = 0
+
+    function tryPrint() {
+      if (cancelled) return
+      if (photosPendingInDocument() && attempts < 20) {
+        attempts += 1
+        window.setTimeout(tryPrint, 250)
+        return
+      }
       if (dossier) {
         printRapportDossier()
         return
@@ -28,9 +38,14 @@ export function useReportAutoPrint(searchParams, ready = true, options = {}) {
       } catch {
         // Le navigateur peut bloquer print() si la page n'est pas prête.
       }
-    }, 900)
+    }
 
-    return () => window.clearTimeout(timer)
+    const timer = window.setTimeout(tryPrint, 900)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
   }, [searchParams, ready, dossier])
 }
 

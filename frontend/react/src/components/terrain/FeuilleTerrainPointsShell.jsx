@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
+import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
 import { getFeuilleValidationInfo } from '@/lib/essaiValidation'
 import { resolveReturnTo } from '@/lib/detailNavigation'
 import { feuillesTerrainApi } from '@/services/api'
@@ -286,7 +287,27 @@ export default function FeuilleTerrainPointsShell({
             Feuille {normalizedCode} non enregistrée. Ouvrez une référence existante ou créez-la depuis une intervention.
           </div>
         ) : null}
-        <EssaiCorrectionBanner validation={validationInfo} essaiLabel={`essai ${normalizedCode}`} />
+        {uid ? (
+          <EssaiLifecycleBar
+            validation={validationInfo}
+            lifecycle={feuilleData}
+            reportId={`${normalizedCode}:${uid}`}
+            onReload={async () => {
+              const data = await feuillesTerrainApi.get(uid)
+              setFeuilleData(data)
+            }}
+          />
+        ) : null}
+        <EssaiCorrectionBanner
+          validation={validationInfo}
+          essaiLabel={`essai ${normalizedCode}`}
+          reportId={uid ? `${normalizedCode}:${uid}` : ''}
+          onReload={async () => {
+            if (!uid) return
+            const data = await feuillesTerrainApi.get(uid)
+            setFeuilleData(data)
+          }}
+        />
         {hero?.value != null ? (
           <div className="w-fit rounded-lg border border-[#b5d88a] bg-[#eaf3de] px-5 py-3 text-center">
             <div className="text-[26px] font-bold leading-none text-[#3b6d11]">{hero.value}</div>

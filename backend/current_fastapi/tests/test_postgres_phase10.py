@@ -57,7 +57,7 @@ def test_alize_reads_and_explicit_run_stay_on_postgres(monkeypatch):
     signatures = {table: _signature(table) for table in tables}
     projects_before = _pairs("alize_projects", "calculation_id, results_json")[1]
     headers = _login_headers()
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             status, affaire, raw = _post("/api/affaires", headers, {

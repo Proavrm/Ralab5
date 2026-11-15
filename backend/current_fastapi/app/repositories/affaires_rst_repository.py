@@ -16,7 +16,7 @@ class AffairesRstRepository:
     def _connect(self):
         from app.core.database import connect_domain
 
-        return connect_domain("core", self.db_path)
+        return connect_domain("core")
 
     # ── Lecture ───────────────────────────────────────────────────────────────
 
@@ -98,7 +98,7 @@ class AffairesRstRepository:
                 self._fmt(record.date_debut_travaux_prevue),
                 record.statut, record.statut_offre, record.responsable, now, now,
             ))
-            uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            uid = conn.execute("SELECT lastval()").fetchone()[0]
         return self.get_by_uid(uid)
 
     def update(self, uid: int, fields: dict) -> AffaireRstRecord:

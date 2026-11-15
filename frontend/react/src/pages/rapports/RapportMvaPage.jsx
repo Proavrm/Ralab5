@@ -6,10 +6,59 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { essaisApi } from "@/services/api";
 import { resolveReturnTo } from "@/lib/detailNavigation";
+import RapportRevisionBanner from "@/components/rapports/RapportRevisionBanner";
+import RapportHistoricalUnavailable from "@/components/rapports/RapportHistoricalUnavailable";
+import {
+    buildValidationReportId,
+    hydrateEssaiFromRevision,
+    isMissingHistoricalRevision,
+    isUnvalidatedStatus,
+    useHistoricalReport,
+} from "@/lib/rapportRevision";
 import { parseEssaiResultats } from "@/lib/essaiFeuilleRoutes";
 import { readRapportEmbedParams } from "@/lib/rapportEmbedParams";
 
 const MVA_STORAGE_KEY = "ralab5:mva:draft";
+
+const emptyMvaDraft = {
+    id: "historical",
+    header: {
+        chronoNumber: "",
+        affairNumber: "",
+        reportDate: "",
+        reportTitle: "",
+        laboratory: "",
+        operator: "",
+        sampleDate: "",
+        testDate: "",
+        productNature: "",
+        origin: "",
+        layer: ""
+    },
+    criteria: {
+        source: "",
+        definition: "",
+        voidsMinPct: "",
+        voidsMaxPct: ""
+    },
+    parameters: {
+        waterTemperatureC: "",
+        waterDensityKgM3: "",
+        paraffinDensityKgM3: "",
+        mvrKgM3: ""
+    },
+    specimens: [],
+    conclusion: {
+        controlType: "Contrôle",
+        manualStatus: "auto",
+        comment: ""
+    },
+    signature: {
+        name: "",
+        function: "",
+        visa: ""
+    }
+};
 
 const defaultMvaDraft = {
     id: "draft",
@@ -251,12 +300,12 @@ function mergeMvaDraft(parsed, fallback = defaultMvaDraft) {
     };
 }
 
-function draftFromResultats(raw) {
+function draftFromResultats(raw, fallback = defaultMvaDraft) {
     const parsed = parseEssaiResultats(raw);
     if (!parsed || (!parsed.header && !parsed.specimens && parsed.worksheet_kind !== "mva")) {
         return null;
     }
-    return mergeMvaDraft(parsed);
+    return mergeMvaDraft(parsed, fallback);
 }
 
 function readStoredDraft(uid) {
@@ -353,15 +402,43 @@ export default function RapportMvaPage() {
     const params = useParams();
     const [searchParams] = useSearchParams();
     const essaiId = String(params.essaiId || searchParams.get("essai_id") || searchParams.get("source_uid") || "").trim();
+    const reportId = buildValidationReportId({ kind: "essai", code: "MVA", subjectId: essaiId });
+    const historicalState = useHistoricalReport(searchParams, reportId);
     const returnTo = resolveReturnTo(searchParams, essaiId ? `/modeles/mva/${encodeURIComponent(essaiId)}` : "/modeles/mva");
     const { isEmbed, hideToolbar } = readRapportEmbedParams(searchParams);
-    const [draft, setDraft] = useState(() => readStoredDraft(essaiId));
+    const [draft, setDraft] = useState(() => (
+        historicalState.historical ? emptyMvaDraft : readStoredDraft(essaiId)
+    ));
     const [loading, setLoading] = useState(Boolean(essaiId && /^\d+$/.test(essaiId)));
     const [error, setError] = useState("");
 
     useEffect(() => {
         let cancelled = false;
         async function loadEssai() {
+            if (historicalState.historical) {
+                if (historicalState.loading) {
+                    setLoading(true);
+                    return;
+                }
+                if (historicalState.error || !historicalState.revision) {
+                    setError(historicalState.error || "Version historique introuvable pour MVA.");
+                    setDraft(emptyMvaDraft);
+                    setLoading(false);
+                    return;
+                }
+                const hydrated = hydrateEssaiFromRevision(historicalState.revision);
+                const fromSnapshot = draftFromResultats(hydrated?.resultats, emptyMvaDraft);
+                if (!fromSnapshot || !Array.isArray(fromSnapshot.specimens) || fromSnapshot.specimens.length === 0) {
+                    setDraft(emptyMvaDraft);
+                    setError("Le snapshot de cette version ne contient pas de données MVA suffisantes.");
+                } else {
+                    setDraft(fromSnapshot);
+                    setError("");
+                }
+                setLoading(false);
+                return;
+            }
+
             if (!essaiId || !/^\d+$/.test(essaiId)) {
                 setDraft(readStoredDraft(essaiId));
                 setLoading(false);
@@ -383,7 +460,7 @@ export default function RapportMvaPage() {
         }
         loadEssai();
         return () => { cancelled = true; };
-    }, [essaiId]);
+    }, [essaiId, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision]);
 
     const computed = useMemo(() => calculateMvaDraft(draft), [draft]);
     const printableRows = useMemo(() => buildPrintableRows(computed.rows, 5), [computed.rows]);
@@ -393,6 +470,16 @@ export default function RapportMvaPage() {
     const parameters = draft.parameters;
     const conclusion = draft.conclusion;
     const signature = draft.signature;
+    if (!loading && isMissingHistoricalRevision(historicalState)) {
+        return (
+            <RapportHistoricalUnavailable
+                error={historicalState.error || error}
+                revisionNo={historicalState.revisionNo}
+                reportReference={essaiId ? `MVA-${essaiId}` : "MVA"}
+                feuilleTarget={returnTo}
+            />
+        );
+    }
 
     return (
         <main className={`mva-exact-report-screen${isEmbed ? ' rapport-page-shell-embedded' : ''}`}>
@@ -412,6 +499,16 @@ export default function RapportMvaPage() {
                 </div>
             </div>
             ) : null}
+
+            <RapportRevisionBanner
+                historical={Boolean(historicalState.historical)}
+                unvalidated={!historicalState.historical && isUnvalidatedStatus(draft?.lifecycle_status || draft?.rapport_status)}
+                revisionNo={historicalState.revisionNo}
+                validatedAt={historicalState.revision?.validated_at}
+                validatedBy={historicalState.revision?.validated_by_label || historicalState.revision?.validated_by_email}
+                limitations={historicalState.limitations}
+                error={historicalState.error || error}
+            />
 
             <section className="mva-exact-page" aria-label="Rapport MVA imprimable">
                 <div className="mva-exact-header">

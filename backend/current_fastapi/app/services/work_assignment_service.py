@@ -160,7 +160,7 @@ def upsert_task_assignment(
                 now,
             ),
         )
-        assignment_uid = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+        assignment_uid = int(conn.execute("SELECT lastval()").fetchone()[0])
         _create_notification(
             conn,
             assignment_uid=assignment_uid,

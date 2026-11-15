@@ -3,6 +3,20 @@ import { qualiteApi } from '@/services/api'
 
 const ORDER = ['Utilisable', 'Utilisable avec avertissement', 'Non utilisable']
 
+function positiveId(value) {
+  const number = Number(value)
+  return Number.isInteger(number) && number > 0 ? number : null
+}
+
+export function trialContextFromEssai(essai) {
+  const uid = positiveId(essai?.uid)
+  return {
+    essaiUid: uid || '',
+    echantillonId: positiveId(essai?.echantillon_id),
+    interventionId: positiveId(essai?.intervention_id),
+  }
+}
+
 export function equipmentNoLongerUsable(snapshot, candidate) {
   if (!snapshot?.equipment_id || !candidate) return false
   return snapshot.verdict !== 'Non utilisable' && candidate.verdict === 'Non utilisable'
@@ -26,11 +40,23 @@ export function TrialEquipmentSelect({
   disabled = false,
   placeholder = 'Choisir…',
   technicalKeys = [],
+  essaiUid = '',
+  echantillonId = null,
+  interventionId = null,
 }) {
+  const resolvedEssaiUid = positiveId(essaiUid) || ''
+  const resolvedEchantillonId = positiveId(echantillonId)
+  const resolvedInterventionId = positiveId(interventionId)
+  const contextReady = Boolean(resolvedEssaiUid || resolvedEchantillonId || resolvedInterventionId)
   const { data: candidates = [], isLoading, error } = useQuery({
-    queryKey: ['equipment-candidates', role],
-    queryFn: () => qualiteApi.equipmentCandidates.list(role),
+    queryKey: ['equipment-candidates', role, resolvedEssaiUid, resolvedEchantillonId, resolvedInterventionId],
+    queryFn: () => qualiteApi.equipmentCandidates.list(role, {
+      essaiUid: resolvedEssaiUid,
+      echantillonId: resolvedEchantillonId,
+      interventionId: resolvedInterventionId,
+    }),
     staleTime: 60 * 1000,
+    enabled: contextReady,
   })
   const current = String(value || snapshot?.code || '').trim()
   const selected = candidates.find((item) => item.code === current || String(item.equipment_id) === current)
@@ -64,10 +90,10 @@ export function TrialEquipmentSelect({
       <select
         value={known || !current ? current : current}
         onChange={(event) => choose(event.target.value)}
-        disabled={disabled || isLoading}
+        disabled={disabled || isLoading || !contextReady}
         className="w-full px-2 py-1 border border-border rounded text-[12px] bg-bg outline-none focus:border-nge disabled:opacity-40"
       >
-        <option value="">{isLoading ? 'Chargement du parc…' : placeholder}</option>
+        <option value="">{!contextReady ? 'Contexte essai manquant' : isLoading ? 'Chargement du parc…' : placeholder}</option>
         {current && !known ? <option value={current}>{current} — valeur enregistrée</option> : null}
         {groups.map((group) => (
           <optgroup key={group.verdict} label={group.verdict}>

@@ -42,9 +42,8 @@ class DstRepository:
     def is_available(self) -> bool:
         from app.core.db_engine import selected_engine
 
-        if selected_engine() == "postgres":
-            return True
-        return self.db_path.exists() and self.db_path.is_file()
+        selected_engine()
+        return True
 
     def fetch_all(self, limit: int | None = 5000) -> list[DstRecord]:
         return self.search(search_text="", column_name=None, limit=limit)
@@ -153,7 +152,7 @@ class DstRepository:
     def _connect(self):
         from app.core.database import connect_domain
 
-        return connect_domain("reference", self.db_path)
+        return connect_domain("reference")
 
     @staticmethod
     def _quote(name: str) -> str:

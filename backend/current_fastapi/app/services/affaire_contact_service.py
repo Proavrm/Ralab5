@@ -1320,7 +1320,7 @@ class AffaireContactService:
             ("interventions", self._sync_interventions),
         )
 
-        with connect_domain("core", self._repo.db_path) as conn:
+        with connect_domain("core") as conn:
             self._purge_directory_noise(conn, affaire_rst_id)
             _normalize_stored_role_prefix_contacts(conn, affaire_rst_id)
             existing_index = _build_existing_contact_index(conn, affaire_rst_id)

@@ -69,48 +69,109 @@ export function buildValidationInfo({
     comment = '',
     reasons = [],
     history = [],
+    requestedBy = '',
+    requestedAt = '',
+    technicianReply = '',
+    technicianRepliedAt = '',
+    technicianRepliedBy = '',
+    reportId = '',
 } = {}) {
     const normalizedStatus = normalizeValidationStatus(status)
     const resolvedComment = String(comment || '').trim() || resolveCommentFromHistory(history)
     const resolvedReasons = formatCorrectionReasons(reasons)
     const isCorrection = isCorrectionRequested(normalizedStatus)
+    const requestedByLabel = String(requestedBy || '').trim()
+    const requestedAtValue = String(requestedAt || '').trim()
+    const technicianReplyValue = String(technicianReply || '').trim()
+    // Pedidos do circuito de lifecycle (autor/data/resposta). Comentários
+    // históricos em validation_comment não ativam um pedido visual.
+    const hasLifecycleRequest = Boolean(requestedByLabel || technicianReplyValue)
+    const hasNote = isCorrection || hasLifecycleRequest
 
     return {
         status: normalizedStatus,
-        comment: resolvedComment,
-        reasons: resolvedReasons,
+        comment: hasNote ? resolvedComment : '',
+        reasons: hasNote ? resolvedReasons : [],
         isCorrection,
-        hasNote: Boolean(resolvedComment) || resolvedReasons.length > 0 || isCorrection,
+        hasNote,
+        isCompletedCorrection: hasLifecycleRequest && !isCorrection,
+        requestedBy: requestedByLabel,
+        requestedAt: requestedAtValue,
+        technicianReply: technicianReplyValue,
+        technicianRepliedAt: String(technicianRepliedAt || '').trim(),
+        technicianRepliedBy: String(technicianRepliedBy || '').trim(),
+        reportId: String(reportId || '').trim(),
     }
 }
 
 export function getFeuilleValidationInfo(data) {
     const payload = data?.payload && typeof data.payload === 'object' ? data.payload : {}
-    const history = Array.isArray(payload.validation_history) ? payload.validation_history : []
+    const resultats = (() => {
+        if (data?.resultats && typeof data.resultats === 'object') return data.resultats
+        try {
+            const parsed = JSON.parse(data?.resultats || '')
+            return parsed && typeof parsed === 'object' ? parsed : {}
+        } catch {
+            return {}
+        }
+    })()
+    const history = Array.isArray(payload.validation_history)
+        ? payload.validation_history
+        : (Array.isArray(resultats.validation_history) ? resultats.validation_history : [])
 
     return buildValidationInfo({
-        status: payload.rapport_status
+        status: data?.lifecycle_status
+            || payload.rapport_status
             || payload.validation_status
             || payload.report_status
+            || resultats.rapport_status
             || data?.rapport_status
             || data?.validation_status
             || data?.statut
             || '',
-        comment: payload.validation_comment || data?.validation_comment || '',
-        reasons: payload.correction_reasons || data?.correction_reasons || [],
+        comment: payload.validation_comment || resultats.validation_comment || data?.validation_comment || '',
+        reasons: payload.correction_reasons || resultats.correction_reasons || data?.correction_reasons || [],
         history,
+        requestedBy: payload.correction_requested_by || resultats.correction_requested_by || data?.correction_requested_by || '',
+        requestedAt: payload.correction_requested_at || resultats.correction_requested_at || data?.correction_requested_at || '',
+        technicianReply: payload.technician_reply || resultats.technician_reply || data?.technician_reply || '',
+        technicianRepliedAt: payload.technician_replied_at || resultats.technician_replied_at || data?.technician_replied_at || '',
+        technicianRepliedBy: payload.technician_replied_by || resultats.technician_replied_by || data?.technician_replied_by || '',
     })
+}
+
+export function isRecordLocked(record, validation) {
+    if (record && (record.lifecycle_locked === true || record.lifecycle_locked === 1)) {
+        return true
+    }
+    return isFeuilleRapportLocked(validation)
 }
 
 export function getPmtValidationInfo(essai) {
     const history = Array.isArray(essai?.validation_history) ? essai.validation_history : []
 
     return buildValidationInfo({
-        status: essai?.statut || essai?.status || essai?.rapport_status || '',
+        status: essai?.lifecycle_status || essai?.statut || essai?.status || essai?.rapport_status || '',
         comment: essai?.validation_comment || essai?.validationComment || '',
         reasons: essai?.correction_reasons || essai?.correctionReasons || [],
         history,
+        requestedBy: essai?.correction_requested_by || '',
+        requestedAt: essai?.correction_requested_at || '',
+        technicianReply: essai?.technician_reply || '',
+        technicianRepliedAt: essai?.technician_replied_at || '',
+        technicianRepliedBy: essai?.technician_replied_by || '',
     })
+}
+
+export function canAuthorizationsAction(authorizations, actionCode, modules = ['laboratoire', 'affaires_rst']) {
+    if (!authorizations) return false
+    if (authorizations.full_control) return true
+    const cells = Array.isArray(authorizations.cells) ? authorizations.cells : []
+    return cells.some((cell) => (
+        Boolean(cell?.allowed)
+        && modules.includes(String(cell.module_code || ''))
+        && String(cell.action_code || '') === actionCode
+    ))
 }
 
 export function buildEssaiTarget(report) {

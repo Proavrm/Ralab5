@@ -5,10 +5,22 @@ import RapportFooter from '@/components/rapports/RapportFooter'
 import RapportHeader from '@/components/rapports/RapportHeader'
 import RapportToolbar from '@/components/rapports/RapportToolbar'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
+import RapportPrintMeta from '@/components/rapports/RapportPrintMeta'
+import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
 import { parseRes } from '@/components/essais/essaiFormUi'
 import { essaisApi } from '@/services/api'
 import { resolveReturnTo } from '@/lib/detailNavigation'
 import { buildLaboratoryHeaderLine, buildRapportSiteTitle } from '@/lib/rapportLabHeader'
+import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
+import {
+  buildValidationReportId,
+  formatRevisionDateFr,
+  hydrateEssaiFromRevision,
+  isMissingHistoricalRevision,
+  isUnvalidatedStatus,
+  todayPrintDateFr,
+  useHistoricalReport,
+} from '@/lib/rapportRevision'
 import { useReportAutoPrint } from '@/lib/reportAutoPrint'
 import '@/styles/rapport-nge.css'
 import '@/styles/rapport-de.css'
@@ -42,6 +54,8 @@ export default function RapportLaboShell({
   const params = useParams()
   const [searchParams] = useSearchParams()
   const essaiId = String(params.essaiId || searchParams.get('essai_id') || searchParams.get('source_uid') || '').trim()
+  const reportId = buildValidationReportId({ kind: 'essai', code, subjectId: essaiId })
+  const historicalState = useHistoricalReport(searchParams, reportId)
   const returnTo = resolveReturnTo(searchParams, essaiId ? `/modeles/${code.toLowerCase()}/${encodeURIComponent(essaiId)}` : `/modeles/${code.toLowerCase()}`)
   const [essai, setEssai] = useState(null)
   const [res, setRes] = useState({})
@@ -49,11 +63,33 @@ export default function RapportLaboShell({
   const [loading, setLoading] = useState(Boolean(essaiId && /^\d+$/.test(essaiId)))
   const [error, setError] = useState('')
 
-  useReportAutoPrint(searchParams)
+  useReportAutoPrint(searchParams, !loading && !historicalState.loading && !historicalState.error)
 
   useEffect(() => {
     let cancelled = false
     async function load() {
+      if (historicalState.historical) {
+        if (historicalState.loading) {
+          setLoading(true)
+          return
+        }
+        if (historicalState.error || !historicalState.revision) {
+          setEssai(null)
+          setRes({})
+          setLabs([])
+          setError(historicalState.error || `Version historique introuvable pour ${code}.`)
+          setLoading(false)
+          return
+        }
+        const hydrated = hydrateEssaiFromRevision(historicalState.revision)
+        setEssai(hydrated)
+        setRes(parseRes(hydrated?.resultats))
+        setLabs([])
+        setError('')
+        setLoading(false)
+        return
+      }
+
       if (!essaiId || !/^\d+$/.test(essaiId)) {
         setLoading(false)
         return
@@ -76,6 +112,7 @@ export default function RapportLaboShell({
         setEssai(loaded)
         setRes(parseRes(loaded?.resultats))
         setLabs(Array.isArray(labsRaw) ? labsRaw : [])
+        setError('')
       } catch (err) {
         if (cancelled) return
         setError(err?.message || `Impossible de charger le rapport ${code}.`)
@@ -85,7 +122,7 @@ export default function RapportLaboShell({
     }
     load()
     return () => { cancelled = true }
-  }, [essaiId, code])
+  }, [essaiId, code, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision])
 
   const siteTitle = buildRapportSiteTitle({
     chantier: essai?.chantier,
@@ -93,12 +130,34 @@ export default function RapportLaboShell({
     designation: essai?.designation,
     reference: essai?.ech_ref || essai?.echantillon_reference,
   })
-  const laboratory = buildLaboratoryHeaderLine(essai?.labo_code || 'AUV', labs)
+  const laboratory = historicalState.historical
+    ? (historicalState.laboratoryLine || buildLaboratoryHeaderLine(essai?.labo_code || '', []))
+    : buildLaboratoryHeaderLine(essai?.labo_code || 'AUV', labs)
   const comments = valueOrEmpty(essai?.observations || res?.observations)
   const operateur = valueOrEmpty(essai?.operateur)
   const resolvedStandardLabel = typeof standardLabel === 'function'
-    ? standardLabel({ essai, res })
-    : standardLabel
+    ? standardLabel({ essai, res, historical: historicalState.historical })
+    : (historicalState.historical && essai?.norme
+      ? `(${essai.norme}${essai.norme_edition ? ` — ${essai.norme_edition}` : ''})`
+      : standardLabel)
+  const unvalidated = !historicalState.historical && isUnvalidatedStatus(essai?.lifecycle_status || essai?.rapport_status || res?.rapport_status)
+  if (!loading && isMissingHistoricalRevision(historicalState)) {
+    return (
+      <RapportHistoricalUnavailable
+        error={historicalState.error || error}
+        revisionNo={historicalState.revisionNo}
+        reportReference={essaiId ? `${code}-${essaiId}` : code}
+        feuilleTarget={returnTo}
+      />
+    )
+  }
+  const revisionMeta = {
+    historical: historicalState.historical,
+    revisionNo: historicalState.revisionNo,
+    validatedAt: historicalState.revision?.validated_at,
+    validatedBy: historicalState.revision?.validated_by_label || historicalState.revision?.validated_by_email,
+    limitations: historicalState.limitations,
+  }
 
   return (
     <RapportPageShell
@@ -114,6 +173,15 @@ export default function RapportLaboShell({
         {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
         <main className="rapport-page rapport-page-a4 rapport-de-page" id={`rapport-${code.toLowerCase()}-printable`}>
           <div className="rapport-print-frame rapport-de-frame rapport-annex-frame">
+            <RapportRevisionBanner
+              historical={historicalState.historical}
+              unvalidated={unvalidated}
+              revisionNo={revisionMeta.revisionNo}
+              validatedAt={revisionMeta.validatedAt}
+              validatedBy={revisionMeta.validatedBy}
+              limitations={revisionMeta.limitations}
+              error={historicalState.error}
+            />
             <RapportHeader
               reportTypeLabel={`${code} n°`}
               reportNumber={essai?.reference || essai?.ech_ref || essaiId}
@@ -126,7 +194,7 @@ export default function RapportLaboShell({
               standardLabel={resolvedStandardLabel}
             />
             <div className="rapport-annex-body">
-              {typeof children === 'function' ? children({ essai, res }) : children}
+              {typeof children === 'function' ? children({ essai, res, historical: historicalState.historical, revisionMeta }) : children}
             </div>
             <RapportConclusionBlock
               controlLabel="Contrôle"
@@ -134,6 +202,11 @@ export default function RapportLaboShell({
               name={operateur}
               functionName="Technicien laboratoire"
               comments={comments}
+            />
+            <RapportPrintMeta
+              revisionNo={revisionMeta.revisionNo}
+              validatedAt={formatRevisionDateFr(revisionMeta.validatedAt)}
+              printDate={todayPrintDateFr()}
             />
             <RapportFooter documentCode={documentCode} />
           </div>

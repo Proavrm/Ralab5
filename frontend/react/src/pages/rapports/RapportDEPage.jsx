@@ -8,6 +8,17 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { feuillesTerrainApi } from "@/services/api";
 import RapportPageShell from "@/components/rapports/RapportPageShell";
+import RapportRevisionBanner from "@/components/rapports/RapportRevisionBanner";
+import RapportHistoricalUnavailable from "@/components/rapports/RapportHistoricalUnavailable";
+import RapportPrintMeta from "@/components/rapports/RapportPrintMeta";
+import {
+    buildValidationReportId,
+    formatRevisionDateFr,
+    hydrateFeuilleFromRevision,
+    isMissingHistoricalRevision,
+    todayPrintDateFr,
+    useHistoricalReport,
+} from "@/lib/rapportRevision";
 import {
     getWorkDocumentDE,
     listRapportModelDefinitionsDE,
@@ -192,7 +203,7 @@ function isWorkDeId(value) {
 }
 
 function useReportSourceDE(essaiId, searchParams) {
-    const [state, setState] = useState({ loading: false, error: "", source: null });
+    const [state, setState] = useState({ loading: false, error: "", source: null, historical: false, revision: null, limitations: [] });
     const mode = String(searchParams.get("mode") || "").trim().toLowerCase();
     const modeleBase = String(searchParams.get("modele_base") || "").trim().toUpperCase();
     const sourceKind = String(searchParams.get("source_kind") || "").trim().toLowerCase();
@@ -200,19 +211,48 @@ function useReportSourceDE(essaiId, searchParams) {
     const sourceFamily = String(searchParams.get("source_family") || "").trim().toLowerCase();
     const sourceUid = String(searchParams.get("source_uid") || "").trim();
     const resolvedId = String(sourceId || essaiId || "").trim();
+    const reportId = buildValidationReportId({ kind: "feuille", code: "DE", subjectId: sourceUid || resolvedId });
+    const historicalState = useHistoricalReport(searchParams, reportId);
 
     useEffect(() => {
+        if (historicalState.historical) {
+            if (historicalState.loading) {
+                setState({ loading: true, error: "", source: null, historical: true, revision: null, limitations: [] });
+                return undefined;
+            }
+            if (historicalState.error || !historicalState.revision) {
+                setState({
+                    loading: false,
+                    error: historicalState.error || "Version historique introuvable pour DE.",
+                    source: null,
+                    historical: true,
+                    revision: null,
+                    limitations: [],
+                });
+                return undefined;
+            }
+            setState({
+                loading: false,
+                error: "",
+                source: hydrateFeuilleFromRevision(historicalState.revision),
+                historical: true,
+                revision: historicalState.revision,
+                limitations: historicalState.limitations,
+            });
+            return undefined;
+        }
+
         const localModelBase = readLocalModelBaseDE();
         const isWorkMode = mode === "work";
         const isModelMode = !isWorkMode;
 
         if (isModelMode) {
-            setState({ loading: false, error: "", source: localModelBase });
+            setState({ loading: false, error: "", source: localModelBase, historical: false, revision: null, limitations: [] });
             return undefined;
         }
 
         let isCancelled = false;
-        setState({ loading: true, error: "", source: isWorkMode ? null : localModelBase });
+        setState({ loading: true, error: "", source: isWorkMode ? null : localModelBase, historical: false, revision: null, limitations: [] });
 
         const resolveRequest = async () => {
             if (sourceKind === "work_doc" || isWorkDeId(resolvedId)) {
@@ -261,7 +301,7 @@ function useReportSourceDE(essaiId, searchParams) {
         resolveRequest()
             .then((payload) => {
                 if (isCancelled) return;
-                setState({ loading: false, error: "", source: payload });
+                setState({ loading: false, error: "", source: payload, historical: false, revision: null, limitations: [] });
             })
             .catch(() => {
                 if (isCancelled) return;
@@ -269,13 +309,16 @@ function useReportSourceDE(essaiId, searchParams) {
                     loading: false,
                     error: "Données réelles non disponibles pour ce rapport DE.",
                     source: null,
+                    historical: false,
+                    revision: null,
+                    limitations: [],
                 });
             });
 
         return () => {
             isCancelled = true;
         };
-    }, [essaiId, mode, modeleBase, sourceKind, sourceId, sourceFamily, sourceUid, resolvedId]);
+    }, [essaiId, mode, modeleBase, sourceKind, sourceId, sourceFamily, sourceUid, resolvedId, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision, historicalState.limitations]);
 
     return state;
 }
@@ -384,7 +427,7 @@ export default function RapportDEPage() {
     const [searchParams] = useSearchParams();
     const mode = String(searchParams.get("mode") || "").trim().toLowerCase();
     const isWorkMode = mode === "work";
-    const { loading, error, source } = useReportSourceDE(essaiId, searchParams);
+    const { loading, error, source, historical, revision, limitations } = useReportSourceDE(essaiId, searchParams);
     useReportAutoPrint(searchParams, !loading && !error);
     const resolvedReport = useMemo(() => {
         const fallback = EMPTY_RUNTIME_FALLBACK;
@@ -502,6 +545,16 @@ export default function RapportDEPage() {
             onStatusChange={applyRapportStatus}
         />
     );
+
+    if (!loading && isMissingHistoricalRevision({ historical, loading, error, revision })) {
+        return (
+            <RapportHistoricalUnavailable
+                error={error}
+                revisionNo={revision?.revision_no}
+                reportReference={essaiId ? `DE-${essaiId}` : "DE"}
+            />
+        );
+    }
     
     return (
         <RapportPageShell
@@ -511,6 +564,13 @@ export default function RapportDEPage() {
             <div className="rapport-de-paper-stack">
                 {loading ? <div className="rapport-de-inline-alert">Chargement du rapport DE…</div> : null}
                 {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
+                <RapportRevisionBanner
+                    historical={Boolean(historical)}
+                    revisionNo={revision?.revision_no}
+                    validatedAt={revision?.validated_at}
+                    validatedBy={revision?.validated_by_label || revision?.validated_by_email}
+                    limitations={limitations || []}
+                />
                 <main className="rapport-page rapport-page-a4 rapport-de-page" id="rapport-de-printable">
                     <div className="rapport-print-frame rapport-de-frame">
                     <RapportHeader

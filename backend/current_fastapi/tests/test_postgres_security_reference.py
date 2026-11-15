@@ -6,6 +6,7 @@ repostas, porque o PostgreSQL não as reverte.
 from __future__ import annotations
 
 import os
+import sqlite3
 from datetime import date
 from pathlib import Path
 
@@ -13,7 +14,7 @@ import psycopg
 import pytest
 from psycopg.errors import NotNullViolation
 
-from app.core.domain_connection import open_domain, translate_sql, use_bound_connection
+from app.core.domain_connection import DatabaseIntegrityError, open_domain, translate_sql, use_bound_connection
 from app.core.postgres_engine import get_engine
 from app.models.demande import DemandeRecord
 from app.repositories.competency_repository import CompetencyRepository
@@ -122,13 +123,13 @@ def test_like_stays_unchanged_and_null_errors_remain_visible(monkeypatch):
     if not (BACKEND / ".env.postgres").exists():
         pytest.skip("base de testes PostgreSQL não configurada")
     _postgres(monkeypatch)
-    with open_domain("security", purpose="test", rollback=True) as connection:
+    with open_domain("security", rollback=True) as connection:
         connection.execute("CREATE TABLE zz_sql_semantic (id integer PRIMARY KEY, name text NOT NULL UNIQUE)")
         connection.execute("INSERT INTO zz_sql_semantic (id, name) VALUES (1, 'A')")
         connection.execute("INSERT OR IGNORE INTO zz_sql_semantic (id, name) VALUES (1, 'B')")
         kept = connection.execute("SELECT name FROM zz_sql_semantic").fetchall()
         assert [row["name"] for row in kept] == ["A"]
-        with pytest.raises(NotNullViolation):
+        with pytest.raises((NotNullViolation, DatabaseIntegrityError)):
             connection.execute("INSERT OR IGNORE INTO zz_sql_semantic (id, name) VALUES (2, NULL)")
 
 
@@ -159,25 +160,54 @@ def test_competency_security_demandes_and_references_round_trip(monkeypatch):
         prefill_etude = prefill._get_etude_by_id(etude_id)
         prefill_affaire = prefill._get_affaire_nge_by_id(int(numeric_affaire)) if numeric_affaire else None
 
-        monkeypatch.setenv("RALAB_DB_ENGINE", "sqlite")
-        _reset_engine()
-        assert catalog_ids == {row["competency_id"] for row in CompetencyRepository().list_catalog(include_inactive=True)}
-        assert level_codes == {row["level_code"] for row in CompetencyRepository().list_levels()}
-        assert emails == {row["email"] for row in SecurityRepository().list_all_users()}
-        assert permission_codes == {row["permission_code"] for row in SecurityRepository().list_permissions()}
-        assert demande_ids == {row.uid for row in DemandesRepository().all()}
-        assert affaire_ids == {row["id"] for row in ReferenceAffairesRepository().all(limit=5000)}
-        assert etude_ids == {row["row_id"] for row in ReferenceEtudesRepository().list_rows(limit=5000)}
-        assert dst_count == DstRepository().count()
-        sqlite_sync = ReferenceSourcesService()
-        assert sync_affaires["file_hash"] == sqlite_sync._get_sync_state("affaires")["file_hash"]
-        assert sync_etudes["last_row_count"] == sqlite_sync._get_sync_state("etudes")["last_row_count"]
-        sqlite_prefill = SourcePrefillService()
-        assert prefill_etude["nAffaire"] == sqlite_prefill._get_etude_by_id(etude_id)["nAffaire"]
-        if numeric_affaire:
-            assert prefill_affaire["n°affaire"] == sqlite_prefill._get_affaire_nge_by_id(int(numeric_affaire))["n°affaire"]
+        from tests.postgres_isolation import sqlite_copy_dir
 
-        monkeypatch.setenv("RALAB_DB_ENGINE", "postgres")
+        copy = sqlite_copy_dir()
+
+        def _sqlite_values(name: str, sql: str):
+            connection = sqlite3.connect(f"file:{(copy / name).as_posix()}?mode=ro", uri=True)
+            try:
+                return {row[0] for row in connection.execute(sql)}
+            finally:
+                connection.close()
+
+        def _sqlite_one(name: str, sql: str, params=()):
+            connection = sqlite3.connect(f"file:{(copy / name).as_posix()}?mode=ro", uri=True)
+            try:
+                return connection.execute(sql, params).fetchone()
+            finally:
+                connection.close()
+
+        assert catalog_ids == _sqlite_values("security.db", "SELECT competency_id FROM competency_catalog")
+        assert level_codes == _sqlite_values("security.db", "SELECT level_code FROM competency_levels")
+        assert emails == _sqlite_values("security.db", "SELECT email FROM users")
+        assert permission_codes == _sqlite_values("security.db", "SELECT permission_code FROM permissions")
+        assert demande_ids == _sqlite_values("demandes.db", "SELECT id FROM demandes")
+        assert affaire_ids == _sqlite_values("affaires.db", "SELECT id FROM affaires")
+        assert etude_ids == _sqlite_values("etudes.db", "SELECT id FROM etudes")
+        assert dst_count == int(_sqlite_one("dst.db", "SELECT COUNT(*) FROM dst")[0])
+        sqlite_sync_affaires = _sqlite_one(
+            "reference_sync.db",
+            "SELECT file_hash FROM reference_sync_state WHERE source_type = ?",
+            ("affaires",),
+        )
+        sqlite_sync_etudes = _sqlite_one(
+            "reference_sync.db",
+            "SELECT last_row_count FROM reference_sync_state WHERE source_type = ?",
+            ("etudes",),
+        )
+        assert sync_affaires["file_hash"] == sqlite_sync_affaires[0]
+        assert sync_etudes["last_row_count"] == sqlite_sync_etudes[0]
+        sqlite_etude = _sqlite_one("etudes.db", "SELECT \"nAffaire\" FROM etudes WHERE id = ?", (etude_id,))
+        assert prefill_etude["nAffaire"] == sqlite_etude[0]
+        if numeric_affaire:
+            sqlite_affaire = _sqlite_one(
+                "affaires.db",
+                'SELECT "n°affaire" FROM affaires WHERE id = ?',
+                (int(numeric_affaire),),
+            )
+            assert prefill_affaire["n°affaire"] == sqlite_affaire[0]
+
         _reset_engine()
         with pytest.raises(FileNotFoundError, match="Aucun fichier"):
             ReferenceSourcesService().apply_update("affaires", source_path=BACKEND / "missing-reference-14c.xlsx")
@@ -188,7 +218,7 @@ def test_competency_security_demandes_and_references_round_trip(monkeypatch):
         dst_row = dst.fetch_all(limit=1)[0]
         dst_column = "Cadre de la demande"
         original_dst = dst_row.data[dst_column]
-        with open_domain("security", purpose="test", rollback=True) as connection:
+        with open_domain("security", rollback=True) as connection:
             with use_bound_connection(connection):
                 security.upsert_user("zz-beta@nge.fr", "Beta PostgreSQL", role_code, sample["service_code"], True)
                 security.set_user_active("zz-beta@nge.fr", False)
@@ -231,7 +261,7 @@ def test_competency_security_demandes_and_references_round_trip(monkeypatch):
                 assert competency.get_competency(created_id)["is_active"] == 1
                 assert competency.get_competency(next(iter(catalog_ids)))["is_active"] == 0
 
-        with open_domain("reference", purpose="test", rollback=True) as connection:
+        with open_domain("reference", rollback=True) as connection:
             with use_bound_connection(connection):
                 record = demandes.add(
                     DemandeRecord(

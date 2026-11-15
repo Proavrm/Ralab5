@@ -21,9 +21,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-import sqlite3
-
 from api.auth import get_current_user, require_permission
+from app.core.domain_connection import DatabaseIntegrityError
 from app.repositories.laboratoires_repository import LaboratoiresRepository
 from app.services.lab_geo_catalog import invalidate_lab_geo_cache
 from app.services.laboratoire_detail_service import (
@@ -734,7 +733,7 @@ def create_user_competency_assessment(email: str, body: UserCompetencyAssessment
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except sqlite3.IntegrityError as exc:
+    except DatabaseIntegrityError as exc:
         raise HTTPException(status_code=409, detail="Une évaluation existe déjà pour cette date.") from exc
 
     rows = _competency_repo.list_user_assessment_history(email)
@@ -1010,7 +1009,7 @@ def create_lab(body: LaboratoireCreateSchema, _admin=AdminUser):
 
     from app.core.database import connect_domain, get_db_path
 
-    with connect_domain("core", get_db_path()) as conn:
+    with connect_domain("core") as conn:
         conn.execute(
             """
             INSERT INTO laboratoires (code, nom, region, agence_code, address, report_header, actif)

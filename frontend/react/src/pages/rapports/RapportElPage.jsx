@@ -7,6 +7,14 @@ import RapportToolbar from '@/components/rapports/RapportToolbar'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
 import { essaisApi } from '@/services/api'
 import { resolveReturnTo } from '@/lib/detailNavigation'
+import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
+import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
+import {
+  buildValidationReportId,
+  hydrateEssaiFromRevision,
+  isMissingHistoricalRevision,
+  useHistoricalReport,
+} from '@/lib/rapportRevision'
 import { parseEssaiResultats } from '@/lib/essaiFeuilleRoutes'
 import { formatEnrobeProductLabel } from '@/lib/enrobeProductMeta'
 import { useReportAutoPrint } from '@/lib/reportAutoPrint'
@@ -54,6 +62,8 @@ export default function RapportElPage() {
   const params = useParams()
   const [searchParams] = useSearchParams()
   const essaiId = String(params.essaiId || searchParams.get('essai_id') || searchParams.get('source_uid') || '').trim()
+  const reportId = buildValidationReportId({ kind: 'essai', code: 'EL', subjectId: essaiId })
+  const historicalState = useHistoricalReport(searchParams, reportId)
   const returnTo = resolveReturnTo(searchParams, essaiId ? `/modeles/el/${encodeURIComponent(essaiId)}` : '/modeles/el')
   const [draft, setDraft] = useState(null)
   const [loading, setLoading] = useState(Boolean(essaiId && /^\d+$/.test(essaiId)))
@@ -64,6 +74,24 @@ export default function RapportElPage() {
   useEffect(() => {
     let cancelled = false
     async function load() {
+      if (historicalState.historical) {
+        if (historicalState.loading) {
+          setLoading(true)
+          return
+        }
+        if (historicalState.error || !historicalState.revision) {
+          setError(historicalState.error || 'Version historique introuvable pour EL.')
+          setDraft(null)
+          setLoading(false)
+          return
+        }
+        const hydrated = hydrateEssaiFromRevision(historicalState.revision)
+        setDraft(draftFromResultats(hydrated?.resultats))
+        setError('')
+        setLoading(false)
+        return
+      }
+
       if (!essaiId || !/^\d+$/.test(essaiId)) {
         try {
           const raw = window.localStorage.getItem('ralab5:el:draft:new')
@@ -88,7 +116,7 @@ export default function RapportElPage() {
     }
     load()
     return () => { cancelled = true }
-  }, [essaiId])
+  }, [essaiId, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision])
 
   const product = draft?.product || {}
   const measures = Array.isArray(draft?.measures) ? draft.measures : []
@@ -112,6 +140,16 @@ export default function RapportElPage() {
     }),
     [draft, meanBinder, meanBinderExt],
   )
+  if (!loading && isMissingHistoricalRevision(historicalState)) {
+    return (
+      <RapportHistoricalUnavailable
+        error={historicalState.error || error}
+        revisionNo={historicalState.revisionNo}
+        reportReference={essaiId ? `EL-${essaiId}` : 'EL'}
+        feuilleTarget={returnTo}
+      />
+    )
+  }
 
   return (
     <RapportPageShell

@@ -359,7 +359,7 @@ class SourcePrefillService:
     def _reference_connect(self, db_path: Path):
         from app.core.database import connect_domain
 
-        return connect_domain("reference", db_path)
+        return connect_domain("reference")
 
     def _get_affaire_nge_by_id(self, row_id: int) -> dict[str, Any] | None:
         if not self.affaires_db_path.exists():

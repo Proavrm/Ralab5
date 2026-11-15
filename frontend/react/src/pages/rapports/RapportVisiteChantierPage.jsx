@@ -16,6 +16,15 @@ import {
 import { useReportAutoPrint } from '@/lib/reportAutoPrint'
 import { formatDate } from '@/lib/utils'
 import { demandesApi, feuillesTerrainApi, interventionsApi, interventionCampaignsApi } from '@/services/api'
+import AuthorizedReportPhoto from '@/components/rapports/AuthorizedReportPhoto'
+import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
+import {
+  buildValidationReportId,
+  historicalPhotoGallery,
+  hydrateFeuilleFromRevision,
+  parseRevisionNo,
+  useHistoricalReport,
+} from '@/lib/rapportRevision'
 import '@/styles/rapport-nge.css'
 import '@/styles/rapport-vc.css'
 
@@ -75,20 +84,25 @@ export default function RapportVisiteChantierPage() {
   const [searchParams] = useSearchParams()
   const feuilleUid = String(routeFeuilleUid || searchParams.get('feuille_uid') || '').trim()
   const isPreview = !feuilleUid
-  useReportAutoPrint(searchParams)
+  const reportId = buildValidationReportId({ kind: 'feuille', code: 'VC', subjectId: feuilleUid })
+  const historicalState = useHistoricalReport(searchParams, reportId)
+  useReportAutoPrint(searchParams, !historicalState.loading)
 
-  const { data: feuille, isLoading, error } = useQuery({
+  const { data: liveFeuille, isLoading, error } = useQuery({
     queryKey: ['rapport-visite-chantier-feuille', feuilleUid],
     queryFn: () => feuillesTerrainApi.get(feuilleUid),
-    enabled: Boolean(feuilleUid),
+    enabled: Boolean(feuilleUid) && !historicalState.historical,
   })
+  const feuille = historicalState.historical && historicalState.revision
+    ? hydrateFeuilleFromRevision(historicalState.revision)
+    : liveFeuille
 
   const interventionId = String(feuille?.intervention_id || feuille?.intervention_uid || '').trim()
 
   const { data: intervention } = useQuery({
     queryKey: ['rapport-visite-chantier-intervention', interventionId],
     queryFn: () => interventionsApi.get(interventionId),
-    enabled: Boolean(interventionId),
+    enabled: Boolean(interventionId) && !historicalState.historical,
   })
 
   const demandeId = String(feuille?.demande_id || intervention?.demande_id || '').trim()
@@ -99,34 +113,43 @@ export default function RapportVisiteChantierPage() {
   const { data: demande } = useQuery({
     queryKey: ['rapport-visite-chantier-demande', demandeId],
     queryFn: () => demandesApi.get(demandeId),
-    enabled: Boolean(demandeId),
+    enabled: Boolean(demandeId) && !historicalState.historical,
   })
 
   const { data: campaign } = useQuery({
     queryKey: ['rapport-visite-chantier-campaign', campaignId],
     queryFn: () => interventionCampaignsApi.get(campaignId),
-    enabled: Boolean(campaignId),
+    enabled: Boolean(campaignId) && !historicalState.historical && parseRevisionNo(searchParams) == null,
   })
 
   const { data: photoGalleryData } = useQuery({
     queryKey: ['rapport-visite-chantier-photos', feuilleUid],
     queryFn: () => feuillesTerrainApi.listFeuillePhotos(feuilleUid),
-    enabled: Boolean(feuilleUid),
+    enabled: Boolean(feuilleUid) && !historicalState.historical && parseRevisionNo(searchParams) == null,
   })
 
   const photoItems = useMemo(
-    () => (Array.isArray(photoGalleryData?.photos) ? photoGalleryData.photos : []),
-    [photoGalleryData?.photos],
+    () => (
+      historicalState.historical
+        ? historicalPhotoGallery(historicalState.snapshot, {
+          reportId,
+          revisionNo: historicalState.revisionNo,
+        })
+        : (Array.isArray(photoGalleryData?.photos) ? photoGalleryData.photos : [])
+    ),
+    [historicalState.historical, historicalState.snapshot, historicalState.revisionNo, reportId, photoGalleryData?.photos],
   )
 
   const affaireNumber = useMemo(() => (
-    demande?.affaire_ref
+    feuille?.affaire_ref
+    || feuille?.affaire_reference
+    || demande?.affaire_ref
     || demande?.affaire_reference
     || demande?.affaire_nge
     || intervention?.affaire_ref
     || intervention?.affaire_reference
     || ''
-  ), [demande, intervention])
+  ), [feuille, demande, intervention])
 
   const document = useMemo(() => {
     if (isPreview) {
@@ -150,12 +173,12 @@ export default function RapportVisiteChantierPage() {
     [document],
   )
 
-  if (!isPreview && isLoading) {
+  if (!isPreview && (isLoading || historicalState.loading)) {
     return <div className="p-8 text-center">Chargement du rapport…</div>
   }
 
-  if (!isPreview && error) {
-    return <div className="p-8 text-center text-red-700">{error.message || 'Rapport indisponible.'}</div>
+  if (!isPreview && (error || historicalState.error)) {
+    return <div className="p-8 text-center text-red-700">{historicalState.error || error.message || 'Rapport indisponible.'}</div>
   }
 
   if (!document) {
@@ -195,6 +218,14 @@ export default function RapportVisiteChantierPage() {
       )}
     >
       <div className="rapport-vc-paper-stack">
+        <RapportRevisionBanner
+          historical={historicalState.historical}
+          revisionNo={historicalState.revisionNo}
+          validatedAt={historicalState.revision?.validated_at}
+          validatedBy={historicalState.revision?.validated_by_label || historicalState.revision?.validated_by_email}
+          limitations={historicalState.limitations}
+          error={historicalState.historical ? historicalState.error : ''}
+        />
         <main className="rapport-page rapport-page-a4 rapport-vc-page" id="rapport-vc-printable-1">
           <div className="rapport-print-frame rapport-vc-frame">
             <RapportHeader {...headerProps} />
@@ -215,7 +246,7 @@ export default function RapportVisiteChantierPage() {
                 <div className="rapport-vc-photos">
                   {photoItems.map((photo) => (
                     <figure key={photo.stored_name} className="rapport-vc-photo">
-                      <img
+                      <AuthorizedReportPhoto
                         src={photo.url}
                         alt={photo.original_name || photo.filename}
                       />

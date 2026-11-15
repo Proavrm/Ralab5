@@ -12,7 +12,7 @@ import { TrialEquipmentSelect } from "@/components/essais/TrialEquipmentSelect"
 import { renderTerrainSelectOptionExtras } from "@/lib/terrainEssaiSelectOptions"
 import { formatDate } from "@/lib/utils"
 import { getFeuilleTypeConfig } from "@/pages/terrain/feuilleTypeRegistry"
-import { feuillesTerrainApi } from "@/services/api"
+import { feuillesTerrainApi, fetchAuthorizedBlobUrl } from "@/services/api"
 
 function Select({ value, onChange, readOnly = false, children, className = "", onClick = null }) {
     return (
@@ -135,15 +135,6 @@ function scFormatDepthCmValue(value) {
 function scScCoucheDepthString(value) {
     if (value == null || value === '') return ''
     return String(value)
-}
-
-function scResolveProcedeFromEquipment(selected) {
-    if (!selected || typeof selected !== 'object') return ''
-    const domain = String(selected.domain || '').trim()
-    if (domain) return domain
-    const equipmentLabel = String(selected.equipment_label || '').trim()
-    if (equipmentLabel) return equipmentLabel
-    return String(selected.label || '').trim()
 }
 
 function scComputeThicknessCm(couche) {
@@ -299,11 +290,11 @@ function scResolveCoupePhotoUrl({
     if (normalizedStored) {
         const matched = scFindGalleryPhoto(photoItems, normalizedStored)
         if (matched?.url) return scPhotoItemUrl(matched, photoVersion)
-        if (feuilleUid && normalizedStored) {
-            return `/api/photos/feuille/${feuilleUid}/files/${encodeURIComponent(normalizedStored)}?v=${photoVersion}`
-        }
         if (sourceEssaiId && normalizedStored) {
             return `/api/photos/essai/${sourceEssaiId}/files/${encodeURIComponent(normalizedStored)}?v=${photoVersion}`
+        }
+        if (feuilleUid && normalizedStored) {
+            return `/api/photos/feuille/${feuilleUid}/files/${encodeURIComponent(normalizedStored)}?v=${photoVersion}`
         }
     }
 
@@ -351,18 +342,12 @@ function scNormalizeGalleryPhoto(photo, { feuilleUid = null, sourceEssaiId = nul
 function scMergePhotoItems({ feuillePhotos = [], essaiPhotos = [], carotteCoupes = [], feuilleUid = null, sourceEssaiId = null }) {
     const map = new Map()
 
-    const addPhoto = (photo, source = 'feuille') => {
+    const addPhoto = (photo, source = 'feuille', overwrite = false) => {
         const normalized = scNormalizeGalleryPhoto(photo, { feuilleUid, sourceEssaiId, source })
         if (!normalized?.stored_name) return
-        if (!map.has(normalized.stored_name)) {
+        if (!map.has(normalized.stored_name) || overwrite) {
             map.set(normalized.stored_name, normalized)
         }
-    }
-
-    feuillePhotos.forEach((photo) => addPhoto(photo, 'feuille'))
-
-    if (!feuilleUid) {
-        essaiPhotos.forEach((photo) => addPhoto(photo, 'essai'))
     }
 
     for (const coupe of carotteCoupes) {
@@ -376,7 +361,7 @@ function scMergePhotoItems({ feuillePhotos = [], essaiPhotos = [], carotteCoupes
         }
         const fileName = storedName || directUrl.split('/').pop()?.split('?')[0] || ''
         if (!fileName || map.has(fileName)) continue
-        const source = directUrl.includes('/photos/essai/') ? 'essai' : 'feuille'
+        const source = directUrl.includes('/photos/essai/') ? 'essai' : 'coupe'
         addPhoto({
             stored_name: fileName,
             url: directUrl,
@@ -384,11 +369,125 @@ function scMergePhotoItems({ feuillePhotos = [], essaiPhotos = [], carotteCoupes
         }, source)
     }
 
+    essaiPhotos.forEach((photo) => addPhoto(photo, 'essai', true))
+    feuillePhotos.forEach((photo) => addPhoto(photo, 'feuille', true))
+
     const items = Array.from(map.values())
     if (items.length && !items.some((item) => item.is_primary)) {
         items[0] = { ...items[0], is_primary: true }
     }
     return items
+}
+
+function scRevokeBlobUrl(url) {
+    const value = String(url || '')
+    if (value.startsWith('blob:')) URL.revokeObjectURL(value)
+}
+
+function scPhotoUnavailableLabel(error) {
+    const status = Number(error?.status)
+    if (status === 403) return 'Accès refusé'
+    if (status === 404) return 'Fichier introuvable'
+    if (status === 401) return 'Session expirée'
+    return error?.message || 'Photo indisponible'
+}
+
+function useAuthorizedBlobUrl(sourceUrl) {
+    const [blobUrl, setBlobUrl] = useState('')
+    const [status, setStatus] = useState(sourceUrl ? 'loading' : 'empty')
+    const [error, setError] = useState(null)
+
+    useEffect(() => {
+        const target = String(sourceUrl || '').trim()
+        let cancelled = false
+        let created = ''
+
+        if (!target) {
+            setBlobUrl('')
+            setStatus('empty')
+            setError(null)
+            return undefined
+        }
+
+        if (target.startsWith('blob:') || target.startsWith('data:')) {
+            setBlobUrl(target)
+            setStatus('ready')
+            setError(null)
+            return undefined
+        }
+
+        setBlobUrl('')
+        setStatus('loading')
+        setError(null)
+
+        ;(async () => {
+            try {
+                const url = await fetchAuthorizedBlobUrl(target)
+                if (cancelled) {
+                    scRevokeBlobUrl(url)
+                    return
+                }
+                created = url
+                setBlobUrl(url)
+                setStatus('ready')
+            } catch (err) {
+                if (!cancelled) {
+                    setStatus('error')
+                    setError(err)
+                }
+            }
+        })()
+
+        return () => {
+            cancelled = true
+            scRevokeBlobUrl(created)
+        }
+    }, [sourceUrl])
+
+    return { blobUrl, status, error }
+}
+
+function ScAuthorizedPhoto({
+    src = '',
+    alt = '',
+    className = '',
+    placeholder = 'Photo indisponible',
+    onLoad = null,
+    ...imgProps
+}) {
+    const { blobUrl, status, error } = useAuthorizedBlobUrl(src)
+
+    if (!src || status === 'empty') {
+        return (
+            <div className="flex h-full w-full items-center justify-center px-2 text-center text-[11px] text-text-muted">
+                {placeholder}
+            </div>
+        )
+    }
+    if (status === 'loading') {
+        return (
+            <div className="flex h-full w-full items-center justify-center px-2 text-center text-[11px] text-text-muted">
+                Chargement…
+            </div>
+        )
+    }
+    if (status === 'error' || !blobUrl) {
+        return (
+            <div className="flex h-full w-full items-center justify-center px-2 text-center text-[11px] text-text-muted">
+                {scPhotoUnavailableLabel(error)}
+            </div>
+        )
+    }
+
+    return (
+        <img
+            src={blobUrl}
+            alt={alt}
+            className={className}
+            onLoad={onLoad}
+            {...imgProps}
+        />
+    )
 }
 
 function scNormalizeCoupeLayer(layer = {}, index = 0) {
@@ -854,11 +953,12 @@ function ScCoupeSVG({ point, couches, prelevements, isSCFeuille = false, photoUr
                     onClick={onCanvasClick}
                 >
                     {photoUrl && !photoError ? (
-                        <img
+                        <ScAuthorizedPhoto
                             src={photoUrl}
                             alt="Carotte"
                             className="h-full w-full object-contain"
                             draggable={false}
+                            placeholder="Photo carotte indisponible"
                             onLoad={(event) => {
                                 const image = event.currentTarget
                                 setPhotoNaturalSize({
@@ -866,10 +966,6 @@ function ScCoupeSVG({ point, couches, prelevements, isSCFeuille = false, photoUr
                                     height: Number(image.naturalHeight || 0),
                                 })
                                 onPhotoLoad()
-                            }}
-                            onError={() => {
-                                setPhotoNaturalSize({ width: 0, height: 0 })
-                                onPhotoError()
                             }}
                         />
                     ) : (
@@ -1492,16 +1588,10 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
 
     function handleEquipementChange(choice) {
         const value = String(choice?.code || '')
-        const procede = scResolveProcedeFromEquipment(choice ? {
-            domain: choice.domain,
-            equipment_label: choice.label,
-            label: choice.summary,
-        } : null)
         const patch = {
             equipement: value,
             equipment_id: choice?.equipment_id ? String(choice.equipment_id) : '',
             equipment_snapshot: choice?.snapshot || null,
-            ...(procede ? { procede } : {}),
         }
         if (typeof patchPointForm === 'function') {
             patchPointForm(patch)
@@ -1510,7 +1600,6 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
         setPointField('equipement', value)
         setPointField('equipment_id', patch.equipment_id)
         setPointField('equipment_snapshot', patch.equipment_snapshot)
-        if (procede) setPointField('procede', procede)
     }
 
     const hasPointData = Boolean(point?.uid)
@@ -1732,6 +1821,10 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
         setPhotoEditorFilename(selectedPhoto?.original_name || selectedPhoto?.filename || 'carotte-crop.jpg')
     }, [selectedPhoto?.filename, selectedPhoto?.original_name, photoEditorOpen])
 
+    useEffect(() => () => {
+        scRevokeBlobUrl(photoEditorSrc)
+    }, [photoEditorSrc])
+
     useEffect(() => {
         if (!carotteAnnotations.length) {
             setSelectedAnnotationId(null)
@@ -1920,7 +2013,7 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
         return candidates[0] || ''
     }
 
-    function handleCoupePhotoRecrop(coupeId) {
+    async function handleCoupePhotoRecrop(coupeId) {
         const coupe = coupesForDisplay.find((item) => item.id === coupeId)
         const coupeIndex = coupesForDisplay.findIndex((item) => item.id === coupeId)
         const replaceStoredName = resolveCoupeReplaceStoredName(coupe)
@@ -1937,11 +2030,18 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
         })
         if (!src) return
         const matched = replaceStoredName ? scFindGalleryPhoto(photoItems, replaceStoredName) : null
-        setPhotoCropTargetCoupeId(String(coupeId))
-        setPhotoCropReplaceStoredName(replaceStoredName)
-        setPhotoEditorFilename(replaceStoredName || matched?.original_name || matched?.filename || 'carotte-crop.jpg')
-        setPhotoEditorSrc(src)
-        setPhotoEditorOpen(true)
+        try {
+            const authorizedSrc = (src.startsWith('blob:') || src.startsWith('data:'))
+                ? src
+                : await fetchAuthorizedBlobUrl(src)
+            setPhotoCropTargetCoupeId(String(coupeId))
+            setPhotoCropReplaceStoredName(replaceStoredName)
+            setPhotoEditorFilename(replaceStoredName || matched?.original_name || matched?.filename || 'carotte-crop.jpg')
+            setPhotoEditorSrc(authorizedSrc)
+            setPhotoEditorOpen(true)
+        } catch (error) {
+            window.alert(error?.message || 'Impossible de charger la photo.')
+        }
     }
 
     function handlePickPhotoClick() {
@@ -2414,6 +2514,7 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
                                         role="sondage"
                                         value={pointForm.equipement || ''}
                                         snapshot={pointForm.equipment_snapshot || null}
+                                        interventionId={data?.intervention_id || interventionData?.uid}
                                         onSelect={handleEquipementChange}
                                         placeholder="Sélectionner un équipement"
                                     />
@@ -2477,11 +2578,18 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
                             <Button
                                 variant="secondary"
                                 size="sm"
-                                onClick={() => {
+                                onClick={async () => {
                                     if (!photoUrl || photoError) return
-                                    setPhotoEditorFilename(selectedPhoto?.original_name || selectedPhoto?.filename || 'carotte-crop.jpg')
-                                    setPhotoEditorSrc(photoUrl)
-                                    setPhotoEditorOpen(true)
+                                    try {
+                                        const authorizedSrc = (photoUrl.startsWith('blob:') || photoUrl.startsWith('data:'))
+                                            ? photoUrl
+                                            : await fetchAuthorizedBlobUrl(photoUrl)
+                                        setPhotoEditorFilename(selectedPhoto?.original_name || selectedPhoto?.filename || 'carotte-crop.jpg')
+                                        setPhotoEditorSrc(authorizedSrc)
+                                        setPhotoEditorOpen(true)
+                                    } catch (error) {
+                                        window.alert(error?.message || 'Impossible de charger la photo.')
+                                    }
                                 }}
                                 disabled={!canManagePhotos || photoError || photoSaving}
                             >
@@ -2507,12 +2615,11 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
                         <div className="mt-4 rounded-xl border border-border bg-bg p-2">
                             {(isSCFeuille ? activeCoupePhotoUrl : photoUrl) && !photoError ? (
                                 <div className={`relative flex items-start justify-center overflow-hidden rounded-lg bg-transparent p-2 ${isSCFeuille ? 'min-h-[180px]' : 'min-h-[420px]'}`}>
-                                    <img
+                                    <ScAuthorizedPhoto
                                         src={isSCFeuille ? activeCoupePhotoUrl : photoUrl}
                                         alt={`Photo carotte ${activeCoupe?.title || 'coupe'}`}
                                         loading="lazy"
                                         onLoad={handlePhotoLoad}
-                                        onError={handlePhotoLoadError}
                                         className={`h-auto w-auto max-w-full rounded-md object-contain ${isSCFeuille ? 'max-h-[164px]' : 'max-h-[404px]'}`}
                                     />
                                 </div>
@@ -2565,7 +2672,11 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
                                                         className={`grid grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border px-2 py-2 transition ${isActive ? 'border-nge bg-[#e8eef8]' : 'border-border bg-surface hover:border-nge/40 hover:bg-bg'}`}
                                                     >
                                                         <div className="flex h-[72px] w-[72px] items-center justify-center overflow-hidden rounded-lg border border-border bg-bg">
-                                                            <img src={scPhotoItemUrl(photo, photoVersion)} alt={photo.original_name || photo.filename} className="h-full w-full object-cover" />
+                                                            <ScAuthorizedPhoto
+                                                                src={scPhotoItemUrl(photo, photoVersion)}
+                                                                alt={photo.original_name || photo.filename}
+                                                                className="h-full w-full object-cover"
+                                                            />
                                                         </div>
                                                         <button
                                                             type="button"
@@ -2684,7 +2795,11 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
                                                             <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
                                                                 <div className="flex h-[96px] w-full shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-bg sm:w-[96px]">
                                                                     {coupePreviewUrl ? (
-                                                                        <img src={coupePreviewUrl} alt={coupe.title || `Coupe ${index + 1}`} className="h-full w-full object-cover" />
+                                                                        <ScAuthorizedPhoto
+                                                                            src={coupePreviewUrl}
+                                                                            alt={coupe.title || `Coupe ${index + 1}`}
+                                                                            className="h-full w-full object-cover"
+                                                                        />
                                                                     ) : (
                                                                         <span className="px-2 text-center text-[11px] text-text-muted">Glisser une photo ici</span>
                                                                     )}
@@ -2940,11 +3055,12 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
                                                                         onClick={handlePhotoCanvasClick}
                                                                     >
                                                                         {activeCoupePhotoUrl && !photoError ? (
-                                                                            <img
+                                                                            <ScAuthorizedPhoto
                                                                                 src={activeCoupePhotoUrl}
                                                                                 alt="Carotte"
                                                                                 className="h-full w-full object-cover"
                                                                                 draggable={false}
+                                                                                placeholder="Photo indisponible"
                                                                                 onLoad={(event) => {
                                                                                     const image = event.currentTarget
                                                                                     setEmbeddedPhotoNaturalSize({
@@ -2953,7 +3069,6 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
                                                                                     })
                                                                                     handlePhotoLoad()
                                                                                 }}
-                                                                                onError={handlePhotoLoadError}
                                                                             />
                                                                         ) : (
                                                                             <div className="flex h-full items-center justify-center px-2 text-center text-[10px] text-text-muted">Photo indisponible</div>

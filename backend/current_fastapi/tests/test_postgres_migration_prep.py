@@ -16,9 +16,12 @@ BACKEND = Path(__file__).resolve().parents[1]
 INVENTORY = BACKEND / "postgres" / "inventory.json"
 
 
-def test_selected_engine_defaults_to_sqlite(monkeypatch):
+def test_selected_engine_defaults_to_postgres_and_refuses_sqlite(monkeypatch):
     monkeypatch.delenv("RALAB_DB_ENGINE", raising=False)
-    assert selected_engine() == "sqlite"
+    assert selected_engine() == "postgres"
+    monkeypatch.setenv("RALAB_DB_ENGINE", "sqlite")
+    with pytest.raises(PostgresAccessError, match="postgres"):
+        selected_engine()
 
 
 def test_postgres_url_rejects_sqlite_and_original_tree(monkeypatch):

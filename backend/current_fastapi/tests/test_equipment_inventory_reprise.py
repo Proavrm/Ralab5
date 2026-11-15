@@ -6,7 +6,7 @@ import sqlite3
 import openpyxl
 import pytest
 
-from app.core.database import ensure_ralab5_schema, get_db_path
+from app.core.database import get_db_path
 from app.models.metrology_check import CheckSessionStart, CheckTemplateWrite
 from app.models.qualite import EquipmentCreateSchema
 from app.repositories.qualite_repository import EquipmentRepository
@@ -19,14 +19,6 @@ from app.services.equipment_inventory_reprise import (
     rollback_reprise,
 )
 from app.services.metrology_check_service import CheckValidationError, MetrologyCheckService
-
-
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "reprise.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
 
 
 def _book(path, rows):

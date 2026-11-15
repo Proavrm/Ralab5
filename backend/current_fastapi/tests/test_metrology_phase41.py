@@ -6,7 +6,6 @@ from datetime import date, timedelta
 
 import pytest
 
-from app.core.database import ensure_ralab5_schema
 from app.models.metrology_check import (
     CheckItemWrite,
     CheckMeasureWrite,
@@ -24,15 +23,6 @@ from app.services.metrology_constat_pdf import storage_root
 from app.core.database import connect_db, get_db_path
 from app.services.metrology_control_compatibility import plan_accepts_template
 from app.services.metrology_template_link import record_compatibility
-
-
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "phase41.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    monkeypatch.setenv("RALAB5_METROLOGY_STORAGE", str(tmp_path / "storage"))
-    ensure_ralab5_schema(path)
-    return path
 
 
 def _connect(path):
@@ -65,7 +55,7 @@ def _operation(equipment_id, plan_id, control_type, valid_until, status="Valide"
 
 
 def _link(template_id, equipment_type):
-    conn = connect_db(get_db_path())
+    conn = connect_db()
     try:
         record_compatibility(conn, template_id=template_id, equipment_type=equipment_type)
         conn.commit()

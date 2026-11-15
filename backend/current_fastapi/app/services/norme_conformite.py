@@ -5,7 +5,7 @@ et de la validation technique d'une méthode.
 """
 from __future__ import annotations
 
-import sqlite3
+from app.core.domain_connection import DatabaseOperationalError
 from app.repositories.norme_referentiel_repository import normalize_reference
 
 TECHNICAL_STATES = (
@@ -334,7 +334,7 @@ def verifications_for(connection: sqlite3.Connection, norme_id: int) -> list[dic
             """,
             (norme_id,),
         ).fetchall()
-    except sqlite3.OperationalError:
+    except DatabaseOperationalError:
         return []
     return [_verification_dict(row) for row in rows]
 
@@ -369,7 +369,7 @@ def essai_applications_for(connection: sqlite3.Connection, norme_id: int) -> lis
             """,
             (norme_id,),
         ).fetchall()
-    except sqlite3.OperationalError:
+    except DatabaseOperationalError:
         return []
     return [_application_dict(row) for row in rows]
 

@@ -29,14 +29,12 @@ class DemandesRstRepository:
     def _connect(self):
         from app.core.database import connect_domain
 
-        return connect_domain("core", self.db_path)
+        return connect_domain("core")
 
     def _table_exists(self, conn: sqlite3.Connection, table_name: str) -> bool:
-        row = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-            (table_name,),
-        ).fetchone()
-        return row is not None
+        from app.core.domain_connection import relation_exists
+
+        return relation_exists(conn, table_name)
 
     # ── Lecture ───────────────────────────────────────────────────────────────
 
@@ -711,7 +709,7 @@ class DemandesRstRepository:
                     now,
                 ),
             )
-            uid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            uid = conn.execute('SELECT lastval()').fetchone()[0]
         return self.get_by_uid(uid)
 
     def update(self, uid: int, fields: dict) -> DemandeRstRecord:

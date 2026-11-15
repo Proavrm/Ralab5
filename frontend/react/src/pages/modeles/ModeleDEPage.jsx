@@ -9,7 +9,8 @@ import {
   resolveDeDraftFromFeuille,
   toDeDraft,
 } from '@/lib/de/runtime'
-import { getFeuilleValidationInfo } from '@/lib/essaiValidation'
+import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
+import { getFeuilleValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 import { normalizePositionCodes } from '@/lib/positionCodes'
 import { equipmentNoLongerUsable } from '@/components/essais/TrialEquipmentSelect'
 import { feuillesTerrainApi, qualiteApi } from '@/services/api'
@@ -63,9 +64,10 @@ export default function ModeleDEPage() {
   const currentDraftSnapshot = useMemo(() => JSON.stringify(draft || {}), [draft])
   const hasUnsavedChanges = Boolean(savedDraftSnapshot) && currentDraftSnapshot !== savedDraftSnapshot
   const validationInfo = useMemo(
-    () => getFeuilleValidationInfo({ payload: feuillePayload }),
-    [feuillePayload],
+    () => getFeuilleValidationInfo({ ...feuilleData, payload: feuillePayload }),
+    [feuilleData, feuillePayload],
   )
+  const isFormLocked = isRecordLocked(feuilleData, validationInfo)
 
   useEffect(() => {
     let cancelled = false
@@ -141,7 +143,9 @@ export default function ModeleDEPage() {
     const snapshot = runtimeValues?.meta?.equipment_snapshot
     if (snapshot?.equipment_id) {
       try {
-        const rows = await qualiteApi.equipmentCandidates.list('gammadensimetre')
+        const rows = await qualiteApi.equipmentCandidates.list('gammadensimetre', {
+          interventionId: feuilleLinks.interventionId,
+        })
         const current = (Array.isArray(rows) ? rows : []).find((item) => item.equipment_id === snapshot.equipment_id)
         if (equipmentNoLongerUsable(snapshot, current)) {
           const keep = window.confirm("Le matériel sélectionné n'est plus utilisable actuellement. Enregistrer en conservant la situation figée lors de l'essai ?")
@@ -307,7 +311,7 @@ export default function ModeleDEPage() {
         title="Feuille DE"
         subtitle={feuilleRef || undefined}
       >
-        <Button variant="primary" size="sm" onClick={handleSave}>Enregistrer</Button>
+        <Button variant="primary" size="sm" onClick={handleSave} disabled={isFormLocked}>Enregistrer</Button>
         <Button variant="secondary" size="sm" onClick={openReport}>Imprimer / Rapport</Button>
       </WorksheetTopbar>
 
@@ -350,13 +354,33 @@ export default function ModeleDEPage() {
       </WorksheetSubbar>
 
       <WorksheetMain>
-          <EssaiCorrectionBanner validation={validationInfo} essaiLabel="essai DE" />
+          <EssaiLifecycleBar
+            validation={validationInfo}
+            lifecycle={feuilleData}
+            reportId={uid ? `DE:${uid}` : ''}
+            onReload={async () => {
+              if (!uid || uid === 'new') return
+              const data = await feuillesTerrainApi.get(uid)
+              setFeuilleData(data)
+            }}
+          />
+          <EssaiCorrectionBanner
+            validation={validationInfo}
+            essaiLabel="essai DE"
+            reportId={uid ? `DE:${uid}` : ''}
+            onReload={async () => {
+              if (!uid || uid === 'new') return
+              const data = await feuillesTerrainApi.get(uid)
+              setFeuilleData(data)
+            }}
+          />
           <DeFeuilleWorksheet
             norme={String(feuilleData?.norme || '').trim() || 'NF P 98-241-1'}
             draft={draft}
             equipmentOptions={equipmentOptions}
             equipmentLoading={equipmentLoading}
             equipmentError={equipmentError}
+            interventionId={feuilleLinks.interventionId}
             onMetaChange={handleMetaChange}
             onRowChange={handleRowChange}
             onAddRow={handleAddRow}

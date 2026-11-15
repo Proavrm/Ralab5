@@ -16,13 +16,14 @@ ETUDES_REFERENCE_DIR = PROJECT_ROOT / "storage" / "references" / "etudes"
 def _etudes_available() -> bool:
     from app.core.db_engine import selected_engine
 
-    return selected_engine() == "postgres" or ETUDES_DB_PATH.exists()
+    selected_engine()
+    return True
 
 
 def _etudes_conn():
     from app.core.database import connect_domain
 
-    return connect_domain("reference", ETUDES_DB_PATH)
+    return connect_domain("reference")
 
 
 def _save_uploaded_etudes_file(uploaded_file: UploadFile) -> Path:

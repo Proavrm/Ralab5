@@ -81,7 +81,7 @@ class SecurityRepository:
                 f"Base de sécurité introuvable : {self.db_path}\n"
                 "Lance d'abord le script tools/init_security_db.py"
             )
-        connection = open_domain("security", self.db_path)
+        connection = open_domain("security")
         self._ensure_schema_updates(connection)
         return connection
 

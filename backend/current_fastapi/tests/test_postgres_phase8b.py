@@ -35,6 +35,45 @@ PMT_EMPTY = "zz-beta-8b-pmt-vide.xlsx"
 DE_FILE = "zz-beta-8b-de.xlsx"
 
 
+def _row_map(row):
+    if row is None:
+        return {}
+    if isinstance(row, dict):
+        return dict(row)
+    return {key: row[key] for key in row.keys()}
+
+
+def _validate_report(headers, report_id, comment="Validation technique isolée"):
+    status, body, raw = _post(f"/api/rapports/validation/{report_id}/validate", headers, {"comment": comment})
+    assert status == 200 and body.get("persisted") is True, raw[:400]
+    assert body.get("revision_no") or body.get("revision_id"), raw[:400]
+    return body
+
+
+def _lifecycle_guard(core, table, subject_id):
+    row = core.execute(
+        f"""
+        SELECT lifecycle_status, working_revision, write_generation,
+               current_immutable_revision_id, updated_at
+        FROM {table}
+        WHERE id = ?
+        """,
+        (subject_id,),
+    ).fetchone()
+    return _row_map(row)
+
+
+def _assert_guard_unchanged(before, after):
+    for key in (
+        "lifecycle_status",
+        "working_revision",
+        "write_generation",
+        "current_immutable_revision_id",
+        "updated_at",
+    ):
+        assert after[key] == before[key], (key, before[key], after[key])
+
+
 def _xlsx(build) -> bytes:
     workbook = openpyxl.Workbook()
     build(workbook.active)
@@ -215,7 +254,7 @@ def test_excel_imports_and_historical_results(monkeypatch):
     )
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             status, _body, raw = _upload("/api/import-essais-pmt/import-upload", headers, PMT_FILE, b"")
@@ -367,17 +406,26 @@ def test_excel_imports_and_historical_results(monkeypatch):
             ).fetchone()["resultats_json"])
             assert kept["resume"]["moyenne_compacite_pct"] == 7.77
 
-            kept["rapport_status"] = "Validé technique"
-            core.execute(
-                "UPDATE feuilles_terrain SET resultats_json = ? WHERE id = ?",
-                (json.dumps(kept, ensure_ascii=False), feuille_id),
+            validated = _validate_report(headers, f"DE:{feuille_id}", "DE historique")
+            assert validated.get("status") in (None, "Validé technique") or validated.get("lifecycle_status") in (
+                None, "Validé technique",
             )
+            guard = _lifecycle_guard(core, "feuilles_terrain", feuille_id)
+            assert guard["lifecycle_status"] == "Validé technique"
+            assert guard["current_immutable_revision_id"]
+            revision_row = core.execute(
+                "SELECT COUNT(*) AS n FROM essai_revisions WHERE subject_kind = 'feuille' AND subject_id = ?",
+                (feuille_id,),
+            ).fetchone()
+            revisions = int(revision_row["n"] if "n" in revision_row.keys() else revision_row[0])
+            assert revisions >= 1
             status, _blocked, raw = _http(
                 "PUT", f"/api/feuilles-terrain/{feuille_id}", headers=headers,
                 body=json.dumps({"payload": {"resume": {"moyenne_mv": 1}}}).encode(),
                 content_type="application/json",
             )
             assert status == 409, raw[:300]
+            _assert_guard_unchanged(guard, _lifecycle_guard(core, "feuilles_terrain", feuille_id))
             locked = json.loads(core.execute(
                 "SELECT resultats_json FROM feuilles_terrain WHERE id = ?",
                 (feuille_id,),

@@ -5,7 +5,7 @@ import sqlite3
 
 import openpyxl
 
-from app.core.database import ensure_ralab5_schema
+from app.core.database import connect_db
 from app.models.qualite import EquipmentCreateSchema
 from app.repositories.qualite_repository import EquipmentRepository
 from app.services.equipment_inventory_reprise import build_preview, compare_code_alias, list_reprise_batches
@@ -17,11 +17,12 @@ from app.services.equipment_type_groups import (
 )
 
 
-def _db(tmp_path, monkeypatch):
-    path = tmp_path / "types.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
+def _db(db_path):
+    return db_path
+
+
+def _connect():
+    return connect_db()
 
 
 def _book(path, rows):
@@ -39,8 +40,8 @@ def _row(code, label="", serial="", location="", status="En service", category="
     return [code, label, category, "", "", serial, "", location, "", "", "", status, "", ""]
 
 
-def test_families_stay_separate_and_ambiguous_rows_are_not_grouped(tmp_path, monkeypatch):
-    db_path = _db(tmp_path, monkeypatch)
+def test_families_stay_separate_and_ambiguous_rows_are_not_grouped(db_path, tmp_path):
+    db_path = _db(db_path)
     labels = {
         "TAM-1": "TAMIS 315 mm",
         "TAM-2": "TAMIS 200 mm",
@@ -86,9 +87,9 @@ def test_families_stay_separate_and_ambiguous_rows_are_not_grouped(tmp_path, mon
         _row("DUP-1", "Balance", serial="2"),
         _row("NEBA-1", "NEBA"),
     ])
-    before = sqlite3.connect(db_path).execute("SELECT equipment_type FROM qualite_equipment").fetchall()
+    before = [tuple(row) for row in _connect().execute("SELECT equipment_type FROM qualite_equipment").fetchall()]
     report = build_type_qualification(book)
-    after = sqlite3.connect(db_path).execute("SELECT equipment_type FROM qualite_equipment").fetchall()
+    after = [tuple(row) for row in _connect().execute("SELECT equipment_type FROM qualite_equipment").fetchall()]
     assert before == after
     by_id = {item["id"]: item for item in report["groups"]}
     tamis = by_id["tamis"]
@@ -124,11 +125,11 @@ def test_families_stay_separate_and_ambiguous_rows_are_not_grouped(tmp_path, mon
     assert reasons["DUP-1"] == "données contradictoires"
     assert reasons["NEBA-1"] == "désignation trop générique"
     assert report["summary"]["analyzed"] == report["summary"]["qualifiable"] + report["summary"]["individual"]
-    assert sqlite3.connect(db_path).execute("SELECT COUNT(*) FROM qualite_equipment").fetchone()[0] == len(labels)
+    assert _connect().execute("SELECT COUNT(*) FROM qualite_equipment").fetchone()[0] == len(labels)
 
 
-def test_group_apply_writes_only_checked_types_and_rolls_back(tmp_path, monkeypatch):
-    db_path = _db(tmp_path, monkeypatch)
+def test_group_apply_writes_only_checked_types_and_rolls_back(db_path, tmp_path):
+    db_path = _db(db_path)
     first = EquipmentRepository().create(EquipmentCreateSchema(code="TAM-1", label="TAMIS 315 mm", serial_number="111", status="En service"))
     second = EquipmentRepository().create(EquipmentCreateSchema(code="TAM-2", label="TAMIS 200 mm", serial_number="222", status="Déplacé"))
     book = _book(tmp_path / "inventaire.xlsx", [
@@ -138,10 +139,10 @@ def test_group_apply_writes_only_checked_types_and_rolls_back(tmp_path, monkeypa
     preview = apply_type_group("tamis", [first.uid, second.uid], confirmed=False, path=book)
     assert preview["written"] is False
     assert preview["equipment_count"] == 2
-    assert sqlite3.connect(db_path).execute("SELECT equipment_type FROM qualite_equipment WHERE code='TAM-1'").fetchone()[0] in (None, "")
+    assert _connect().execute("SELECT equipment_type FROM qualite_equipment WHERE code='TAM-1'").fetchone()[0] in (None, "")
     applied = apply_type_group("tamis", [first.uid], confirmed=True, path=book)
     assert applied["batch_code"].startswith("phase-3.2-")
-    conn = sqlite3.connect(db_path)
+    conn = _connect()
     kept = conn.execute("SELECT equipment_type, serial_number, label, status, labo_code, metrology_required FROM qualite_equipment WHERE code='TAM-1'").fetchone()
     other = conn.execute("SELECT equipment_type, serial_number, status FROM qualite_equipment WHERE code='TAM-2'").fetchone()
     assert kept[0] == "Tamis"
@@ -175,8 +176,8 @@ def test_group_apply_writes_only_checked_types_and_rolls_back(tmp_path, monkeypa
     assert preview_after["batches"][0]["equipment_changed"] == 1
 
 
-def test_hs_alias_is_probable_without_changing_code_or_status(tmp_path, monkeypatch):
-    db_path = _db(tmp_path, monkeypatch)
+def test_hs_alias_is_probable_without_changing_code_or_status(db_path, tmp_path):
+    db_path = _db(db_path)
     EquipmentRepository().create(EquipmentCreateSchema(code="2006244.0", label="Dynaplaque", status="HS", lieu="RA", serial_number=None))
     book = _book(tmp_path / "inventaire.xlsx", [
         _row("2006244", "Dynaplaque", serial="", location="RA", status="Hors service"),
@@ -186,15 +187,15 @@ def test_hs_alias_is_probable_without_changing_code_or_status(tmp_path, monkeypa
     assert alias["status"] == "sémantiquement compatible"
     assert alias["designation"] == "identique"
     assert alias["written"] is False
-    row = sqlite3.connect(db_path).execute("SELECT code, status, equipment_type FROM qualite_equipment").fetchone()
+    row = _connect().execute("SELECT code, status, equipment_type FROM qualite_equipment").fetchone()
     assert row[0] == "2006244.0"
     assert row[1] == "HS"
     assert row[2] in (None, "")
-    assert sqlite3.connect(db_path).execute("SELECT COUNT(*) FROM qualite_equipment").fetchone()[0] == 1
+    assert _connect().execute("SELECT COUNT(*) FROM qualite_equipment").fetchone()[0] == 1
 
 
-def test_validated_batch_skips_sieves_and_keeps_other_fields(tmp_path, monkeypatch):
-    db_path = _db(tmp_path, monkeypatch)
+def test_validated_batch_skips_sieves_and_keeps_other_fields(db_path, tmp_path):
+    db_path = _db(db_path)
     EquipmentRepository().create(EquipmentCreateSchema(code="TAM-1", label="TAMIS 315 mm", status="En service", serial_number="111"))
     EquipmentRepository().create(EquipmentCreateSchema(code="BAL-1", label="Balance", status="Déplacé", serial_number="222"))
     EquipmentRepository().create(EquipmentCreateSchema(code="ECH-1", label="Echelles", status="En service"))
@@ -214,15 +215,15 @@ def test_validated_batch_skips_sieves_and_keeps_other_fields(tmp_path, monkeypat
     assert "Tamis" not in plan["canonical_types"]
     assert "Échelles" in plan["canonical_types"]
     assert "Bâti de pesée hydrostatique" in plan["canonical_types"]
-    assert sqlite3.connect(db_path).execute("SELECT equipment_type FROM qualite_equipment WHERE code='BAL-1'").fetchone()[0] in (None, "")
+    assert _connect().execute("SELECT equipment_type FROM qualite_equipment WHERE code='BAL-1'").fetchone()[0] in (None, "")
     applied = apply_validated_types(confirmed=True, path=book)
     assert applied["batch_code"].startswith("phase-3.2-")
     assert applied["equipment"] == 3
-    conn = sqlite3.connect(db_path)
+    conn = _connect()
     assert conn.execute("SELECT equipment_type FROM qualite_equipment WHERE code='TAM-1'").fetchone()[0] in (None, "")
-    assert conn.execute("SELECT equipment_type, serial_number, status FROM qualite_equipment WHERE code='BAL-1'").fetchone() == ("Balance", "222", "Déplacé")
+    assert tuple(conn.execute("SELECT equipment_type, serial_number, status FROM qualite_equipment WHERE code='BAL-1'").fetchone()) == ("Balance", "222", "Déplacé")
     assert conn.execute("SELECT equipment_type FROM qualite_equipment WHERE code='ECH-1'").fetchone()[0] == "Échelles"
-    assert conn.execute("SELECT equipment_type, status FROM qualite_equipment WHERE code='BAT-1'").fetchone() == ("Bâti de pesée hydrostatique", "HS")
+    assert tuple(conn.execute("SELECT equipment_type, status FROM qualite_equipment WHERE code='BAT-1'").fetchone()) == ("Bâti de pesée hydrostatique", "HS")
     assert conn.execute("SELECT equipment_type FROM qualite_equipment WHERE code='NEBA-1'").fetchone()[0] in (None, "")
     rule = conn.execute(
         "SELECT suggestion_rule FROM qualite_equipment_reprise_log WHERE equipment_code='BAT-1' AND decision='take_source'"
@@ -236,8 +237,8 @@ def test_validated_batch_skips_sieves_and_keeps_other_fields(tmp_path, monkeypat
     assert conn.execute("SELECT equipment_type FROM qualite_equipment WHERE code='BAL-1'").fetchone()[0] in (None, "")
 
 
-def test_pending_review_is_not_proposed_and_auv_needs_its_own_workbook(tmp_path, monkeypatch):
-    db_path = _db(tmp_path, monkeypatch)
+def test_pending_review_is_not_proposed_and_auv_needs_its_own_workbook(db_path, tmp_path):
+    db_path = _db(db_path)
     EquipmentRepository().create(EquipmentCreateSchema(code="RA TA 108", label="TAMIS 315 mm", status="En service"))
     book = _book(tmp_path / "inventaire.xlsx", [_row("RA TA 108", "TAMIS 315 mm")])
     report = build_type_qualification(book)
@@ -256,7 +257,7 @@ def test_pending_review_is_not_proposed_and_auv_needs_its_own_workbook(tmp_path,
     scope, path = resolve_reprise_source("SP", book)
     assert scope == "SP"
     assert path == book
-    row = sqlite3.connect(db_path).execute(
+    row = _connect().execute(
         "SELECT equipment_type, status, labo_code FROM qualite_equipment WHERE code='RA TA 108'"
     ).fetchone()
     assert row[0] in (None, "")

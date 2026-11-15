@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from app.core.database import connect_db, ensure_ralab5_schema, get_db_path
+from app.core.database import connect_db, get_db_path
 from app.models.metrology_check import CheckItemWrite, CheckTemplateWrite
 from app.models.qualite import EquipmentCreateSchema
 from app.repositories.qualite_repository import EquipmentRepository
@@ -21,12 +21,6 @@ from app.services.metrology_template_link import (
 )
 
 
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "links.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
 
 
 def _equipment(code, equipment_type, notes=None, required=False):
@@ -47,7 +41,7 @@ def _template(key, name, equipment_type):
         review_status="valide",
         items=[CheckItemWrite(item_key="mesure", label="Mesure")],
     ))
-    conn = connect_db(get_db_path())
+    conn = connect_db()
     conn.execute(
         "UPDATE qualite_metrology_check_template SET catalog_key=? WHERE id=?",
         [key, created["uid"]],
@@ -103,7 +97,7 @@ def test_demonstrated_links_plans_and_rollback(db_path):
     bearing = _equipment("RA PL 001", "Plaque de portance", notes="Légère")
     psa = _equipment("RA PSA 001", "Pénétromètre Semi Automatique", notes="Cône")
 
-    conn = connect_db(db_path)
+    conn = connect_db()
     calibration_id = _insert_plan(conn, plate.uid, "Étalonnage", "Interne", 24, "calendar")
     visual_id = _insert_plan(conn, plate.uid, "Vérification", "Interne", None, "before_use")
     mould_plan_id = _insert_plan(conn, mould.uid, "Vérification", "", 6, "calendar")

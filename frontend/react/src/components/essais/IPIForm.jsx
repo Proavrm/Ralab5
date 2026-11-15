@@ -239,6 +239,7 @@ export default function IPIForm({ res, onChange, readOnly, essai }) {
                       {/* Anneau dynamométrique */}
                       <FG label="Anneau / capteur">
                         <AnnauSelect value={t.anneau_ref||''} snapshot={t.equipment_snapshot} disabled={false}
+                          essaiUid={essai?.uid} echantillonId={essai?.echantillon_id} interventionId={essai?.intervention_id}
                           onSelect={(choice) => setTestBatch(testIdx, {
                             anneau_ref: choice.code,
                             facteur_k: choice.facteur_k ?? null,

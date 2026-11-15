@@ -75,7 +75,7 @@ class NcUpdate(BaseModel):
 def _conn():
     from app.core.database import connect_domain
 
-    return connect_domain("core", DB_PATH)
+    return connect_domain("core")
 
 def _next_ref(conn) -> tuple[str, int, int]:
     year = datetime.now().year
@@ -217,7 +217,7 @@ def create_audit(body: AuditCreate):
             body.perimetre, body.synthese, body.statut,
             now, now,
         ))
-        uid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        uid = c.execute("SELECT lastval()").fetchone()[0]
     return get_audit(uid)
 
 
@@ -278,7 +278,7 @@ def create_nc(uid: int, body: NcCreate):
             body.action_corrective, body.responsable_action,
             _fmt(body.echeance), body.statut, now, now,
         ))
-        nc_id = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        nc_id = c.execute("SELECT lastval()").fetchone()[0]
     with _conn() as c:
         row = c.execute("SELECT * FROM non_conformites WHERE id = ?", (nc_id,)).fetchone()
     d = _row(row)

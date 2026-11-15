@@ -19,6 +19,13 @@ class RequireAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
 
+        if path.startswith("/storage/") or path.startswith("/api/storage/"):
+            from app.services.photo_archive import is_blocked_static_photo_path
+
+            relative = path[len("/api/storage/"):] if path.startswith("/api/storage/") else path[len("/storage/"):]
+            if is_blocked_static_photo_path(relative):
+                return JSONResponse(status_code=404, content={"detail": "Not found."})
+
         if path.startswith("/api/"):
             if api_auth_required() and not is_public_api_route(request.method, path, request):
                 try:

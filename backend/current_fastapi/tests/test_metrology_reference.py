@@ -6,7 +6,7 @@ import sqlite3
 import openpyxl
 import pytest
 
-from app.core.database import ensure_ralab5_schema
+from app.core.database import connect_db
 from app.models.qualite import (
     EquipmentCreateSchema,
     MetrologyPlanCreateSchema,
@@ -17,14 +17,6 @@ from app.repositories.metrology_reference_repository import MetrologyReferenceRe
 from app.repositories.qualite_repository import EquipmentRepository, MetrologyPlanRepository, MetrologyRepository
 from app.services.metrology_frequency import parse_frequency
 from app.services.metrology_reference_import import finalize_summary, preview_workbook
-
-
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "metrology-reference.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
 
 
 def test_calendar_rule_keeps_twelve_months(db_path):
@@ -272,13 +264,10 @@ def test_duplicate_codes_are_reported_and_not_merged(db_path):
 
 
 def _counts(path):
-    conn = sqlite3.connect(path)
-    try:
-        return {
-            "equipment": conn.execute("SELECT COUNT(*) FROM qualite_equipment").fetchone()[0],
-            "plans": conn.execute("SELECT COUNT(*) FROM qualite_metrology_plan").fetchone()[0],
-            "operations": conn.execute("SELECT COUNT(*) FROM qualite_metrology").fetchone()[0],
-            "references": conn.execute("SELECT COUNT(*) FROM qualite_metrology_reference").fetchone()[0],
-        }
-    finally:
-        conn.close()
+    conn = connect_db()
+    return {
+        "equipment": conn.execute("SELECT COUNT(*) FROM qualite_equipment").fetchone()[0],
+        "plans": conn.execute("SELECT COUNT(*) FROM qualite_metrology_plan").fetchone()[0],
+        "operations": conn.execute("SELECT COUNT(*) FROM qualite_metrology").fetchone()[0],
+        "references": conn.execute("SELECT COUNT(*) FROM qualite_metrology_reference").fetchone()[0],
+    }

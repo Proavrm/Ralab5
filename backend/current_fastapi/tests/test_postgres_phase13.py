@@ -118,7 +118,7 @@ def test_dashboard_indicators_match_and_do_not_write(monkeypatch):
         sqlite_alerts = len(current_alerts(sqlite_connection, days=60))
     finally:
         sqlite_connection.close()
-    probe = open_domain("core", SQLITE, rollback=True)
+    probe = open_domain("core", rollback=True)
     try:
         postgres_alerts = len(current_alerts(probe, days=60))
     finally:
@@ -133,7 +133,7 @@ def test_dashboard_indicators_match_and_do_not_write(monkeypatch):
     )
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             essai = core.execute(

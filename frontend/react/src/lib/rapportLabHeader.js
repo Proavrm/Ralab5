@@ -1,6 +1,6 @@
 /** Ligne laboratoire pour en-tête de rapports NGE. */
 
-const FALLBACK_BY_CODE = {
+export const FALLBACK_BY_CODE = {
   PDC: "Laboratoire Pont-du-Château — Avenue de l'Europe ZA du Petit-Champ, 63430 Pont-du-Château",
   AUV: "Laboratoire Pont-du-Château (AUV) — Avenue de l'Europe ZA du Petit-Champ, 63430 Pont-du-Château",
   SP: "Laboratoire Rhône Auvergne — 29-31 rue des tâches — ZI mi-plaine — 69800 SAINT PRIEST",

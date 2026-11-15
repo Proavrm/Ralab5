@@ -47,7 +47,7 @@ SEED_DIR = Path(__file__).resolve().parents[1] / "data" / "avis_templates"
 
 class AvisTechniqueRepository:
     def _connect(self) -> sqlite3.Connection:
-        return connect_domain("core", get_db_path())
+        return connect_domain("core")
 
     # ── Templates ──────────────────────────────────────────────────────────
 
@@ -303,7 +303,7 @@ class AvisTechniqueRepository:
                     f"SELECT reference FROM {table} WHERE reference LIKE ?",
                     (pattern,),
                 ).fetchall()
-            except sqlite3.Error:
+            except Exception:
                 continue
             for row in rows:
                 match = re.match(rf"^{re.escape(prefix)}(\d+)$", str(row[0] or ""))

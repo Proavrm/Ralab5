@@ -13,7 +13,23 @@ import { essaisApi, feuillesTerrainApi } from '@/services/api'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
 import RapportToolbar from '@/components/rapports/RapportToolbar'
 import RapportHeader from '@/components/rapports/RapportHeader'
+import RapportPrintMeta from '@/components/rapports/RapportPrintMeta'
+import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
+import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
+import AuthorizedReportPhoto from '@/components/rapports/AuthorizedReportPhoto'
 import { useReportAutoPrint } from '@/lib/reportAutoPrint'
+import {
+    buildValidationReportId,
+    formatRevisionDateFr,
+    historicalPhotoGallery,
+    hydrateEssaiFromRevision,
+    hydrateFeuilleFromRevision,
+    isMissingHistoricalRevision,
+    isUnvalidatedStatus,
+    parseRevisionNo,
+    todayPrintDateFr,
+    useHistoricalReport,
+} from '@/lib/rapportRevision'
 import '@/styles/rapport-nge.css'
 import '@/styles/rapport-sc.css'
 
@@ -557,7 +573,7 @@ function resolveFeuilleIdForPhotos(searchParams) {
     return null
 }
 
-function usePhotoGallery(point, routeEssaiId, searchParams) {
+function usePhotoGallery(point, routeEssaiId, searchParams, historicalState = null) {
     const [items, setItems] = useState([])
     const resolvedEssaiId = useMemo(
         () => resolveEssaiIdForPhotos(point, routeEssaiId, searchParams),
@@ -567,11 +583,22 @@ function usePhotoGallery(point, routeEssaiId, searchParams) {
         () => resolveFeuilleIdForPhotos(searchParams),
         [searchParams],
     )
+    const historical = Boolean(historicalState?.historical)
+    const requestedHistorical = parseRevisionNo(searchParams) != null
+    const snapshot = historicalState?.snapshot || null
+    const reportId = String(historicalState?.reportId || '').trim()
+    const revisionNo = historicalState?.revisionNo || historicalState?.revision?.revision_no || null
 
     useEffect(() => {
         let isCancelled = false
 
         async function loadGallery() {
+            if (requestedHistorical || historical) {
+                if (historical && !isCancelled) {
+                    setItems(historicalPhotoGallery(snapshot, { reportId, revisionNo }))
+                }
+                return
+            }
             if (resolvedFeuilleId !== null) {
                 try {
                     const payload = await feuillesTerrainApi.listFeuillePhotos(resolvedFeuilleId)
@@ -600,17 +627,23 @@ function usePhotoGallery(point, routeEssaiId, searchParams) {
         return () => {
             isCancelled = true
         }
-    }, [resolvedEssaiId, resolvedFeuilleId])
+    }, [resolvedEssaiId, resolvedFeuilleId, historical, requestedHistorical, snapshot, reportId, revisionNo])
 
     return items
 }
 
 function useReportSource(essaiId, searchParams) {
-    const [state, setState] = useState({ loading: false, error: '', source: null })
+    const [state, setState] = useState({ loading: false, error: '', source: null, historical: false, revision: null, snapshot: null, limitations: [] })
     const mode = searchParams.get('mode') || ''
     const modeleBase = String(searchParams.get('modele_base') || '').trim().toUpperCase()
     const sourceFamily = String(searchParams.get('source_family') || '').trim().toLowerCase()
     const sourceUid = String(searchParams.get('source_uid') || '').trim()
+    const revisionNo = parseRevisionNo(searchParams)
+    const subjectId = String(sourceUid || essaiId || '').trim()
+    const reportId = sourceFamily === 'essai'
+        ? buildValidationReportId({ kind: 'essai', code: 'SC', subjectId })
+        : buildValidationReportId({ kind: 'feuille', code: 'SC', subjectId })
+    const historicalState = useHistoricalReport(searchParams, reportId)
 
     useEffect(() => {
         const localModelBase = readLocalModelBaseSC()
@@ -619,18 +652,49 @@ function useReportSource(essaiId, searchParams) {
         const pathEssaiId = String(essaiId || '').trim()
         const pathEssaiResolved = pathEssaiId && !['modele', 'view', 'new'].includes(pathEssaiId)
 
-        if (mode === 'demo' || modeleBase === 'SC') {
-            setState({ loading: false, error: '', source: localModelBase })
+        if (historicalState.historical) {
+            if (historicalState.loading) {
+                setState({ loading: true, error: '', source: null, historical: true, revision: null, limitations: [] })
+                return undefined
+            }
+            if (historicalState.error || !historicalState.revision) {
+                setState({
+                    loading: false,
+                    error: historicalState.error || 'Version historique introuvable pour SC.',
+                    source: null,
+                    historical: true,
+                    revision: null,
+                    limitations: [],
+                })
+                return undefined
+            }
+            const hydrated = sourceFamily === 'essai'
+                ? hydrateEssaiFromRevision(historicalState.revision)
+                : hydrateFeuilleFromRevision(historicalState.revision)
+            setState({
+                loading: false,
+                error: '',
+                source: hydrated,
+                historical: true,
+                revision: historicalState.revision,
+                snapshot: historicalState.snapshot,
+                limitations: historicalState.limitations,
+            })
+            return undefined
+        }
+
+        if ((mode === 'demo' || modeleBase === 'SC') && !revisionNo) {
+            setState({ loading: false, error: '', source: localModelBase, historical: false, revision: null, limitations: [] })
             return undefined
         }
 
         if (!terrainPair && !essaiPair && !pathEssaiResolved) {
-            setState({ loading: false, error: '', source: localModelBase })
+            setState({ loading: false, error: '', source: localModelBase, historical: false, revision: null, limitations: [] })
             return undefined
         }
 
         let isCancelled = false
-        setState({ loading: true, error: '', source: localModelBase })
+        setState({ loading: true, error: '', source: null, historical: false, revision: null, limitations: [] })
 
         const request = terrainPair
             ? feuillesTerrainApi.get(sourceUid)
@@ -641,7 +705,7 @@ function useReportSource(essaiId, searchParams) {
         request
             .then((payload) => {
                 if (isCancelled) return
-                setState({ loading: false, error: '', source: payload })
+                setState({ loading: false, error: '', source: payload, historical: false, revision: null, limitations: [] })
             })
             .catch(() => {
                 if (isCancelled) return
@@ -649,13 +713,16 @@ function useReportSource(essaiId, searchParams) {
                     loading: false,
                     error: localModelBase ? 'Données réelles non disponibles, affichage du modèle SC local.' : 'Données réelles non disponibles, affichage du modèle SC provisoire.',
                     source: localModelBase,
+                    historical: false,
+                    revision: null,
+                    limitations: [],
                 })
             })
 
         return () => {
             isCancelled = true
         }
-    }, [essaiId, mode, modeleBase, sourceFamily, sourceUid])
+    }, [essaiId, mode, modeleBase, sourceFamily, sourceUid, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision, historicalState.limitations, revisionNo])
 
     return state
 }
@@ -1111,19 +1178,13 @@ function computePhotoHeightMm(photoEndCm, maxDepth, fillColumn = false) {
 }
 
 function ScPhotoCell({ src, label, photoHeightMm }) {
-    const [hasError, setHasError] = useState(false)
-    const showImage = Boolean(src) && !hasError
     const heightMm = Math.max(photoHeightMm || SC_RESULTS_BODY_MM, 8)
-
-    useEffect(() => {
-        setHasError(false)
-    }, [src])
 
     return (
         <div className="rapport-sc-photo-stack">
-            {showImage ? (
+            {src ? (
                 <div className="rapport-sc-photo-box" style={{ height: `${heightMm}mm` }}>
-                    <img src={src} alt={label} onError={() => setHasError(true)} />
+                    <AuthorizedReportPhoto src={src} alt={label} placeholder={label} />
                 </div>
             ) : (
                 <div className="rapport-sc-photo-placeholder" style={{ height: `${heightMm}mm` }}>
@@ -1359,6 +1420,8 @@ function ScPrintPage({
     identification,
     documentCode,
     continued = false,
+    revisionNo = null,
+    validatedAt = '',
     children,
 }) {
     const siteTitle = splitSiteLines(identification).join('\n') || identification.chantier || identification.site
@@ -1400,6 +1463,11 @@ function ScPrintPage({
 
                         <div className="rapport-sc-page-footer-zone">
                             <ScCommentsFooter report={report} />
+                            <RapportPrintMeta
+                                revisionNo={revisionNo}
+                                validatedAt={formatRevisionDateFr(validatedAt)}
+                                printDate={todayPrintDateFr()}
+                            />
                         </div>
                     </section>
 
@@ -1412,20 +1480,36 @@ function ScPrintPage({
 
 
 function RapportSCPage() {
-    const { essaiId = 'modele' } = useParams()
+    const { essaiId: routeEssaiId = '' } = useParams()
     const [searchParams] = useSearchParams()
-    const { loading, error, source } = useReportSource(essaiId, searchParams)
+    const routeId = String(routeEssaiId || '').trim()
+    const essaiId = String(
+        (routeId && !['modele', 'view', 'new'].includes(routeId) ? routeId : '')
+        || searchParams.get('essai_id')
+        || searchParams.get('source_uid')
+        || 'modele',
+    ).trim()
+    const { loading, error, source, historical, revision, snapshot, limitations } = useReportSource(essaiId, searchParams)
+    const sourceFamily = String(searchParams.get('source_family') || '').trim().toLowerCase()
+    const historicalReportId = sourceFamily === 'essai'
+        ? buildValidationReportId({ kind: 'essai', code: 'SC', subjectId: essaiId })
+        : buildValidationReportId({ kind: 'feuille', code: 'SC', subjectId: essaiId })
     useReportAutoPrint(searchParams, !loading && !error)
 
     const point = useMemo(() => {
         const normalizedSource = unwrapReportSource(source) || {}
         return resolvePoint(normalizedSource, searchParams) || {}
     }, [source, searchParams])
-    const photoGallery = usePhotoGallery(point, essaiId, searchParams)
+    const photoGallery = usePhotoGallery(point, essaiId, searchParams, {
+        historical,
+        snapshot,
+        reportId: historicalReportId,
+        revisionNo: revision?.revision_no,
+    })
 
     const report = useMemo(
-        () => buildReportFromSource(source || DEMO_REPORT, essaiId, searchParams, photoGallery),
-        [source, essaiId, searchParams, photoGallery],
+        () => buildReportFromSource(historical ? (source || {}) : (source || DEMO_REPORT), essaiId, searchParams, photoGallery),
+        [source, essaiId, searchParams, photoGallery, historical],
     )
     const identification = report.identification
     const toolbarReference = identification?.chrono || identification?.scNumber || essaiId || ''
@@ -1436,6 +1520,15 @@ function RapportSCPage() {
     const primaryArretCm = parseNumber(identification?.arretSondageCm)
         ?? parseNumber(primaryCoupe?.depthEndCm)
         ?? reportMaxDepth
+    if (!loading && isMissingHistoricalRevision({ historical, loading, error, revision })) {
+        return (
+            <RapportHistoricalUnavailable
+                error={error}
+                revisionNo={revision?.revision_no}
+                reportReference={essaiId ? `SC-${essaiId}` : 'SC'}
+            />
+        )
+    }
 
     return (
         <RapportPageShell
@@ -1445,6 +1538,14 @@ function RapportSCPage() {
             <div className="rapport-sc-paper-stack">
                 {loading ? <div className="rapport-sc-inline-alert">Chargement du rapport SC...</div> : null}
                 {error ? <div className="rapport-sc-inline-alert rapport-sc-inline-alert-warning">{error}</div> : null}
+                <RapportRevisionBanner
+                    historical={Boolean(historical)}
+                    unvalidated={!historical && isUnvalidatedStatus(source?.lifecycle_status || source?.payload?.rapport_status)}
+                    revisionNo={revision?.revision_no}
+                    validatedAt={revision?.validated_at}
+                    validatedBy={revision?.validated_by_label || revision?.validated_by_email}
+                    limitations={limitations || []}
+                />
 
                 <ScPrintPage
                     pageId="rapport-sc-printable-1"
@@ -1452,6 +1553,8 @@ function RapportSCPage() {
                     report={report}
                     identification={identification}
                     documentCode={report.documentCode}
+                    revisionNo={revision?.revision_no}
+                    validatedAt={revision?.validated_at}
                 >
                     <ScCharacteristicsSection identification={identification} />
                     <ScResultsSection
@@ -1476,6 +1579,8 @@ function RapportSCPage() {
                             identification={identification}
                             documentCode={report.documentCode}
                             continued
+                            revisionNo={revision?.revision_no}
+                            validatedAt={revision?.validated_at}
                         >
                             <ScCharacteristicsSection identification={identification} />
                             <ScResultsSection

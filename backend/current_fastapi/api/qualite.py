@@ -869,14 +869,24 @@ def apply_equipment_type_qualification(
 
 
 @router.get("/equipment-candidates")
-def equipment_candidates(role: str = Query(...), on_date: Optional[str] = Query(None)):
-    """Un seul passage : les sélecteurs d'essais reçoivent le verdict avec les candidats."""
+def equipment_candidates(
+    role: str = Query(...),
+    on_date: Optional[str] = Query(None),
+    essai_uid: Optional[int] = Query(None),
+    echantillon_id: Optional[int] = Query(None),
+    intervention_id: Optional[int] = Query(None),
+    demande_id: Optional[int] = Query(None),
+):
+    """Candidats matériel : le laboratoire est résolu côté serveur, jamais lu du client."""
     from datetime import date as date_cls
 
     from app.services.equipment_trial_selection import ROLES, list_candidates
+    from app.services.essai_labo_context import resolve_essai_labo_code
 
     if role not in ROLES:
         raise HTTPException(400, "Rôle matériel inconnu.")
+    if essai_uid is None and echantillon_id is None and intervention_id is None and demande_id is None:
+        raise HTTPException(400, "Contexte d'essai requis.")
     parsed = None
     if on_date:
         try:
@@ -885,9 +895,22 @@ def equipment_candidates(role: str = Query(...), on_date: Optional[str] = Query(
             raise HTTPException(400, "Date d'évaluation invalide.") from exc
     from app.core.database import connect_domain
 
-    conn = connect_domain("core", get_db_path())
+    conn = connect_domain("core")
     try:
-        return list_candidates(conn, role, on_date=parsed)
+        labo_code = resolve_essai_labo_code(
+            conn,
+            essai_uid=essai_uid,
+            echantillon_id=echantillon_id,
+            intervention_id=intervention_id,
+            demande_id=demande_id,
+        )
+        if not labo_code:
+            raise HTTPException(400, "Laboratoire de l'essai introuvable.")
+        return list_candidates(conn, role, on_date=parsed, labo_code=labo_code)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     finally:
         conn.close()
 
@@ -1031,7 +1054,7 @@ def change_metrology_plan_phase(
         raise HTTPException(400, "Utilisateur non identifié.")
     from app.core.database import connect_domain, get_db_path
 
-    conn = connect_domain("core", get_db_path())
+    conn = connect_domain("core")
     try:
         change_plan_phase(conn, uid, data.phase, data.reason, actor)
     except StagedFrequencyError as exc:
@@ -1292,7 +1315,7 @@ def compatible_check_templates(uid: int, plan_id: Optional[int] = Query(None)):
 def equipment_usability(uid: int):
     from app.core.database import connect_domain
 
-    conn = connect_domain("core", get_db_path())
+    conn = connect_domain("core")
     try:
         row = assess_equipment(conn, uid)
     finally:
@@ -1675,7 +1698,7 @@ async def plan_norme_excel(file: UploadFile = File(...)):
     from app.core.database import connect_domain, get_db_path
 
     try:
-        with connect_domain("core", get_db_path()) as connection:
+        with connect_domain("core") as connection:
             return plan_norme_workbook(content, connection, source_name=original_name)
     except HTTPException:
         raise

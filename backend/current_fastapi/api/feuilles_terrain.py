@@ -11,10 +11,15 @@ from pydantic import BaseModel, Field
 
 from app.core.database import get_db_path
 from app.services.prelevement_reference_service import next_prelevement_reference
-from app.services.feuille_rapport_validation_service import (
-    assert_feuille_rapport_editable,
-    parse_resultats_payload,
+from app.services.essai_labo_context import EquipmentLabMismatch, assert_trial_equipment_lab
+from app.services.essai_lifecycle import (
+    KIND_FEUILLE,
+    assert_subject_writable,
+    merge_lifecycle_payload_fields,
+    public_lifecycle,
+    touch_working_copy,
 )
+from app.services.feuille_rapport_validation_service import parse_resultats_payload
 from api.point_code_logic import allocate_next_point_code_for_scope, point_code_exists_in_scope
 
 router = APIRouter()
@@ -104,12 +109,13 @@ class FeuilleTerrainUpdatePayload(BaseModel):
     operateur: str = ''
     observations: str = ''
     payload: Optional[dict[str, Any]] = None
+    write_generation: Optional[int] = None
 
 
 def _connect() -> sqlite3.Connection:
     from app.core.database import connect_domain
 
-    conn = connect_domain('core', get_db_path())
+    conn = connect_domain('core')
     couche_columns = _table_columns(conn, 'sondage_couches')
     if couche_columns and 'profondeur_eau' not in couche_columns:
         conn.execute('ALTER TABLE sondage_couches ADD COLUMN profondeur_eau REAL')
@@ -140,17 +146,17 @@ def _now_sql() -> str:
 
 
 def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
-    row = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?",
-        (table_name,),
-    ).fetchone()
-    return row is not None
+    from app.core.domain_connection import relation_exists
+
+    return relation_exists(conn, table_name)
 
 
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    from app.core.domain_connection import table_columns
+
     if not _table_exists(conn, table_name):
         return set()
-    return {row['name'] for row in conn.execute(f'PRAGMA table_info({table_name})').fetchall()}
+    return table_columns(conn, table_name)
 
 
 def _safe_bool(value: object) -> Optional[bool]:
@@ -752,18 +758,12 @@ class CustomValuePayload(BaseModel):
 
 
 def _ensure_custom_values_table(conn: sqlite3.Connection) -> None:
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS sondage_couche_custom_values (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            champ TEXT NOT NULL,
-            valeur TEXT NOT NULL,
-            nb_usages INTEGER NOT NULL DEFAULT 1,
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-            UNIQUE(champ, valeur)
+    from app.core.db_engine import PostgresAccessError
+
+    if not _table_exists(conn, "sondage_couche_custom_values"):
+        raise PostgresAccessError(
+            "A tabela sondage_couche_custom_values não existe no schema PostgreSQL."
         )
-    """)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_scc_values_champ ON sondage_couche_custom_values(champ)")
 
 
 @router.get('/custom-values')
@@ -1056,6 +1056,7 @@ def get_feuille_terrain(uid: int):
 
     payload['points'] = points
     payload['prelevements'] = prelevements
+    payload.update(public_lifecycle(KIND_FEUILLE, dict(row)))
     return payload
 
 
@@ -1177,7 +1178,24 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
         existing_payload = parse_resultats_payload(feuille_row['resultats_json'])
-        assert_feuille_rapport_editable(existing_payload, action='modifier cette feuille')
+        assert_subject_writable(
+            conn,
+            KIND_FEUILLE,
+            uid,
+            action='modifier cette feuille',
+            expected_generation=body.write_generation,
+        )
+        if body.payload is not None:
+            try:
+                assert_trial_equipment_lab(
+                    conn,
+                    body.payload,
+                    previous_payload=existing_payload,
+                    intervention_id=feuille_row['intervention_id'],
+                    demande_id=feuille_row['demande_id'],
+                )
+            except EquipmentLabMismatch as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         feuilles_columns = _table_columns(conn, 'feuilles_terrain')
         if not feuilles_columns:
             raise HTTPException(status_code=400, detail='Table feuilles_terrain indisponible')
@@ -1196,7 +1214,9 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
             'updated_at': now_sql,
         }
         if body.payload is not None:
-            feuille_values['resultats_json'] = _serialize_json(body.payload)
+            feuille_values['resultats_json'] = _serialize_json(
+                merge_lifecycle_payload_fields(body.payload, existing_payload)
+            )
         feuille_update = {key: value for key, value in feuille_values.items() if key in feuilles_columns}
         if feuille_update:
             clause = ', '.join(f'{key} = ?' for key in feuille_update)
@@ -1225,6 +1245,7 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                     list(series_update.values()) + [int(serie_id)],
                 )
 
+        touch_working_copy(conn, KIND_FEUILLE, uid)
         conn.commit()
 
     return get_feuille_terrain(uid)
@@ -1234,6 +1255,7 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
 def delete_feuille_terrain(uid: int):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        assert_subject_writable(conn, KIND_FEUILLE, uid, action='supprimer cette feuille')
         serie_id = feuille_row['serie_id']
         tables = {
             'points_terrain': _table_exists(conn, 'points_terrain'),
@@ -1298,6 +1320,7 @@ def delete_feuille_terrain(uid: int):
 def create_point_terrain(uid: int, body: PointTerrainPayload):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        assert_subject_writable(conn, KIND_FEUILLE, uid, action='ajouter un point')
         point_columns = _table_columns(conn, 'points_terrain')
         if not point_columns:
             raise HTTPException(status_code=400, detail='Table points_terrain indisponible')
@@ -1337,6 +1360,15 @@ def create_point_terrain(uid: int, body: PointTerrainPayload):
             'carotte_annotations': body.carotte_annotations,
             'carotte_coupes': body.carotte_coupes,
         }
+        try:
+            assert_trial_equipment_lab(
+                conn,
+                payload_json,
+                intervention_id=terrain_point_intervention_id,
+                demande_id=feuille_row['demande_id'],
+            )
+        except EquipmentLabMismatch as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         values = {
             'serie_id': feuille_row['serie_id'],
@@ -1363,7 +1395,7 @@ def create_point_terrain(uid: int, body: PointTerrainPayload):
             f'INSERT INTO points_terrain ({columns_sql}) VALUES ({placeholders_sql})',
             list(insert_values.values()),
         )
-        point_uid = int(conn.execute('SELECT last_insert_rowid()').fetchone()[0])
+        point_uid = int(conn.execute('SELECT lastval()').fetchone()[0])
         conn.commit()
 
     return get_feuille_terrain(uid)
@@ -1373,9 +1405,11 @@ def create_point_terrain(uid: int, body: PointTerrainPayload):
 def update_point_terrain(uid: int, point_uid: int, body: PointTerrainPayload):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        assert_subject_writable(conn, KIND_FEUILLE, uid, action='modifier un point')
         point_row = _ensure_point_belongs_to_feuille(conn, feuille_row, point_uid)
         point_columns = _table_columns(conn, 'points_terrain')
         existing_payload = _parse_payload(point_row['payload_json'])
+        previous_equipment_payload = dict(existing_payload)
         existing_payload.update({
             'date_point': body.date_point,
             'operateur': body.operateur,
@@ -1399,6 +1433,16 @@ def update_point_terrain(uid: int, point_uid: int, body: PointTerrainPayload):
             'carotte_annotations': body.carotte_annotations,
             'carotte_coupes': body.carotte_coupes,
         })
+        try:
+            assert_trial_equipment_lab(
+                conn,
+                existing_payload,
+                previous_payload=previous_equipment_payload,
+                intervention_id=feuille_row['intervention_id'],
+                demande_id=feuille_row['demande_id'],
+            )
+        except EquipmentLabMismatch as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         next_point_code = body.point_code.strip() or point_row['point_code']
         if _point_code_exists_in_scope(conn, feuille_row, next_point_code, exclude_point_uid=point_uid):
@@ -1434,6 +1478,7 @@ def update_point_terrain(uid: int, point_uid: int, body: PointTerrainPayload):
 def create_sondage_couche(uid: int, point_uid: int, body: SondageCouchePayload):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        assert_subject_writable(conn, KIND_FEUILLE, uid, action='ajouter une couche')
         _ensure_point_belongs_to_feuille(conn, feuille_row, point_uid)
         if not _table_exists(conn, 'sondage_couches'):
             raise HTTPException(status_code=400, detail='Table sondage_couches indisponible')
@@ -1542,6 +1587,7 @@ def create_sondage_couche(uid: int, point_uid: int, body: SondageCouchePayload):
 def update_sondage_couche(uid: int, point_uid: int, couche_uid: int, body: SondageCouchePayload):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        assert_subject_writable(conn, KIND_FEUILLE, uid, action='modifier une couche')
         _ensure_point_belongs_to_feuille(conn, feuille_row, point_uid)
         couche_row = _get_couche_row(conn, couche_uid)
         if int(couche_row['point_terrain_id']) != point_uid:
@@ -1621,6 +1667,7 @@ def update_sondage_couche(uid: int, point_uid: int, couche_uid: int, body: Sonda
 def delete_sondage_couche(uid: int, point_uid: int, couche_uid: int):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        assert_subject_writable(conn, KIND_FEUILLE, uid, action='supprimer une couche')
         _ensure_point_belongs_to_feuille(conn, feuille_row, point_uid)
         couche_row = _get_couche_row(conn, couche_uid)
         if int(couche_row['point_terrain_id']) != point_uid:
@@ -1642,6 +1689,7 @@ def delete_sondage_couche(uid: int, point_uid: int, couche_uid: int):
 def create_prelevement_for_couche(uid: int, point_uid: int, couche_uid: int, body: PrelevementFromCouchePayload):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        assert_subject_writable(conn, KIND_FEUILLE, uid, action='ajouter un prélèvement')
         _ensure_point_belongs_to_feuille(conn, feuille_row, point_uid)
         couche_row = _get_couche_row(conn, couche_uid)
         if int(couche_row['point_terrain_id']) != point_uid:
@@ -1679,12 +1727,12 @@ def create_prelevement_for_couche(uid: int, point_uid: int, couche_uid: int, bod
 
 @router.patch('/{uid}/prelevements/{prelev_uid}', status_code=200)
 def update_sondage_prelevement(uid: int, prelev_uid: int, body: UpdateSondagePrelevementPayload):
-    updates = body.dict(exclude_unset=True)
-    if not updates:
-        return get_feuille_terrain(uid)
-
+    updates = body.model_dump(exclude_unset=True)
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        assert_subject_writable(conn, KIND_FEUILLE, uid, action='modifier un prélèvement')
+        if not updates:
+            return get_feuille_terrain(uid)
         prelevement_row = _get_prelevement_row_for_feuille(conn, feuille_row, prelev_uid)
         values: dict[str, Any] = {'updated_at': _now_sql()}
 
@@ -1721,6 +1769,7 @@ def update_sondage_prelevement(uid: int, prelev_uid: int, body: UpdateSondagePre
 def delete_point_terrain(uid: int, point_uid: int):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        assert_subject_writable(conn, KIND_FEUILLE, uid, action='supprimer un point')
         _ensure_point_belongs_to_feuille(conn, feuille_row, point_uid)
 
         tables = {
@@ -1762,6 +1811,7 @@ def delete_point_terrain(uid: int, point_uid: int):
 def delete_prelevement(uid: int, prelev_uid: int):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        assert_subject_writable(conn, KIND_FEUILLE, uid, action='supprimer un prélèvement')
         _get_prelevement_row_for_feuille(conn, feuille_row, prelev_uid)
         conn.execute('DELETE FROM prelevements WHERE id = ?', (prelev_uid,))
         conn.commit()

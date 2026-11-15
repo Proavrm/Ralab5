@@ -1,6 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { feuillesTerrainApi, essaisApi } from '@/services/api'
+import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
+import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
+import RapportPrintMeta from '@/components/rapports/RapportPrintMeta'
+import {
+  buildValidationReportId,
+  formatRevisionDateFr,
+  hydrateEssaiFromRevision,
+  hydrateFeuilleFromRevision,
+  isMissingHistoricalRevision,
+  todayPrintDateFr,
+  useHistoricalReport,
+} from '@/lib/rapportRevision'
 import RapportHeader from '@/components/rapports/RapportHeader'
 import RapportFooter from '@/components/rapports/RapportFooter'
 import RapportToolbar from '@/components/rapports/RapportToolbar'
@@ -150,23 +162,58 @@ function buildReportFromSource(source, searchParams) {
 }
 
 function useReportSource(essaiId, searchParams) {
-    const [state, setState] = useState({ loading: false, error: '', source: null })
+    const [state, setState] = useState({ loading: false, error: '', source: null, historical: false, revision: null, limitations: [] })
     const sourceFamily = String(searchParams.get('source_family') || '').trim().toLowerCase()
     const sourceUid = String(searchParams.get('source_uid') || '').trim()
+    const subjectId = String(sourceUid || essaiId || '').trim()
+    const reportId = sourceFamily === 'essai'
+        ? buildValidationReportId({ kind: 'essai', code: 'SO', subjectId })
+        : buildValidationReportId({ kind: 'feuille', code: 'SO', subjectId })
+    const historicalState = useHistoricalReport(searchParams, reportId)
 
     useEffect(() => {
+        if (historicalState.historical) {
+            if (historicalState.loading) {
+                setState({ loading: true, error: '', source: null, historical: true, revision: null, limitations: [] })
+                return undefined
+            }
+            if (historicalState.error || !historicalState.revision) {
+                setState({
+                    loading: false,
+                    error: historicalState.error || 'Version historique introuvable pour SO.',
+                    source: null,
+                    historical: true,
+                    revision: null,
+                    limitations: [],
+                })
+                return undefined
+            }
+            const hydrated = sourceFamily === 'essai'
+                ? hydrateEssaiFromRevision(historicalState.revision)
+                : hydrateFeuilleFromRevision(historicalState.revision)
+            setState({
+                loading: false,
+                error: '',
+                source: hydrated,
+                historical: true,
+                revision: historicalState.revision,
+                limitations: historicalState.limitations,
+            })
+            return undefined
+        }
+
         const terrainPair = sourceFamily === 'terrain' && sourceUid
         const essaiPair = sourceFamily === 'essai' && sourceUid
         const pathId = String(essaiId || '').trim()
         const pathResolved = pathId && !['modele', 'view', 'new'].includes(pathId)
 
         if (!terrainPair && !essaiPair && !pathResolved) {
-            setState({ loading: false, error: 'Aucune source sondage fournie.', source: null })
+            setState({ loading: false, error: 'Aucune source sondage fournie.', source: null, historical: false, revision: null, limitations: [] })
             return undefined
         }
 
         let cancelled = false
-        setState({ loading: true, error: '', source: null })
+        setState({ loading: true, error: '', source: null, historical: false, revision: null, limitations: [] })
 
         const request = terrainPair
             ? feuillesTerrainApi.get(sourceUid)
@@ -177,15 +224,15 @@ function useReportSource(essaiId, searchParams) {
         request
             .then((payload) => {
                 if (cancelled) return
-                setState({ loading: false, error: '', source: payload })
+                setState({ loading: false, error: '', source: payload, historical: false, revision: null, limitations: [] })
             })
             .catch(() => {
                 if (cancelled) return
-                setState({ loading: false, error: 'Données sondage non disponibles.', source: null })
+                setState({ loading: false, error: 'Données sondage non disponibles.', source: null, historical: false, revision: null, limitations: [] })
             })
 
         return () => { cancelled = true }
-    }, [essaiId, sourceFamily, sourceUid])
+    }, [essaiId, sourceFamily, sourceUid, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision, historicalState.limitations])
 
     return state
 }
@@ -326,11 +373,20 @@ function SoResultsTable({ report }) {
 function RapportSOPage() {
     const { essaiId = 'view' } = useParams()
     const [searchParams] = useSearchParams()
-    const { loading, error, source } = useReportSource(essaiId, searchParams)
+    const { loading, error, source, historical, revision, limitations } = useReportSource(essaiId, searchParams)
 
     const report = useMemo(() => buildReportFromSource(source, searchParams), [source, searchParams])
     const id = report.identification
     const toolbarReference = id?.chrono || id?.soNumber || essaiId || ''
+    if (!loading && isMissingHistoricalRevision({ historical, loading, error, revision })) {
+        return (
+            <RapportHistoricalUnavailable
+                error={error}
+                revisionNo={revision?.revision_no}
+                reportReference={toolbarReference || 'SO'}
+            />
+        )
+    }
 
     return (
         <RapportPageShell
@@ -339,6 +395,13 @@ function RapportSOPage() {
             <div className="rapport-so-paper-stack">
                 {loading ? <div className="rapport-so-inline-alert">Chargement du rapport SO…</div> : null}
                 {error ? <div className="rapport-so-inline-alert rapport-so-inline-alert-warning">{error}</div> : null}
+                <RapportRevisionBanner
+                    historical={Boolean(historical)}
+                    revisionNo={revision?.revision_no}
+                    validatedAt={revision?.validated_at}
+                    validatedBy={revision?.validated_by_label || revision?.validated_by_email}
+                    limitations={limitations || []}
+                />
 
                 <main className="rapport-page rapport-page-a4 rapport-so-page" id="rapport-so-printable">
                     <div className="rapport-print-frame rapport-so-frame">

@@ -5,7 +5,8 @@ import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { navigateBackWithFallback, navigateWithReturnTo, buildLocationTarget } from '@/lib/detailNavigation'
 import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
-import { getFeuilleValidationInfo } from '@/lib/essaiValidation'
+import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
+import { getFeuilleValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 import { feuillesTerrainApi } from '@/services/api'
 import { formatDate } from '@/lib/utils'
 import { getFeuilleTypeConfig } from '@/pages/terrain/feuilleTypeRegistry'
@@ -1170,6 +1171,7 @@ export default function FeuilleTerrainPage() {
     const isStratigraphicCarotte = feuilleType.renderer === 'stratigraphic-carotte'
     const points = useMemo(() => Array.isArray(data?.points) ? data.points : [], [data?.points])
     const validationInfo = useMemo(() => getFeuilleValidationInfo(data), [data])
+    const isFormLocked = isRecordLocked(data, validationInfo)
     const selectedPoint = useMemo(
         () => points.find((item) => String(item.uid) === String(pointParam)) || null,
         [points, pointParam]
@@ -1487,13 +1489,24 @@ export default function FeuilleTerrainPage() {
     if (isSondageSheet && !isStratigraphicCarotte && selectedPoint) {
         return (
             <div className="flex flex-col gap-4 p-6 max-w-[1400px] mx-auto w-full">
-                <EssaiCorrectionBanner validation={validationInfo} essaiLabel="sondage" />
+                <EssaiLifecycleBar
+                    validation={validationInfo}
+                    lifecycle={data}
+                    reportId={uid ? `${String(data?.code_feuille || 'SC').toUpperCase()}:${uid}` : ''}
+                    onReload={() => queryClient.invalidateQueries({ queryKey: ['feuille-terrain', uid] })}
+                />
+                <EssaiCorrectionBanner
+                    validation={validationInfo}
+                    essaiLabel="sondage"
+                    reportId={uid ? `${String(data?.code_feuille || 'SC').toUpperCase()}:${uid}` : ''}
+                    onReload={() => queryClient.invalidateQueries({ queryKey: ['feuille-terrain', uid] })}
+                />
             <PointDetailView
                 data={data}
                 point={selectedPoint}
                 detailReturnTo={detailReturnTo}
                 navigate={navigate}
-                pointEditing={pointEditing}
+                pointEditing={pointEditing && !isFormLocked}
                 setPointEditing={setPointEditing}
                 pointForm={pointForm}
                 setPointField={setPointField}
@@ -1562,7 +1575,18 @@ export default function FeuilleTerrainPage() {
                     </div>
                 ) : null}
 
-                <EssaiCorrectionBanner validation={validationInfo} essaiLabel="feuille terrain" />
+                <EssaiLifecycleBar
+                    validation={validationInfo}
+                    lifecycle={data}
+                    reportId={uid ? `${String(data?.code_feuille || 'PL').toUpperCase()}:${uid}` : ''}
+                    onReload={() => queryClient.invalidateQueries({ queryKey: ['feuille-terrain', uid] })}
+                />
+                <EssaiCorrectionBanner
+                    validation={validationInfo}
+                    essaiLabel="feuille terrain"
+                    reportId={uid ? `${String(data?.code_feuille || 'PL').toUpperCase()}:${uid}` : ''}
+                    onReload={() => queryClient.invalidateQueries({ queryKey: ['feuille-terrain', uid] })}
+                />
 
                 <div className="rounded-lg border border-[#d8e6e1] bg-[#f6fbf9] px-4 py-3">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">{isSondageSheet ? 'Coupe de sondages' : 'Feuille terrain'}</p>

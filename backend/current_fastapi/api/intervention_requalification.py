@@ -79,8 +79,8 @@ class UpdatePrelevementPayload(BaseModel):
 def _conn() -> sqlite3.Connection:
     from app.core.database import connect_domain
 
-    ensure_ralab4_schema(DB_PATH)
-    return connect_domain("core", DB_PATH)
+    ensure_ralab4_schema()
+    return connect_domain("core")
 
 
 def _now_sql() -> str:
@@ -389,7 +389,7 @@ def create_prelevement(payload: CreatePrelevementPayload) -> dict:
                 now,
             ),
         )
-        prelevement_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        prelevement_id = conn.execute("SELECT lastval()").fetchone()[0]
         placeholders = ",".join("?" for _ in raw_ids)
         conn.execute(
             f"UPDATE interventions SET prelevement_id = ?, tri_updated_at = ? WHERE id IN ({placeholders})",

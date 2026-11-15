@@ -164,8 +164,8 @@ def _apply_date_fields(fields: dict) -> None:
 def _conn():
     from app.core.database import connect_domain
 
-    ensure_ralab4_schema(DB_PATH)
-    return connect_domain("core", DB_PATH)
+    ensure_ralab4_schema()
+    return connect_domain("core")
 
 
 def _resolve_campaign_id(conn: sqlite3.Connection, campaign_id: Optional[int], demande_id: int) -> Optional[int]:
@@ -211,9 +211,10 @@ def _ensure_note_technique_module(conn: sqlite3.Connection, demande_id: int) -> 
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     conn.execute(
         """
-        INSERT OR IGNORE INTO demande_enabled_modules
+        INSERT INTO demande_enabled_modules
         (demande_id, module_code, is_enabled, created_at, updated_at)
         VALUES (?, 'etude_technique', 0, ?, ?)
+        ON CONFLICT DO NOTHING
         """,
         (demande_id, now, now),
     )
@@ -256,8 +257,9 @@ def _demande_id_for_intervention(conn: sqlite3.Connection, uid: int) -> Optional
 
 
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
-    rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
-    return {str(row["name"] if isinstance(row, sqlite3.Row) else row[1]) for row in rows}
+    from app.core.domain_connection import table_columns
+
+    return table_columns(conn, table_name)
 
 
 def _demande_ref_context(conn: sqlite3.Connection, demande_id: int) -> tuple[int, str, str]:
@@ -1011,7 +1013,7 @@ def create_intervention(body: InterventionCreate):
                 now, now, now,
             ),
         )
-        uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        uid = conn.execute("SELECT lastval()").fetchone()[0]
         assignment_row = conn.execute(
             """
             SELECT i.id, i.reference, i.technicien, i.date_intervention, i.demande_id, d.affaire_rst_id

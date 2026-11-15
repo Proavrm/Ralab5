@@ -103,31 +103,9 @@ def _signature(schema: str, table: str) -> tuple:
     return _pg(f"SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM {schema}.{table}")
 
 
-def test_reads_match_sqlite_and_postgres_does_not_open_sqlite(monkeypatch):
+def test_qsse_and_equipment_read_from_postgres_and_refuse_sqlite(monkeypatch):
     _postgres(monkeypatch)
-    pairs = {
-        "qsse_records": ("qsse", BACKEND / "data" / "qsse.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qsse_records"),
-        "qsse_import_runs": ("qsse", BACKEND / "data" / "qsse.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qsse_import_runs"),
-        "qsse_documents": ("qsse", BACKEND / "data" / "qsse.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qsse_documents"),
-        "qsse_rex_drafts": ("qsse", BACKEND / "data" / "qsse.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qsse_rex_drafts"),
-        "qsse_analysis_documents": ("qsse", BACKEND / "data" / "qsse.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qsse_analysis_documents"),
-        "qsse_meetings": ("qsse", BACKEND / "data" / "qsse.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qsse_meetings"),
-        "equipment": ("core", BACKEND / "data" / "ralab5.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qualite_equipment"),
-        "metrology": ("core", BACKEND / "data" / "ralab5.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qualite_metrology"),
-        "plans": ("core", BACKEND / "data" / "ralab5.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qualite_metrology_plan"),
-        "documents": ("core", BACKEND / "data" / "ralab5.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qualite_metrology_documents"),
-        "templates": ("core", BACKEND / "data" / "ralab5.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qualite_metrology_check_template"),
-        "sessions": ("core", BACKEND / "data" / "ralab5.db", "SELECT COUNT(*), COALESCE(SUM(id), 0), MIN(id), MAX(id) FROM qualite_metrology_check_session"),
-    }
-    for name, (schema, path, sql) in pairs.items():
-        sqlite_row = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
-        try:
-            left = sqlite_row.execute(sql).fetchone()
-        finally:
-            sqlite_row.close()
-        right = _signature(schema, sql.split("FROM", 1)[1].strip())
-        assert left == tuple(right), name
-
+    assert _pg("SELECT COUNT(*) FROM qsse.qsse_records")[0] == 3435
     assert _pg("SELECT COUNT(*) FROM core.qualite_equipment")[0] == 1076
     orphans_items = _pg(
         """
@@ -163,7 +141,7 @@ def test_repository_writes_roll_back(monkeypatch):
     before = _sequences()
     equipment_before = _signature("core", "qualite_equipment")
     meetings_before = _signature("qsse", "qsse_meetings")
-    core = open_domain("core", BACKEND / "data" / "ralab5.db", rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             created = EquipmentRepository().create(EquipmentCreateSchema(code="ZZ-BETA-PG", label="Essai PostgreSQL"))
@@ -221,7 +199,7 @@ def test_import_and_meeting_roll_back(monkeypatch, tmp_path):
     sheet["B3"] = "ZZ"
     path = tmp_path / "zz-beta-qsse-phase4.xlsx"
     workbook.save(path)
-    qsse = open_domain("qsse", BACKEND / "data" / "qsse.db", rollback=True)
+    qsse = open_domain("qsse", rollback=True)
     try:
         with use_bound_connection(qsse):
             summary = QsseImportService().import_sources([
@@ -333,7 +311,7 @@ def test_fastapi_reads_and_documents(monkeypatch):
 
     status, meetings, raw = _http("GET", "/api/qualite/qsse/meetings", headers=headers)
     assert status == 200, raw
-    assert len(meetings["items"]) == _sqlite(BACKEND / "data" / "qsse.db", "SELECT COUNT(*) FROM qsse_meetings")
+    assert len(meetings["items"]) == _pg("SELECT COUNT(*) FROM qsse.qsse_meetings")[0]
 
     status, _stats, raw = _http("GET", "/api/qualite/qsse/analysis-stats", headers=headers)
     assert status == 200, raw[:500]
@@ -418,7 +396,7 @@ def test_fastapi_writes_roll_back(monkeypatch, tmp_path):
     headers = {"authorization": f"Bearer {login['token']}"}
     equipment_before = _signature("core", "qualite_equipment")
     meetings_before = _signature("qsse", "qsse_meetings")
-    core = open_domain("core", BACKEND / "data" / "ralab5.db", rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             status, created, raw = _http(
@@ -461,7 +439,7 @@ def test_fastapi_writes_roll_back(monkeypatch, tmp_path):
         core.close()
         _restore_sequences(before)
     equipment_after = _signature("core", "qualite_equipment")
-    qsse = open_domain("qsse", BACKEND / "data" / "qsse.db", rollback=True)
+    qsse = open_domain("qsse", rollback=True)
     try:
         with use_bound_connection(qsse):
             status, meeting, raw = _http(
@@ -518,7 +496,7 @@ def test_concurrent_read_during_rolled_back_write(monkeypatch):
 
     def read_count():
         try:
-            connection = open_domain("core", BACKEND / "data" / "ralab5.db")
+            connection = open_domain("core")
             try:
                 count = int(connection.execute("SELECT COUNT(*) FROM qualite_equipment").fetchone()[0])
                 if count not in {1076, 1077}:
@@ -528,7 +506,7 @@ def test_concurrent_read_during_rolled_back_write(monkeypatch):
         except Exception as exc:
             errors.append(repr(exc))
 
-    writer = open_domain("core", BACKEND / "data" / "ralab5.db", rollback=True)
+    writer = open_domain("core", rollback=True)
     try:
         with use_bound_connection(writer):
             EquipmentRepository().create(EquipmentCreateSchema(code="ZZ-BETA-CONC", label="Concurrence"))

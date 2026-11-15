@@ -643,6 +643,65 @@
     pointer-events: none;
 }
 
+.rapport-revision-banner {
+    margin: 0 0 4mm;
+    padding: 2mm 3mm;
+    font-size: 11px;
+    line-height: 1.35;
+    border: 1px solid #c5c1b5;
+    background: #f7f4ea;
+}
+
+.rapport-revision-banner-draft {
+    background: #fff4d6;
+    border-color: #d4a017;
+}
+
+.rapport-revision-banner-historical {
+    background: #eef5ee;
+    border-color: #6b8f71;
+}
+
+.rapport-revision-banner-error {
+    background: #fdecec;
+    border-color: #c0392b;
+    color: #7a1f16;
+}
+
+.rapport-revision-banner ul {
+    margin: 2mm 0 0;
+    padding-left: 4mm;
+}
+
+.rapport-print-meta {
+    margin-top: 3mm;
+    font-size: 8px;
+    color: #555;
+}
+
+.rapport-gr-chart {
+    margin: 4mm 0 2mm;
+    page-break-inside: avoid;
+    break-inside: avoid;
+}
+
+.rapport-photo-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    font-size: 10px;
+    color: #777;
+    background: #f3f1ea;
+    text-align: center;
+    padding: 2mm;
+}
+
+.rapport-photo-error {
+    color: #7a1f16;
+}
+
 @page {
     size: 210mm 297mm;
     margin: 0;

@@ -1,5 +1,7 @@
 # RaLab5 Beta — registo de migração
 
+**Documento histórico, não operacional.** RaLab5-Beta exige PostgreSQL. SQLite não é suportado. As notas abaixo descrevem a preparação da cópia Beta e não constituem instruções de arranque.
+
 Identificação: `0.1.0-beta.1`  
 Árvore: `C:\Users\marco\OneDrive\Área de Trabalho\Logiciels labo marco\RaLab5-Beta`  
 A instalação original não é modificada por este relatório.

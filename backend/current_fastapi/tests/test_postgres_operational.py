@@ -298,15 +298,16 @@ def test_reads_and_views_match_sqlite(monkeypatch):
 
     monkeypatch.setattr(sqlite3, "connect", refuse_sqlite)
     assert AffairesRstRepository().get_by_uid(int(_pg("SELECT MIN(id) FROM core.affaires_rst")[0]))
-    with pytest.raises(PostgresAccessError):
+    with pytest.raises(PostgresAccessError, match="SQLite"):
         connect_db(SQLITE)
+    assert SQLITE.exists()
 
 
 def test_repository_writes_roll_back(monkeypatch):
     _postgres(monkeypatch)
     before = _sequences()
     signatures = {table: _signature(table) for table in ("affaires_rst", "demandes", "passations", "campagnes", "affaire_contacts", "demande_documents")}
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             created = AffairesRstRepository().add(AffaireRstRecord(
@@ -397,7 +398,7 @@ def test_fastapi_operational_flow_rolls_back(monkeypatch):
     assert status == 200 and isinstance(campaigns, list), raw[:300]
     assert len(campaigns) == _sqlite_signature("campagnes")[0]
 
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             status, created, raw = _http(

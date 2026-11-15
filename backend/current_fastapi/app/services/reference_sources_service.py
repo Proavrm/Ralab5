@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
-import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -78,41 +77,15 @@ class ReferenceSourcesService:
     def _connect(self, db_path: Path):
         from app.core.database import connect_domain
 
-        return connect_domain("reference", db_path)
+        return connect_domain("reference")
 
     def _ensure_sync_db(self) -> None:
-        from app.core.db_engine import PostgresAccessError, selected_engine
+        from app.core.db_engine import PostgresAccessError
         from app.core.domain_connection import relation_exists
 
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        if selected_engine() == "postgres":
-            with self._connect(SYNC_DB_PATH) as connection:
-                if not relation_exists(connection, "reference_sync_state"):
-                    raise PostgresAccessError("reference.reference_sync_state não existe nesta base.")
-            return
-        conn = sqlite3.connect(SYNC_DB_PATH)
-        try:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS reference_sync_state (
-                    source_type TEXT PRIMARY KEY,
-                    file_path TEXT,
-                    file_mtime REAL,
-                    file_hash TEXT,
-                    last_checked_at TEXT,
-                    last_imported_at TEXT,
-                    last_import_status TEXT,
-                    last_message TEXT,
-                    last_row_count INTEGER,
-                    last_sheet_count INTEGER,
-                    ignored_sheet_names TEXT,
-                    backup_path TEXT
-                )
-                """
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        with self._connect(SYNC_DB_PATH) as connection:
+            if not relation_exists(connection, "reference_sync_state"):
+                raise PostgresAccessError("reference.reference_sync_state não existe nesta base.")
 
     def get_status_report(self) -> dict[str, Any]:
         now_iso = datetime.now().isoformat(timespec="seconds")

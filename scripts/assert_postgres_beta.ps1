@@ -112,12 +112,23 @@ except psycopg.OperationalError as exc:
 
 with connection:
     current = connection.execute("SELECT current_database()").fetchone()[0]
+    schemas = connection.execute(
+        """
+        SELECT COUNT(*) FROM information_schema.schemata
+        WHERE schema_name = ANY(ARRAY['core', 'security', 'qsse', 'reference'])
+        """
+    ).fetchone()[0]
     ready = connection.execute(
         """
         SELECT to_regclass('security.users') IS NOT NULL
            AND to_regclass('core.affaires_rst') IS NOT NULL
+           AND to_regclass('core.demandes') IS NOT NULL
+           AND to_regclass('core.campagnes') IS NOT NULL
+           AND to_regclass('qsse.qsse_records') IS NOT NULL
+           AND to_regclass('reference.reference_sync_state') IS NOT NULL
         """
     ).fetchone()[0]
+    ready = bool(ready) and schemas == 4
 
 if current != expected:
     print(f"A ligação abriu {current}. A base pedida é {expected}. A Beta não foi iniciada.")

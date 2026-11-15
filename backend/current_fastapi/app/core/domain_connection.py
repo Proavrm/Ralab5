@@ -1,19 +1,18 @@
-"""Ligação por domínio, SQLite ou PostgreSQL.
+"""Ligação por domínio PostgreSQL.
 
-SQLite continua a ser o caminho predefinido. Com RALAB_DB_ENGINE=postgres
-esta camada nunca abre um ficheiro SQLite e fixa o search_path do schema.
+SQLite não é motor operacional. adapt_legacy_sql converte apenas placeholders `?`
+e algumas frases SQL ainda escritas no dialeto antigo. Não abre SQLite.
 """
 from __future__ import annotations
 
 import contextvars
 import os
 import re
-import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from app.core.db_engine import PostgresAccessError, selected_engine
+from app.core.db_engine import PostgresAccessError, refuse_sqlite_reference, selected_engine
 from app.core.postgres_engine import get_engine, resolve_purpose
 
 SCHEMAS = {
@@ -142,11 +141,10 @@ def resolve_test_sqlite_path(path: Path) -> Path:
 
 
 def translate_sql(sql: str) -> tuple[str, tuple | None]:
-    """Traduz só as frases SQLite sem equivalente de sintaxe.
+    """Adapta placeholders `?` e frases SQL antigas ainda presentes.
 
-    LIKE não é convertido: no SQLite é insensível à caixa ASCII e no
-    PostgreSQL é sensível. INSERT OR IGNORE passa a ON CONFLICT DO NOTHING,
-    que ignora conflitos únicos, mas não erros de nulo ou de chave estrangeira.
+    LIKE não é convertido. Os novos chamadores devem usar SQL PostgreSQL nativo
+    (`%s`, information_schema, lastval, ON CONFLICT). Esta função não abre SQLite.
     """
     if _PRAGMA_IGNORED.match(sql):
         return "SELECT 1", ()
@@ -297,6 +295,30 @@ def _split_script(sql: str) -> list[str]:
     return parts
 
 
+def _compat_error(exc: Exception) -> Exception:
+    from psycopg.errors import (
+        ForeignKeyViolation,
+        NotNullViolation,
+        UndefinedColumn,
+        UndefinedTable,
+        UniqueViolation,
+    )
+
+    if isinstance(exc, (UniqueViolation, ForeignKeyViolation, NotNullViolation)):
+        return DatabaseIntegrityError(str(exc))
+    if isinstance(exc, (UndefinedTable, UndefinedColumn)):
+        return DatabaseOperationalError(str(exc))
+    return exc
+
+
+class DatabaseIntegrityError(Exception):
+    """Conflito de unicidade, nulo ou chave estrangeira."""
+
+
+class DatabaseOperationalError(Exception):
+    """Relação ou coluna ausente no PostgreSQL."""
+
+
 class CompatRow:
     def __init__(self, columns: list[str], values: tuple):
         self._columns = columns
@@ -348,10 +370,18 @@ class PostgresDomainConnection:
             arguments = params
         else:
             arguments = replacement if replacement is not None else tuple(params or ())
-        cursor = self._raw.execute(translated, arguments)
-        columns = [item.name for item in cursor.description] if cursor.description else []
-        rows = [CompatRow(columns, tuple(row)) for row in cursor.fetchall()] if columns else []
-        return CompatCursor(rows, cursor.rowcount, self._inserted_id(translated))
+        self._raw.execute("SAVEPOINT ralab_stmt")
+        try:
+            cursor = self._raw.execute(translated, arguments)
+            columns = [item.name for item in cursor.description] if cursor.description else []
+            rows = [CompatRow(columns, tuple(row)) for row in cursor.fetchall()] if columns else []
+            inserted = self._inserted_id(translated)
+            self._raw.execute("RELEASE SAVEPOINT ralab_stmt")
+            return CompatCursor(rows, cursor.rowcount, inserted)
+        except Exception as exc:
+            self._raw.execute("ROLLBACK TO SAVEPOINT ralab_stmt")
+            self._raw.execute("RELEASE SAVEPOINT ralab_stmt")
+            raise _compat_error(exc) from exc
 
     def executemany(self, sql: str, seq) -> CompatCursor:
         translated, replacement = translate_sql(sql)
@@ -363,13 +393,19 @@ class PostgresDomainConnection:
             payload = rows
         else:
             payload = [tuple(params) for params in rows]
+        self._raw.execute("SAVEPOINT ralab_stmt")
         cursor = self._raw.cursor()
         try:
             cursor.executemany(translated, payload)
             rowcount = cursor.rowcount
+            self._raw.execute("RELEASE SAVEPOINT ralab_stmt")
+            return CompatCursor([], rowcount, None)
+        except Exception as exc:
+            self._raw.execute("ROLLBACK TO SAVEPOINT ralab_stmt")
+            self._raw.execute("RELEASE SAVEPOINT ralab_stmt")
+            raise _compat_error(exc) from exc
         finally:
             cursor.close()
-        return CompatCursor([], rowcount, None)
 
     def executescript(self, sql: str) -> None:
         for statement in _split_script(sql):
@@ -454,14 +490,20 @@ class ReusedConnection:
 
 
 def relation_exists(connection, name: str) -> bool:
-    if isinstance(connection, (PostgresDomainConnection, ReusedConnection)):
-        row = connection.execute("SELECT to_regclass(?)", (name,)).fetchone()
-        return bool(row and row[0])
-    row = connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+    row = connection.execute("SELECT to_regclass(?)", (name,)).fetchone()
+    return bool(row and row[0])
+
+
+def table_columns(connection, name: str) -> set[str]:
+    rows = connection.execute(
+        """
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = ?
+        """,
         (name,),
-    ).fetchone()
-    return row is not None
+    ).fetchall()
+    return {str(row[0]) for row in rows}
 
 
 def bound_connection() -> ReusedConnection | None:
@@ -477,20 +519,12 @@ def use_bound_connection(connection: PostgresDomainConnection) -> Iterator[None]
         _BOUND.reset(token)
 
 
-def open_domain(domain: str, sqlite_path: Path | str | None = None, *, purpose: str | None = None, rollback: bool = False):
+def open_domain(domain: str, db_path: Path | str | None = None, *, purpose: str | None = None, rollback: bool = False):
     if domain not in SCHEMAS:
         raise PostgresAccessError(f"Domínio desconhecido: {domain}")
-    if selected_engine() == "sqlite":
-        if rollback:
-            raise PostgresAccessError("A reversão controlada aplica-se apenas ao PostgreSQL de testes.")
-        if sqlite_path is None:
-            raise PostgresAccessError(f"Falta o caminho SQLite do domínio {domain}.")
-        path = resolve_test_sqlite_path(Path(sqlite_path))
-        connection = sqlite3.connect(str(path))
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        return connection
-
+    if db_path is not None:
+        refuse_sqlite_reference(db_path)
+        refuse_original_sqlite(Path(db_path))
     chosen = resolve_purpose(purpose)
     raw = get_engine(chosen).raw_connection()
     try:

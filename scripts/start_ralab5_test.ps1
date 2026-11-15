@@ -69,9 +69,11 @@ function Assert-BetaPath {
 
 # O .env desta árvore substitui variáveis herdadas do utilizador Windows.
 # Os caminhos e o modo de dossiês são impostos a seguir, só neste processo.
+# RALAB5_DB_PATH não é o motor operacional; PostgreSQL é o único motor.
 $betaEnvNames = Import-BetaDotEnv -Path (Join-Path $repoRoot '.env')
 $env:RALAB_ENV = 'beta'
 $env:RALAB_APP_VERSION = '0.1.0-beta.1'
+$env:RALAB_DB_ENGINE = 'postgres'
 $env:RALAB5_DB_PATH = Join-Path $backendDir 'data\ralab5.db'
 $env:RALAB5_QSSE_DB_PATH = Join-Path $backendDir 'data\qsse.db'
 $env:RALAB_DOSSIER_MODE = 'pending'

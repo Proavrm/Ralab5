@@ -66,7 +66,7 @@ class CheckValidationError(Exception):
 def _db():
     from app.core.database import connect_domain
 
-    return connect_domain("core", get_db_path())
+    return connect_domain("core")
 
 
 def _clean(value):
@@ -1298,7 +1298,7 @@ class MetrologyCheckService:
         raw = re.sub(r"[^A-Za-z0-9]", "", str(code or "")).upper()
         if not raw or raw == "XX":
             return None
-        row = LaboratoiresRepository(get_db_path()).get_by_code(raw)
+        row = LaboratoiresRepository().get_by_code(raw)
         return row.code if row else None
 
     def _validator_name(self) -> str | None:

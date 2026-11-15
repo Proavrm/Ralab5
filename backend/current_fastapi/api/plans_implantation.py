@@ -55,9 +55,7 @@ class PlanImplantationUpdatePayload(BaseModel):
 def _connect() -> sqlite3.Connection:
     from app.core.database import connect_domain
 
-    conn = connect_domain("core", get_db_path())
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
+    conn = connect_domain("core")
     return conn
 
 
@@ -580,7 +578,7 @@ def _resolve_canvas_point_uid_and_feuille(
     columns_sql = ', '.join(insert_values.keys())
     placeholders_sql = ', '.join('?' for _ in insert_values)
     conn.execute(f'INSERT INTO points_terrain ({columns_sql}) VALUES ({placeholders_sql})', list(insert_values.values()))
-    point_uid = int(conn.execute('SELECT last_insert_rowid()').fetchone()[0])
+    point_uid = int(conn.execute('SELECT lastval()').fetchone()[0])
     return point_uid, int(target_feuille['id']), str(target_feuille['reference'] or '').strip() or None
 
 
@@ -589,17 +587,17 @@ def _now_sql() -> str:
 
 
 def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
-    row = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-        (table_name,),
-    ).fetchone()
-    return row is not None
+    from app.core.domain_connection import relation_exists
+
+    return relation_exists(conn, table_name)
 
 
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    from app.core.domain_connection import table_columns
+
     if not _table_exists(conn, table_name):
         return set()
-    return {row['name'] for row in conn.execute(f'PRAGMA table_info({table_name})').fetchall()}
+    return table_columns(conn, table_name)
 
 
 def _get_plan_row(conn: sqlite3.Connection, uid: int) -> sqlite3.Row:
@@ -1224,7 +1222,7 @@ def create_intervention_point_for_canvas(uid: int, body: InterventionPointCreate
         columns_sql = ', '.join(insert_values.keys())
         placeholders_sql = ', '.join('?' for _ in insert_values)
         conn.execute(f'INSERT INTO points_terrain ({columns_sql}) VALUES ({placeholders_sql})', list(insert_values.values()))
-        point_uid = int(conn.execute('SELECT last_insert_rowid()').fetchone()[0])
+        point_uid = int(conn.execute('SELECT lastval()').fetchone()[0])
         conn.commit()
 
     return {

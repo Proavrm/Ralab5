@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.core.database import connect_db, ensure_ralab5_schema
+from app.core.database import connect_db
 from app.models.norme_referentiel import EssaiApplicationUpdateSchema, NormeCreateSchema
 from app.repositories.norme_referentiel_repository import (
     NormeReferentielError,
@@ -107,8 +107,8 @@ def test_soil_and_rock_are_read_from_the_subject_not_the_folder():
     assert aggregate[0] == ("granulats-gnt",)
 
 
-def test_reclassification_keeps_documents_and_manual_families(tmp_path, monkeypatch):
-    db_path = _prepare(tmp_path, monkeypatch)
+def test_reclassification_keeps_documents_and_manual_families(db_path):
+    db_path = _prepare(db_path)
     repository = NormeReferentielRepository()
     rock = repository.create(NormeCreateSchema(canonical_code="NF EN ISO 14689", title="Roches"))
     repository.create_edition(rock["uid"], EditionWriteSchema(
@@ -116,7 +116,7 @@ def test_reclassification_keeps_documents_and_manual_families(tmp_path, monkeypa
         documentary_class="Sols et roches",
         designation="Dénomination, description et classification des roches",
     ))
-    connection = connect_db(db_path)
+    connection = connect_db()
     try:
         connection.execute(
             """
@@ -156,15 +156,12 @@ def test_latest_known_edition_keeps_the_older_one_in_history():
     assert latest["uid"] == 2
 
 
-def _prepare(tmp_path, monkeypatch):
-    db_path = tmp_path / "conformite.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(db_path))
-    ensure_ralab5_schema(db_path)
+def _prepare(db_path):
     return db_path
 
 
-def test_families_and_documents_stay_univocal_and_idempotent(tmp_path, monkeypatch):
-    db_path = _prepare(tmp_path, monkeypatch)
+def test_families_and_documents_stay_univocal_and_idempotent(db_path):
+    db_path = _prepare(db_path)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(
         canonical_code="NF EN 13036-1",
@@ -179,7 +176,7 @@ def test_families_and_documents_stay_univocal_and_idempotent(tmp_path, monkeypat
         r"C:\Labo\Normes\BITUME~1\NFEN13~1.PDF",
         r"C:\Labo\Normes\Bitume - Enrobés\Extrait NF EN 13036-1.pdf",
     ])
-    connection = connect_db(db_path)
+    connection = connect_db()
     try:
         before_norms = connection.execute("SELECT COUNT(*) FROM qualite_normes").fetchone()[0]
         before_editions = connection.execute("SELECT COUNT(*) FROM qualite_norme_editions").fetchone()[0]
@@ -201,7 +198,7 @@ def test_families_and_documents_stay_univocal_and_idempotent(tmp_path, monkeypat
     documents_first = repository.apply_inventory_documents(certain + refused)
     documents_second = repository.apply_inventory_documents(certain)
 
-    connection = connect_db(db_path)
+    connection = connect_db()
     try:
         links = connection.execute(
             "SELECT famille_code FROM qualite_norme_famille_liens WHERE norme_id = ? ORDER BY famille_code",
@@ -247,11 +244,11 @@ def test_families_and_documents_stay_univocal_and_idempotent(tmp_path, monkeypat
     assert all(row["lifecycle_verified"] in (0, None) for row in verified)
 
 
-def test_official_notice_does_not_validate_method_or_change_formula(tmp_path, monkeypatch):
-    db_path = _prepare(tmp_path, monkeypatch)
+def test_official_notice_does_not_validate_method_or_change_formula(db_path):
+    db_path = _prepare(db_path)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF P 11-300", title="Classification"))
-    connection = connect_db(db_path)
+    connection = connect_db()
     try:
         connection.execute(
             """
@@ -278,7 +275,7 @@ def test_official_notice_does_not_validate_method_or_change_formula(tmp_path, mo
     assert untouched["reference_edition_id"] is None
     assert untouched["official_status_source"] == "absent"
     assert untouched["essai_applications"] == []
-    connection = connect_db(db_path)
+    connection = connect_db()
     try:
         stored = sync_official_consultations(connection)
         ignored = sync_laboratory_references(connection)
@@ -306,7 +303,7 @@ def test_official_notice_does_not_validate_method_or_change_formula(tmp_path, mo
     assert chosen["latest_edition"]["uid"] == current["uid"]
     assert chosen["edition_alignment"] == "differente"
     assert len(chosen["editions"]) == 2
-    connection = connect_db(db_path)
+    connection = connect_db()
     try:
         sync_norme_applications(connection)
         sync_essai_applications(connection)

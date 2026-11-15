@@ -5,7 +5,6 @@ from datetime import date, timedelta
 
 import pytest
 
-from app.core.database import ensure_ralab5_schema
 from app.models.qualite import EquipmentCreateSchema, EquipmentUpdateSchema, MetrologyCreateSchema, MetrologyPlanCreateSchema
 from app.repositories.qualite_repository import EquipmentRepository, MetrologyPlanRepository, MetrologyRepository
 from app.services import equipment_trial_selection as selection
@@ -13,22 +12,13 @@ from app.services.equipment_trial_selection import list_candidates
 from app.services.metrology_status import list_status as real_list_status
 
 
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "trial.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
-
-
-def _connect(path):
-    import sqlite3
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    return conn
+def _connect(_path=None):
+    from app.core.database import connect_db
+    return connect_db()
 
 
 def _equipment(code, **kwargs):
+    kwargs.setdefault("labo_code", "RA")
     return EquipmentRepository().create(EquipmentCreateSchema(code=code, label=kwargs.pop("label", code), **kwargs))
 
 
@@ -51,10 +41,10 @@ def _operation(equipment_id, plan_id, control_type, valid_until, performed_on="2
     ))
 
 
-def _rows(path, role):
+def _rows(path, role, labo_code="RA"):
     conn = _connect(path)
     try:
-        return list_candidates(conn, role)
+        return list_candidates(conn, role, labo_code=labo_code)
     finally:
         conn.close()
 

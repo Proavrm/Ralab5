@@ -1,19 +1,24 @@
-"""Base PostgreSQL e cópias SQLite descartáveis para a suite de testes.
+"""Bases PostgreSQL isoladas para a suite de testes.
 
 ralab5_beta e ralab5_beta_test não recebem escritas desta suite.
+SQLite não é copiado nem aberto.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import psycopg
+from psycopg import sql
 
 BACKEND = Path(__file__).resolve().parents[1]
 DATA_DIR = BACKEND / "data"
 SUITE_DATABASE = "ralab5_beta_tmp_suite"
 UPDATE_DATABASE = "ralab5_beta_tmp_14d"
+UNIT_DATABASE = "ralab5_beta_tmp_unit"
 SQLITE_NAMES = (
     "security.db",
     "etudes.db",
@@ -99,7 +104,7 @@ def activate_disposable_postgres(monkeypatch, *, auth: bool = False, database: s
     if auth:
         monkeypatch.setenv("RALAB_AUTH_MODE", "passwordless")
         monkeypatch.setenv("RALAB_ALLOWED_HOSTS", "*")
-    monkeypatch.setenv("RALAB_SQLITE_DATA_DIR", str(sqlite_copy_dir()))
+    monkeypatch.delenv("RALAB_SQLITE_DATA_DIR", raising=False)
     url = disposable_sqlalchemy_url(database)
     monkeypatch.setenv("RALAB_TEST_DATABASE_URL", url)
     from app.core.postgres_engine import get_engine
@@ -112,12 +117,67 @@ def activate_disposable_postgres(monkeypatch, *, auth: bool = False, database: s
     return url
 
 
+def _empty_unit_database() -> None:
+    raw = os.environ["RALAB_TEST_DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://", 1)
+    with psycopg.connect(raw) as connection:
+        name = str(connection.execute("SELECT current_database()").fetchone()[0])
+        if name != UNIT_DATABASE:
+            raise RuntimeError(f"Esvaziar recusou a base {name}.")
+        rows = connection.execute(
+            """
+            SELECT schemaname, tablename
+            FROM pg_tables
+            WHERE schemaname = ANY(%s)
+            """,
+            (["core", "security", "qsse", "reference"],),
+        ).fetchall()
+        if not rows:
+            return
+        connection.execute(
+            sql.SQL("TRUNCATE {} RESTART IDENTITY CASCADE").format(
+                sql.SQL(", ").join(sql.Identifier(schema, table) for schema, table in rows)
+            )
+        )
+        connection.commit()
+
+
+def activate_empty_postgres(monkeypatch) -> str:
+    url = activate_disposable_postgres(monkeypatch, database=UNIT_DATABASE)
+    _empty_unit_database()
+    return url
+
+
+def redirect_sqlite_path(monkeypatch, path: Path) -> None:
+    """Não converte SQLite em PostgreSQL. Uma referência SQLite é recusada."""
+    from app.core.db_engine import PostgresAccessError
+
+    raise PostgresAccessError(
+        "redirect_sqlite_path foi retirado. RaLab5-Beta recusa qualquer ligação SQLite."
+    )
+
+
+@contextmanager
+def bound_empty_core(monkeypatch):
+    import pytest
+    from app.core.domain_connection import open_domain, use_bound_connection
+
+    if not (BACKEND / ".env.postgres").exists():
+        pytest.skip("base de testes PostgreSQL não configurada")
+    activate_empty_postgres(monkeypatch)
+    connection = open_domain("core", rollback=True)
+    try:
+        with use_bound_connection(connection):
+            yield connection
+    finally:
+        connection.close()
+
+
 def drop_campaign_databases() -> None:
     global _SQLITE_DIR
     if not (BACKEND / ".env.postgres").exists():
         return
     with _admin("postgres") as connection:
-        for name in (SUITE_DATABASE, UPDATE_DATABASE):
+        for name in (SUITE_DATABASE, UPDATE_DATABASE, UNIT_DATABASE):
             connection.execute(
                 """
                 SELECT pg_terminate_backend(pid)

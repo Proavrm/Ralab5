@@ -10,7 +10,7 @@ a future recompute_aggregate_hierarchy_labels pass may replace them with aggrega
 from __future__ import annotations
 
 import re
-import sqlite3
+from app.core.domain_connection import DatabaseOperationalError, table_columns
 from datetime import date, datetime
 from typing import Any, Optional
 
@@ -66,7 +66,7 @@ def _find_demandes_by_affaire(
     if not normalized_target:
         return []
 
-    demande_cols = {row[1] for row in conn.execute("PRAGMA table_info(demandes)").fetchall()}
+    demande_cols = table_columns(conn, "demandes")
     if "affaire_nge" in demande_cols:
         rows = conn.execute(
             """
@@ -163,7 +163,7 @@ def _demande_activity_bounds(conn: sqlite3.Connection, demande_id: int) -> tuple
             parsed = _parse_iso_date(row["date_essai_debut"])
             if parsed:
                 dates.append(parsed)
-    except sqlite3.OperationalError:
+    except DatabaseOperationalError:
         pass
     if not dates:
         return None, None
@@ -352,7 +352,7 @@ def ensure_hierarchy_sqlite(
             demande_id = picked
         else:
             ref, annee, numero = _next_demande_reference_sql(conn, labo_code=labo_code, annee=anchor_date.year)
-            demandes_cols = {row[1] for row in conn.execute("PRAGMA table_info(demandes)").fetchall()}
+            demandes_cols = table_columns(conn, "demandes")
             values: dict[str, Any] = {
                 "reference": ref,
                 "affaire_rst_id": affaire_rst_id,
@@ -379,7 +379,7 @@ def ensure_hierarchy_sqlite(
                 f"INSERT INTO demandes ({', '.join(cols)}) VALUES ({placeholders})",
                 tuple(values[c] for c in cols),
             )
-            demande_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+            demande_id = int(conn.execute("SELECT lastval()").fetchone()[0])
             demande_created = True
 
     if not campagne_id:
@@ -393,7 +393,7 @@ def ensure_hierarchy_sqlite(
             campagne_id = picked_c
         else:
             ref = _next_campaign_reference_sql(conn, int(demande_id))
-            campagnes_cols = {row[1] for row in conn.execute("PRAGMA table_info(campagnes)").fetchall()}
+            campagnes_cols = table_columns(conn, "campagnes")
             values = {
                 "reference": ref,
                 "demande_id": int(demande_id),
@@ -416,7 +416,7 @@ def ensure_hierarchy_sqlite(
                 f"INSERT INTO campagnes ({', '.join(cols)}) VALUES ({placeholders})",
                 tuple(values[c] for c in cols),
             )
-            campagne_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+            campagne_id = int(conn.execute("SELECT lastval()").fetchone()[0])
             campagne_created = True
 
     if not intervention_id:
@@ -432,7 +432,7 @@ def ensure_hierarchy_sqlite(
 
         if not intervention_id:
             ref, annee, labo, numero = _next_intervention_reference_sql(conn, int(demande_id))
-            interventions_cols = {row[1] for row in conn.execute("PRAGMA table_info(interventions)").fetchall()}
+            interventions_cols = table_columns(conn, "interventions")
             values = {
                 "reference": ref,
                 "demande_id": int(demande_id),
@@ -458,7 +458,7 @@ def ensure_hierarchy_sqlite(
                 f"INSERT INTO interventions ({', '.join(cols)}) VALUES ({placeholders})",
                 tuple(values[c] for c in cols),
             )
-            intervention_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+            intervention_id = int(conn.execute("SELECT lastval()").fetchone()[0])
             intervention_created = True
 
     return {

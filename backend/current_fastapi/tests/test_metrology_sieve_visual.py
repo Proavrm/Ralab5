@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from app.core.database import connect_db, ensure_ralab5_schema
+from app.core.database import connect_db
 from app.models.qualite import EquipmentCreateSchema, MetrologyCreateSchema, MetrologyPlanCreateSchema
 from app.repositories.qualite_repository import EquipmentRepository, MetrologyPlanRepository, MetrologyRepository
 from app.services.equipment_trial_selection import list_candidates
@@ -18,20 +18,12 @@ from app.services.metrology_status import SITUATION_RESULT_MISSING, SITUATION_SA
 TODAY = date(2026, 10, 10)
 
 
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "sieve-visual.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
-
-
 def test_visual_plans_do_not_replace_calibration_and_roll_back(db_path):
     cloth = EquipmentRepository().create(EquipmentCreateSchema(
-        code="RA TA 003", label="TAMIS 200 mm", equipment_type="Tamis toile métallique", metrology_required=True,
+        code="RA TA 003", label="TAMIS 200 mm", equipment_type="Tamis toile métallique", metrology_required=True, labo_code="RA",
     ))
     plate = EquipmentRepository().create(EquipmentCreateSchema(
-        code="RA TA 024", label="TAMIS 315 mm", equipment_type="Tamis tôle perforée", metrology_required=True,
+        code="RA TA 024", label="TAMIS 315 mm", equipment_type="Tamis tôle perforée", metrology_required=True, labo_code="RA",
     ))
     calibration = MetrologyPlanRepository().create(cloth.uid, MetrologyPlanCreateSchema(
         control_type="Étalonnage", periodicity_months=12, mode="Externe",
@@ -45,7 +37,7 @@ def test_visual_plans_do_not_replace_calibration_and_roll_back(db_path):
         metrology_plan_id=calibration.uid,
         import_batch="historique-etalonnage-test",
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         before_equipment = conn.execute(
             "SELECT id, code, equipment_type, metrology_required FROM qualite_equipment ORDER BY id"
@@ -70,7 +62,7 @@ def test_visual_plans_do_not_replace_calibration_and_roll_back(db_path):
         ).fetchall()
         rows = [row for row in list_status(conn, today=TODAY, include_inactive=True) if row["equipment_id"] == cloth.uid]
         use = assess_equipment(conn, cloth.uid)
-        candidates = list_candidates(conn, "tamis_granulometrie", TODAY)
+        candidates = list_candidates(conn, "tamis_granulometrie", TODAY, labo_code="RA")
         rolled = rollback_sieve_visual_batch(conn, "sieve-visual-test")
         again = rollback_sieve_visual_batch(conn, "sieve-visual-test")
         after_equipment = conn.execute(
@@ -120,7 +112,7 @@ def test_auv_sieve_is_not_planned(db_path):
     equipment = EquipmentRepository().create(EquipmentCreateSchema(
         code="AUV TA 001", label="TAMIS", equipment_type="Tamis toile métallique",
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         conn.execute("UPDATE qualite_equipment SET labo_code='PDC' WHERE id=?", [equipment.uid])
         conn.commit()

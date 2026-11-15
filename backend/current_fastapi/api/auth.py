@@ -270,6 +270,10 @@ _LEGACY_PERMISSION_MODULES = {
 }
 
 
+def authorizations_for_user(current: dict) -> dict:
+    return _authorizations_for_current(current)
+
+
 def _authorizations_for_current(current: dict) -> dict:
     email = str(current.get("sub") or "").strip().lower()
     user = _sec_repo.get_user_by_email(email) if email else None

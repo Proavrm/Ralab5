@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.core.database import get_db_path
+from app.core.domain_connection import DatabaseIntegrityError, DatabaseOperationalError
 from app.models.norme_referentiel import (
     AliasCreateSchema,
     EditionUpdateSchema,
@@ -24,7 +25,7 @@ class NormeReferentielError(ValueError):
 def _connect():
     from app.core.database import connect_domain
 
-    return connect_domain("core", get_db_path())
+    return connect_domain("core")
 
 
 def normalize_reference(value: str | None) -> str:
@@ -175,7 +176,7 @@ class NormeReferentielRepository:
                     "SELECT edition_id FROM qualite_essai_applications WHERE norme_id = ?",
                     (norme_id,),
                 ).fetchall()
-            except sqlite3.OperationalError:
+            except DatabaseOperationalError:
                 gaps = []
             reference_gap = any(item["edition_id"] != confirmed["uid"] for item in gaps)
         essai_applications = self._essai_applications_for(connection, norme_id) if include_documents else []
@@ -234,7 +235,7 @@ class NormeReferentielRepository:
                 "SELECT * FROM qualite_norme_documents WHERE norme_id = ? ORDER BY id",
                 (norme_id,),
             ).fetchall()
-        except sqlite3.OperationalError:
+        except DatabaseOperationalError:
             return []
         family_labels: dict[int, list[str]] = {}
         if rows:
@@ -249,7 +250,7 @@ class NormeReferentielRepository:
                     """.format(",".join("?" for _ in rows)),
                     [int(row["id"]) for row in rows],
                 ).fetchall()
-            except sqlite3.OperationalError:
+            except DatabaseOperationalError:
                 links = []
             for link in links:
                 family_labels.setdefault(int(link["document_id"]), []).append(link["label"])
@@ -446,7 +447,7 @@ class NormeReferentielRepository:
                 """,
                 (norme_id,),
             ).fetchall()
-        except sqlite3.OperationalError:
+        except DatabaseOperationalError:
             return {
                 "document_state": "non_reference",
                 "document_paths": [],
@@ -506,7 +507,7 @@ class NormeReferentielRepository:
                 """,
                 (norme_id,),
             ).fetchall()
-        except sqlite3.OperationalError:
+        except DatabaseOperationalError:
             rows = []
         if not rows:
             return {"procedure_state": "sans_essai", "feuille_state": "sans_essai", "essai_count": 0, "feuilles": []}
@@ -553,7 +554,7 @@ class NormeReferentielRepository:
                 """,
                 (norme_id,),
             ).fetchall()
-        except sqlite3.OperationalError:
+        except DatabaseOperationalError:
             return []
         states = {
             (item["essai_code"], item["reference_texte"]): item["technical_state"]
@@ -705,7 +706,7 @@ class NormeReferentielRepository:
                 """,
                 (norme_id,),
             ).fetchall()
-        except sqlite3.OperationalError:
+        except DatabaseOperationalError:
             return []
         return [
             {
@@ -728,7 +729,7 @@ class NormeReferentielRepository:
                 """,
                 (norme_id,),
             ).fetchall()
-        except sqlite3.OperationalError:
+        except DatabaseOperationalError:
             return []
         return [
             {
@@ -1262,7 +1263,7 @@ class NormeReferentielRepository:
                     "INSERT INTO qualite_norme_aliases (norme_id, reference, origin) VALUES (?, ?, ?)",
                     (norme_id, data.reference, data.origin),
                 )
-            except sqlite3.IntegrityError as exc:
+            except DatabaseIntegrityError as exc:
                 raise NormeReferentielError("Cette référence alternative existe déjà pour la norme.") from exc
             connection.commit()
             row = connection.execute("SELECT * FROM qualite_norme_aliases WHERE id = ?", (int(cur.lastrowid),)).fetchone()

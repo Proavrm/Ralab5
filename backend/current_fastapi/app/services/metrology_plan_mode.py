@@ -220,7 +220,7 @@ def apply_certain_modes(conn=None, *, applied_on: Optional[str] = None) -> dict:
     """Écrit les 183 modes certains et les 24 périodicités de tôle. Rien d'autre."""
     own = conn is None
     if own:
-        conn = connect_db(get_db_path())
+        conn = connect_db()
     try:
         preview = preview_certain_modes(conn)
         assert_validated_preview(preview)

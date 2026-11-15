@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.core.database import connect_db, ensure_ralab5_schema
+from app.core.database import connect_db
 from app.models.norme_referentiel import EditionWriteSchema, NormeCreateSchema, VerificationWriteSchema
 from app.repositories.norme_referentiel_repository import (
     NormeReferentielError,
@@ -11,13 +11,8 @@ from app.repositories.norme_referentiel_repository import (
 )
 
 
-def _prepare(tmp_path, monkeypatch) -> Path:
-    database = tmp_path / "phase2.db"
-    monkeypatch.setenv("RALAB_DB_ENGINE", "sqlite")
-    monkeypatch.setenv("RALAB5_DB_PATH", str(database))
-    monkeypatch.delenv("RALAB_TEST_DATABASE_URL", raising=False)
-    ensure_ralab5_schema(database)
-    return database
+def _prepare(db_path) -> Path:
+    return db_path
 
 
 def _count(database: Path, table: str) -> int:
@@ -38,8 +33,8 @@ def _edition_states(database: Path) -> list:
         connection.close()
 
 
-def test_opening_the_list_and_the_file_does_not_write(tmp_path, monkeypatch):
-    database = _prepare(tmp_path, monkeypatch)
+def test_opening_the_list_and_the_file_does_not_write(db_path):
+    database = _prepare(db_path)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF EN 933-1", title="Granularité"))
     repository.create_edition(
@@ -65,8 +60,8 @@ def test_opening_the_list_and_the_file_does_not_write(tmp_path, monkeypatch):
     ) == before
 
 
-def test_imported_lifecycle_is_not_an_official_gap(tmp_path, monkeypatch):
-    _prepare(tmp_path, monkeypatch)
+def test_imported_lifecycle_is_not_an_official_gap(db_path):
+    _prepare(db_path)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF P 11-300", title="Terrassement"))
     repository.create_edition(
@@ -81,8 +76,8 @@ def test_imported_lifecycle_is_not_an_official_gap(tmp_path, monkeypatch):
     assert row["newer_edition_pending"] is False
 
 
-def test_verification_keeps_source_actor_and_company_reference(tmp_path, monkeypatch):
-    database = _prepare(tmp_path, monkeypatch)
+def test_verification_keeps_source_actor_and_company_reference(db_path):
+    database = _prepare(db_path)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF EN 932-1", title="Échantillonnage"))
     older = repository.create_edition(
@@ -134,8 +129,8 @@ def test_verification_keeps_source_actor_and_company_reference(tmp_path, monkeyp
     assert _count(database, "essais") == essais_before
 
 
-def test_confirmed_status_differs_from_the_company_decision(tmp_path, monkeypatch):
-    _prepare(tmp_path, monkeypatch)
+def test_confirmed_status_differs_from_the_company_decision(db_path):
+    _prepare(db_path)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF EN 933-9", title="Bleu"))
     current = repository.create_edition(
@@ -163,8 +158,8 @@ def test_confirmed_status_differs_from_the_company_decision(tmp_path, monkeypatc
     assert saved["newer_edition_pending"] is False
 
 
-def test_reference_decision_keeps_the_previous_history(tmp_path, monkeypatch):
-    database = _prepare(tmp_path, monkeypatch)
+def test_reference_decision_keeps_the_previous_history(db_path):
+    database = _prepare(db_path)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF EN 1097-1", title="Micro-Deval"))
     first = repository.create_edition(
@@ -196,8 +191,8 @@ def test_reference_decision_keeps_the_previous_history(tmp_path, monkeypatch):
     assert any(item["new_edition"] == "2011-01-01" for item in kept["suivi_journal"])
 
 
-def test_replacement_requires_a_proven_reference_and_a_second_run_adds_history(tmp_path, monkeypatch):
-    database = _prepare(tmp_path, monkeypatch)
+def test_replacement_requires_a_proven_reference_and_a_second_run_adds_history(db_path):
+    database = _prepare(db_path)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF EN 206+A1", title="Béton"))
     edition = repository.create_edition(

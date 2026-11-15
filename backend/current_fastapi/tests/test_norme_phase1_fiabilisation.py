@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.core.database import connect_db, ensure_ralab5_schema
+from app.core.database import connect_db
 from app.models.norme_referentiel import EditionWriteSchema, NormeCreateSchema
 from app.repositories.norme_referentiel_repository import (
     NormeReferentielError,
@@ -12,13 +12,8 @@ from app.repositories.norme_referentiel_repository import (
 from app.repositories.qualite_repository import get_stats
 
 
-def _prepare(tmp_path, monkeypatch) -> Path:
-    database = tmp_path / "phase1.db"
-    monkeypatch.setenv("RALAB_DB_ENGINE", "sqlite")
-    monkeypatch.setenv("RALAB5_DB_PATH", str(database))
-    monkeypatch.delenv("RALAB_TEST_DATABASE_URL", raising=False)
-    ensure_ralab5_schema(database)
-    return database
+def _prepare(db_path) -> Path:
+    return db_path
 
 
 def _fingerprint(database: Path) -> list:
@@ -42,8 +37,8 @@ def _fingerprint(database: Path) -> list:
         connection.close()
 
 
-def test_reads_leave_the_company_reference_and_the_history(tmp_path, monkeypatch):
-    database = _prepare(tmp_path, monkeypatch)
+def test_reads_leave_the_company_reference_and_the_history(db_path):
+    database = _prepare(db_path)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF EN 933-1", title="Granularité"))
     older = repository.create_edition(
@@ -73,18 +68,12 @@ def test_reads_leave_the_company_reference_and_the_history(tmp_path, monkeypatch
             """,
             (norme["uid"], newer["uid"]),
         )
+        connection.execute(
+            "INSERT INTO essais (essai_code, type_essai, norme) VALUES ('GR', 'Granulométrie', 'NF EN 933-1')"
+        )
         connection.commit()
     finally:
         connection.close()
-    link = connect_db(database)
-    try:
-        link.execute("PRAGMA foreign_keys = OFF")
-        link.execute(
-            "INSERT INTO essais (intervention_id, essai_code, type_essai, norme) VALUES (1, 'GR', 'Granulométrie', 'NF EN 933-1')"
-        )
-        link.commit()
-    finally:
-        link.close()
 
     before = _fingerprint(database)
     assert repository.list()
@@ -119,8 +108,8 @@ def test_reads_leave_the_company_reference_and_the_history(tmp_path, monkeypatch
     assert repository.get(norme["uid"])["reference_edition_id"] == newer["uid"]
 
 
-def test_a_declared_published_status_is_not_an_official_confirmation(tmp_path, monkeypatch):
-    database = _prepare(tmp_path, monkeypatch)
+def test_a_declared_published_status_is_not_an_official_confirmation(db_path):
+    database = _prepare(db_path)
     repository = NormeReferentielRepository()
     pending = repository.create(NormeCreateSchema(canonical_code="NF P 94-056", title="Granulométrie"))
     repository.create_edition(
@@ -168,8 +157,8 @@ def test_a_declared_published_status_is_not_an_official_confirmation(tmp_path, m
     assert [row["canonical_code"] for row in counted] == ["NF EN 1097-6", "NF P 94-056"]
 
 
-def test_a_deposited_pdf_stays_visible_beside_a_bad_historical_path(tmp_path, monkeypatch):
-    database = _prepare(tmp_path, monkeypatch)
+def test_a_deposited_pdf_stays_visible_beside_a_bad_historical_path(db_path):
+    database = _prepare(db_path)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF EN 12697-1", title="Liant"))
     edition = repository.create_edition(
@@ -229,8 +218,8 @@ def test_a_deposited_pdf_stays_visible_beside_a_bad_historical_path(tmp_path, mo
     assert stored["document_state"] != "verifie"
 
 
-def test_manual_status_is_not_presented_as_an_official_verification(tmp_path, monkeypatch):
-    _prepare(tmp_path, monkeypatch)
+def test_manual_status_is_not_presented_as_an_official_verification(db_path):
+    _prepare(db_path)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF EN 13286-2", title="Proctor"))
     edition = repository.create_edition(
@@ -246,8 +235,8 @@ def test_manual_status_is_not_presented_as_an_official_verification(tmp_path, mo
     assert all(item["source_url"] != "manuel" or item["source_name"] == "Vérification manuelle" for item in manual["verifications"])
 
 
-def test_reference_must_still_belong_to_the_norm(tmp_path, monkeypatch):
-    _prepare(tmp_path, monkeypatch)
+def test_reference_must_still_belong_to_the_norm(db_path):
+    _prepare(db_path)
     repository = NormeReferentielRepository()
     first = repository.create(NormeCreateSchema(canonical_code="NF EN 933-8", title="Sable"))
     second = repository.create(NormeCreateSchema(canonical_code="NF EN 933-9", title="Bleu"))

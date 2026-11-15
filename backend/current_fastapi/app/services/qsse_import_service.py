@@ -103,7 +103,7 @@ class QsseImportService:
 
     def status(self) -> dict[str, Any]:
         self._ensure_schema()
-        with connect_qsse_db(self.db_path) as conn:
+        with connect_qsse_db() as conn:
             conn.row_factory = sqlite3.Row
             run_count = conn.execute("SELECT COUNT(*) FROM qsse_import_runs").fetchone()[0]
             record_count = conn.execute("SELECT COUNT(*) FROM qsse_records").fetchone()[0]
@@ -148,7 +148,7 @@ class QsseImportService:
 
         for source in sources:
             assert_test_input_file(Path(source.path))
-        with connect_qsse_db(self.db_path) as conn:
+        with connect_qsse_db() as conn:
             assert_connection_is_disposable(conn)
             conn.row_factory = sqlite3.Row
             for source in sources:
@@ -1170,10 +1170,9 @@ class QsseImportService:
         return str(value).strip()
 
     def _ensure_schema(self) -> None:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         from app.core.database import ensure_qsse_schema
 
-        ensure_qsse_schema(self.db_path)
+        ensure_qsse_schema()
 
 
 __all__ = ["WorkbookSource", "QsseImportService"]

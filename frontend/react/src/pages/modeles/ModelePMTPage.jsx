@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
-import { getPmtValidationInfo } from '@/lib/essaiValidation'
+import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
+import { getPmtValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
@@ -199,6 +200,9 @@ export default function ModelePMTPage() {
     statut: '',
     validationComment: '',
     correctionReasons: [],
+    lifecycle_locked: false,
+    lifecycle_status: '',
+    working_revision: 1,
   })
   const [pmtEssaiOptions, setPmtEssaiOptions] = useState([])
   const autoOpenDone = useRef(false)
@@ -212,7 +216,7 @@ export default function ModelePMTPage() {
     () => models.find((row) => String(row.id) === String(selectedModelId)) || models[0] || null,
     [models, selectedModelId]
   )
-  const isModelLocked = false
+  const isModelLocked = Boolean(pmtValidationMeta.lifecycle_locked) || isRecordLocked(pmtValidationMeta, getPmtValidationInfo(pmtValidationMeta))
   const liveSummary = useMemo(
     () => summarizePmtRows(draft?.points_rows || [], draft?.meta?.criteria_pmt_min),
     [draft]
@@ -228,20 +232,34 @@ export default function ModelePMTPage() {
     [summary, draft?.meta?.criteria_pmt_min]
   )
   const validationInfo = useMemo(
-    () => getPmtValidationInfo({
-      statut: pmtValidationMeta.statut,
-      validation_comment: pmtValidationMeta.validationComment,
-      correction_reasons: pmtValidationMeta.correctionReasons,
-    }),
+    () => getPmtValidationInfo(pmtValidationMeta),
     [pmtValidationMeta],
   )
 
   function applyLoadedPmtEssai(data) {
     setPmtValidationMeta({
-      statut: String(data?.statut || ''),
+      statut: String(data?.lifecycle_status || data?.statut || ''),
+      lifecycle_status: String(data?.lifecycle_status || data?.rapport_status || data?.statut || ''),
+      validation_comment: String(data?.validation_comment || ''),
       validationComment: String(data?.validation_comment || ''),
+      correction_reasons: Array.isArray(data?.correction_reasons) ? data.correction_reasons : [],
       correctionReasons: Array.isArray(data?.correction_reasons) ? data.correction_reasons : [],
+      correction_requested_by: String(data?.correction_requested_by || ''),
+      correction_requested_at: String(data?.correction_requested_at || ''),
+      technician_reply: String(data?.technician_reply || ''),
+      technician_replied_at: String(data?.technician_replied_at || ''),
+      technician_replied_by: String(data?.technician_replied_by || ''),
+      lifecycle_locked: Boolean(data?.lifecycle_locked),
+      working_revision: Number(data?.working_revision || 1),
+      validated_by: String(data?.validated_by || ''),
+      validated_at: String(data?.validated_at || ''),
     })
+  }
+
+  async function reloadPmt() {
+    if (!selectedEssaiId) return
+    const data = await pmtEssaisApi.get(selectedEssaiId)
+    applyLoadedPmtEssai(data)
   }
 
   const blankSheet = searchParams.get('vierge') === '1'
@@ -566,7 +584,18 @@ export default function ModelePMTPage() {
       </WorksheetSubbar>
 
       <WorksheetMain>
-      <EssaiCorrectionBanner validation={validationInfo} essaiLabel="essai PMT" />
+      <EssaiLifecycleBar
+        validation={validationInfo}
+        lifecycle={pmtValidationMeta}
+        reportId={selectedEssaiId ? `PMT:${selectedEssaiId}` : ''}
+        onReload={reloadPmt}
+      />
+      <EssaiCorrectionBanner
+        validation={validationInfo}
+        essaiLabel="essai PMT"
+        reportId={selectedEssaiId ? `PMT:${selectedEssaiId}` : ''}
+        onReload={reloadPmt}
+      />
 
       <div className="flex flex-col gap-4">
           <StructureCard title="Identification" description="Données de réalisation de l’essai ou de l’intervention.">

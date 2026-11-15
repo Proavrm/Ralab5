@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from pathlib import Path
 
 import psycopg
@@ -10,7 +11,7 @@ import pytest
 from app.core.database import connect_db
 from app.core.db_engine import PostgresAccessError
 from app.core.domain_connection import named_placeholders, open_domain, translate_sql, use_bound_connection
-from app.core.postgres_engine import get_engine
+from app.core.postgres_engine import get_engine, selected_engine
 from app.repositories.campaign_type_catalog_repository import CampaignTypeCatalogRepository
 from app.repositories.dst_repository import DstRepository
 from app.repositories.intervention_type_catalog_repository import InterventionTypeCatalogRepository
@@ -89,9 +90,12 @@ def test_postgres_mode_refuses_sqlite_and_requires_a_purpose(monkeypatch):
     monkeypatch.setenv("RALAB_DB_ENGINE", "postgres")
     monkeypatch.delenv("RALAB_DB_PURPOSE", raising=False)
     with pytest.raises(PostgresAccessError, match="RALAB_DB_PURPOSE"):
-        open_domain("security", BACKEND / "data" / "security.db")
-    with pytest.raises(PostgresAccessError, match="recusa uma ligação SQLite"):
+        open_domain("security")
+    with pytest.raises(PostgresAccessError, match="RALAB_DB_PURPOSE"):
         connect_db()
+    monkeypatch.setenv("RALAB_DB_ENGINE", "sqlite")
+    with pytest.raises(PostgresAccessError, match="postgres"):
+        selected_engine()
 
 
 def test_transversal_reads_match_sqlite_and_leave_the_reference_import(monkeypatch):
@@ -111,25 +115,41 @@ def test_transversal_reads_match_sqlite_and_leave_the_reference_import(monkeypat
     affaires = {row["id"] for row in ReferenceAffairesRepository().all(limit=2000)}
     etudes = {row["row_id"] for row in ReferenceEtudesRepository().list_rows(limit=5000)}
     dst_count = DstRepository().count()
-    with open_domain("security", purpose="test") as connection:
+    with open_domain("security") as connection:
         search_path = connection.execute("SHOW search_path").fetchone()[0]
     assert str(search_path).startswith("security")
     assert session.user.email == emails[0]
     assert session.auth_mode == "dev"
     assert session.user.permissions
 
-    monkeypatch.setenv("RALAB_DB_ENGINE", "sqlite")
-    sqlite_security = SecurityRepository()
-    assert set(emails) == {row["email"] for row in sqlite_security.list_active_users()}
-    assert roles == {row["role_code"] for row in sqlite_security.list_roles()}
-    assert regions == {row.code for row in OrgRepository().list_regions()}
-    assert agences == {row.code for row in OrgRepository().list_agences()}
-    assert labs == {row.code for row in LaboratoiresRepository().list_all()}
-    assert campaigns == {row["code"] for row in CampaignTypeCatalogRepository().list_active()}
-    assert interventions == {row["code"] for row in InterventionTypeCatalogRepository().list_active()}
-    assert affaires == {row["id"] for row in ReferenceAffairesRepository().all(limit=2000)}
-    assert etudes == {row["row_id"] for row in ReferenceEtudesRepository().list_rows(limit=5000)}
-    assert dst_count == DstRepository().count()
+    from tests.postgres_isolation import sqlite_copy_dir
+
+    copy = sqlite_copy_dir()
+
+    def _sqlite_values(name: str, sql: str):
+        connection = sqlite3.connect(f"file:{(copy / name).as_posix()}?mode=ro", uri=True)
+        try:
+            return {row[0] for row in connection.execute(sql)}
+        finally:
+            connection.close()
+
+    def _sqlite_count(name: str, sql: str) -> int:
+        connection = sqlite3.connect(f"file:{(copy / name).as_posix()}?mode=ro", uri=True)
+        try:
+            return int(connection.execute(sql).fetchone()[0])
+        finally:
+            connection.close()
+
+    assert set(emails) == _sqlite_values("security.db", "SELECT email FROM users WHERE is_active = 1")
+    assert roles == _sqlite_values("security.db", "SELECT role_code FROM roles")
+    assert regions == _sqlite_values("ralab5.db", "SELECT code FROM org_regions")
+    assert agences == _sqlite_values("ralab5.db", "SELECT code FROM agences")
+    assert labs == _sqlite_values("ralab5.db", "SELECT code FROM laboratoires")
+    assert campaigns == _sqlite_values("ralab5.db", "SELECT code FROM campaign_type_catalog WHERE is_active = 1")
+    assert interventions == _sqlite_values("ralab5.db", "SELECT code FROM intervention_type_catalog WHERE is_active = 1")
+    assert affaires == _sqlite_values("affaires.db", "SELECT id FROM affaires")
+    assert etudes == _sqlite_values("etudes.db", "SELECT id FROM etudes")
+    assert dst_count == _sqlite_count("dst.db", "SELECT COUNT(*) FROM dst")
     assert before == _counts()
 
 
@@ -140,12 +160,12 @@ def test_postgres_writes_are_visible_and_then_rolled_back(monkeypatch):
     before = _counts()
     email = SecurityRepository().list_active_users()[0]["email"]
     lab = LaboratoiresRepository().list_all()[0]
-    with open_domain("security", purpose="test", rollback=True) as connection:
+    with open_domain("security", rollback=True) as connection:
         with use_bound_connection(connection):
             SecurityRepository().touch_user_presence(email)
             online = [row["email"] for row in SecurityRepository().list_online_users()]
             assert email in online
-    with open_domain("core", purpose="test", rollback=True) as connection:
+    with open_domain("core", rollback=True) as connection:
         with use_bound_connection(connection):
             created = OrgRepository().upsert_region("ZZTEST", "Temporaire", True)
             assert created.code == "ZZTEST"
@@ -167,8 +187,13 @@ def test_postgres_writes_are_visible_and_then_rolled_back(monkeypatch):
     with psycopg.connect(url) as development:
         development.execute("SET default_transaction_read_only = on")
         assert development.execute("SELECT current_database()").fetchone()[0] == "ralab5_beta"
-        tables = development.execute(
-            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = ANY(%s) AND table_type = 'BASE TABLE'",
-            (["core", "qsse", "security", "reference"],),
+        leaked_region = development.execute(
+            "SELECT COUNT(*) FROM core.org_regions WHERE code = %s",
+            ("ZZTEST",),
         ).fetchone()[0]
-        assert tables == 0
+        leaked_campaign = development.execute(
+            "SELECT COUNT(*) FROM core.campaign_type_catalog WHERE code = %s",
+            ("ZZTST",),
+        ).fetchone()[0]
+        assert leaked_region == 0
+        assert leaked_campaign == 0

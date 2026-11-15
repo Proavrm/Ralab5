@@ -30,7 +30,7 @@ class ReferenceAffairesRepository:
     def _connect(self):
         from app.core.database import connect_domain
 
-        return connect_domain("reference", DB_PATH)
+        return connect_domain("reference")
 
     def all(self, search: str | None = None, limit: int = 2000) -> list[dict[str, Any]]:
         query = f"""

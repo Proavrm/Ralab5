@@ -346,7 +346,9 @@ export default function IPICBRForm({ res, onChange, readOnly, essai, forcedMode 
                       )}
 
                       <FG label="Anneau / capteur">
-                        <AnnauSelect value={t.anneau_ref || ''} snapshot={t.equipment_snapshot} disabled={false} onSelect={(choice) => setTestBatch(testIdx, {
+                        <AnnauSelect value={t.anneau_ref || ''} snapshot={t.equipment_snapshot} disabled={false}
+                          essaiUid={essai?.uid} echantillonId={essai?.echantillon_id} interventionId={essai?.intervention_id}
+                          onSelect={(choice) => setTestBatch(testIdx, {
                           anneau_ref: choice.code,
                           facteur_k: choice.facteur_k ?? null,
                           equipment_id: choice.equipment_id,

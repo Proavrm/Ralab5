@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import PlainTextResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from api.auth import require_module_http, require_module_view, require_permission
@@ -48,6 +49,7 @@ from api.feuilles_terrain import router as feuilles_terrain_router
 from api.qualite import router as qualite_router
 from api.work_inbox import router as work_inbox_router
 from app.core.database import ensure_ralab5_schema
+from app.core.db_engine import selected_engine
 from app.middleware.require_auth_middleware import RequireAuthMiddleware
 from api.affaires_manual_correction_simple import router as affaires_manual_correction_simple_router
 from api.reference_sources import router as reference_sources_router
@@ -189,12 +191,28 @@ app.include_router(affaires_manual_correction_simple_router,prefix="/api/affaire
 app.include_router(reference_sources_router, prefix="/api/reference-sources", tags=["Reference Sources"], dependencies=_module("referentiels", "laboratoire", "g3_calculs", "affaires_rst"))
 app.include_router(reference_affaires_router, prefix="/api/reference-affaires", tags=["Reference Affaires"], dependencies=_module("referentiels", "affaires_rst", "g3_calculs"))
 app.include_router(reference_etudes_router, prefix="/api/reference-etudes", tags=["Reference Etudes"], dependencies=_REFERENTIELS)
-app.include_router(rapports_validation_router, prefix="/api/rapports/validation", tags=["Rapports Validation"], dependencies=_module("admin"))
+app.include_router(
+    rapports_validation_router,
+    prefix="/api/rapports/validation",
+    tags=["Rapports Validation"],
+    dependencies=_module("laboratoire", "affaires_rst", "admin"),
+)
+
+class PhotoSafeStaticFiles(StaticFiles):
+    """Serve documents and plans, never the immutable photo archive."""
+
+    async def get_response(self, path: str, scope):
+        from app.services.photo_archive import resolved_path_is_blocked_photo
+
+        if resolved_path_is_blocked_photo(Path(self.directory), path):
+            return PlainTextResponse("Not found", status_code=404)
+        return await super().get_response(path, scope)
+
 
 # ── Static files: storage folder (plans, images, etc.) ──────────────────────
 if STORAGE_DIR.exists():
-    app.mount("/storage", StaticFiles(directory=str(STORAGE_DIR)), name="storage")
-    app.mount("/api/storage", StaticFiles(directory=str(STORAGE_DIR)), name="api-storage")
+    app.mount("/storage", PhotoSafeStaticFiles(directory=str(STORAGE_DIR)), name="storage")
+    app.mount("/api/storage", PhotoSafeStaticFiles(directory=str(STORAGE_DIR)), name="api-storage")
 
 @app.on_event("startup")
 def startup_event() -> None:
@@ -215,6 +233,7 @@ def status() -> dict[str, str | bool]:
         "version": "0.1.0-beta.1",
         "frontend_built": _frontend_is_built(),
         "auth_mode": os.environ.get("RALAB_AUTH_MODE", "passwordless"),
+        "db_engine": selected_engine(),
     }
 
 

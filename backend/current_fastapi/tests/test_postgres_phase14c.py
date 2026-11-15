@@ -97,7 +97,7 @@ def test_permanent_updates_stay_on_postgres(monkeypatch, tmp_path):
         (affaire[6],),
     )
 
-    reference = open_domain("reference", BACKEND / "data" / "affaires.db", rollback=True)
+    reference = open_domain("reference", rollback=True)
     try:
         with use_bound_connection(reference):
             service = ReferenceSourcesService()
@@ -188,7 +188,7 @@ def test_permanent_updates_stay_on_postgres(monkeypatch, tmp_path):
     sheet["A3"] = "Incident beta 14C"
     sheet["B3"] = "ZZ"
     qsse_book.save(qsse_file)
-    qsse = open_domain("qsse", BACKEND / "data" / "qsse.db", rollback=True)
+    qsse = open_domain("qsse", rollback=True)
     try:
         with use_bound_connection(qsse):
             summary = QsseImportService().import_sources([

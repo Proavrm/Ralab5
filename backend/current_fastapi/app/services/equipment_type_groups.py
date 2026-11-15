@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from app.core.database import get_db_path
+from app.core.database import connect_db, get_db_path
 from app.services.equipment_inventory_reprise import (
     InventoryRepriseError,
     _ensure_backup,
@@ -543,7 +543,7 @@ def apply_type_group(
     from app.services.equipment_inventory_reprise import _refuse_sqlite_backup_write
 
     _refuse_sqlite_backup_write()
-    conn = sqlite3.connect(str(get_db_path()))
+    conn = connect_db()
     conn.row_factory = sqlite3.Row
     try:
         backup_id = _ensure_backup(conn, applied_by)
@@ -650,7 +650,7 @@ def apply_validated_types(*, confirmed: bool = False, applied_by: Optional[str] 
         return public
     if plan["excluded_tamis"] < 1 and path is None:
         raise InventoryRepriseError("Le groupe Tamis est introuvable : écriture interrompue.")
-    conn = sqlite3.connect(str(get_db_path()))
+    conn = connect_db()
     conn.row_factory = sqlite3.Row
     try:
         backup_id = _ensure_backup(conn, applied_by)
@@ -892,7 +892,7 @@ def apply_sieve_types(*, confirmed: bool = False, applied_by: Optional[str] = No
     public = {key: value for key, value in plan.items() if key != "items"}
     if not confirmed:
         return public
-    conn = sqlite3.connect(str(get_db_path()))
+    conn = connect_db()
     conn.row_factory = sqlite3.Row
     try:
         backup_id = _ensure_backup(conn, applied_by)

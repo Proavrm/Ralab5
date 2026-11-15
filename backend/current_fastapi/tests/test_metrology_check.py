@@ -6,7 +6,6 @@ import sqlite3
 import openpyxl
 import pytest
 
-from app.core.database import ensure_ralab5_schema
 from app.models.metrology_check import (
     CheckItemWrite,
     CheckMeanWrite,
@@ -22,15 +21,6 @@ from app.repositories.qualite_repository import EquipmentRepository, MetrologyPl
 from app.services.metrology_check_calc import FormulaError, parse_formula
 from app.services.metrology_check_import import preview_check_workbook
 from app.services.metrology_check_service import CheckTemplateInUseError, CheckValidationError, MetrologyCheckService
-
-
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "checks.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    monkeypatch.setenv("RALAB5_METROLOGY_STORAGE", str(tmp_path / "storage"))
-    ensure_ralab5_schema(path)
-    return path
 
 
 def _template(**kwargs):

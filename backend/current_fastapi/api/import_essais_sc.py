@@ -32,6 +32,8 @@ import openpyxl
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 
 from app.core.database import get_db_path
+from app.core.domain_connection import table_columns
+from app.services.essai_lifecycle import KIND_FEUILLE, is_subject_locked
 from app.services.feuille_rapport_validation_service import (
     LOCKED_RAPPORT_STATUSES,
     is_feuille_rapport_locked,
@@ -61,7 +63,7 @@ router = APIRouter(prefix="/api/import-sc", tags=["import"])
 def _conn() -> sqlite3.Connection:
     from app.core.database import connect_domain
 
-    return connect_domain("core", get_db_path())
+    return connect_domain("core")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -132,7 +134,7 @@ def _sheet_key(name: Any) -> str:
 
 def _get_essais_result_column(conn: sqlite3.Connection) -> str:
     """Return the available JSON result column name for essais table."""
-    cols = [row[1] for row in conn.execute("PRAGMA table_info(essais)").fetchall()]
+    cols = list(table_columns(conn, "essais"))
     if "resultats_json" in cols:
         return "resultats_json"
     return "resultats"
@@ -1059,7 +1061,11 @@ def _sc_reimport_decision(conn: sqlite3.Connection, file_name: str, file_hash: s
             continue
         stored_hash = _clean(payload.get("file_hash"))
         same_file = bool(file_hash) and stored_hash == _clean(file_hash)
-        protected = is_feuille_rapport_locked(payload) or _clean(row["statut"]) in LOCKED_RAPPORT_STATUSES
+        protected = (
+            is_subject_locked(conn, KIND_FEUILLE, int(row["id"]))
+            or is_feuille_rapport_locked(payload)
+            or _clean(row["statut"]) in LOCKED_RAPPORT_STATUSES
+        )
         if same_file:
             return {
                 "status": "unchanged",
@@ -1105,12 +1111,11 @@ def _materialize_sc_sheet(
     
     with _conn() as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
         existing = _sc_reimport_decision(conn, str(payload.get("file_name") or ""), str(payload.get("file_hash") or ""))
         if existing is not None:
             return existing
         result_col = _get_essais_result_column(conn)
-        essais_cols = [row[1] for row in conn.execute("PRAGMA table_info(essais)").fetchall()]
+        essais_cols = list(table_columns(conn, "essais"))
         has_reference_col = "reference" in essais_cols
         
         # Resolve affaire context (affaire_rst_id forces the affaire row — same idea as PMT explicit context)
@@ -1170,7 +1175,7 @@ def _materialize_sc_sheet(
         now_iso = datetime.now().isoformat()
 
         # 2. Create series_essais_terrain (shared terrain axis root)
-        series_cols = {row[1] for row in conn.execute("PRAGMA table_info(series_essais_terrain)").fetchall()}
+        series_cols = table_columns(conn, "series_essais_terrain")
         series_ref = f"SER-SC-{hierarchy['demande_id']}-{sheet_name}"
         series_values: dict[str, Any] = {
             "reference": series_ref,
@@ -1202,7 +1207,7 @@ def _materialize_sc_sheet(
         ).lastrowid
 
         # 3. Create feuille_terrain linked to hierarchy/series
-        feuilles_cols = {row[1] for row in conn.execute("PRAGMA table_info(feuilles_terrain)").fetchall()}
+        feuilles_cols = table_columns(conn, "feuilles_terrain")
         feuille_values: dict[str, Any] = {
             "reference": reference,
             "demande_id": hierarchy["demande_id"],
@@ -1228,7 +1233,7 @@ def _materialize_sc_sheet(
         ).lastrowid
 
         # 4. Create point_terrain (1 sheet => 1 point), schema-compatible
-        points_cols = {row[1] for row in conn.execute("PRAGMA table_info(points_terrain)").fetchall()}
+        points_cols = table_columns(conn, "points_terrain")
         point_reference = _next_sc_point_reference(conn, year_ref, labo_ref)
         point_code = allocate_next_point_code_for_scope(
             conn,
@@ -1379,7 +1384,6 @@ def _materialize_sc_payloads(
 
     with _conn() as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
         existing = _sc_reimport_decision(
             conn,
             str(first_payload.get("file_name") or ""),
@@ -1450,7 +1454,7 @@ def _materialize_sc_payloads(
         }
 
         # Create one shared terrain series for the whole workbook import.
-        series_cols = {row[1] for row in conn.execute("PRAGMA table_info(series_essais_terrain)").fetchall()}
+        series_cols = table_columns(conn, "series_essais_terrain")
         file_hash = _clean(first_payload.get("file_hash"))
         sheet_names = [_clean(p.get("sheet")) for p in payloads]
         first_sheet = sheet_names[0] if sheet_names else "SC"
@@ -1484,7 +1488,7 @@ def _materialize_sc_payloads(
             tuple(series_insert.values()),
         ).lastrowid
 
-        feuilles_cols = {row[1] for row in conn.execute("PRAGMA table_info(feuilles_terrain)").fetchall()}
+        feuilles_cols = table_columns(conn, "feuilles_terrain")
         feuille_values: dict[str, Any] = {
             "reference": reference,
             "demande_id": hierarchy["demande_id"],
@@ -1509,7 +1513,7 @@ def _materialize_sc_payloads(
             tuple(feuille_insert.values()),
         ).lastrowid
 
-        points_cols = {row[1] for row in conn.execute("PRAGMA table_info(points_terrain)").fetchall()}
+        points_cols = table_columns(conn, "points_terrain")
         point_results: list[dict[str, Any]] = []
 
         def _point_sort_key(item: dict[str, Any]) -> tuple[int, str]:

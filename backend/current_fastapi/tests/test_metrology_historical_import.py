@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from openpyxl import Workbook
 
-from app.core.database import connect_db, ensure_ralab5_schema, get_db_path
+from app.core.database import connect_db
 from app.models.qualite import EquipmentCreateSchema, MetrologyCreateSchema, MetrologyPlanCreateSchema
 from app.repositories.qualite_repository import EquipmentRepository, MetrologyPlanRepository, MetrologyRepository
 from app.services.equipment_inventory_reprise import inventory_path
@@ -30,14 +30,6 @@ HEADERS = [
     "Code", "Désignation", "Type d'opération", "Périodicité (mois)", "Dernière date",
     "Prochaine échéance", "Organisme", "N° certificat", "Conformité", "Commentaire",
 ]
-
-
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "historical-import.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
 
 
 def _workbook(path: Path, rows: list[list]) -> Path:
@@ -83,7 +75,7 @@ def test_import_keeps_source_due_and_is_idempotent(db_path, tmp_path):
         _row("RA TA 001", date(2025, 9, 25), date(2026, 9, 25), months=12),
         ["RA TA 099", "sans date", "Étalonnage", 12, None, None, None, None, None, None],
     ])
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         first = apply_historical_etalonnage(conn, source, batch_code="historique-test", data_only=False)
         second = apply_historical_etalonnage(conn, source, batch_code="historique-test-2", data_only=False)
@@ -130,7 +122,7 @@ def test_later_valid_operation_stays_current_and_other_rule_remains(db_path, tmp
     source = _workbook(tmp_path / "etalonnage.xlsx", [
         _row("RA BA 003", date(2022, 3, 1), date(2023, 3, 1), months=12),
     ])
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         apply_historical_etalonnage(conn, source, batch_code="historique-test", data_only=False)
     finally:
@@ -143,7 +135,7 @@ def test_later_valid_operation_stays_current_and_other_rule_remains(db_path, tmp
         valid_until="2027-10-01",
         metrology_plan_id=calibration.uid,
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         rows = [row for row in list_status(conn, today=TODAY) if row["equipment_id"] == equipment.uid]
         use = assess_equipment(conn, equipment.uid)
@@ -165,7 +157,7 @@ def test_rejected_row_writes_nothing_and_blank_type_is_not_assumed(db_path, tmp_
         _row("RA ET 002", date(2022, 3, 1), date(2023, 3, 1)),
         _row("RA ET 002", date(2022, 9, 19), date(2023, 9, 19), control=""),
     ])
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         with pytest.raises(HistoricalImportError) as caught:
             apply_historical_etalonnage(conn, source, batch_code="historique-test", data_only=False)
@@ -196,7 +188,7 @@ def test_rollback_removes_only_the_batch(db_path, tmp_path):
         _row("RA TA 010", date(2025, 9, 25), date(2026, 9, 25), months=12),
         _row("RA TA 053", date(2025, 9, 25), date(2027, 9, 25), months=24),
     ])
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         before_plans = conn.execute(
             "SELECT id, control_type, mode, periodicity_months FROM qualite_metrology_plan ORDER BY id"
@@ -243,13 +235,17 @@ def test_rollback_removes_only_the_batch(db_path, tmp_path):
     assert [row["id"] for row in after_plans] == [row["id"] for row in before_plans]
 
 
-def test_live_dated_rows_match_the_validated_preview():
+def test_live_dated_rows_match_the_validated_preview(monkeypatch):
     path = inventory_path()
     if not path.exists():
         pytest.skip("classeur source absent")
-    database = get_db_path()
-    ensure_ralab5_schema(database)
-    conn = connect_db(database)
+    backend = Path(__file__).resolve().parents[1]
+    if not (backend / ".env.postgres").exists():
+        pytest.skip("base de testes PostgreSQL não configurada")
+    from tests.postgres_isolation import activate_disposable_postgres
+
+    activate_disposable_postgres(monkeypatch)
+    conn = connect_db()
     try:
         operations = conn.execute("SELECT COUNT(*) FROM qualite_metrology").fetchone()[0]
         if operations not in {1, 93}:

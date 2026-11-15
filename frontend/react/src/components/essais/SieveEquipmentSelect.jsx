@@ -39,13 +39,24 @@ export default function SieveEquipmentSelect({
   gridOpenings = [],
   readOnly = false,
   trialId = null,
+  essaiUid = '',
+  echantillonId = null,
+  interventionId = null,
 }) {
   const { user } = useAuth()
   const selected = Array.isArray(snapshots) ? snapshots : []
-  const needsPark = !readOnly || selected.length > 0
+  const resolvedEssaiUid = Number(essaiUid || trialId) > 0 ? Number(essaiUid || trialId) : ''
+  const resolvedEchantillonId = Number(echantillonId) > 0 ? Number(echantillonId) : null
+  const resolvedInterventionId = Number(interventionId) > 0 ? Number(interventionId) : null
+  const contextReady = Boolean(resolvedEssaiUid || resolvedEchantillonId || resolvedInterventionId)
+  const needsPark = (!readOnly || selected.length > 0) && contextReady
   const { data: candidates = [], isLoading, error } = useQuery({
-    queryKey: ['equipment-candidates', 'tamis_granulometrie'],
-    queryFn: () => qualiteApi.equipmentCandidates.list('tamis_granulometrie'),
+    queryKey: ['equipment-candidates', 'tamis_granulometrie', resolvedEssaiUid, resolvedEchantillonId, resolvedInterventionId],
+    queryFn: () => qualiteApi.equipmentCandidates.list('tamis_granulometrie', {
+      essaiUid: resolvedEssaiUid,
+      echantillonId: resolvedEchantillonId,
+      interventionId: resolvedInterventionId,
+    }),
     staleTime: 60 * 1000,
     enabled: needsPark,
   })

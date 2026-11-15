@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from app.core.database import ensure_ralab5_schema, get_db_path
+from app.core.database import get_db_path
 from app.models.metrology_check import CheckAcknowledgement
 from app.models.qualite import EquipmentCreateSchema
 from app.repositories.qualite_repository import EquipmentRepository
@@ -13,14 +13,6 @@ from app.services.metrology_check_calc import dose_gaps, judge_conformity
 from app.services.metrology_check_catalog import install_constat_templates, simulate_catalog, sources_dir
 from app.services.metrology_check_service import CheckValidationError, MetrologyCheckService
 from app.models.metrology_check import CheckSessionStart
-
-
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "catalog.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
 
 
 def test_fourteen_models_are_created_without_sessions_or_automatic_validation(db_path):

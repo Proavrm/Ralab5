@@ -8,6 +8,17 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Button from "@/components/ui/Button";
 import { feuillesTerrainApi, pmtEssaisApi } from "@/services/api";
+import RapportRevisionBanner from "@/components/rapports/RapportRevisionBanner";
+import RapportHistoricalUnavailable from "@/components/rapports/RapportHistoricalUnavailable";
+import RapportPrintMeta from "@/components/rapports/RapportPrintMeta";
+import {
+    buildValidationReportId,
+    formatRevisionDateFr,
+    hydratePmtFromRevision,
+    isMissingHistoricalRevision,
+    todayPrintDateFr,
+    useHistoricalReport,
+} from "@/lib/rapportRevision";
 import RapportPageShell from "@/components/rapports/RapportPageShell";
 import { computePmtFromDiameterAndVolume } from "@/lib/pmt/compute";
 import { hasPositionCode, normalizePositionCodes } from "@/lib/positionCodes";
@@ -106,7 +117,9 @@ function normalizePmtRows(rows, meta = {}) {
             source.diameter_mm,
             ""
         );
-        const computedNum = computePmtFromDiameterAndVolume(diameter, firstValue(source.volume_materiau_mm3, volumeMm3));
+        const computedNum = meta?.freezeResults
+            ? null
+            : computePmtFromDiameterAndVolume(diameter, firstValue(source.volume_materiau_mm3, volumeMm3));
         const computedTexture = computedNum == null ? "" : computedNum;
         return {
             ...source,
@@ -180,15 +193,50 @@ function isNumericId(value) {
 }
 
 function useReportSourcePMT(essaiId, searchParams) {
-    const [state, setState] = useState({ loading: false, error: "", source: null });
-    const pmtEssaiId = String(searchParams.get("pmt_essai_id") || "").trim();
+    const [state, setState] = useState({ loading: false, error: "", source: null, historical: false, revision: null, limitations: [] });
+    const pmtEssaiId = String(searchParams.get("pmt_essai_id") || essaiId || "").trim();
+    const reportId = buildValidationReportId({ kind: "pmt", code: "PMT", subjectId: pmtEssaiId });
+    const historicalState = useHistoricalReport(searchParams, reportId);
 
     useEffect(() => {
+        if (historicalState.historical) {
+            if (historicalState.loading) {
+                setState({ loading: true, error: "", source: null, historical: true, revision: null, limitations: [] });
+                return undefined;
+            }
+            if (historicalState.error || !historicalState.revision) {
+                setState({
+                    loading: false,
+                    error: historicalState.error || "Version historique introuvable pour PMT.",
+                    source: null,
+                    historical: true,
+                    revision: null,
+                    limitations: [],
+                });
+                return undefined;
+            }
+            setState({
+                loading: false,
+                error: "",
+                source: hydratePmtFromRevision(historicalState.revision),
+                historical: true,
+                revision: historicalState.revision,
+                limitations: [
+                    ...(historicalState.limitations || []),
+                    "Les profondeurs PMT affichées sont celles stockées dans la révision. Aucun recálculo n'est appliqué.",
+                ],
+            });
+            return undefined;
+        }
+
         if (!pmtEssaiId) {
             setState({
                 loading: false,
                 error: "Aucun essai PMT sélectionné. Rapport ouvert vide.",
                 source: null,
+                historical: false,
+                revision: null,
+                limitations: [],
             });
             return undefined;
         }
@@ -197,16 +245,19 @@ function useReportSourcePMT(essaiId, searchParams) {
                 loading: false,
                 error: "Identifiant essai PMT invalide.",
                 source: null,
+                historical: false,
+                revision: null,
+                limitations: [],
             });
             return undefined;
         }
         let isCancelled = false;
-        setState({ loading: true, error: "", source: null });
+        setState({ loading: true, error: "", source: null, historical: false, revision: null, limitations: [] });
 
         pmtEssaisApi.get(pmtEssaiId)
             .then((payload) => {
                 if (isCancelled) return;
-                setState({ loading: false, error: "", source: payload });
+                setState({ loading: false, error: "", source: payload, historical: false, revision: null, limitations: [] });
             })
             .catch(() => {
                 if (isCancelled) return;
@@ -214,13 +265,16 @@ function useReportSourcePMT(essaiId, searchParams) {
                     loading: false,
                     error: "Données réelles non disponibles pour ce rapport PMT.",
                     source: null,
+                    historical: false,
+                    revision: null,
+                    limitations: [],
                 });
             });
 
         return () => {
             isCancelled = true;
         };
-    }, [pmtEssaiId]);
+    }, [pmtEssaiId, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision, historicalState.limitations]);
 
     return state;
 }
@@ -237,7 +291,7 @@ function buildPmtReportFromSource(source, fallback) {
                 : Array.isArray(normalized?.points)
                     ? normalized.points
                     : [];
-    const pointsRows = normalizePmtRows(rawRows, meta);
+    const pointsRows = normalizePmtRows(rawRows, { ...meta, freezeResults: Boolean(source?.historical || normalized?.historical) });
     const computedSummary = summarizePmtRows(pointsRows, meta?.criteria_pmt_min);
     const summary = normalized?.resume && typeof normalized.resume === "object" ? normalized.resume : {};
     const conformityLabel = firstValue(
@@ -331,7 +385,7 @@ export default function RapportPMTPage() {
     const [searchParams] = useSearchParams();
     const returnTo = String(searchParams.get("return_to") || "").trim();
     const feuilleUidFromQuery = String(searchParams.get("feuille_uid") || "").trim();
-    const { loading, error, source } = useReportSourcePMT(essaiId, searchParams);
+    const { loading, error, source, historical, revision, limitations } = useReportSourcePMT(essaiId, searchParams);
     useReportAutoPrint(searchParams, !loading && !error);
     const [navLinks, setNavLinks] = useState({
         demandeId: "",
@@ -395,6 +449,15 @@ export default function RapportPMTPage() {
                 demandeId: directDemande,
                 interventionId: directIntervention,
                 campagneId: directCampagne,
+            });
+            return undefined;
+        }
+
+        if (normalized?.historical) {
+            setNavLinks({
+                demandeId: String(normalized?.demande_id || "").trim(),
+                interventionId: String(normalized?.intervention_id || "").trim(),
+                campagneId: String(normalized?.campagne_id || normalized?.campaign_id || "").trim(),
             });
             return undefined;
         }
@@ -510,6 +573,16 @@ export default function RapportPMTPage() {
         </div>
     );
 
+    if (!loading && isMissingHistoricalRevision({ historical, loading, error, revision })) {
+        return (
+            <RapportHistoricalUnavailable
+                error={error}
+                revisionNo={revision?.revision_no}
+                reportReference={essaiId ? `PMT-${essaiId}` : "PMT"}
+            />
+        );
+    }
+
     return (
         <RapportPageShell
             managementHeader={managementHeader}
@@ -517,6 +590,13 @@ export default function RapportPMTPage() {
         >
             <div className="rapport-de-paper-stack">
                 {loading ? <div className="rapport-de-inline-alert">Chargement du rapport PMT…</div> : null}
+                <RapportRevisionBanner
+                    historical={Boolean(historical)}
+                    revisionNo={revision?.revision_no}
+                    validatedAt={revision?.validated_at}
+                    validatedBy={revision?.validated_by_label || revision?.validated_by_email}
+                    limitations={limitations || []}
+                />
                 {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
                 {pagedRows.map((rows, pageIndex) => {
                     const isLastPage = pageIndex === totalPages - 1;

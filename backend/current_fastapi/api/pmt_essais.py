@@ -8,16 +8,13 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import datetime
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.database import get_db_path
-from app.services.feuille_rapport_validation_service import (
-    LOCKED_RAPPORT_STATUSES,
-    is_feuille_rapport_locked,
-)
+from app.services.essai_lifecycle import KIND_PMT, assert_subject_writable, merge_lifecycle_payload_fields, public_lifecycle, touch_working_copy
 
 router = APIRouter(tags=["PMT essais"])
 DB_PATH = get_db_path()
@@ -26,7 +23,7 @@ DB_PATH = get_db_path()
 def _conn() -> sqlite3.Connection:
     from app.core.database import connect_domain
 
-    return connect_domain("core", DB_PATH)
+    return connect_domain("core")
 
 
 def _clean(value: Any) -> str:
@@ -57,7 +54,9 @@ def _normalize_position_codes(value: Any) -> list[str]:
 
 
 def _load_points_for_runtime(conn: sqlite3.Connection, pmt_id: int) -> list[dict[str, Any]]:
-    cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(pmt_essais_points)").fetchall()}
+    from app.core.domain_connection import table_columns
+
+    cols = table_columns(conn, "pmt_essais_points")
     want = [
         "ordre",
         "numero_essai",
@@ -271,6 +270,7 @@ def _serialize_pmt(conn: sqlite3.Connection, pmt_id: int, row: sqlite3.Row) -> d
     pts = _load_points_for_runtime(conn, pmt_id)
     runtime_values = _runtime_values_from_essai_row(sheet, pts)
     validation_meta = _validation_meta_from_row(sheet)
+    lifecycle = public_lifecycle(KIND_PMT, sheet)
     return {
         "id": pmt_id,
         "reference": _clean(sheet.get("reference")),
@@ -280,9 +280,10 @@ def _serialize_pmt(conn: sqlite3.Connection, pmt_id: int, row: sqlite3.Row) -> d
         "statut": _clean(sheet.get("statut")),
         "validation_comment": validation_meta["validation_comment"],
         "correction_reasons": validation_meta["correction_reasons"],
-        "rapport_status": validation_meta["rapport_status"],
+        "rapport_status": lifecycle.get("rapport_status") or validation_meta["rapport_status"],
         "essai": _row_to_json_dict(row),
         "runtime_values": runtime_values,
+        **lifecycle,
     }
 
 
@@ -297,6 +298,7 @@ class PutRuntimeBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     runtime_values: RuntimeValuesPayload
+    write_generation: Optional[int] = None
 
 
 @router.put("/{pmt_id}/runtime-values")
@@ -340,11 +342,14 @@ def put_runtime_values(pmt_id: int, body: PutRuntimeBody):
         ).fetchone()
         if ex is None:
             raise HTTPException(status_code=404, detail="Essai PMT introuvable.")
-        if is_feuille_rapport_locked(_parse_resultats_payload(ex["resultats_json"])) or _clean(ex["statut"]) in LOCKED_RAPPORT_STATUSES:
-            raise HTTPException(
-                status_code=409,
-                detail="Essai PMT protégé. Le résultat historique n'a pas été modifié.",
-            )
+        resultats = merge_lifecycle_payload_fields(resultats, ex["resultats_json"])
+        assert_subject_writable(
+            conn,
+            KIND_PMT,
+            pmt_id,
+            action="modifier cet essai PMT",
+            expected_generation=body.write_generation,
+        )
         conn.execute(
             """
             UPDATE pmt_essais SET
@@ -423,6 +428,7 @@ def put_runtime_values(pmt_id: int, body: PutRuntimeBody):
                 ),
             )
         conn.commit()
+        touch_working_copy(conn, KIND_PMT, pmt_id)
 
     with _conn() as conn:
         row = conn.execute("SELECT * FROM pmt_essais WHERE id = ?", (pmt_id,)).fetchone()

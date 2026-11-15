@@ -84,8 +84,8 @@ class DemandePreparationRepository:
     def _connect(self):
         from app.core.database import connect_domain
 
-        ensure_ralab4_schema(self.db_path)
-        return connect_domain("core", self.db_path)
+        ensure_ralab4_schema()
+        return connect_domain("core")
 
     def _now(self) -> str:
         return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -117,7 +117,7 @@ class DemandePreparationRepository:
         now = self._now()
         conn.execute(
             """
-            INSERT OR IGNORE INTO demande_preparations (
+            INSERT INTO demande_preparations (
                 demande_id, phase_operation, contexte_operationnel, objectifs, points_vigilance,
                 contraintes_acces, contraintes_delais, contraintes_hse, attentes_client,
                 programme_previsionnel, ressources_notes, commentaires,
@@ -132,6 +132,7 @@ class DemandePreparationRepository:
                 '', '', '', '', '', '',
                 '', ?, ?
             )
+            ON CONFLICT DO NOTHING
             """,
             (demande_id, now, now),
         )
@@ -186,9 +187,10 @@ class DemandePreparationRepository:
         for item in DEMANDE_MODULE_CATALOG:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO demande_enabled_modules
+                INSERT INTO demande_enabled_modules
                 (demande_id, module_code, is_enabled, created_at, updated_at)
                 VALUES (?, ?, 0, ?, ?)
+                ON CONFLICT DO NOTHING
                 """,
                 (demande_id, item["module_code"], now, now),
             )

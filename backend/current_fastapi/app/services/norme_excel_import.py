@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
+from app.core.domain_connection import DatabaseOperationalError
 from collections import defaultdict
 from datetime import datetime
 from io import BytesIO
@@ -204,7 +204,7 @@ def _load_existing(connection: sqlite3.Connection | None) -> dict[str, list[int]
     try:
         norms = connection.execute("SELECT id, canonical_code FROM qualite_normes").fetchall()
         aliases = connection.execute("SELECT norme_id, reference FROM qualite_norme_aliases").fetchall()
-    except sqlite3.OperationalError:
+    except DatabaseOperationalError:
         return {}
     index: dict[str, list[int]] = defaultdict(list)
     for row in norms:

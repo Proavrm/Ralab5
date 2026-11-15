@@ -12,6 +12,7 @@ import openpyxl
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from app.core.database import get_db_path
+from app.services.essai_lifecycle import KIND_PMT, is_subject_locked
 from app.services.feuille_rapport_validation_service import (
     LOCKED_RAPPORT_STATUSES,
     is_feuille_rapport_locked,
@@ -31,7 +32,7 @@ DB_PATH = get_db_path()
 def _conn() -> sqlite3.Connection:
     from app.core.database import connect_domain
 
-    return connect_domain("core", DB_PATH)
+    return connect_domain("core")
 
 
 def _ensure_pmt_campaign_link(conn: sqlite3.Connection, campagne_id: int) -> None:
@@ -94,7 +95,13 @@ def _pmt_payload(raw: Any) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def _pmt_protected(row: sqlite3.Row) -> bool:
+def _pmt_protected(row: sqlite3.Row, conn=None) -> bool:
+    if conn is not None:
+        try:
+            if is_subject_locked(conn, KIND_PMT, int(row["id"])):
+                return True
+        except Exception:
+            pass
     if is_feuille_rapport_locked(_pmt_payload(row["resultats_json"])):
         return True
     return _clean(row["statut"]) in LOCKED_RAPPORT_STATUSES
@@ -828,7 +835,7 @@ async def import_upload(
                 """,
                 (sheet["import_source_file"], sheet["import_source_sheet"]),
             ).fetchone()
-            if existing_before_upsert and _pmt_protected(existing_before_upsert):
+            if existing_before_upsert and _pmt_protected(existing_before_upsert, conn):
                 pmt_id = int(existing_before_upsert["id"])
                 if not _pmt_results_match(conn, existing_before_upsert, summary, points, sheet.get("seuil_pmt_min_mm")):
                     raise HTTPException(

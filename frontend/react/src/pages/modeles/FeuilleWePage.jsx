@@ -16,6 +16,9 @@ import {
   weWMoyenFromResultats,
 } from '@/lib/weEssai'
 import { api, essaisApi } from '@/services/api'
+import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
+import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
+import { getFeuilleValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 
 const STAT_CLS = {
   Programmé: 'bg-[#e6f1fb] text-[#185fa5]',
@@ -157,7 +160,20 @@ export default function FeuilleWePage() {
   const parentEchantillonUid = Number.parseInt(String(essai?.echantillon_id || echantillonId || ''), 10) || null
   const parentInterventionUid = Number.parseInt(String(essai?.intervention_id || interventionId || ''), 10) || null
   const childReturnTo = buildLocationTarget(location)
-  const displayStatus = editing ? getStatusFromMeta(metaForm) : getStatusFromMeta(essai || metaForm)
+  const validationInfo = useMemo(() => getFeuilleValidationInfo(essai), [essai])
+  const isLocked = isRecordLocked(essai, validationInfo)
+  const canEdit = editing && !isLocked
+  const reportId = essaiUid ? `ESSAI:${essaiUid}` : ''
+
+  async function reloadEssai() {
+    const currentUid = String(params.uid || '').trim()
+    if (!currentUid || currentUid === 'new') return
+    const loaded = await essaisApi.get(currentUid)
+    setEssai(loaded)
+    setWeRes(serializeWeResultats(unwrapWeResultats(loaded?.resultats)))
+    setMetaForm(metaFromEssai(loaded, metaForm))
+  }
+  const displayStatus = canEdit ? getStatusFromMeta(metaForm) : getStatusFromMeta(essai || metaForm)
   const wMoyen = weWMoyenFromResultats(weRes)
   const readOnlyDates = formatEssaiDateRange(essai?.date_debut, essai?.date_fin)
   const currentEssai = essai || {
@@ -242,6 +258,7 @@ export default function FeuilleWePage() {
   }
 
   function openEdit() {
+    if (isLocked) return
     setMetaForm(metaFromEssai(essai, metaForm))
     setWeRes(serializeWeResultats(unwrapWeResultats(essai?.resultats || weRes)))
     setFormKey(`${essaiUid}-edit`)
@@ -273,6 +290,7 @@ export default function FeuilleWePage() {
   }
 
   async function handleSave() {
+    if (isLocked) return
     try {
       setSaving(true)
       const saved = await persist()
@@ -334,7 +352,7 @@ export default function FeuilleWePage() {
           </Button>
         ) : null}
         <Button size="sm" variant="secondary" onClick={openReport} tabIndex={0}>Imprimer / Rapport</Button>
-        {editing ? (
+        {canEdit ? (
           <>
             <Button onClick={() => {
               if (isNew && !essaiUid) navigateBackWithFallback(navigate, searchParams, fallbackReturnTo)
@@ -349,7 +367,7 @@ export default function FeuilleWePage() {
               {saving ? '…' : '✓ Enregistrer'}
             </Button>
           </>
-        ) : (
+        ) : isLocked ? null : (
           <Button size="sm" variant="primary" onClick={openEdit} tabIndex={0}>✏️ Modifier</Button>
         )}
       </FicheTopbar>
@@ -360,8 +378,25 @@ export default function FeuilleWePage() {
             <div className="rounded-lg border border-[#f0a0a0] bg-[#fcebeb] px-4 py-3 text-sm text-[#a32d2d]">{error}</div>
           ) : null}
 
+          {essaiUid ? (
+            <>
+              <EssaiLifecycleBar
+                validation={validationInfo}
+                lifecycle={essai}
+                reportId={reportId}
+                onReload={reloadEssai}
+              />
+              <EssaiCorrectionBanner
+                validation={validationInfo}
+                essaiLabel="essai WE"
+                reportId={reportId}
+                onReload={reloadEssai}
+              />
+            </>
+          ) : null}
+
           <Card>
-            {editing ? (
+            {canEdit ? (
               <div className="grid grid-cols-3 gap-3">
                 <FG label="Échantillon lié">
                   <Input value={currentEssai.ech_ref || currentEssai.echantillon_reference || currentEssai.intervention_reference || currentEssai.source_label || ''} readOnly className="text-text-muted" tabIndex={-1} />
@@ -420,7 +455,8 @@ export default function FeuilleWePage() {
             key={formKey}
             res={weRes}
             onChange={setWeRes}
-            readOnly={!editing}
+            readOnly={!canEdit}
+            essai={essai || { echantillon_id: hasEchantillon ? echantillonId : null, intervention_id: hasIntervention ? interventionId : null, uid: essaiUid, designation: linkedEchantillon?.designation || '' }}
           />
         </div>
       </FicheMain>

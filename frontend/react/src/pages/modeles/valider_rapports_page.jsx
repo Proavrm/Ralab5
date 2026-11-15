@@ -1,5 +1,5 @@
 // ValiderRapportsPage.jsx
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
@@ -25,25 +25,25 @@ const ISSUE_DISPATCH_OPTIONS = [
     {
         id: "print",
         title: "Émettre et imprimer",
-        description: "Enregistre l'émission et ouvre le dialogue d'impression du système.",
+        description: "Marque le rapport comme émis (diffusion) et ouvre l'impression du navigateur. Aucun PDF n'est archivé.",
         icon: "pdf",
     },
     {
         id: "email",
         title: "Émettre et envoyer par mail",
-        description: "Enregistre l'émission et ouvre Gmail dans le navigateur avec les contacts du dossier.",
+        description: "Marque le rapport comme émis et ouvre Gmail. L'impression/PDF reste locale, sans archive serveur.",
         icon: "mail",
     },
     {
         id: "emit_only",
         title: "Émettre sans diffusion",
-        description: "Marque le rapport comme émis, sans impression ni envoi immédiat.",
+        description: "Marque le rapport comme diffusé. N'imprime pas et n'archive aucun PDF.",
         icon: "check",
     },
     {
         id: "export_pdf",
         title: "Exporter PDF",
-        description: "Génération PDF directe — bientôt disponible.",
+        description: "Utilisez Imprimer / Exporter PDF dans le rapport. RaLab5 n'archive pas les PDF.",
         icon: "file",
         disabled: true,
     },
@@ -171,8 +171,35 @@ function normalizeReport(rawReport) {
         pointUid: String(rawReport.point_uid || rawReport.point_id || ""),
         pmtEssaiId: String(rawReport.pmt_essai_id || rawReport.pmt_id || ""),
         echantillonId: String(rawReport.echantillon_id || rawReport.echantillonId || ""),
-        essaiReference: String(rawReport.essai_reference || rawReport.reference_essai || rawReport.reference || "")
+        essaiReference: String(rawReport.essai_reference || rawReport.reference_essai || rawReport.reference || ""),
+        correctionRequestedBy: String(rawReport.correction_requested_by || ""),
+        correctionRequestedAt: String(rawReport.correction_requested_at || ""),
+        technicianReply: String(rawReport.technician_reply || ""),
+        technicianRepliedAt: String(rawReport.technician_replied_at || ""),
+        technicianRepliedBy: String(rawReport.technician_replied_by || ""),
     };
+}
+
+function reportLookupKeys(report) {
+    const sourceId = String(report?.sourceId || report?.sourceUid || report?.pmtEssaiId || "").trim();
+    const type = String(report?.type || "").trim().toUpperCase();
+    return [
+        report?.id,
+        report?.uid,
+        report?.essaiReference,
+        sourceId,
+        type && sourceId ? `${type}:${sourceId}` : "",
+        type && sourceId ? `${type}-${sourceId}` : "",
+        sourceId ? `ESSAI:${sourceId}` : "",
+    ].map((value) => String(value || "").trim().toUpperCase()).filter(Boolean);
+}
+
+function reportMatchesReference(report, query) {
+    const wanted = String(query || "").trim().toUpperCase();
+    if (!wanted) return false;
+    const keys = reportLookupKeys(report);
+    if (keys.includes(wanted)) return true;
+    return keys.some((key) => key.includes(wanted) || wanted.includes(key));
 }
 
 function filterReports(sourceReports, query, statusFilter, typeFilter) {
@@ -181,6 +208,7 @@ function filterReports(sourceReports, query, statusFilter, typeFilter) {
     return sourceReports.filter((report) => {
         const haystack = normalizeText([
             report.id,
+            report.uid,
             report.type,
             report.title,
             report.affair,
@@ -189,10 +217,14 @@ function filterReports(sourceReports, query, statusFilter, typeFilter) {
             report.author,
             report.source,
             report.model,
-            report.status
+            report.status,
+            report.sourceId,
+            report.sourceUid,
+            report.essaiReference,
+            report.pmtEssaiId,
         ].join(" "));
 
-        const matchesQuery = !cleanQuery || haystack.includes(cleanQuery);
+        const matchesQuery = !cleanQuery || haystack.includes(cleanQuery) || reportMatchesReference(report, query);
         const matchesStatus = statusFilter === STATUS.all || report.status === statusFilter;
         const matchesType = typeFilter === STATUS.all || report.type === typeFilter;
 
@@ -288,8 +320,19 @@ function appendValidationIframeParams(params) {
     return params;
 }
 
-function buildAutoprintReportTarget(report) {
-    const raw = buildReportTarget(report);
+function appendRevisionParam(url, revisionNo) {
+    const value = Number(revisionNo);
+    if (!url || !Number.isInteger(value) || value <= 0) {
+        return url;
+    }
+    const [path, query = ""] = String(url).split("?");
+    const params = new URLSearchParams(query);
+    params.set("revision", String(value));
+    return `${path}?${params.toString()}`;
+}
+
+function buildAutoprintReportTarget(report, revisionNo = null) {
+    const raw = appendRevisionParam(buildReportTarget(report), revisionNo);
     if (!raw) {
         return "";
     }
@@ -573,7 +616,32 @@ function buildReportTarget(report) {
         return `/rapports/vc/${encodeURIComponent(feuilleUid)}?${params.toString()}`;
     }
 
-    // Labo + terrain essais (WE, GR, TX, PH, … DF, PLD, …) — pattern /rapports/{code}/view?essai_id=
+    if (type === "PL" || type === "PLD" || type === "DF" || type === "FWD") {
+        const uidUpper = uid.toUpperCase();
+        const sourceFamily = String(report?.sourceFamily || report?.source_family || "").trim().toLowerCase();
+        const isLabEssai = uidUpper.startsWith("ESSAI:") || sourceFamily === "essai";
+        const params = new URLSearchParams();
+        appendValidationIframeParams(params);
+        if (isLabEssai) {
+            const essaiUid = sourceUid || sourceId || (uid.includes(":") ? uid.split(":").pop() : "") || id;
+            if (!essaiUid) return "";
+            params.set("source_kind", "essai");
+            params.set("source_family", "essai");
+            params.set("essai_id", String(essaiUid));
+            params.set("source_uid", String(essaiUid));
+            return `/rapports/${encodeURIComponent(type.toLowerCase())}/view?${params.toString()}`;
+        }
+        const feuilleUid = sourceUid || sourceId || (uid.includes(":") ? uid.split(":").pop() : "") || id;
+        if (!feuilleUid) return "";
+        params.set("mode", "work");
+        params.set("source_kind", "feuille_terrain");
+        params.set("source_family", "terrain");
+        params.set("feuille_uid", String(feuilleUid));
+        params.set("source_uid", String(feuilleUid));
+        return `/rapports/${encodeURIComponent(type.toLowerCase())}/view?${params.toString()}`;
+    }
+
+    // Labo essais (WE, GR, TX, PH, …) — pattern /rapports/{code}/view?essai_id=
     const essaiUid = sourceUid || sourceId || (uid.toUpperCase().startsWith("ESSAI:") ? uid.split(":").pop() : "") || "";
     if (essaiUid && /^\d+$/.test(essaiUid)) {
         const params = new URLSearchParams();
@@ -685,8 +753,15 @@ function ReaderToolbar({ onNextReport }) {
     );
 }
 
-function ReportReader({ report }) {
-    const target = buildReportTarget(report);
+function ReportReader({ report, revisionNo = null }) {
+    const target = appendRevisionParam(buildReportTarget(report), revisionNo);
+    const status = String(report?.status || "").trim();
+    const expectsValidated = ["Validé technique", "Émis"].includes(status);
+    const previewKind = revisionNo
+        ? "validated"
+        : expectsValidated
+            ? "loading"
+            : "unvalidated";
     if (!target) {
         return (
             <div className="vrp-state-card">
@@ -698,9 +773,23 @@ function ReportReader({ report }) {
     }
     return (
         <div className="vrp-reader-pdf-wrap">
+            <div
+                className={classNames(
+                    "vrp-preview-revision",
+                    previewKind === "validated" && "vrp-preview-revision-validated",
+                    previewKind === "unvalidated" && "vrp-preview-revision-unvalidated",
+                )}
+                role="status"
+            >
+                {previewKind === "validated"
+                    ? `Version validée v${revisionNo}`
+                    : previewKind === "loading"
+                        ? "Chargement de la version validée…"
+                        : "Document non validé"}
+            </div>
             <iframe
                 id={VALIDATION_PREVIEW_IFRAME_ID}
-                key={`${report.uid || report.id}-${report.status}`}
+                key={`${report.uid || report.id}-${report.status}-${revisionNo || "live"}`}
                 title={`Rapport ${report.id}`}
                 src={target}
                 className="vrp-reader-pdf"
@@ -859,9 +948,9 @@ function CorrectionRequestModal({ open, onClose, onSubmit, loading, reportId }) 
         <Modal open={open} onClose={onClose} title="Demande de correction" size="lg">
             <form className="vrp-correction-modal" onSubmit={handleSubmit}>
                 <p className="vrp-correction-modal-intro">
-                    Indiquez ce qui doit être corrigé sur le rapport
+                    Indiquez le motif et les corrections à apporter sur l&apos;essai
                     {reportId ? <strong> {reportId}</strong> : null}
-                    . Sélectionnez un ou plusieurs motifs et précisez si nécessaire.
+                    . Le motif ou les précisions sont obligatoires.
                 </p>
 
                 <div className="vrp-correction-reasons">
@@ -903,6 +992,43 @@ function CorrectionRequestModal({ open, onClose, onSubmit, loading, reportId }) 
                     </Button>
                 </div>
             </form>
+        </Modal>
+    );
+}
+
+function TechnicalValidationModal({ open, onClose, onConfirm, loading, reportId, comment = "" }) {
+    const reportRef = String(reportId || "").trim();
+
+    function handleConfirm() {
+        if (loading) return;
+        onConfirm();
+    }
+
+    return (
+        <Modal open={open} onClose={loading ? () => {} : onClose} title="Validation technique" size="md">
+            <div className="vrp-correction-modal">
+                <p className="vrp-correction-modal-intro">
+                    Confirmer la validation technique
+                    {reportRef ? <> de l&apos;essai <strong>{reportRef}</strong></> : " de cet essai"}
+                    . Cette action verrouille l&apos;essai et crée une version immuable.
+                </p>
+                <p className="vrp-small-muted">
+                    Ceci n&apos;est pas un déverrouillage ni une demande de correction. L&apos;émission du rapport reste une étape séparée.
+                </p>
+                {String(comment || "").trim() ? (
+                    <p className="vrp-correction-target-copy" style={{ whiteSpace: "pre-wrap" }}>
+                        {comment}
+                    </p>
+                ) : null}
+                <div className="vrp-correction-modal-actions">
+                    <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>
+                        Annuler
+                    </Button>
+                    <Button type="button" onClick={handleConfirm} disabled={loading}>
+                        {loading ? "Envoi…" : "Confirmer la validation"}
+                    </Button>
+                </div>
+            </div>
         </Modal>
     );
 }
@@ -1112,12 +1238,78 @@ function ValidationTrail({ report }) {
     );
 }
 
-function ValidationPanel({ report, sessionUser, comment, setComment, onAction, onOpenCorrectionModal, onOpenIssueModal, onOpenEssaiFeuille, actionLoading }) {
+function ValidationPanel({ report, sessionUser, comment, setComment, onAction, onOpenCorrectionModal, onOpenIssueModal, onOpenValidationConfirm, onOpenEssaiFeuille, actionLoading, revisions = [], events = [], onSelectRevision = null }) {
     const canRunValidation = canValidateReport(report);
     const canRunIssue = canIssueReport(report);
     const issueBlockedReason = getIssueBlockedReason(report);
     const issueActionLabel = getIssueActionLabel(report);
     const needsEssaiCorrection = isCorrectionRequested(report?.status);
+    const [selectedRevision, setSelectedRevision] = useState(null);
+    const [revisionDetail, setRevisionDetail] = useState(null);
+    const [revisionDiff, setRevisionDiff] = useState(null);
+    const reportUid = report?.uid || report?.id;
+    const isLockedReport = ["Validé technique", "Émis", "Refusé"].includes(String(report?.status || "").trim());
+    const autoSelectedForUid = useRef("");
+
+    useEffect(() => {
+        autoSelectedForUid.current = "";
+        setRevisionDetail(null);
+        setRevisionDiff(null);
+    }, [reportUid]);
+
+    useEffect(() => {
+        if (!reportUid || autoSelectedForUid.current === reportUid) return;
+        if (isLockedReport && !revisions.length) return;
+        autoSelectedForUid.current = reportUid;
+        const latest = revisions.reduce((max, item) => {
+            const value = Number(item?.revision_no);
+            return Number.isInteger(value) && value > max ? value : max;
+        }, 0);
+        if (isLockedReport && latest > 0) {
+            setSelectedRevision(latest);
+            if (onSelectRevision) onSelectRevision(latest);
+            return;
+        }
+        setSelectedRevision(null);
+        if (onSelectRevision) onSelectRevision(null);
+    }, [reportUid, isLockedReport, revisions, onSelectRevision]);
+
+    async function openRevision(item) {
+        const currentNo = Number(item?.revision_no);
+        if (!reportUid || !Number.isFinite(currentNo) || currentNo <= 0) return;
+        const previousNo = Number(selectedRevision);
+        setSelectedRevision(currentNo);
+        if (onSelectRevision) onSelectRevision(currentNo);
+        setRevisionDetail(null);
+        setRevisionDiff(null);
+        try {
+            const detail = await rapportsValidationApi.revision(reportUid, currentNo);
+            setRevisionDetail(detail);
+            const otherNos = revisions
+                .map((row) => Number(row.revision_no))
+                .filter((no) => Number.isFinite(no) && no > 0 && no !== currentNo);
+            if (!otherNos.length) {
+                return;
+            }
+            const fromPrevious = Number.isFinite(previousNo) && previousNo > 0 && otherNos.includes(previousNo)
+                ? previousNo
+                : null;
+            const higher = otherNos.filter((no) => no > currentNo).sort((a, b) => a - b)[0];
+            const lower = otherNos.filter((no) => no < currentNo).sort((a, b) => b - a)[0];
+            const compareNo = fromPrevious ?? higher ?? lower;
+            if (!Number.isFinite(compareNo) || compareNo <= 0) {
+                return;
+            }
+            const diff = await rapportsValidationApi.diffRevisions(reportUid, currentNo, compareNo);
+            setRevisionDiff({
+                ...diff,
+                comparedFrom: currentNo,
+                comparedTo: compareNo,
+            });
+        } catch {
+            setRevisionDetail({ error: "Impossible de charger cette version." });
+        }
+    }
 
     return (
         <div className="vrp-validation-panel">
@@ -1184,7 +1376,123 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                     />
                 </section>
 
+                {(report.correctionRequestedBy || report.technicianReply) ? (
+                    <section className="vrp-panel-card">
+                        <h3 className="vrp-panel-title">
+                            <Icon name="edit" size={18} />
+                            Circuit de correction
+                        </h3>
+                        {report.correctionRequestedBy || report.correctionRequestedAt ? (
+                            <p className="vrp-small-muted">
+                                Demandé par {report.correctionRequestedBy || "—"}
+                                {report.correctionRequestedAt ? ` · ${report.correctionRequestedAt}` : ""}
+                            </p>
+                        ) : null}
+                        {report.validationComment ? (
+                            <p className="vrp-correction-target-copy" style={{ whiteSpace: "pre-wrap" }}>
+                                {report.validationComment}
+                            </p>
+                        ) : null}
+                        {report.technicianReply ? (
+                            <div className="vrp-correction-target-copy">
+                                <strong>Réponse du technicien</strong>
+                                <p style={{ whiteSpace: "pre-wrap" }}>{report.technicianReply}</p>
+                                <span className="vrp-small-muted">
+                                    {report.technicianRepliedBy || "Technicien"}
+                                    {report.technicianRepliedAt ? ` · ${report.technicianRepliedAt}` : ""}
+                                </span>
+                            </div>
+                        ) : null}
+                    </section>
+                ) : null}
+
                 <ValidationTrail report={report} />
+
+                <section className="vrp-panel-card">
+                    <h3 className="vrp-panel-title">
+                        <Icon name="shield" size={18} />
+                        Versions validées
+                    </h3>
+                    {revisions.length ? (
+                        <ul className="vrp-revision-list">
+                            {revisions.map((item) => (
+                                <li key={item.id}>
+                                    <button
+                                        type="button"
+                                        className={classNames("vrp-revision-open", selectedRevision === item.revision_no && "vrp-revision-open-active")}
+                                        onClick={() => openRevision(item)}
+                                    >
+                                        <strong>v{item.revision_no}</strong>
+                                        <span> {item.lifecycle_status}</span>
+                                        <div className="vrp-small-muted">
+                                            {item.validated_at || "—"} · {item.validated_by_label || item.validated_by_email || "—"}
+                                        </div>
+                                        <div className="vrp-small-muted">Ouvrir / imprimer cette version</div>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <p className="vrp-small-muted">Aucune version immuable pour l&apos;instant. L&apos;historique commence à la prochaine validation.</p>
+                    )}
+                    {revisionDetail ? (
+                        <div className="vrp-revision-detail">
+                            {revisionDetail.error ? (
+                                <p className="vrp-small-muted">{revisionDetail.error}</p>
+                            ) : (
+                                <>
+                                    <p className="vrp-small-muted">
+                                        Version {revisionDetail.revision_no} · {revisionDetail.validated_by_label || revisionDetail.validated_by_email || "—"}
+                                        {revisionDetail.pdf_archived
+                                            ? " · PDF archivé."
+                                            : " · Impression navigateur, sans archive PDF."}
+                                    </p>
+                                    <pre className="vrp-revision-json">
+                                        {JSON.stringify({
+                                            norme: revisionDetail.norme_snapshot || revisionDetail.norme_code,
+                                            equipements: revisionDetail.equipment_snapshots,
+                                            resultats: revisionDetail.payload?.payload || revisionDetail.payload,
+                                        }, null, 2)}
+                                    </pre>
+                                    {(() => {
+                                        const compareTo = Number(
+                                            revisionDiff?.comparedTo
+                                            ?? revisionDiff?.right_no
+                                            ?? revisionDiff?.right?.revision_no
+                                        );
+                                        const changeCount = Array.isArray(revisionDiff?.changes)
+                                            ? revisionDiff.changes.length
+                                            : Number(revisionDiff?.change_count);
+                                        if (!Number.isFinite(compareTo) || compareTo <= 0) {
+                                            return revisions.length < 2 ? (
+                                                <p className="vrp-small-muted">Aucune autre version à comparer.</p>
+                                            ) : null;
+                                        }
+                                        return (
+                                            <p className="vrp-small-muted">
+                                                Différences avec v{compareTo}
+                                                {Number.isFinite(changeCount) ? ` : ${changeCount} champ(s).` : "."}
+                                            </p>
+                                        );
+                                    })()}
+                                </>
+                            )}
+                        </div>
+                    ) : null}
+                    {events.length ? (
+                        <ul className="vrp-revision-list" style={{ marginTop: 12 }}>
+                            {events.slice().reverse().slice(0, 8).map((item) => (
+                                <li key={item.id}>
+                                    <strong>{item.event_type}</strong>
+                                    <div className="vrp-small-muted">
+                                        {item.created_at} · {item.actor_label || item.actor_email}
+                                        {item.reason ? ` — ${item.reason}` : ""}
+                                    </div>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : null}
+                </section>
             </div>
 
             <div className="vrp-action-bar">
@@ -1195,13 +1503,19 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                         disabled={actionLoading}
                         onClick={onOpenCorrectionModal}
                     >
-                        Correction
+                        Demander une correction
                     </button>
                     <button
                         type="button"
                         className="vrp-secondary-action"
                         disabled={actionLoading}
-                        onClick={() => onAction("revision_requested")}
+                        onClick={() => {
+                            if (isLockedReport) {
+                                onOpenCorrectionModal();
+                                return;
+                            }
+                            onAction("revision_requested");
+                        }}
                     >
                         Révision
                     </button>
@@ -1210,15 +1524,7 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                     type="button"
                     disabled={!canRunValidation || actionLoading}
                     className={classNames("vrp-primary-action", (!canRunValidation || actionLoading) && "vrp-action-disabled")}
-                    onClick={() => {
-                        const reportRef = String(report?.id || "").trim();
-                        const prompt = reportRef
-                            ? `Confirmer la validation technique du rapport ${reportRef} ?`
-                            : "Confirmer la validation technique de ce rapport ?";
-                        if (window.confirm(prompt)) {
-                            onAction("technical_validation");
-                        }
-                    }}
+                    onClick={onOpenValidationConfirm}
                 >
                     <Icon name="shield" size={18} />
                     Valider techniquement
@@ -1315,10 +1621,14 @@ export default function ValiderRapportsPage() {
     const [actionLoading, setActionLoading] = useState(false);
     const [correctionModalOpen, setCorrectionModalOpen] = useState(false);
     const [issueModalOpen, setIssueModalOpen] = useState(false);
+    const [validationConfirmOpen, setValidationConfirmOpen] = useState(false);
     const [errorMessage, setErrorMessage] = useState("");
     const [successMessage, setSuccessMessage] = useState("");
     const [usingFallback, setUsingFallback] = useState(false);
     const [searchLoading, setSearchLoading] = useState(false);
+    const [revisionPack, setRevisionPack] = useState({ revisions: [], events: [] });
+    const [revisionTick, setRevisionTick] = useState(0);
+    const [previewRevisionNo, setPreviewRevisionNo] = useState(null);
     const listBusy = loading || searchLoading;
 
     async function loadReports(params = {}) {
@@ -1332,13 +1642,14 @@ export default function ValiderRapportsPage() {
 
             setReports(normalizedReports);
             setSelectedReportId((currentId) => {
-                if (normalizedReports.some((report) => report.id === currentId)) {
-                    return currentId;
-                }
-
-                return normalizedReports[0]?.id || "";
+                const wanted = currentId || query;
+                const match = normalizedReports.find((report) => (
+                    report.id === wanted || reportMatchesReference(report, wanted)
+                ));
+                return match?.id || normalizedReports[0]?.id || "";
             });
             setUsingFallback(false);
+            setRevisionTick((tick) => tick + 1);
         } catch (error) {
             setReports([]);
             setSelectedReportId("");
@@ -1363,11 +1674,12 @@ export default function ValiderRapportsPage() {
             const rawReports = Array.isArray(payload) ? payload : payload?.items || payload?.reports || [];
             const normalizedReports = rawReports.map(normalizeReport);
             setReports(normalizedReports);
-            const exact = normalizedReports.find((report) => String(report.id || "").trim().toUpperCase() === q.toUpperCase());
+            const exact = normalizedReports.find((report) => reportMatchesReference(report, q));
             setSelectedReportId(String((exact || normalizedReports[0] || {}).id || ""));
             if (!normalizedReports.length) {
                 setErrorMessage(`Aucun rapport trouvé pour la référence "${q}".`);
             }
+            setRevisionTick((tick) => tick + 1);
         } catch (error) {
             setErrorMessage(error?.message || "Recherche impossible.");
             setReports([]);
@@ -1404,9 +1716,46 @@ export default function ValiderRapportsPage() {
     }, [reports, selectedReportId]);
 
     useEffect(() => {
-        const report = reports.find((item) => item.id === selectedReportId);
-        setComment(String(report?.validationComment || ""));
-    }, [selectedReportId, reports]);
+        setComment("");
+    }, [selectedReportId]);
+
+    useEffect(() => {
+        const reportUid = selectedReport?.uid || selectedReport?.id;
+        setPreviewRevisionNo(null);
+        if (!reportUid) {
+            setRevisionPack({ revisions: [], events: [] });
+            return undefined;
+        }
+        let cancelled = false;
+        setRevisionPack({ revisions: [], events: [] });
+        rapportsValidationApi.revisions(reportUid)
+            .then((data) => {
+                if (cancelled) return;
+                const revisions = Array.isArray(data?.revisions) ? data.revisions : [];
+                setRevisionPack({
+                    revisions,
+                    events: Array.isArray(data?.events) ? data.events : [],
+                });
+                const latest = revisions.reduce((max, item) => {
+                    const value = Number(item?.revision_no);
+                    return Number.isInteger(value) && value > max ? value : max;
+                }, 0);
+                const status = String(selectedReport?.status || "").trim();
+                const validated = status === "Validé technique" || status === "Émis";
+                if (validated && latest > 0) {
+                    setPreviewRevisionNo(latest);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) {
+                    setRevisionPack({ revisions: [], events: [] });
+                    setPreviewRevisionNo(null);
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [selectedReport?.uid, selectedReport?.id, selectedReport?.status, revisionTick]);
 
     function selectReport(reportId) {
         setSelectedReportId(reportId);
@@ -1507,6 +1856,7 @@ export default function ValiderRapportsPage() {
                     + essaiHint
                 );
             } else if (action === "technical_validation") {
+                setValidationConfirmOpen(false);
                 setSuccessMessage(response?.message || "Validation technique enregistrée.");
             } else if (action === "issue") {
                 setIssueModalOpen(false);
@@ -1706,7 +2056,7 @@ export default function ValiderRapportsPage() {
                                     type="button"
                                     className="vrp-full-report-button"
                                     onClick={() => {
-                                        const target = buildReportTarget(selectedReport);
+                                        const target = appendRevisionParam(buildReportTarget(selectedReport), previewRevisionNo);
                                         if (!target) return;
                                         navigate(target);
                                     }}
@@ -1720,13 +2070,13 @@ export default function ValiderRapportsPage() {
                         </div>
                     </header>
 
-                    <ErrorBanner message={errorMessage} usingFallback={usingFallback} onRetry={loadReports} />
+                    <ErrorBanner message={errorMessage} usingFallback={usingFallback} onRetry={query ? searchByReference : loadReports} />
                     <SuccessBanner message={successMessage} onDismiss={() => setSuccessMessage("")} />
 
                     <div className="vrp-reader-area">
                         {listBusy && !selectedReport ? <LoadingState /> : null}
                         {!listBusy && !selectedReport ? <EmptyState /> : null}
-                        {selectedReport ? <ReportReader report={selectedReport} /> : null}
+                        {selectedReport ? <ReportReader report={selectedReport} revisionNo={previewRevisionNo} /> : null}
                     </div>
                 </main>
 
@@ -1740,8 +2090,12 @@ export default function ValiderRapportsPage() {
                             onAction={handleAction}
                             onOpenCorrectionModal={() => setCorrectionModalOpen(true)}
                             onOpenIssueModal={() => setIssueModalOpen(true)}
+                            onOpenValidationConfirm={() => setValidationConfirmOpen(true)}
                             onOpenEssaiFeuille={() => openEssaiFeuille(selectedReport)}
                             actionLoading={actionLoading}
+                            revisions={revisionPack.revisions}
+                            events={revisionPack.events}
+                            onSelectRevision={setPreviewRevisionNo}
                         />
                     )}
                 </aside>
@@ -1757,6 +2111,19 @@ export default function ValiderRapportsPage() {
                 onSubmit={handleCorrectionSubmit}
                 loading={actionLoading}
                 reportId={selectedReport?.id || ""}
+            />
+
+            <TechnicalValidationModal
+                open={validationConfirmOpen}
+                onClose={() => {
+                    if (!actionLoading) {
+                        setValidationConfirmOpen(false);
+                    }
+                }}
+                onConfirm={() => handleAction("technical_validation")}
+                loading={actionLoading}
+                reportId={selectedReport?.id || ""}
+                comment={comment}
             />
 
             <IssueReportModal
@@ -2333,10 +2700,34 @@ const styles = `
     margin: 0;
     background: white;
     box-shadow: none;
+    display: flex;
+    flex-direction: column;
+}
+
+.vrp-preview-revision {
+    flex: 0 0 auto;
+    padding: 8px 14px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    border-bottom: 1px solid #d7deea;
+    background: #eef3fa;
+    color: #334155;
+}
+
+.vrp-preview-revision-validated {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.vrp-preview-revision-unvalidated {
+    background: #fef3c7;
+    color: #92400e;
 }
 
 .vrp-reader-pdf {
     width: 100%;
+    flex: 1 1 auto;
     height: 100%;
     border: none;
     background: white;
@@ -3001,6 +3392,49 @@ const styles = `
     font-size: 13px;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.vrp-revision-list {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.vrp-revision-open {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: 1px solid #e2e8f0;
+    background: #fff;
+    border-radius: 8px;
+    padding: 8px 10px;
+    cursor: pointer;
+}
+
+.vrp-revision-open-active {
+    border-color: #0f766e;
+    background: #f0fdfa;
+}
+
+.vrp-revision-detail {
+    margin-top: 10px;
+}
+
+.vrp-revision-json {
+    max-height: 220px;
+    overflow: auto;
+    background: #0f172a;
+    color: #e2e8f0;
+    font-size: 11px;
+    padding: 10px;
+    border-radius: 8px;
+}
+
+.vrp-small-muted {
+    color: #64748b;
+    font-size: 12px;
 }
 
 .vrp-check-list,

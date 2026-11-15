@@ -174,7 +174,7 @@ class InterventionTypeCatalogRepository:
             if not relation_exists(bound, "intervention_type_catalog"):
                 self.ensure_schema(bound)
             return bound
-        connection = open_domain("core", self.db_path)
+        connection = open_domain("core")
         if not relation_exists(connection, "intervention_type_catalog"):
             self.ensure_schema(connection)
         return connection

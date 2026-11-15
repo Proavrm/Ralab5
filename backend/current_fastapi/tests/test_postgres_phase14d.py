@@ -382,9 +382,9 @@ def test_tests_cannot_use_persistent_databases_or_operational_files(monkeypatch)
     with pytest.raises(PostgresAccessError):
         database_url("test")
     before = (BACKEND / "data" / "security.db").read_bytes()
-    with pytest.raises(PostgresAccessError):
+    with pytest.raises(PostgresAccessError, match="SQLite"):
         connect_db(BACKEND / "data" / "security.db")
     monkeypatch.setenv("RALAB_DB_ENGINE", "sqlite")
-    with connect_db(BACKEND / "data" / "security.db") as connection:
-        connection.execute("SELECT COUNT(*) FROM users").fetchone()
+    with pytest.raises(PostgresAccessError, match="postgres"):
+        connect_db(BACKEND / "data" / "security.db")
     assert (BACKEND / "data" / "security.db").read_bytes() == before

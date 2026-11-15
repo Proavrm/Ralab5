@@ -5,11 +5,12 @@ import json
 import sqlite3
 
 import psycopg
+
 import pytest
 
 from app.core.database import connect_db
 from app.core.db_engine import PostgresAccessError
-from app.core.domain_connection import open_domain, use_bound_connection
+from app.core.domain_connection import DatabaseIntegrityError, open_domain, use_bound_connection
 from tests.test_postgres_operational import (
     MARKER,
     SQLITE,
@@ -139,8 +140,10 @@ def test_sample_reads_match_sqlite(monkeypatch):
     )
     assert status == 200, raw[:400]
     assert len(prelevements) == expected["prelevements"][0]
-    with pytest.raises(PostgresAccessError):
+    before_sqlite = SQLITE.read_bytes()
+    with pytest.raises(PostgresAccessError, match="SQLite"):
         connect_db(SQLITE)
+    assert SQLITE.read_bytes() == before_sqlite
 
 
 def test_sample_and_prelevement_flow(monkeypatch):
@@ -154,7 +157,7 @@ def test_sample_and_prelevement_flow(monkeypatch):
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
     _refuse_sqlite(monkeypatch)
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             status, affaire, raw = _post("/api/affaires", headers, {
@@ -355,8 +358,15 @@ def test_sample_and_prelevement_flow(monkeypatch):
                 (sample_id,),
             )
             core._raw.execute("SAVEPOINT phase7_dep")
-            with pytest.raises(psycopg.errors.ForeignKeyViolation, match="fk_essais_1"):
-                _http("DELETE", f"/api/essais/echantillons/{sample_id}", headers=headers)
+            try:
+                status, _body, raw = _http("DELETE", f"/api/essais/echantillons/{sample_id}", headers=headers)
+            except DatabaseIntegrityError as exc:
+                assert "fk_essais_1" in str(exc)
+            else:
+                raise AssertionError(
+                    "DELETE de amostra com ensaios associados devolveu HTTP "
+                    f"{status} em vez de recusar a FK: {raw[:300]}"
+                )
             core._raw.execute("ROLLBACK TO SAVEPOINT phase7_dep")
             core._raw.execute("RELEASE SAVEPOINT phase7_dep")
             status, still_there, raw = _http(
@@ -370,8 +380,15 @@ def test_sample_and_prelevement_flow(monkeypatch):
             assert status == 204, raw[:300]
 
             core._raw.execute("SAVEPOINT phase7_dep")
-            with pytest.raises(psycopg.errors.ForeignKeyViolation, match="fk_interventions_0"):
-                _http("DELETE", f"/api/demandes_rst/{demande_id}", headers=headers)
+            try:
+                status, _body, raw = _http("DELETE", f"/api/demandes_rst/{demande_id}", headers=headers)
+            except DatabaseIntegrityError as exc:
+                assert "fk_interventions_0" in str(exc)
+            else:
+                raise AssertionError(
+                    "DELETE de demanda com intervenções associadas devolveu HTTP "
+                    f"{status} em vez de recusar a FK: {raw[:300]}"
+                )
             core._raw.execute("ROLLBACK TO SAVEPOINT phase7_dep")
             core._raw.execute("RELEASE SAVEPOINT phase7_dep")
 

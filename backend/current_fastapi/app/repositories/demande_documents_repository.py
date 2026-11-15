@@ -39,7 +39,7 @@ class DemandeDocumentsRepository:
     def _connect(self):
         from app.core.database import connect_domain
 
-        return connect_domain("core", get_db_path())
+        return connect_domain("core")
 
     @staticmethod
     def _now() -> str:

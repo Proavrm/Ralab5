@@ -5,9 +5,21 @@ import RapportFooter from '@/components/rapports/RapportFooter'
 import RapportHeader from '@/components/rapports/RapportHeader'
 import RapportToolbar from '@/components/rapports/RapportToolbar'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
+import RapportPrintMeta from '@/components/rapports/RapportPrintMeta'
+import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
+import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
 import { essaisApi } from '@/services/api'
 import { resolveReturnTo } from '@/lib/detailNavigation'
-import { computeWeDraft, unwrapWeResultats, weMethodeLabel, weUsageLabel } from '@/lib/weEssai'
+import { calcWeDetermination, computeWeDraft, unwrapWeResultats, weMethodeLabel, weUsageLabel } from '@/lib/weEssai'
+import {
+  buildValidationReportId,
+  formatRevisionDateFr,
+  hydrateEssaiFromRevision,
+  isMissingHistoricalRevision,
+  isUnvalidatedStatus,
+  todayPrintDateFr,
+  useHistoricalReport,
+} from '@/lib/rapportRevision'
 import { useReportAutoPrint } from '@/lib/reportAutoPrint'
 import '@/styles/rapport-nge.css'
 import '@/styles/rapport-de.css'
@@ -31,21 +43,74 @@ function formatNumber(value) {
   return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(num)
 }
 
+function presentFrozenWe(we) {
+  const determinations = Array.isArray(we?.determinations) ? we.determinations : []
+  let derived = false
+  const presented = determinations.map((row) => {
+    const hasStored = row.w != null && String(row.w).trim() !== ''
+    if (hasStored) return { ...row }
+    derived = true
+    return { ...row, ...calcWeDetermination(row) }
+  })
+  const storedMean = we?.w_moyen != null && String(we.w_moyen).trim() !== '' ? we.w_moyen : null
+  if (storedMean == null) derived = true
+  const valides = presented.filter((row) => row.actif !== false && row.w != null && String(row.w).trim() !== '')
+  return {
+    determinations: presented,
+    wMoyen: storedMean,
+    nbDet: we?.nb_det != null ? we.nb_det : valides.length,
+    ecart: we?.ecart ?? null,
+    conforme: we?.conforme ?? null,
+    derived,
+  }
+}
+
 export default function RapportWePage() {
   const params = useParams()
   const [searchParams] = useSearchParams()
   const essaiId = String(params.essaiId || searchParams.get('essai_id') || searchParams.get('source_uid') || '').trim()
+  const reportId = buildValidationReportId({ kind: 'essai', code: 'WE', subjectId: essaiId })
+  const historicalState = useHistoricalReport(searchParams, reportId)
   const returnTo = resolveReturnTo(searchParams, essaiId ? `/modeles/we/${encodeURIComponent(essaiId)}` : '/modeles/we')
   const [we, setWe] = useState(null)
   const [essai, setEssai] = useState(null)
   const [loading, setLoading] = useState(Boolean(essaiId && /^\d+$/.test(essaiId)))
   const [error, setError] = useState('')
+  const [limitations, setLimitations] = useState([])
 
-  useReportAutoPrint(searchParams)
+  useReportAutoPrint(searchParams, !loading && !historicalState.loading && !historicalState.error)
 
   useEffect(() => {
     let cancelled = false
     async function load() {
+      if (historicalState.historical) {
+        if (historicalState.loading) {
+          setLoading(true)
+          return
+        }
+        if (historicalState.error || !historicalState.revision) {
+          setWe(unwrapWeResultats({}))
+          setEssai(null)
+          setError(historicalState.error || 'Version historique introuvable pour WE.')
+          setLimitations([])
+          setLoading(false)
+          return
+        }
+        const hydrated = hydrateEssaiFromRevision(historicalState.revision)
+        const notes = [...(historicalState.limitations || [])]
+        const frozen = presentFrozenWe(unwrapWeResultats(hydrated?.resultats))
+        if (frozen.derived) {
+          notes.push('Certaines colonnes WE (eau, sol sec, w) ont été reconstituées à partir des masses congelées m1/m2/m3, sans remplacer w_moyen stocké.')
+        }
+        if (cancelled) return
+        setEssai(hydrated)
+        setWe(unwrapWeResultats(hydrated?.resultats))
+        setLimitations(notes)
+        setError('')
+        setLoading(false)
+        return
+      }
+
       if (!essaiId || !/^\d+$/.test(essaiId)) {
         setWe(unwrapWeResultats({}))
         setEssai(null)
@@ -58,6 +123,8 @@ export default function RapportWePage() {
         if (cancelled) return
         setEssai(loaded)
         setWe(unwrapWeResultats(loaded?.resultats))
+        setLimitations([])
+        setError('')
       } catch (err) {
         if (cancelled) return
         setError(err?.message || 'Impossible de charger le rapport WE.')
@@ -67,14 +134,28 @@ export default function RapportWePage() {
     }
     load()
     return () => { cancelled = true }
-  }, [essaiId])
+  }, [essaiId, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision])
 
-  const computed = useMemo(() => computeWeDraft(we || {}), [we])
+  const computed = useMemo(() => {
+    if (historicalState.historical) return presentFrozenWe(we || {})
+    return computeWeDraft(we || {})
+  }, [we, historicalState.historical])
   const status = computed.conforme === true
     ? 'Conforme'
     : computed.conforme === false
       ? 'Non conforme'
-      : 'À compléter'
+      : (historicalState.historical && computed.wMoyen != null ? 'Résultats transmis' : 'À compléter')
+  const unvalidated = !historicalState.historical && isUnvalidatedStatus(essai?.lifecycle_status || essai?.rapport_status)
+  if (!loading && isMissingHistoricalRevision(historicalState)) {
+    return (
+      <RapportHistoricalUnavailable
+        error={historicalState.error || error}
+        revisionNo={historicalState.revisionNo}
+        reportReference={essaiId ? `WE-${essaiId}` : 'WE'}
+        feuilleTarget={returnTo}
+      />
+    )
+  }
 
   return (
     <RapportPageShell
@@ -90,6 +171,14 @@ export default function RapportWePage() {
         {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
         <main className="rapport-page rapport-page-a4 rapport-de-page" id="rapport-we-printable">
           <div className="rapport-print-frame rapport-de-frame">
+            <RapportRevisionBanner
+              historical={historicalState.historical}
+              unvalidated={unvalidated}
+              revisionNo={historicalState.revisionNo}
+              validatedAt={historicalState.revision?.validated_at}
+              validatedBy={historicalState.revision?.validated_by_label || historicalState.revision?.validated_by_email}
+              limitations={limitations}
+            />
             <RapportHeader
               reportTypeLabel="WE n°"
               reportNumber={essai?.reference || essaiId}
@@ -172,9 +261,14 @@ export default function RapportWePage() {
             <RapportConclusionBlock
               controlLabel="Contrôle"
               conformityLabel={status}
-              name=""
-              functionName=""
+              name={essai?.validated_by || ''}
+              functionName={historicalState.historical ? 'Validation technique' : ''}
               comments=""
+            />
+            <RapportPrintMeta
+              revisionNo={historicalState.revisionNo}
+              validatedAt={formatRevisionDateFr(historicalState.revision?.validated_at)}
+              printDate={todayPrintDateFr()}
             />
             <RapportFooter documentCode="DG-Q / RE WE" />
           </div>

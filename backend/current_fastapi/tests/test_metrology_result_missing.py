@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from app.core.database import connect_db, ensure_ralab5_schema
+from app.core.database import connect_db
 from app.models.qualite import EquipmentCreateSchema, MetrologyCreateSchema, MetrologyPlanCreateSchema
 from app.repositories.qualite_repository import EquipmentRepository, MetrologyPlanRepository, MetrologyRepository
 from app.services.equipment_usability import VERDICT_BLOCKED, assess_equipment
@@ -21,12 +21,6 @@ from app.services.metrology_status import (
 TODAY = date(2026, 10, 9)
 
 
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "result-missing.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
 
 
 def test_unknown_operation_status_is_rejected():
@@ -54,7 +48,7 @@ def test_future_due_does_not_make_a_missing_result_conforme(db_path):
         valid_until="2027-09-25",
         metrology_plan_id=plan.uid,
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         rows = [row for row in list_status(conn, today=TODAY) if row["equipment_id"] == equipment.uid]
         alerts = current_alerts(conn, days=60, today=TODAY)
@@ -103,7 +97,7 @@ def test_later_valid_operation_replaces_the_missing_result(db_path):
         valid_until="2027-10-01",
         metrology_plan_id=plan.uid,
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         rows = [row for row in list_status(conn, today=TODAY) if row["equipment_id"] == equipment.uid]
         history = MetrologyRepository().for_equipment(equipment.uid)
@@ -156,7 +150,7 @@ def test_before_use_does_not_create_a_global_sans_controle(db_path):
     visual = MetrologyPlanRepository().create(equipment.uid, MetrologyPlanCreateSchema(
         control_type="Vérification",
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         conn.execute(
             """UPDATE qualite_metrology_plan
@@ -208,7 +202,7 @@ def test_plan_batch_rollback_restores_mode_and_periodicity(db_path):
     kept = MetrologyPlanRepository().create(untouched.uid, MetrologyPlanCreateSchema(
         control_type="Étalonnage", periodicity_months=12,
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         conn.executemany(
             """INSERT INTO qualite_equipment_reprise_log
@@ -243,7 +237,7 @@ def test_plan_batch_rollback_restores_mode_and_periodicity(db_path):
 def test_live_certain_plans_stay_applied_without_historical_import():
     from app.core.database import get_db_path
 
-    conn = connect_db(get_db_path())
+    conn = connect_db()
     try:
         total = conn.execute("SELECT COUNT(*) FROM qualite_metrology_plan").fetchone()[0]
         if total != 541:

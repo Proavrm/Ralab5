@@ -6,6 +6,7 @@ import json
 import sqlite3
 
 import psycopg
+
 import pytest
 
 from app.core.database import connect_db
@@ -166,7 +167,7 @@ def test_essai_and_feuille_reads_match_sqlite(monkeypatch):
         assert _signature(table) == signature, table
     headers = _login_headers()
     _refuse_sqlite(monkeypatch)
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             status, essais, raw = _http("GET", "/api/essais", headers=headers, query={"limit": 20})
@@ -185,8 +186,10 @@ def test_essai_and_feuille_reads_match_sqlite(monkeypatch):
         assert _signature(table) == signature, table
     assert expected["echantillons"][0] == 23
     assert expected["prelevements"][0] == 9
-    with pytest.raises(PostgresAccessError):
+    before_sqlite = SQLITE.read_bytes()
+    with pytest.raises(PostgresAccessError, match="SQLite"):
         connect_db(SQLITE)
+    assert SQLITE.read_bytes() == before_sqlite
 
 
 def test_essai_feuille_and_photo_flow(monkeypatch, tmp_path):
@@ -204,7 +207,7 @@ def test_essai_feuille_and_photo_flow(monkeypatch, tmp_path):
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
     _refuse_sqlite(monkeypatch)
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             status, affaire, raw = _post("/api/affaires", headers, {

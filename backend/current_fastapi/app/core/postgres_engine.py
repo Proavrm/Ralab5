@@ -1,6 +1,7 @@
-"""Ligação PostgreSQL opcional.
+"""Ligação PostgreSQL obrigatória do RaLab5-Beta.
 
-O motor predefinido do RaLab5 original continua a ser SQLite. A Beta e a produção futura usam PostgreSQL quando a finalidade está explícita.
+SQLite não é motor operacional. Uma configuração inválida ou um PostgreSQL
+indisponível impedem o arranque.
 """
 from __future__ import annotations
 
@@ -18,7 +19,25 @@ from app.core.db_engine import PostgresAccessError, selected_engine
 ORIGINAL_MARKER = f"{os.sep}RaLab5{os.sep}"
 BETA_MARKER = f"{os.sep}RaLab5-Beta{os.sep}"
 
-__all__ = ["PostgresAccessError", "database_url", "get_engine", "postgres_transaction", "resolve_purpose", "selected_engine"]
+__all__ = [
+    "PostgresAccessError",
+    "assert_postgres_operational",
+    "database_url",
+    "get_engine",
+    "postgres_transaction",
+    "resolve_purpose",
+    "selected_engine",
+]
+
+REQUIRED_SCHEMAS = ("core", "security", "qsse", "reference")
+REQUIRED_RELATIONS = (
+    "core.affaires_rst",
+    "core.demandes",
+    "core.campagnes",
+    "security.users",
+    "qsse.qsse_records",
+    "reference.reference_sync_state",
+)
 
 
 def resolve_purpose(purpose: str | None = None) -> str:
@@ -64,6 +83,49 @@ def get_engine(purpose: str = "development") -> Engine:
         pool_size=5,
         max_overflow=5,
     )
+
+
+def assert_postgres_operational(purpose: str | None = None) -> str:
+    """Impede o arranque se o PostgreSQL não estiver disponível ou incompleto."""
+    from app.core.domain_connection import accept_postgres_database
+
+    if selected_engine() != "postgres":
+        raise PostgresAccessError("O arranque operacional exige PostgreSQL.")
+    chosen = resolve_purpose(purpose)
+    raw = None
+    try:
+        raw = get_engine(chosen).raw_connection()
+        name = str(raw.execute("SELECT current_database()").fetchone()[0])
+        accept_postgres_database(name, chosen)
+        found = {
+            row[0]
+            for row in raw.execute(
+                "SELECT schema_name FROM information_schema.schemata "
+                "WHERE schema_name = ANY(%s)",
+                (list(REQUIRED_SCHEMAS),),
+            )
+        }
+        missing = set(REQUIRED_SCHEMAS) - found
+        if missing:
+            raise PostgresAccessError(
+                f"Schemas PostgreSQL em falta na base {name}: {', '.join(sorted(missing))}."
+            )
+        for relation in REQUIRED_RELATIONS:
+            exists = raw.execute("SELECT to_regclass(%s)", (relation,)).fetchone()[0]
+            if exists is None:
+                raise PostgresAccessError(
+                    f"A relação {relation} não existe na base {name}. O arranque foi recusado."
+                )
+        return name
+    except PostgresAccessError:
+        raise
+    except Exception as exc:
+        raise PostgresAccessError(
+            f"O PostgreSQL não está disponível para a finalidade {chosen}: {exc}"
+        ) from exc
+    finally:
+        if raw is not None:
+            raw.close()
 
 
 @contextmanager

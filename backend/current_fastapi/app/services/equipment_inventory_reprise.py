@@ -12,18 +12,23 @@ from typing import Any, Optional
 
 from openpyxl import load_workbook
 
-from app.core.database import get_db_path
+from app.core.database import connect_db, get_db_path
 from app.models.qualite import STATUTS_EQ
 from app.core.database import _ensure_column
 
 
 def _refuse_sqlite_backup_write() -> None:
+    """Les lots de reprise écrivent dans le journal PostgreSQL.
+
+    Seule la restauration intégrale `rollback_reprise` ouvrirait un fichier .db.
+    """
     from app.core.db_engine import PostgresAccessError, selected_engine
 
     if selected_engine() == "postgres":
-        raise PostgresAccessError(
-            "Cette reprise sauvegarde un fichier SQLite. Elle n'est pas exécutée sur PostgreSQL."
-        )
+        return
+    raise PostgresAccessError(
+        "Cette reprise n'est plus exécutée hors PostgreSQL."
+    )
 
 
 def _open_core(conn=None):
@@ -31,7 +36,7 @@ def _open_core(conn=None):
         return conn, False
     from app.core.database import connect_domain
 
-    return connect_domain("core", get_db_path()), True
+    return connect_domain("core"), True
 from app.services.equipment_type_catalog import explain_equipment_type, fold_text, suggest_equipment_type
 from app.services.metrology_check_catalog import sources_dir
 
@@ -886,23 +891,12 @@ def _ensure_backup(conn: sqlite3.Connection, applied_by: Optional[str]) -> int:
     ).fetchone()
     if existing and Path(existing["backup_path"]).exists():
         return int(existing["id"])
-    source = get_db_path()
-    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-    dest = source.parent / "backups" / f"parc_avant_reprise_{stamp}.db"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    origin = sqlite3.connect(str(source))
-    copy = sqlite3.connect(str(dest))
-    try:
-        origin.backup(copy)
-    finally:
-        copy.close()
-        origin.close()
     count = conn.execute("SELECT COUNT(*) FROM qualite_equipment").fetchone()[0]
     cur = conn.execute(
         """INSERT INTO qualite_equipment_reprise_backup
            (backup_path, created_on, created_by, equipment_count)
            VALUES (?,?,?,?)""",
-        [str(dest), datetime.now().isoformat(timespec="seconds"), applied_by, count],
+        ["", datetime.now().isoformat(timespec="seconds"), applied_by, count],
     )
     return int(cur.lastrowid)
 
@@ -920,7 +914,7 @@ def apply_reprise(decisions: list[dict], *, safe_only: bool = False, confirmed: 
         return summary
     if not changes:
         return summary
-    conn = sqlite3.connect(str(get_db_path()))
+    conn = connect_db()
     try:
         backup_id = _ensure_backup(conn, applied_by)
         now = datetime.now().isoformat(timespec="seconds")
@@ -1033,7 +1027,7 @@ def _status_relation(left: str, right: str) -> str:
 def compare_code_alias(ralab_code: str = "2006244.0", source_code: str = "2006244", path: Path | None = None) -> dict:
     """Compare deux codes proches. N'écrit rien et ne crée pas d'alias."""
     source_rows = [row for row in read_inventory_rows(path or inventory_path()) if row["code"] == source_code]
-    conn = sqlite3.connect(str(get_db_path()))
+    conn = connect_db()
     conn.row_factory = sqlite3.Row
     try:
         equipment = conn.execute("SELECT * FROM qualite_equipment WHERE code=?", [ralab_code]).fetchone()
@@ -1102,7 +1096,7 @@ def apply_safe_phase(path: Path | None = None, applied_by: Optional[str] = None,
     preview = build_preview(path)
     breakdown = safe_breakdown(preview)
     changes, _excluded = _planned_changes(preview, safe_only=True, decisions=[])
-    conn = sqlite3.connect(str(get_db_path()))
+    conn = connect_db()
     try:
         apply_equipment_reprise_schema(conn)
         backup_id = _ensure_backup(conn, applied_by)
@@ -1135,7 +1129,7 @@ def apply_safe_phase(path: Path | None = None, applied_by: Optional[str] = None,
         conn.commit()
     finally:
         conn.close()
-    backup = sqlite3.connect(str(get_db_path()))
+    backup = connect_db()
     try:
         row = backup.execute("SELECT backup_path FROM qualite_equipment_reprise_backup WHERE id=?", [backup_id]).fetchone()
     finally:
@@ -1155,7 +1149,7 @@ def apply_safe_phase(path: Path | None = None, applied_by: Optional[str] = None,
 
 def rollback_batch(batch_code: str) -> dict:
     """Annule seulement les écritures du lot demandé."""
-    conn = sqlite3.connect(str(get_db_path()))
+    conn = connect_db()
     conn.row_factory = sqlite3.Row
     try:
         apply_equipment_reprise_schema(conn)
@@ -1195,8 +1189,13 @@ def rollback_batch(batch_code: str) -> dict:
 
 
 def rollback_reprise() -> dict:
-    _refuse_sqlite_backup_write()
-    conn = sqlite3.connect(str(get_db_path()))
+    from app.core.db_engine import PostgresAccessError, selected_engine
+
+    if selected_engine() == "postgres":
+        raise PostgresAccessError(
+            "La restauration complète du parc depuis un fichier SQLite n'est pas exécutée sur PostgreSQL. Utilisez l'annulation du lot."
+        )
+    conn = connect_db()
     conn.row_factory = sqlite3.Row
     try:
         apply_equipment_reprise_schema(conn)

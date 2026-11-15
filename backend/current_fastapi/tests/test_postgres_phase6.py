@@ -113,14 +113,9 @@ def _cleanup_phase6() -> None:
     _cleanup_markers()
 
 
-def test_intervention_reads_match_sqlite(monkeypatch):
+def test_intervention_reads_from_postgres_and_refuse_sqlite(monkeypatch):
     _postgres(monkeypatch)
-    expected = {
-        table: _sqlite_signature(table)
-        for table in ("interventions", "demande_preparations", "demande_prestations", "demande_documents")
-    }
-    for table, signature in expected.items():
-        assert _signature(table) == signature, table
+    expected = _signature("interventions")
 
     def refuse_sqlite(*args, **kwargs):
         raise AssertionError("PostgreSQL abriu SQLite")
@@ -129,8 +124,8 @@ def test_intervention_reads_match_sqlite(monkeypatch):
     headers = _login_headers()
     status, listed, raw = _http("GET", "/api/interventions", headers=headers)
     assert status == 200, raw[:400]
-    assert len(listed) == expected["interventions"][0]
-    with pytest.raises(PostgresAccessError):
+    assert len(listed) == expected[0]
+    with pytest.raises(PostgresAccessError, match="SQLite"):
         connect_db(SQLITE)
 
 
@@ -148,7 +143,7 @@ def test_remaining_operational_and_intervention_flow(monkeypatch, tmp_path):
     )
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             status, affaire, raw = _http(

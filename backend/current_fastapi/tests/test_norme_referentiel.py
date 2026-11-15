@@ -1,13 +1,11 @@
 """Référentiel normatif phase 1 — migration idempotente et historique des éditions."""
 from __future__ import annotations
 
-import sqlite3
-
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.database import connect_db, ensure_ralab5_schema
+from app.core.database import connect_db
 from app.models.norme_referentiel import AliasCreateSchema, EditionUpdateSchema, EditionWriteSchema, NormeCreateSchema
 from app.models.qualite import StandardCreateSchema, StandardUpdateSchema
 from app.repositories.norme_referentiel_repository import NormeReferentielError, NormeReferentielRepository
@@ -15,16 +13,8 @@ from app.repositories.qualite_repository import StandardRepository, get_stats
 from app.services.norme_referentiel_migration import apply_norme_referentiel_schema
 
 
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "normes.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
-
-
 def _standards_snapshot(path):
-    connection = connect_db(path)
+    connection = connect_db()
     try:
         return [tuple(row) for row in connection.execute("SELECT * FROM qualite_standards ORDER BY id").fetchall()]
     finally:
@@ -44,7 +34,7 @@ def _insert_standard(path, **fields):
     }
     payload.update(fields)
     columns = list(payload)
-    connection = connect_db(path)
+    connection = connect_db()
     try:
         connection.execute(
             f"INSERT INTO qualite_standards ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
@@ -70,11 +60,11 @@ def test_migration_is_idempotent_and_leaves_legacy_rows_untouched(db_path):
     _insert_standard(db_path, code="NF EN 933-8", title="Équivalent de sable", status="En révision", version="  ")
     before = _standards_snapshot(db_path)
 
-    connection = connect_db(db_path)
+    connection = connect_db()
     try:
         connection.execute("PRAGMA foreign_keys = OFF")
         connection.execute(
-            "INSERT INTO essais (intervention_id, essai_code, type_essai, norme) VALUES (1, 'GR', 'Granulométrie', 'NF P 94-056')"
+            "INSERT INTO essais (essai_code, type_essai, norme) VALUES ('GR', 'Granulométrie', 'NF P 94-056')"
         )
         connection.commit()
         first = apply_norme_referentiel_schema(connection)
@@ -172,7 +162,7 @@ def test_confirmed_edition_survives_a_later_legacy_update(db_path):
         EditionUpdateSchema(lifecycle="annulee"),
     )
     StandardRepository().update(created.uid, StandardUpdateSchema(title="Titre modifié dans l'ancien registre", status="Obsolète"))
-    apply_connection = connect_db(db_path)
+    apply_connection = connect_db()
     try:
         apply_norme_referentiel_schema(apply_connection)
         apply_connection.commit()
@@ -213,7 +203,7 @@ def test_legacy_endpoints_and_dashboard_counts_stay_on_qualite_standards(db_path
     before_migration = client.get("/api/qualite/normes")
     assert before_migration.status_code == 200
     assert before_migration.json() == []
-    migration = connect_db(db_path)
+    migration = connect_db()
     try:
         apply_norme_referentiel_schema(migration)
         migration.commit()
@@ -404,7 +394,7 @@ def test_technician_confirms_status_and_document_address(db_path):
         lifecycle="a_confirmer",
         declared_lifecycle="publiee",
     ))
-    connection = connect_db(db_path)
+    connection = connect_db()
     try:
         connection.execute(
             """

@@ -103,7 +103,7 @@ def _normalize_key(value: str | None) -> str:
 def _nge_titulaire_by_key() -> dict[str, str]:
     from app.core.database import connect_domain
 
-    with connect_domain("reference", NGE_REF_DB_PATH) as conn:
+    with connect_domain("reference") as conn:
         rows = conn.execute(
             f"""
             SELECT {FULL_AFFAIRE_CODE_SQL} AS numero_affaire_complet, titulaire
@@ -124,7 +124,7 @@ def _nge_titulaire_by_key() -> dict[str, str]:
 def _etude_filiale_by_key() -> dict[str, str]:
     from app.core.database import connect_domain
 
-    with connect_domain("reference", ETUDES_REF_DB_PATH) as conn:
+    with connect_domain("reference") as conn:
         rows = conn.execute(
             """
             SELECT "nAffaire" AS numero_etude, filiale
@@ -145,7 +145,7 @@ def _etude_filiale_by_key() -> dict[str, str]:
 def _etude_statut_offre_by_key() -> dict[str, str]:
     from app.core.database import connect_domain
 
-    with connect_domain("reference", ETUDES_REF_DB_PATH) as conn:
+    with connect_domain("reference") as conn:
         rows = conn.execute(
             """
             SELECT "nAffaire" AS numero_etude, "statuAffaire" AS statut_offre

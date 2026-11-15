@@ -237,6 +237,7 @@ export default function ProctorForm({ res, onChange, readOnly, essai }) {
           </FG>
           <FG label="Moule — depuis Matériel">
             <MouleSelect value={mouleRef} snapshot={mouleSnapshot} disabled={false}
+              essaiUid={essai?.uid} echantillonId={essai?.echantillon_id} interventionId={essai?.intervention_id}
               onSelect={(choice) => {
                 const nextMass = choice.m_tare != null ? String(choice.m_tare) : ''
                 const nextVol = choice.volume_cm3 != null ? String(choice.volume_cm3) : ''
@@ -357,6 +358,7 @@ export default function ProctorForm({ res, onChange, readOnly, essai }) {
                     <td className="px-2 py-1.5 text-[12px] text-text-muted">{p.id}</td>
                     <td className="px-1 py-1.5" style={{minWidth:'120px'}}>
                       <MouleSelect value={p.moule_ref} snapshot={p.equipment_snapshot} disabled={!p.actif}
+                        essaiUid={essai?.uid} echantillonId={essai?.echantillon_id} interventionId={essai?.intervention_id}
                         onSelect={(choice) => {
                           setPBatch(i, {
                             moule_ref: choice.code,

@@ -32,6 +32,7 @@ from datetime import datetime, date
 from typing import Any, Optional
 
 from app.core.database import get_db_path
+from app.core.domain_connection import table_columns
 from app.repositories.demandes_rst_repository import DemandesRstRepository
 
 from api.hierarchy_temporal_select import (
@@ -423,7 +424,7 @@ def ensure_hierarchy(
         else:
             # Create new demande
             ref, annee, numero = _next_demande_reference(conn, labo_code=labo_code, annee=anchor_date.year)
-            demandes_cols = {row[1] for row in conn.execute("PRAGMA table_info(demandes)").fetchall()}
+            demandes_cols = table_columns(conn, "demandes")
             values: dict[str, Any] = {
                 "reference": ref,
                 "affaire_rst_id": affaire_rst_id,
@@ -450,7 +451,7 @@ def ensure_hierarchy(
                 f"INSERT INTO demandes ({', '.join(cols)}) VALUES ({placeholders})",
                 tuple(values[c] for c in cols),
             )
-            demande_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+            demande_id = int(conn.execute("SELECT lastval()").fetchone()[0])
             demande_created = True
 
     # ─────────────────────────────────────────────────────────────────
@@ -468,7 +469,7 @@ def ensure_hierarchy(
         else:
             # Create new campagne
             ref = _next_campaign_reference(conn, int(demande_id))
-            campagnes_cols = {row[1] for row in conn.execute("PRAGMA table_info(campagnes)").fetchall()}
+            campagnes_cols = table_columns(conn, "campagnes")
             values: dict[str, Any] = {
                 "reference": ref,
                 "demande_id": int(demande_id),
@@ -491,7 +492,7 @@ def ensure_hierarchy(
                 f"INSERT INTO campagnes ({', '.join(cols)}) VALUES ({placeholders})",
                 tuple(values[c] for c in cols),
             )
-            campagne_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+            campagne_id = int(conn.execute("SELECT lastval()").fetchone()[0])
             campagne_created = True
 
     # ─────────────────────────────────────────────────────────────────
@@ -508,7 +509,7 @@ def ensure_hierarchy(
         if not intervention_id:
             # Create new intervention
             ref, annee, labo, numero = _next_intervention_reference(conn, int(demande_id))
-            interventions_cols = {row[1] for row in conn.execute("PRAGMA table_info(interventions)").fetchall()}
+            interventions_cols = table_columns(conn, "interventions")
             values: dict[str, Any] = {
                 "reference": ref,
                 "demande_id": int(demande_id),
@@ -534,7 +535,7 @@ def ensure_hierarchy(
                 f"INSERT INTO interventions ({', '.join(cols)}) VALUES ({placeholders})",
                 tuple(values[c] for c in cols),
             )
-            intervention_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+            intervention_id = int(conn.execute("SELECT lastval()").fetchone()[0])
             intervention_created = True
 
     return {

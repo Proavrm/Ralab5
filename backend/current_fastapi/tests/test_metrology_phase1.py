@@ -1,12 +1,11 @@
 """Phase 1 — plan métrologique, dernière opération et migration idempotente."""
 from __future__ import annotations
 
-import sqlite3
 from datetime import date
 
 import pytest
 
-from app.core.database import connect_db, ensure_ralab5_schema
+from app.core.database import connect_db
 from app.models.qualite import (
     EquipmentCreateSchema,
     MetrologyCreateSchema,
@@ -27,48 +26,6 @@ from app.services.metrology_status import (
 )
 
 TODAY = date(2026, 10, 7)
-
-LEGACY_DDL = """
-CREATE TABLE qualite_equipment (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL,
-    label TEXT NOT NULL,
-    category TEXT NOT NULL DEFAULT 'Labo',
-    domain TEXT,
-    status TEXT NOT NULL DEFAULT 'En service',
-    serial_number TEXT,
-    supplier TEXT,
-    purchase_date TEXT,
-    lieu TEXT,
-    etalonnage_interval INTEGER,
-    verification_interval INTEGER,
-    presence TEXT,
-    notes TEXT,
-    labo_code TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE TABLE qualite_metrology (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    equipment_id INTEGER NOT NULL REFERENCES qualite_equipment(id) ON DELETE CASCADE,
-    control_type TEXT NOT NULL DEFAULT 'Étalonnage',
-    status TEXT NOT NULL DEFAULT 'Valide',
-    reference TEXT,
-    provider TEXT,
-    performed_on TEXT,
-    valid_until TEXT,
-    notes TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-"""
-
-
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "metrology.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
 
 
 def test_last_dates_come_from_the_same_operation(db_path):
@@ -104,7 +61,7 @@ def test_expired_history_does_not_raise_an_alert(db_path):
         performed_on="2026-06-01",
         valid_until="2027-06-01",
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         alerts = current_alerts(conn, days=60, today=TODAY)
     finally:
@@ -152,7 +109,7 @@ def test_etalonnage_and_verification_are_independent(db_path):
         control_type="Vérification",
         performed_on="2026-06-01",
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         rows = list_status(conn, today=TODAY, equipment_type=None)
     finally:
@@ -177,7 +134,7 @@ def test_history_without_plan_is_to_configure(db_path):
         valid_until="2026-01-01",
         notes="historique seul",
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         rows = [row for row in list_status(conn, today=TODAY) if row["equipment_id"] == equipment.uid]
         kept = conn.execute(
@@ -204,22 +161,27 @@ def test_null_clears_a_metrology_field(db_path):
     assert updated.valid_until == "2027-01-01"
 
 
-def _legacy_connection(path):
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    conn.executescript(LEGACY_DDL)
-    return conn
+def _scalar(row):
+    if row is None:
+        return None
+    if isinstance(row, dict):
+        return next(iter(row.values()))
+    try:
+        return row[0]
+    except Exception:
+        return next(iter(row))
 
 
-def test_migration_keeps_history_and_is_idempotent(tmp_path):
-    path = tmp_path / "legacy.db"
-    conn = _legacy_connection(path)
-    equipment_id = conn.execute(
+def test_migration_keeps_history_and_is_idempotent(db_path):
+    conn = connect_db()
+    conn.execute(
         """
-        INSERT INTO qualite_equipment (code, label, category, status, etalonnage_interval, verification_interval)
-        VALUES ('BAL', 'Balance', 'Labo', 'En service', 24, 6)
+        INSERT INTO qualite_equipment
+            (code, label, category, status, etalonnage_interval, verification_interval, labo_code)
+        VALUES ('BAL', 'Balance', 'Labo', 'En service', 24, 6, '')
         """
-    ).lastrowid
+    )
+    equipment_id = int(conn.execute("SELECT id FROM qualite_equipment WHERE code='BAL'").fetchone()["id"])
     conn.execute(
         """
         INSERT INTO qualite_metrology (equipment_id, control_type, status, performed_on, valid_until, notes)
@@ -236,11 +198,11 @@ def test_migration_keeps_history_and_is_idempotent(tmp_path):
     )
     conn.execute(
         """
-        INSERT INTO qualite_equipment (code, label, category, status)
-        VALUES ('SON', 'Sonde', 'Labo', 'En service')
+        INSERT INTO qualite_equipment (code, label, category, status, labo_code)
+        VALUES ('SON', 'Sonde', 'Labo', 'En service', '')
         """
     )
-    sonde_id = conn.execute("SELECT id FROM qualite_equipment WHERE code='SON'").fetchone()["id"]
+    sonde_id = int(conn.execute("SELECT id FROM qualite_equipment WHERE code='SON'").fetchone()["id"])
     conn.execute(
         """
         INSERT INTO qualite_metrology (equipment_id, notes)
@@ -265,16 +227,16 @@ def test_migration_keeps_history_and_is_idempotent(tmp_path):
     ]
     assert required["BAL"] == 1
     assert required["SON"] == 1
-    sonde_plans = conn.execute(
+    sonde_plans = _scalar(conn.execute(
         "SELECT COUNT(*) FROM qualite_metrology_plan WHERE equipment_id=?",
         (sonde_id,),
-    ).fetchone()[0]
+    ).fetchone())
     assert sonde_plans == 0
 
     apply_metrology_phase1(conn)
     conn.commit()
-    assert conn.execute("SELECT COUNT(*) FROM qualite_metrology").fetchone()[0] == 3
-    assert conn.execute("SELECT COUNT(*) FROM qualite_metrology_plan").fetchone()[0] == 2
+    assert _scalar(conn.execute("SELECT COUNT(*) FROM qualite_metrology").fetchone()) == 3
+    assert _scalar(conn.execute("SELECT COUNT(*) FROM qualite_metrology_plan").fetchone()) == 2
     conn.close()
 
 
@@ -324,7 +286,7 @@ def test_two_plans_of_the_same_type_require_an_explicit_rule(db_path):
             control_type="Vérification",
             performed_on="2026-03-01",
         ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         count = conn.execute("SELECT COUNT(*) FROM qualite_metrology").fetchone()[0]
     finally:
@@ -355,7 +317,7 @@ def test_operation_updates_only_its_plan(db_path):
     assert created.metrology_plan_id == quarterly.uid
     assert created.valid_until == "2026-06-01"
     assert created.due_date_overridden is False
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         rows = list_status(conn, today=TODAY)
     finally:
@@ -392,15 +354,15 @@ def test_blank_due_date_is_computed(db_path):
     assert cleared.performed_on == "2026-10-15"
 
 
-def test_historical_attachment_stays_unambiguous(tmp_path):
-    path = tmp_path / "link.db"
-    conn = _legacy_connection(path)
-    equipment_id = conn.execute(
+def test_historical_attachment_stays_unambiguous(db_path):
+    conn = connect_db()
+    conn.execute(
         """
-        INSERT INTO qualite_equipment (code, label, category, status)
-        VALUES ('BAL', 'Balance', 'Labo', 'En service')
+        INSERT INTO qualite_equipment (code, label, category, status, labo_code)
+        VALUES ('BAL', 'Balance', 'Labo', 'En service', '')
         """
-    ).lastrowid
+    )
+    equipment_id = int(conn.execute("SELECT id FROM qualite_equipment WHERE code='BAL'").fetchone()["id"])
     conn.execute(
         """
         INSERT INTO qualite_metrology
@@ -417,12 +379,13 @@ def test_historical_attachment_stays_unambiguous(tmp_path):
         """,
         (equipment_id,),
     )
-    orphan_id = conn.execute(
+    conn.execute(
         """
-        INSERT INTO qualite_equipment (code, label, category, status)
-        VALUES ('SON', 'Sonde', 'Métrologie', 'En service')
+        INSERT INTO qualite_equipment (code, label, category, status, labo_code)
+        VALUES ('SON', 'Sonde', 'Métrologie', 'En service', '')
         """
-    ).lastrowid
+    )
+    orphan_id = int(conn.execute("SELECT id FROM qualite_equipment WHERE code='SON'").fetchone()["id"])
     conn.execute(
         """
         INSERT INTO qualite_metrology (equipment_id, control_type, notes, performed_on)
@@ -483,7 +446,7 @@ def test_historical_attachment_stays_unambiguous(tmp_path):
     assert [row["notes"] for row in again] == ["eta-ancien", "ver-ancien", "sans regle"]
     assert again[0]["metrology_plan_id"] == etalonnage_plan
     assert again[1]["metrology_plan_id"] is None
-    assert conn.execute("SELECT COUNT(*) FROM qualite_metrology_plan").fetchone()[0] == 3
+    assert _scalar(conn.execute("SELECT COUNT(*) FROM qualite_metrology_plan").fetchone()) == 3
     conn.close()
 
 
@@ -515,7 +478,7 @@ def test_removing_the_last_plan_keeps_follow_up_and_history(db_path):
     assert history[0].uid == created.uid
     assert history[0].reference == "CERT"
     assert history[0].metrology_plan_id == plan.uid
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         rows = [row for row in list_status(conn, today=TODAY) if row["equipment_id"] == equipment.uid]
     finally:
@@ -640,7 +603,7 @@ def test_out_of_service_plan_without_operation_is_sans_controle_on_the_full_park
         control_type="Étalonnage",
         periodicity_months=12,
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     try:
         parked = [
             row for row in list_status(conn, today=TODAY, include_inactive=True, include_not_applicable=True)

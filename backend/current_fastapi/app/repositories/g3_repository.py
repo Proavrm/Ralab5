@@ -37,10 +37,10 @@ from app.services.g3_planning_service import compute_hold_point_alerts
 class G3Repository:
     def __init__(self, db_path: Path | None = None):
         self.db_path = db_path or get_db_path()
-        ensure_ralab4_schema(self.db_path)
+        ensure_ralab4_schema()
 
     def _connect(self):
-        return connect_domain("core", self.db_path)
+        return connect_domain("core")
 
     @staticmethod
     def _json_list(raw: object) -> list:

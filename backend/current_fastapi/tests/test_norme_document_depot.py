@@ -7,20 +7,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.database import ensure_ralab5_schema
-
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 HISTORICAL = r"C:\Users\labo\NGE\Labo ARS - Documents\20 - Rhone-Saone\Technique\Normes\Granulats\ancienne.pdf"
 
 
 @pytest.fixture()
-def client(tmp_path, monkeypatch):
-    database = tmp_path / "normes.db"
-    monkeypatch.setenv("RALAB_DB_ENGINE", "sqlite")
-    monkeypatch.setenv("RALAB5_DB_PATH", str(database))
-    monkeypatch.setenv("RALAB_NORMES_DEPOT", str(tmp_path / "depot"))
-    monkeypatch.delenv("RALAB_TEST_DATABASE_URL", raising=False)
-    ensure_ralab5_schema(database)
+def client(db_path, tmp_path):
     from api import qualite as qualite_api
 
     app = FastAPI()

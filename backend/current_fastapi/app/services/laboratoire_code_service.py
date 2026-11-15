@@ -15,15 +15,21 @@ def _normalize_code(code: str | None) -> str:
 
 
 def _tables_with_column(conn: sqlite3.Connection, column: str) -> list[str]:
-    tables: list[str] = []
-    for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'"):
-        table = str(row[0])
-        if table.startswith("sqlite_"):
-            continue
-        cols = [info[1] for info in conn.execute(f"PRAGMA table_info({table})")]
-        if column in cols:
-            tables.append(table)
-    return tables
+    rows = conn.execute(
+        """
+        SELECT columns.table_name
+        FROM information_schema.columns AS columns
+        JOIN information_schema.tables AS tables
+          ON tables.table_schema = columns.table_schema
+         AND tables.table_name = columns.table_name
+        WHERE columns.table_schema = current_schema()
+          AND columns.column_name = ?
+          AND tables.table_type = 'BASE TABLE'
+        ORDER BY columns.table_name
+        """,
+        (column,),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
 
 
 def rename_laboratoire_code(old_code: str, new_code: str) -> dict:
@@ -47,7 +53,7 @@ def rename_laboratoire_code(old_code: str, new_code: str) -> dict:
     stats: dict[str, int] = {"laboratoires": 0, "service_code": 0}
     db_path = get_db_path()
 
-    with connect_domain("core", db_path) as conn:
+    with connect_domain("core") as conn:
         for table in _tables_with_column(conn, "labo_code"):
             cur = conn.execute(
                 f"UPDATE {table} SET labo_code = ? WHERE upper(trim(labo_code)) = ?",
@@ -112,7 +118,7 @@ def count_laboratoire_references(code: str) -> dict[str, int]:
     stats: dict[str, int] = {}
     db_path = get_db_path()
 
-    with connect_domain("core", db_path) as conn:
+    with connect_domain("core") as conn:
         for table in _tables_with_column(conn, "labo_code"):
             count = conn.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE upper(trim(labo_code)) = ?",
@@ -159,7 +165,7 @@ def delete_laboratoire_code(code: str) -> dict:
             f"Impossible de supprimer {normalized} : références actives — {details}."
         )
 
-    with connect_domain("core", get_db_path()) as conn:
+    with connect_domain("core") as conn:
         cur = conn.execute("DELETE FROM laboratoires WHERE upper(code) = ?", (normalized,))
         if cur.rowcount <= 0:
             raise LookupError(f"Laboratoire {normalized} introuvable.")

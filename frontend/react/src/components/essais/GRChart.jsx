@@ -1,15 +1,35 @@
 import { calcCuCc } from '@/lib/grEssai'
 
-export default function GRChart({ calcs }) {
+function toFiniteNumber(value) {
+  if (value == null || value === '') return null
+  const num = Number(String(value).replace(',', '.').trim())
+  return Number.isFinite(num) ? num : null
+}
+
+function numericPassantPoints(calcs) {
+  const points = []
+  for (const row of Array.isArray(calcs) ? calcs : []) {
+    const d = toFiniteNumber(row?.d)
+    const passant = toFiniteNumber(row?.passant)
+    if (d == null || d <= 0 || passant == null) continue
+    points.push({ ...row, d, passant })
+  }
+  return points
+}
+
+export default function GRChart({
+  calcs,
+  emptyLabel = 'Saisir les refus pour afficher la courbe',
+}) {
   const W = 560, H = 300, PL = 45, PR = 15, PT = 15, PB = 45
   const iW = W - PL - PR, iH = H - PT - PB
   const BG = '#ffffff', GRID = '#d4d2ca', TXT = '#888', ACC = '#3b82f6'
   const { d10, d30, d60 } = calcCuCc(calcs)
-  const points = (Array.isArray(calcs) ? calcs : []).filter((t) => t.passant !== null && t.d != null)
-  if (points.length < 2) {
+  const points = numericPassantPoints(calcs)
+  if (points.length === 0) {
     return (
       <div className="flex items-center justify-center bg-bg border border-border rounded-lg" style={{ height: H }}>
-        <span className="text-[12px] text-text-muted italic">Saisir les refus pour afficher la courbe</span>
+        <span className="text-[12px] text-text-muted italic">{emptyLabel}</span>
       </div>
     )
   }
@@ -46,10 +66,20 @@ export default function GRChart({ calcs }) {
       ))}
       <text x={PL + iW / 2} y={H - 2} textAnchor="middle" fontSize="10" fill={TXT}>Tamis (mm) — échelle log</text>
       <text x={10} y={PT + iH / 2} textAnchor="middle" fontSize="10" fill={TXT} transform={`rotate(-90, 10, ${PT + iH / 2})`}>Passant (%)</text>
-      <polyline points={linePoints} fill="none" stroke={ACC} strokeWidth="2.5" strokeLinejoin="round" />
+      {points.length >= 2 ? (
+        <polyline points={linePoints} fill="none" stroke={ACC} strokeWidth="2.5" strokeLinejoin="round" />
+      ) : null}
       {points.map((t) => (
-        <text key={t.d} x={xScale(t.d)} y={yScale(t.passant) - 7} textAnchor="middle" fontSize="8" fill={ACC}>{t.passant}</text>
+        <g key={t.d}>
+          <circle cx={xScale(t.d)} cy={yScale(t.passant)} r="2.5" fill={ACC} />
+          <text x={xScale(t.d)} y={yScale(t.passant) - 7} textAnchor="middle" fontSize="8" fill={ACC}>{t.passant}</text>
+        </g>
       ))}
+      {points.length < 2 ? (
+        <text x={PL + iW / 2} y={PT + 28} textAnchor="middle" fontSize="10" fill="#a16207">
+          Données insuffisantes pour tracer la courbe
+        </text>
+      ) : null}
       <line x1={xScale(0.08)} y1={PT} x2={xScale(0.08)} y2={PT + iH} stroke="#dc2626" strokeWidth="1" strokeDasharray="4,2" />
       <text x={xScale(0.08) + 3} y={PT + 12} fontSize="8" fill="#dc2626">80µm</text>
       {dLines.map(({ d, p, color, label }) => (

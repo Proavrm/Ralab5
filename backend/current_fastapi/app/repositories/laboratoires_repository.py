@@ -28,7 +28,11 @@ class LaboratoireRecord:
 
 class LaboratoiresRepository:
     def __init__(self, db_path=None):
-        self.db_path = db_path or get_db_path()
+        from app.core.db_engine import refuse_sqlite_reference
+
+        if db_path is not None:
+            refuse_sqlite_reference(db_path)
+        self.db_path = None
 
     def _connect(self):
         from app.core.domain_connection import bound_connection, open_domain
@@ -36,7 +40,7 @@ class LaboratoiresRepository:
         bound = bound_connection()
         if bound is not None and getattr(bound, "domain", None) == "core":
             return bound
-        return open_domain("core", self.db_path)
+        return open_domain("core")
 
     def list_all(self) -> list[LaboratoireRecord]:
         with self._connect() as conn:

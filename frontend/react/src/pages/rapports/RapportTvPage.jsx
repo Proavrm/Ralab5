@@ -21,6 +21,18 @@ import { buildRapportObraContext } from '@/lib/rapportObraContext'
 import RapportLaboObraSection from '@/components/rapports/RapportLaboObraSection'
 import { useReportAutoPrint, useRapportDossierExport } from '@/lib/reportAutoPrint'
 import { echantillonsApi, essaisApi } from '@/services/api'
+import RapportPrintMeta from '@/components/rapports/RapportPrintMeta'
+import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
+import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
+import {
+  buildValidationReportId,
+  formatRevisionDateFr,
+  hydrateTvFromRevision,
+  isMissingHistoricalRevision,
+  isUnvalidatedStatus,
+  todayPrintDateFr,
+  useHistoricalReport,
+} from '@/lib/rapportRevision'
 import '@/styles/rapport-nge.css'
 import '@/styles/rapport-de.css'
 
@@ -86,6 +98,8 @@ export default function RapportTvPage() {
       || searchParams.get('source_uid')
       || '',
   ).trim()
+  const reportId = buildValidationReportId({ kind: 'tv', code: 'TV', subjectId: echantillonId })
+  const historicalState = useHistoricalReport(searchParams, reportId)
   const returnTo = resolveReturnTo(
     searchParams,
     echantillonId ? `/echantillons/${encodeURIComponent(echantillonId)}` : '/labo/workbench?tab=echantillons',
@@ -103,6 +117,25 @@ export default function RapportTvPage() {
   useEffect(() => {
     let cancelled = false
     async function load() {
+      if (historicalState.historical) {
+        if (historicalState.loading) {
+          setLoading(true)
+          return
+        }
+        if (historicalState.error || !historicalState.revision) {
+          setLoading(false)
+          setError(historicalState.error || 'Version historique introuvable pour TV.')
+          return
+        }
+        const hydrated = hydrateTvFromRevision(historicalState.revision)
+        setEchantillon(hydrated.echantillon)
+        setByCode(pickLatestByCode(hydrated.essais))
+        setLabs([])
+        setError('')
+        setLoading(false)
+        return
+      }
+
       if (!echantillonId || !/^\d+$/.test(echantillonId)) {
         setLoading(false)
         setError('Identifiant d’échantillon manquant (echantillon_id).')
@@ -138,27 +171,48 @@ export default function RapportTvPage() {
     }
     load()
     return () => { cancelled = true }
-  }, [echantillonId])
+  }, [echantillonId, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision])
 
+  const freeze = historicalState.historical
   const idRes = useMemo(
-    () => (byCode.ID ? computeIdResultats(unwrapIdResultats(parseRes(byCode.ID.resultats))) : null),
-    [byCode.ID],
+    () => {
+      if (!byCode.ID) return null
+      const parsed = unwrapIdResultats(parseRes(byCode.ID.resultats))
+      return freeze ? parsed : computeIdResultats(parsed)
+    },
+    [byCode.ID, freeze],
   )
   const txRes = useMemo(
-    () => (byCode.TX ? computeTxResultats(unwrapTxResultats(parseRes(byCode.TX.resultats))) : null),
-    [byCode.TX],
+    () => {
+      if (!byCode.TX) return null
+      const parsed = unwrapTxResultats(parseRes(byCode.TX.resultats))
+      return freeze ? parsed : computeTxResultats(parsed)
+    },
+    [byCode.TX, freeze],
   )
   const phRes = useMemo(
-    () => (byCode.PH ? computePhResultats(unwrapPhResultats(parseRes(byCode.PH.resultats))) : null),
-    [byCode.PH],
+    () => {
+      if (!byCode.PH) return null
+      const parsed = unwrapPhResultats(parseRes(byCode.PH.resultats))
+      return freeze ? parsed : computePhResultats(parsed)
+    },
+    [byCode.PH, freeze],
   )
   const moRes = useMemo(
-    () => (byCode.MO ? computeMoResultats(unwrapMoResultats(parseRes(byCode.MO.resultats))) : null),
-    [byCode.MO],
+    () => {
+      if (!byCode.MO) return null
+      const parsed = unwrapMoResultats(parseRes(byCode.MO.resultats))
+      return freeze ? parsed : computeMoResultats(parsed)
+    },
+    [byCode.MO, freeze],
   )
   const caRes = useMemo(
-    () => (byCode.CA ? computeCaResultats(unwrapCaResultats(parseRes(byCode.CA.resultats))) : null),
-    [byCode.CA],
+    () => {
+      if (!byCode.CA) return null
+      const parsed = unwrapCaResultats(parseRes(byCode.CA.resultats))
+      return freeze ? parsed : computeCaResultats(parsed)
+    },
+    [byCode.CA, freeze],
   )
 
   const metaEssai = byCode.TX || byCode.ID || byCode.PH || byCode.MO || byCode.CA || null
@@ -174,7 +228,7 @@ export default function RapportTvPage() {
   })
   const laboratory = buildLaboratoryHeaderLine(
     echantillon?.labo_code || metaEssai?.labo_code || 'AUV',
-    labs,
+    freeze ? [] : labs,
   )
   const operateur = metaEssai?.operateur || 'COSTA PEREIRA Marco'
   const conclusion = useMemo(
@@ -188,6 +242,16 @@ export default function RapportTvPage() {
     () => TV_CODES.map((code) => ({ code, essai: byCode[code] })).filter((row) => row.essai),
     [byCode],
   )
+  if (!loading && isMissingHistoricalRevision(historicalState)) {
+    return (
+      <RapportHistoricalUnavailable
+        error={historicalState.error || error}
+        revisionNo={historicalState.revisionNo}
+        reportReference={echantillonId ? `TV-${echantillonId}` : 'TV'}
+        feuilleTarget={returnTo}
+      />
+    )
+  }
 
   return (
     <RapportPageShell
@@ -202,6 +266,15 @@ export default function RapportTvPage() {
       <div className="rapport-de-paper-stack rapport-dossier-stack">
         {loading ? <div className="rapport-de-inline-alert">Chargement du rapport TV…</div> : null}
         {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
+        <RapportRevisionBanner
+          historical={historicalState.historical}
+          unvalidated={!historicalState.historical && isUnvalidatedStatus(echantillon?.lifecycle_status)}
+          revisionNo={historicalState.revisionNo}
+          validatedAt={historicalState.revision?.validated_at}
+          validatedBy={historicalState.revision?.validated_by_label || historicalState.revision?.validated_by_email}
+          limitations={historicalState.limitations}
+          error={historicalState.error}
+        />
         <main className="rapport-page rapport-page-a4 rapport-de-page" id="rapport-tv-printable">
           <div className="rapport-print-frame rapport-de-frame">
             <RapportHeader

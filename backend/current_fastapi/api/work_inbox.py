@@ -17,8 +17,8 @@ SEC_REPO = SecurityRepository()
 
 
 def _conn():
-    ensure_ralab4_schema(DB_PATH)
-    return connect_domain("core", DB_PATH)
+    ensure_ralab4_schema()
+    return connect_domain("core")
 
 
 def _resolve_identity(current: dict) -> tuple[str, str]:

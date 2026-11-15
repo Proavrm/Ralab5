@@ -20,8 +20,8 @@ GENERIC_WORKFLOW_LABEL = "Campagne -> Preparation -> Intervention -> Essai / Pre
 def _conn():
     from app.core.database import connect_domain
 
-    ensure_ralab4_schema(DB_PATH)
-    return connect_domain("core", DB_PATH)
+    ensure_ralab4_schema()
+    return connect_domain("core")
 
 
 def _now() -> str:
@@ -51,12 +51,9 @@ def _normalize_code(code: object, fallback_label: object = "") -> str:
 
 
 def _table_exists(conn, table: str) -> bool:
-    return bool(
-        conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-            (table,),
-        ).fetchone()
-    )
+    from app.core.domain_connection import relation_exists
+
+    return relation_exists(conn, table)
 
 
 def _load_demande(conn, demande_id: int) -> sqlite3.Row | None:

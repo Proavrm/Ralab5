@@ -33,7 +33,7 @@ from app.services.metrology_status import (
 def _get_db():
     from app.core.database import connect_domain
 
-    return connect_domain("core", get_db_path())
+    return connect_domain("core")
 
 
 def _today() -> str:

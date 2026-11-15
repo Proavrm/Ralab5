@@ -73,7 +73,7 @@ def test_operational_sqlite_paths_use_postgres(monkeypatch):
     )
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             essai = core.execute(

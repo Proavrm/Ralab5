@@ -356,6 +356,8 @@ function renderDeView({
     equipmentOptions = [],
     equipmentLoading = false,
     equipmentError = '',
+    essaiUid = '',
+    interventionId = null,
     onMetaChange,
     onRowChange,
     onAddRow,
@@ -474,6 +476,8 @@ function renderDeView({
                             value={meta.gammadensimetre || ''}
                             snapshot={meta.equipment_snapshot || null}
                             disabled={isApproved}
+                            essaiUid={essaiUid}
+                            interventionId={interventionId}
                             onSelect={handleGammadensimetreChange}
                             placeholder="Sélectionner un gammadensimètre"
                         />
@@ -1006,7 +1010,7 @@ export default function ModeleBasePage() {
                     points: feuillePoints,
                     sondages: feuillePoints,
                 }
-                const sourceInfo = { family: 'terrain', uid: src?.uid || sourceUid, reference: src?.reference || `#${sourceUid}` }
+                const sourceInfo = { family: 'terrain', uid: src?.uid || sourceUid, reference: src?.reference || `#${sourceUid}`, intervention_id: src?.intervention_id || null }
                 setValues(sourceValues)
                 setDeDraft(toDeDraft(sourceValues))
                 setSource(sourceInfo)
@@ -1077,7 +1081,7 @@ export default function ModeleBasePage() {
                     points: feuillePoints,
                     sondages: feuillePoints,
                 }
-                const sourceInfo = { family: 'terrain', uid: src?.uid || sourceUid, reference: src?.reference || `#${sourceUid}` }
+                const sourceInfo = { family: 'terrain', uid: src?.uid || sourceUid, reference: src?.reference || `#${sourceUid}`, intervention_id: src?.intervention_id || null }
                 if (maybeOpenPointPickerForSheet(sourceValues, sourceInfo)) return
                 applyImportedSourceValues(sourceValues)
                 setSource(sourceInfo)
@@ -1362,6 +1366,8 @@ export default function ModeleBasePage() {
                         equipmentOptions,
                         equipmentLoading,
                         equipmentError,
+                        essaiUid: sourceFamily === 'essai' ? sourceUid : '',
+                        interventionId: source?.intervention_id || null,
 
                         onMetaChange: (key, value) => setDeDraft((prev) => {
                             const prevMeta = { ...(prev?.meta || {}) }

@@ -15,6 +15,7 @@ from app.services.equipment_usability import (
     required_before_use_index,
     summarize_status_rows,
 )
+from app.services.lab_geo_catalog import normalize_labo_code
 from app.services.metrology_control_compatibility import FAMILY_CALIBRATION, control_family
 from app.services.metrology_frequency import fold_text
 from app.services.metrology_status import list_status
@@ -228,9 +229,12 @@ def _rule_snapshot(rule: dict) -> dict:
     }
 
 
-def list_candidates(conn, role: str, on_date: date | None = None) -> list[dict]:
+def list_candidates(conn, role: str, on_date: date | None = None, labo_code: str | None = None) -> list[dict]:
     if role not in ROLES:
         raise ValueError("Rôle matériel inconnu.")
+    required_labo = normalize_labo_code(labo_code)
+    if not required_labo:
+        raise ValueError("Laboratoire d'essai requis.")
     assessed = on_date or date.today()
     status_rows = list_status(
         conn,
@@ -244,11 +248,14 @@ def list_candidates(conn, role: str, on_date: date | None = None) -> list[dict]:
     before_use = required_before_use_index(conn)
     equipment_rows = conn.execute(
         """SELECT id, code, label, equipment_type, serial_number, status, domain, notes, category,
-                  m_tare, volume_cm3, facteur_k, capacite, sensibilite, division, precision
+                  labo_code, m_tare, volume_cm3, facteur_k, capacite, sensibilite, division, precision
            FROM qualite_equipment"""
     ).fetchall()
     candidates = []
     for equipment in equipment_rows:
+        equipment_labo = normalize_labo_code(equipment["labo_code"])
+        if not equipment_labo or equipment_labo != required_labo:
+            continue
         matched, match = _matches(role, equipment)
         if not matched:
             continue
@@ -274,6 +281,7 @@ def list_candidates(conn, role: str, on_date: date | None = None) -> list[dict]:
             "label": equipment["label"] or "",
             "equipment_type": equipment["equipment_type"] or "",
             "serial_number": equipment["serial_number"] or "",
+            "labo_code": equipment_labo,
             "equipment_status": usability["equipment_status"],
             "metrology_required": usability["metrology_required"],
             "verdict": usability["verdict"],
@@ -311,6 +319,7 @@ def list_candidates(conn, role: str, on_date: date | None = None) -> list[dict]:
             "label": equipment["label"] or "",
             "equipment_type": equipment["equipment_type"] or "",
             "serial_number": equipment["serial_number"] or "",
+            "labo_code": equipment_labo,
             "domain": equipment["domain"] or "",
             "equipment_status": usability["equipment_status"],
             "metrology_required": usability["metrology_required"],

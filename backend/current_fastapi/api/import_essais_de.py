@@ -15,6 +15,8 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.database import get_db_path
+from app.core.domain_connection import DatabaseIntegrityError, table_columns
+from app.services.essai_lifecycle import KIND_FEUILLE, is_subject_locked
 from app.services.feuille_rapport_validation_service import (
     LOCKED_RAPPORT_STATUSES,
     is_feuille_rapport_locked,
@@ -57,7 +59,7 @@ class ImportDESheetRequest(BaseModel):
 def _conn() -> sqlite3.Connection:
     from app.core.database import connect_domain
 
-    return connect_domain("core", DB_PATH)
+    return connect_domain("core")
 
 
 def _unique_reference_collision(exc: BaseException, table: str) -> bool:
@@ -74,7 +76,13 @@ def _same_measure(left: Any, right: Any) -> bool:
         return _clean(left) == _clean(right)
 
 
-def _de_is_protected(resultats_json: Any, statut: Any) -> bool:
+def _de_is_protected(resultats_json: Any, statut: Any, feuille_id: Any = None, conn=None) -> bool:
+    if conn is not None and feuille_id not in (None, ""):
+        try:
+            if is_subject_locked(conn, KIND_FEUILLE, int(feuille_id)):
+                return True
+        except Exception:
+            pass
     if is_feuille_rapport_locked(parse_resultats_payload(resultats_json)):
         return True
     return _clean(statut) in LOCKED_RAPPORT_STATUSES
@@ -332,7 +340,7 @@ def _build_preview_response(
 
     with _conn() as conn:
         affaire_context = _base_resolve_affaire_context(conn, affaire_reference, inferred_affaire_nge)
-        essais_cols = {col[1] for col in conn.execute("PRAGMA table_info(essais)").fetchall()}
+        essais_cols = table_columns(conn, "essais")
         has_essai_reference_column = "reference" in essais_cols
         max_essai_id = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM essais").fetchone()[0] or 0)
         imported_sheet_map = _build_imported_sheet_map(
@@ -643,7 +651,7 @@ def _find_or_create_demande(
                 now,
             ),
         )
-        uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        uid = conn.execute("SELECT lastval()").fetchone()[0]
         return int(uid), True
 
     last_reference = ""
@@ -698,9 +706,9 @@ def _find_or_create_demande(
                     now,
                 ),
             )
-            uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            uid = conn.execute("SELECT lastval()").fetchone()[0]
             return int(uid), True
-        except (sqlite3.IntegrityError, psycopg.errors.UniqueViolation) as exc:
+        except (DatabaseIntegrityError, psycopg.errors.UniqueViolation) as exc:
             # Rare race/collision on unique reference, regenerate and retry.
             if not _unique_reference_collision(exc, "demandes"):
                 raise
@@ -788,7 +796,7 @@ def _find_or_create_campagne(
                 now,
             ),
         )
-        uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        uid = conn.execute("SELECT lastval()").fetchone()[0]
         return int(uid), True
 
     for _ in range(6):
@@ -829,9 +837,9 @@ def _find_or_create_campagne(
                     now,
                 ),
             )
-            uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            uid = conn.execute("SELECT lastval()").fetchone()[0]
             return int(uid), True
-        except (sqlite3.IntegrityError, psycopg.errors.UniqueViolation) as exc:
+        except (DatabaseIntegrityError, psycopg.errors.UniqueViolation) as exc:
             if not _unique_reference_collision(exc, "campagnes"):
                 raise
 
@@ -975,7 +983,7 @@ def _find_or_create_intervention(
                 now,
             ),
         )
-        uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        uid = conn.execute("SELECT lastval()").fetchone()[0]
         return int(uid), True
 
     for _ in range(6):
@@ -1022,9 +1030,9 @@ def _find_or_create_intervention(
                     now,
                 ),
             )
-            uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            uid = conn.execute("SELECT lastval()").fetchone()[0]
             return int(uid), True
-        except (sqlite3.IntegrityError, psycopg.errors.UniqueViolation) as exc:
+        except (DatabaseIntegrityError, psycopg.errors.UniqueViolation) as exc:
             if not _unique_reference_collision(exc, "interventions"):
                 raise
 
@@ -1137,17 +1145,17 @@ def _build_de_essai_reference_from_intervention_ref(
 # ─── DE terrain helpers (terrain model) ──────────────────────────────────────
 
 def _de_table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
-    row = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-        (table_name,),
-    ).fetchone()
-    return row is not None
+    from app.core.domain_connection import relation_exists
+
+    return relation_exists(conn, table_name)
 
 
 def _de_table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    from app.core.domain_connection import table_columns
+
     if not _de_table_exists(conn, table_name):
         return set()
-    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+    return table_columns(conn, table_name)
 
 
 def _next_de_feuille_reference(conn: sqlite3.Connection, year: int, labo_code: str) -> str:
@@ -1233,7 +1241,7 @@ def _find_or_create_de_terrain_point(
         """,
         (file_name, sheet_name),
     ).fetchone()
-    if prior and _de_is_protected(prior["resultats_json"], prior["statut"]):
+    if prior and _de_is_protected(prior["resultats_json"], prior["statut"], prior["feuille_id"], conn):
         if _de_resume_same(prior["resultats_json"], sheet_row):
             return int(prior["point_id"] or 0), int(prior["feuille_id"]), False
         raise HTTPException(
@@ -1399,7 +1407,7 @@ def _find_or_create_essai(
     file_hash: str,
 ) -> tuple[int, bool]:
     source_signature = f"DE_IMPORT|ESSAI|{file_hash}|{_clean(sheet_row.get('sheet'))}"
-    essais_cols = {col[1] for col in conn.execute("PRAGMA table_info(essais)").fetchall()}
+    essais_cols = table_columns(conn, "essais")
     has_reference_column = "reference" in essais_cols
     select_sql = (
         "SELECT id, reference FROM essais WHERE intervention_id = ? AND source_signature = ? ORDER BY id DESC LIMIT 1"
@@ -1460,7 +1468,7 @@ def _find_or_create_essai(
             now,
         ),
     )
-    uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    uid = conn.execute("SELECT lastval()").fetchone()[0]
 
     if has_reference_column:
         conn.execute(

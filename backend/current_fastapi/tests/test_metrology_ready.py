@@ -3,20 +3,12 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.database import connect_db, ensure_ralab5_schema, get_db_path
+from app.core.database import connect_db, get_db_path
 from app.models.metrology_check import CheckItemWrite, CheckTemplateWrite
 from app.models.qualite import EquipmentCreateSchema, MetrologyCreateSchema
 from app.repositories.qualite_repository import EquipmentRepository, MetrologyRepository
 from app.services.metrology_check_service import MetrologyCheckService
 from app.services.metrology_status import list_status
-
-
-@pytest.fixture()
-def db_path(tmp_path, monkeypatch):
-    path = tmp_path / "ready.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(path))
-    ensure_ralab5_schema(path)
-    return path
 
 
 def _template():
@@ -27,7 +19,7 @@ def _template():
         review_status="valide",
         items=[CheckItemWrite(item_key="masse", label="Masse")],
     ))
-    conn = connect_db(get_db_path())
+    conn = connect_db()
     conn.execute(
         "UPDATE qualite_metrology_check_template SET review_status='valide' WHERE id=?",
         [created["uid"]],
@@ -51,7 +43,7 @@ def test_ready_count_keeps_only_periodic_verification_without_operation(db_path)
     visual = EquipmentRepository().create(EquipmentCreateSchema(
         code="RA TA 099", label="Tamis visuel", equipment_type="Tamis tôle perforée", status="En service",
     ))
-    conn = connect_db(db_path)
+    conn = connect_db()
     conn.execute(
         """INSERT INTO qualite_metrology_plan
            (equipment_id, control_type, periodicity_months, mode, active, frequency_mode,
@@ -87,7 +79,7 @@ def test_ready_count_keeps_only_periodic_verification_without_operation(db_path)
         performed_on="2026-01-15",
     ))
 
-    rows = list_status(connect_db(db_path), include_inactive=True, include_not_applicable=True)
+    rows = list_status(connect_db(), include_inactive=True, include_not_applicable=True)
     ready_rows = [row for row in rows if row["verification_to_perform"]]
     assert [row["equipment_code"] for row in ready_rows] == ["RA PG 001"]
     assert ready_rows[0]["template_name"] == "Plateau de gonflement"

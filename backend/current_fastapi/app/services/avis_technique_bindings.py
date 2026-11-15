@@ -21,7 +21,7 @@ def _parse_json(raw: Any, default: Any) -> Any:
 
 
 def _connect() -> sqlite3.Connection:
-    return connect_domain("core", get_db_path())
+    return connect_domain("core")
 
 
 def resolve_documents(demande_id: int, filt: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -74,10 +74,9 @@ def resolve_demande_fields(demande_id: int, fields: list[str] | None = None) -> 
         extra = {}
         if row:
             # Colonnes optionnelles ajoutées par migrations
-            columns = {
-                str(item[1])
-                for item in conn.execute("PRAGMA table_info(affaires_rst)").fetchall()
-            }
+            from app.core.domain_connection import table_columns
+
+            columns = table_columns(conn, "affaires_rst")
             for col, alias in (
                 ("commune", "affaire_commune"),
                 ("departement", "affaire_departement"),

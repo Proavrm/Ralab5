@@ -6,9 +6,8 @@ import sqlite3
 import threading
 
 import psycopg
-import pytest
 
-from app.core.domain_connection import open_domain, use_bound_connection
+from app.core.domain_connection import DatabaseIntegrityError, open_domain, use_bound_connection
 from tests.test_postgres_operational import (
     MARKER,
     SQLITE,
@@ -162,7 +161,7 @@ def test_stored_results_and_search_match_sqlite(monkeypatch):
 
     headers = _login_headers()
     before = _signature("essais")
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             lowered, raised = sample_code.lower(), sample_code.upper()
@@ -188,7 +187,7 @@ def test_existing_codes_custom_lists_and_concurrency(monkeypatch):
     )
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
-    core = open_domain("core", SQLITE, rollback=True)
+    core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
             status, affaire, raw = _post("/api/affaires", headers, {
@@ -313,8 +312,17 @@ def test_existing_codes_custom_lists_and_concurrency(monkeypatch):
             assert status == 200 and removed["ok"] is True, raw[:200]
 
             core._raw.execute("SAVEPOINT phase7c")
-            with pytest.raises(psycopg.errors.ForeignKeyViolation):
-                _http("DELETE", f"/api/essais/echantillons/{sample['uid']}", headers=headers)
+            try:
+                status, _body, raw = _http(
+                    "DELETE", f"/api/essais/echantillons/{sample['uid']}", headers=headers,
+                )
+            except DatabaseIntegrityError as exc:
+                assert "fk_essais_1" in str(exc)
+            else:
+                raise AssertionError(
+                    "DELETE de amostra com ensaios associados devolveu HTTP "
+                    f"{status} em vez de recusar a FK: {raw[:300]}"
+                )
             core._raw.execute("ROLLBACK TO SAVEPOINT phase7c")
             core._raw.execute("RELEASE SAVEPOINT phase7c")
             for essai in created:

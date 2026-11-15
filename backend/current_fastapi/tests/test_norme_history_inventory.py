@@ -1,11 +1,9 @@
 """Fidélité historique des éditions et prévisualisation documentaire, sans écriture d'association."""
 from __future__ import annotations
 
-import sqlite3
-
 from openpyxl import Workbook
 
-from app.core.database import connect_db, ensure_ralab5_schema
+from app.core.database import connect_db
 from app.models.norme_referentiel import EditionWriteSchema, NormeCreateSchema
 from app.repositories.norme_referentiel_repository import (
     NormeReferentielError,
@@ -39,15 +37,12 @@ def _workbook(path):
     workbook.close()
 
 
-def test_restore_keeps_each_edition_and_is_idempotent(tmp_path, monkeypatch):
-    db_path = tmp_path / "history.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(db_path))
-    ensure_ralab5_schema(db_path)
+def test_restore_keeps_each_edition_and_is_idempotent(db_path, tmp_path):
     workbook = tmp_path / "normes.xlsx"
     _workbook(workbook)
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF EN 13036-1", title="Titre de référence"))
-    connection = connect_db(db_path)
+    connection = connect_db()
     try:
         connection.execute(
             """
@@ -99,10 +94,7 @@ def test_restore_keeps_each_edition_and_is_idempotent(tmp_path, monkeypatch):
     assert reloaded["title"] == "Titre de référence"
 
 
-def test_reference_edition_and_families_do_not_duplicate_the_norm(tmp_path, monkeypatch):
-    db_path = tmp_path / "families.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(db_path))
-    ensure_ralab5_schema(db_path)
+def test_reference_edition_and_families_do_not_duplicate_the_norm(db_path):
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF P 98-241-1", title="Une seule norme"))
     old = repository.create_edition(norme["uid"], EditionWriteSchema(
@@ -221,17 +213,14 @@ def test_inventory_reads_iso_xp_and_keeps_abbreviated_paths_unidentified():
     assert abbreviated[0]["edition_id"] is None
 
 
-def test_application_links_do_not_change_existing_essais(tmp_path, monkeypatch):
-    db_path = tmp_path / "applications.db"
-    monkeypatch.setenv("RALAB5_DB_PATH", str(db_path))
-    ensure_ralab5_schema(db_path)
+def test_application_links_do_not_change_existing_essais(db_path):
     repository = NormeReferentielRepository()
     norme = repository.create(NormeCreateSchema(canonical_code="NF P 11-300", title="GTR"))
-    connection = connect_db(db_path)
+    connection = connect_db()
     try:
         connection.execute("PRAGMA foreign_keys = OFF")
         connection.execute(
-            "INSERT INTO essais (intervention_id, essai_code, type_essai, norme) VALUES (1, 'ID', 'Identification GTR', 'NF P 11-300')"
+            "INSERT INTO essais (essai_code, type_essai, norme) VALUES ('ID', 'Identification GTR', 'NF P 11-300')"
         )
         connection.commit()
         before = connection.execute("SELECT norme FROM essais").fetchone()["norme"]

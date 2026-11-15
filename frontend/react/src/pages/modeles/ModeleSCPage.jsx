@@ -4,7 +4,8 @@ import { useNavigate, useSearchParams } from "react-router-dom"
 import Button from "@/components/ui/Button"
 import EssaiCorrectionBanner from "@/components/essais/EssaiCorrectionBanner"
 import { WorksheetMain, WorksheetPageShell, WorksheetTopbar } from "@/components/layout/FicheLayout"
-import { getFeuilleValidationInfo } from "@/lib/essaiValidation"
+import EssaiLifecycleBar from "@/components/essais/EssaiLifecycleBar"
+import { getFeuilleValidationInfo, isRecordLocked } from "@/lib/essaiValidation"
 import { feuillesTerrainApi, interventionsApi, qualiteApi } from "@/services/api"
 import { formatDate } from "@/lib/utils"
 import { applyOperatorSondeurCrossFill, mergeInheritedScPointFields } from "@/lib/sc/pointInheritance"
@@ -83,6 +84,7 @@ export default function ModeleSCPage() {
 
     const points = useMemo(() => (Array.isArray(data?.points) ? data.points : []), [data?.points])
     const validationInfo = useMemo(() => getFeuilleValidationInfo(data), [data])
+    const isFormLocked = isRecordLocked(data, validationInfo)
     const selectedPoint = useMemo(
         () => (isDraftPoint ? null : points.find((item) => String(item.uid) === String(pointParam)) || null),
         [points, pointParam, isDraftPoint],
@@ -468,10 +470,25 @@ export default function ModeleSCPage() {
                 point={activePoint}
                 interventionData={interventionData}
                 isDraftPoint={isDraftPoint}
-                topBanner={<EssaiCorrectionBanner validation={validationInfo} essaiLabel="sondage SC" />}
+                topBanner={(
+                    <>
+                        <EssaiLifecycleBar
+                          validation={validationInfo}
+                          lifecycle={data}
+                          reportId={sourceUid ? `SC:${sourceUid}` : ''}
+                          onReload={() => queryClient.invalidateQueries({ queryKey: ["feuille-terrain", sourceUid] })}
+                        />
+                        <EssaiCorrectionBanner
+                          validation={validationInfo}
+                          essaiLabel="sondage SC"
+                          reportId={sourceUid ? `SC:${sourceUid}` : ''}
+                          onReload={() => queryClient.invalidateQueries({ queryKey: ["feuille-terrain", sourceUid] })}
+                        />
+                    </>
+                )}
                 detailReturnTo={detailReturnTo}
                 navigate={navigate}
-                pointEditing={pointEditing}
+                pointEditing={pointEditing && !isFormLocked}
                 setPointEditing={setPointEditing}
                 pointForm={pointForm}
                 setPointField={setPointField}
@@ -585,7 +602,18 @@ export default function ModeleSCPage() {
             </WorksheetTopbar>
 
             <WorksheetMain className="gap-5 py-6">
-                <EssaiCorrectionBanner validation={validationInfo} essaiLabel="feuille SC" />
+                <EssaiLifecycleBar
+                    validation={validationInfo}
+                    lifecycle={data}
+                    reportId={sourceUid ? `SC:${sourceUid}` : ''}
+                    onReload={() => queryClient.invalidateQueries({ queryKey: ["feuille-terrain", sourceUid] })}
+                />
+                <EssaiCorrectionBanner
+                    validation={validationInfo}
+                    essaiLabel="feuille SC"
+                    reportId={sourceUid ? `SC:${sourceUid}` : ''}
+                    onReload={() => queryClient.invalidateQueries({ queryKey: ["feuille-terrain", sourceUid] })}
+                />
 
                 {/* ── Hero ── */}
                 <section

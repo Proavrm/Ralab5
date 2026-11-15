@@ -42,12 +42,12 @@ class PassationsRepository:
         self.db_path = db_path or get_db_path()
         self._reference_affaires_repo = ReferenceAffairesRepository()
         self._reference_etudes_repo = ReferenceEtudesRepository()
-        ensure_ralab4_schema(self.db_path)
+        ensure_ralab4_schema()
 
     def _connect(self):
         from app.core.database import connect_domain
 
-        return connect_domain("core", self.db_path)
+        return connect_domain("core")
 
     def list(self, affaire_rst_id=None, source=None, operation_type=None, search=None) -> list[PassationRecord]:
         sql = """
@@ -262,7 +262,7 @@ class PassationsRepository:
                     now,
                 ),
             )
-            uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            uid = conn.execute("SELECT lastval()").fetchone()[0]
             self._replace_documents(conn, uid, body.documents)
             self._replace_actions(conn, uid, body.actions)
             self._replace_role_assignments(conn, uid, body.role_assignments)

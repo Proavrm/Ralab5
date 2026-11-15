@@ -21,7 +21,7 @@ class AffaireContactsRepository:
     def _connect(self):
         from app.core.database import connect_domain
 
-        return connect_domain("core", self.db_path)
+        return connect_domain("core")
 
     def list_for_affaire(
         self,
@@ -307,7 +307,7 @@ class AffaireContactsRepository:
                 ),
             )
             row = connection.execute(
-                "SELECT * FROM affaire_contacts WHERE id = last_insert_rowid()"
+                "SELECT * FROM affaire_contacts WHERE id = lastval()"
             ).fetchone()
             return dict(row)
 
