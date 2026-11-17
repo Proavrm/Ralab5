@@ -11,6 +11,7 @@ scipy>=1.11,<2                 # Bessel / multicouche Burmister
 # Opcional — PySide6 (desktop, pode coexistir)
 # PySide6>=6.7,<7
 PyJWT>=2,<3
+cryptography>=43,<47          # verificação RS256 do JWT Cloudflare Access
 python-multipart>=0.0.9
 python-pptx>=0.6.23
 python-docx>=1.1,<2

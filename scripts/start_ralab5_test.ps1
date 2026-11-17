@@ -137,6 +137,10 @@ if ($Proxy) {
     $env:RALAB_AUTH_MODE = 'proxy'
     $env:RALAB_REQUIRE_PROXY_IDENTITY = '1'
     $env:RALAB_PROXY_AUTH_HEADERS = 'Cf-Access-Authenticated-User-Email'
+    # A Beta local não define RALAB_ACCESS_TEAM nem RALAB_ACCESS_AUD.
+    # Em produção essas duas variáveis tornam o JWT da aplicação obrigatório.
+    Remove-Item Env:RALAB_ACCESS_TEAM -ErrorAction SilentlyContinue
+    Remove-Item Env:RALAB_ACCESS_AUD -ErrorAction SilentlyContinue
     $ListenHost = '127.0.0.1'
     $UseProxyHeaders = $true
     $allowedHosts = @('localhost', '127.0.0.1')

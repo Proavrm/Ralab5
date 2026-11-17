@@ -59,6 +59,9 @@ PROXY_AUTH_HEADERS = tuple(
 CLOUDFLARE_ACCESS_JWT_HEADER = "cf-access-jwt-assertion"
 CLOUDFLARE_ACCESS_COOKIE = "CF_Authorization"
 CLOUDFLARE_ACCESS_ISSUER_SUFFIX = ".cloudflareaccess.com"
+ACCESS_TEAM_ENV_VAR = "RALAB_ACCESS_TEAM"
+ACCESS_AUD_ENV_VAR = "RALAB_ACCESS_AUD"
+ACCESS_CLOCK_LEEWAY_SECONDS = 30
 
 ACCESS_KEY_ENV_VAR = "RALAB_ACCESS_KEY"
 ACCESS_KEY_ALLOWED_EMAILS_ENV_VAR = "RALAB_ACCESS_KEY_ALLOWED_EMAILS"
@@ -339,6 +342,66 @@ def require_permission(permission: str):
     return checker
 
 
+def _runtime_auth_mode() -> str:
+    mode = os.environ.get(AUTH_MODE_ENV_VAR, "").strip().lower()
+    if mode in AUTH_MODES:
+        return mode
+    return AUTH_MODE if AUTH_MODE in AUTH_MODES else AUTH_MODE_PASSWORDLESS
+
+
+def _database_purpose() -> str:
+    return os.environ.get("RALAB_DB_PURPOSE", "").strip().lower()
+
+
+def _access_team_name() -> str:
+    raw = os.environ.get(ACCESS_TEAM_ENV_VAR, "").strip().lower()
+    raw = raw.removeprefix("https://").rstrip("/")
+    raw = raw.removesuffix(CLOUDFLARE_ACCESS_ISSUER_SUFFIX)
+    if not raw or not raw.replace("-", "").isalnum() or raw.startswith("-") or raw.endswith("-"):
+        return ""
+    return raw
+
+
+def _expected_access_issuer() -> str:
+    team = _access_team_name()
+    if not team:
+        return ""
+    return f"https://{team}{CLOUDFLARE_ACCESS_ISSUER_SUFFIX}"
+
+
+def _expected_access_audience() -> str:
+    audience = os.environ.get(ACCESS_AUD_ENV_VAR, "").strip()
+    if not audience or any(character.isspace() for character in audience):
+        return ""
+    return audience
+
+
+def _access_jwt_required() -> bool:
+    """Produção exige sempre o JWT. O desenvolvimento só o exige quando a equipa e o AUD estão definidos."""
+    if _runtime_auth_mode() != AUTH_MODE_PROXY:
+        return False
+    if _database_purpose() == "production":
+        return True
+    require_identity = os.environ.get("RALAB_REQUIRE_PROXY_IDENTITY", "").strip() == "1"
+    return require_identity and bool(_expected_access_issuer() and _expected_access_audience())
+
+
+def ensure_production_access_configuration() -> None:
+    if _runtime_auth_mode() != AUTH_MODE_PROXY or _database_purpose() != "production":
+        return
+    if os.environ.get("RALAB_REQUIRE_PROXY_IDENTITY", "").strip() != "1":
+        raise RuntimeError(
+            "RALAB_REQUIRE_PROXY_IDENTITY=1 é obrigatório com RALAB_DB_PURPOSE=production."
+        )
+    if not _expected_access_issuer() or not _expected_access_audience():
+        raise RuntimeError(
+            "Defina RALAB_ACCESS_TEAM e RALAB_ACCESS_AUD antes de autenticar em produção."
+        )
+
+
+ensure_production_access_configuration()
+
+
 @lru_cache(maxsize=8)
 def _get_cloudflare_jwk_client(issuer: str) -> jwt.PyJWKClient | None:
     issuer = issuer.strip().rstrip("/")
@@ -396,6 +459,101 @@ def _decode_cloudflare_access_token(token: str) -> dict | None:
     return claims
 
 
+def _decode_verified_access_token(token: str) -> dict | None:
+    """Valida o JWT só com as chaves da equipa configurada e com o AUD desta aplicação."""
+    expected_issuer = _expected_access_issuer()
+    expected_audience = _expected_access_audience()
+    token = token.strip()
+    if not expected_issuer or not expected_audience or token.count(".") != 2:
+        return None
+
+    try:
+        header = jwt.get_unverified_header(token)
+        unverified_claims = jwt.decode(
+            token,
+            options={
+                "verify_signature": False,
+                "verify_exp": False,
+                "verify_nbf": False,
+                "verify_iat": False,
+                "verify_aud": False,
+                "verify_iss": False,
+            },
+        )
+    except jwt.InvalidTokenError:
+        return None
+
+    if str(header.get("alg", "")).strip().upper() != "RS256":
+        return None
+    issuer = str(unverified_claims.get("iss", "")).strip().rstrip("/")
+    if issuer != expected_issuer:
+        return None
+
+    jwk_client = _get_cloudflare_jwk_client(expected_issuer)
+    if jwk_client is None:
+        return None
+
+    try:
+        signing_key = jwk_client.get_signing_key_from_jwt(token)
+        claims = jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=["RS256"],
+            audience=expected_audience,
+            issuer=expected_issuer,
+            leeway=ACCESS_CLOCK_LEEWAY_SECONDS,
+            options={
+                "verify_signature": True,
+                "verify_exp": True,
+                "verify_nbf": True,
+                "verify_iat": True,
+                "verify_aud": True,
+                "verify_iss": True,
+                "require": ["exp", "iat", "iss", "aud", "email"],
+            },
+        )
+    except Exception:
+        return None
+
+    token_type = str(claims.get("type", "")).strip().lower()
+    if token_type and token_type != "app":
+        return None
+    audience_claim = claims.get("aud")
+    if isinstance(audience_claim, str):
+        audiences = [audience_claim]
+    elif isinstance(audience_claim, list):
+        audiences = [str(item) for item in audience_claim]
+    else:
+        return None
+    if audiences != [expected_audience]:
+        return None
+    email = str(claims.get("email", "")).strip().lower()
+    if email.count("@") != 1:
+        return None
+    claims["email"] = email
+    return claims
+
+
+def _verified_access_email(request: Request) -> str:
+    header_token = request.headers.get(CLOUDFLARE_ACCESS_JWT_HEADER, "").strip()
+    if header_token:
+        token = header_token
+    else:
+        token = request.cookies.get(CLOUDFLARE_ACCESS_COOKIE, "").strip()
+    if not token:
+        return ""
+
+    claims = _decode_verified_access_token(token)
+    if not claims:
+        return ""
+    verified_email = str(claims.get("email", "")).strip().lower()
+    for header in PROXY_AUTH_HEADERS:
+        supplied = request.headers.get(header, "").strip().lower()
+        if supplied and supplied != verified_email:
+            return ""
+    return verified_email
+
+
 def _extract_cloudflare_access_email(request: Request) -> str:
     token_candidates = [
         request.headers.get(CLOUDFLARE_ACCESS_JWT_HEADER, ""),
@@ -415,6 +573,8 @@ def _extract_cloudflare_access_email(request: Request) -> str:
 
 
 def _extract_proxy_identifier(request: Request) -> str:
+    if _access_jwt_required():
+        return _verified_access_email(request)
     for header in PROXY_AUTH_HEADERS:
         value = request.headers.get(header, "").strip()
         if value:
@@ -457,8 +617,9 @@ def _can_use_local_windows_hint(request: Request) -> bool:
 
 
 def _resolve_request_auth_context(request: Request) -> tuple[str, str]:
-    if AUTH_MODE != AUTH_MODE_PROXY:
-        return AUTH_MODE, ""
+    auth_mode = _runtime_auth_mode()
+    if auth_mode != AUTH_MODE_PROXY:
+        return auth_mode, ""
 
     proxy_identity = _extract_proxy_identifier(request)
     if proxy_identity:

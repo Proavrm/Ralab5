@@ -102,6 +102,8 @@ RALAB_PG_SCHEMAS=core,qsse,security,reference
 RALAB_AUTH_MODE=proxy
 RALAB_REQUIRE_PROXY_IDENTITY=1
 RALAB_PROXY_AUTH_HEADERS=Cf-Access-Authenticated-User-Email
+RALAB_ACCESS_TEAM=<nome-da-equipa-cloudflare>
+RALAB_ACCESS_AUD=<audiencia-da-aplicacao-de-producao>
 RALAB_JWT_SECRET=<segredo-com-pelo-menos-32-bytes>
 RALAB_ALLOWED_HOSTS=<nome-publico>
 RALAB_ALLOWED_ORIGINS=https://<nome-publico>
@@ -237,7 +239,7 @@ Se a aplicação nova falhar e a estrutura não tiver mudado, a ligação `curre
 - A palavra-passe do papel PostgreSQL não fica no Git.
 - `RALAB_DB_PURPOSE=test` não existe no servidor.
 - A política Cloudflare Access limita os utilizadores antes da aplicação.
-- O cabeçalho de identidade só é aceite do `cloudflared` local.
+- Em produção, o cabeçalho de email só é aceite quando o JWT Cloudflare Access tem a assinatura, o emissor e a audiência da aplicação de produção.
 - O armazenamento e as cópias pertencem ao utilizador `ralab5` e não são servidos fora dos caminhos que a aplicação já expõe.
 - Não se apagam documentos nem registos para preparar o servidor.
 - A primeira publicação pode entrar em serviço com as tabelas operacionais vazias. A transferência seletiva é uma decisão posterior.

@@ -52,7 +52,7 @@ Se `RALAB_BACKUP_OFFSITE` for uma pasta local, a mesma cópia é duplicada para 
 
 ## Autenticação
 
-O serviço usa `proxy`, exige identidade do proxy e só aceita o cabeçalho `Cf-Access-Authenticated-User-Email` vindo de `127.0.0.1`. O modo `passwordless` não entra no ficheiro de produção. A política Access, os emails autorizados e o nome público são criados no painel Cloudflare quando essa fase for autorizada.
+O serviço usa `proxy` e `RALAB_REQUIRE_PROXY_IDENTITY=1`. Em produção a identidade vem do JWT Cloudflare Access: a assinatura é verificada com as chaves de `https://<RALAB_ACCESS_TEAM>.cloudflareaccess.com` e a audiência tem de ser `RALAB_ACCESS_AUD`. Um cabeçalho de email sem esse JWT, ou um JWT de outra aplicação, não autentica. Estas duas variáveis ficam só em `/etc/ralab5/ralab5.env`. A Beta local não as define e continua a aceitar o cabeçalho do túnel de teste. O modo `passwordless` não entra no ficheiro de produção.
 
 ## O que está pronto
 
