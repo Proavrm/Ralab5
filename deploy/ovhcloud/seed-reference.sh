@@ -6,6 +6,10 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 confirm_future_install "${1:-}"
 
 release=/opt/ralab5/current/backend/current_fastapi
+if [ ! -x "$release/.venv/bin/python" ]; then
+  echo "Falta o ambiente Python da versão em serviço." >&2
+  exit 1
+fi
 cd "$release"
 RALAB_DATABASE_URL=$("$release/.venv/bin/python" "$SCRIPT_DIR/lib/production_url.py")
 export RALAB_DATABASE_URL

@@ -52,8 +52,15 @@ def main() -> None:
         if item not in service:
             raise SystemExit(f"A unidade systemd não contém {item}")
 
-    for name in SCRIPTS:
+    attributes = (ROOT.parents[1] / ".gitattributes").read_text(encoding="utf-8")
+    if "deploy/ovhcloud/*.sh text eol=lf" not in attributes:
+        raise SystemExit("Falta a regra LF dos scripts em .gitattributes.")
+    for name in (*SCRIPTS, "lib/guard.sh"):
         text = (ROOT / name).read_text(encoding="utf-8")
+        if "\r" in text:
+            raise SystemExit(f"{name} contém finais de linha Windows.")
+        if name == "lib/guard.sh":
+            continue
         if "confirm_future_install" not in text or "lib/guard.sh" not in text:
             raise SystemExit(f"{name} não está protegido pela confirmação futura.")
     guard = (ROOT / "lib" / "guard.sh").read_text(encoding="utf-8")
@@ -65,9 +72,20 @@ def main() -> None:
     for item in ("pg_dump --format=custom", "storage.tar", "ralab5.env", "sha256sum -c", "RALAB_BACKUP_OFFSITE"):
         if item not in backup:
             raise SystemExit(f"backup.sh não contém {item}")
-    for item in ("ralab5_restore_check", "replace-service", "core.affaires_rst"):
+    for item in (
+        "ralab5_restore_check",
+        "replace-service",
+        "core.affaires_rst",
+        "mktemp /tmp/ralab5-restore.XXXXXX",
+        "chmod 600",
+        "chown postgres:postgres",
+        "--exit-on-error",
+        "A base ralab5 não foi alterada.",
+    ):
         if item not in restore:
             raise SystemExit(f"restore.sh não contém {item}")
+    if "chmod 755" in restore or "o+r" in restore:
+        raise SystemExit("restore.sh abre a cópia a outros utilizadores.")
     if "xlrd>=" not in (ROOT.parents[1] / "backend" / "current_fastapi" / "requirements.txt").read_text(encoding="utf-8"):
         raise SystemExit("xlrd não está declarado em requirements.txt")
     print("package_ok")

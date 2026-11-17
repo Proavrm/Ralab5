@@ -1,0 +1,3 @@
+# Scripts de instalação Linux: LF no repositório e na cópia de trabalho.
+deploy/ovhcloud/*.sh text eol=lf
+deploy/ovhcloud/lib/*.sh text eol=lf

@@ -42,7 +42,7 @@ Depois da entrada em serviço, `backup.sh` corre uma vez por dia:
 4. `SHA256SUMS` desses ficheiros.
 5. Apaga pastas locais com mais de 14 dias.
 
-A verificação lê o índice do `pg_dump`, lista o arquivo e confirma as somas. `restore.sh` sem `replace-service` restaura para `ralab5_restore_check` e para uma pasta temporária, e lê `core.affaires_rst`. A base de serviço só é substituída com o argumento `replace-service`.
+A verificação lê o índice do `pg_dump`, lista o arquivo e confirma as somas. A pasta da cópia fica no modo 700, dono `ralab5`, e o `postgres` não a percorre. `restore.sh` em modo `check` copia só o dump para um ficheiro temporário em `/tmp`, modo 600 e dono `postgres`, restaura `ralab5_restore_check`, abre os documentos numa pasta temporária e apaga o ficheiro temporário. A base `ralab5` só é substituída com o argumento `replace-service`.
 
 Se `RALAB_BACKUP_OFFSITE` for uma pasta local, a mesma cópia é duplicada para lá. Um disco montado ou uma pasta sincronizada pode ocupar esse lugar mais tarde. Nenhum serviço externo fica configurado.
 
@@ -70,6 +70,6 @@ O serviço usa `proxy`, exige identidade do proxy e só aceita o cabeçalho `Cf-
 
 - A instalação dos pacotes, a escuta em `127.0.0.1` e o arranque do systemd.
 - O login real através da Cloudflare Access.
-- O ensaio `restore.sh ... check` e a cópia para `RALAB_BACKUP_OFFSITE`.
+- O ensaio `restore.sh ... check` com os utilizadores reais `ralab5` e `postgres`, e a cópia para `RALAB_BACKUP_OFFSITE`.
 
 A comparação da estrutura vazia com a Beta foi feita no PostgreSQL local. O script `vps-acceptance.sh` repete as verificações de serviço no futuro VPS.
