@@ -1284,6 +1284,152 @@ class NormeReferentielRepository:
         finally:
             connection.close()
 
+    def delete(self, norme_id: int) -> bool:
+        """Retire une norme, ses éditions et ses PDF déposés. Ne supprime aucun essai."""
+        from app.services.norme_document_depot import DEPOT_ORIGIN, absolute_depot_path, depot_root
+
+        self.ensure_ready()
+        connection = _connect()
+        removed_files: list[Path] = []
+        committed = False
+        try:
+            norm = connection.execute(
+                "SELECT id FROM qualite_normes WHERE id = ?",
+                (norme_id,),
+            ).fetchone()
+            if norm is None:
+                return False
+            edition_ids = [
+                int(row["id"])
+                for row in connection.execute(
+                    "SELECT id FROM qualite_norme_editions WHERE norme_id = ?",
+                    (norme_id,),
+                ).fetchall()
+            ]
+            for row in connection.execute(
+                "SELECT relative_path, origin FROM qualite_norme_documents WHERE norme_id = ?",
+                (norme_id,),
+            ).fetchall():
+                if (row["origin"] or "") != DEPOT_ORIGIN:
+                    continue
+                try:
+                    path = absolute_depot_path(row["relative_path"] or "")
+                except NormeReferentielError:
+                    continue
+                if path.is_file():
+                    removed_files.append(path)
+            connection.execute(
+                "UPDATE qualite_normes SET parent_norme_id = NULL WHERE parent_norme_id = ?",
+                (norme_id,),
+            )
+            if edition_ids:
+                marks = ", ".join("?" for _ in edition_ids)
+                connection.execute(
+                    f"UPDATE qualite_norme_editions SET supersedes_edition_id = NULL WHERE supersedes_edition_id IN ({marks})",
+                    edition_ids,
+                )
+                connection.execute(
+                    f"UPDATE qualite_norme_documents SET edition_id = NULL WHERE edition_id IN ({marks})",
+                    edition_ids,
+                )
+                connection.execute(
+                    f"UPDATE qualite_norme_verifications SET edition_id = NULL WHERE edition_id IN ({marks})",
+                    edition_ids,
+                )
+                connection.execute(
+                    f"UPDATE qualite_essai_applications SET edition_id = NULL WHERE edition_id IN ({marks})",
+                    edition_ids,
+                )
+            connection.execute(
+                "UPDATE qualite_essai_applications SET norme_id = NULL WHERE norme_id = ?",
+                (norme_id,),
+            )
+            connection.execute(
+                "UPDATE qualite_norme_applications SET norme_id = NULL WHERE norme_id = ?",
+                (norme_id,),
+            )
+            connection.execute(
+                """
+                DELETE FROM qualite_norme_document_familles
+                WHERE document_id IN (
+                    SELECT id FROM qualite_norme_documents WHERE norme_id = ?
+                )
+                """,
+                (norme_id,),
+            )
+            connection.execute("DELETE FROM qualite_norme_documents WHERE norme_id = ?", (norme_id,))
+            connection.execute("DELETE FROM qualite_norme_verifications WHERE norme_id = ?", (norme_id,))
+            connection.execute("DELETE FROM qualite_norme_decisions WHERE norme_id = ?", (norme_id,))
+            connection.execute("DELETE FROM qualite_norme_revues WHERE norme_id = ?", (norme_id,))
+            connection.execute("DELETE FROM qualite_norme_aliases WHERE norme_id = ?", (norme_id,))
+            connection.execute("DELETE FROM qualite_norme_famille_liens WHERE norme_id = ?", (norme_id,))
+            connection.execute("DELETE FROM qualite_norme_editions WHERE norme_id = ?", (norme_id,))
+            connection.execute("DELETE FROM qualite_normes WHERE id = ?", (norme_id,))
+            connection.commit()
+            committed = True
+            return True
+        finally:
+            connection.close()
+            if committed:
+                root = depot_root().resolve()
+                for path in removed_files:
+                    try:
+                        path.unlink(missing_ok=True)
+                        parent = path.parent
+                        if parent != root and parent.is_dir() and not any(parent.iterdir()):
+                            parent.rmdir()
+                    except OSError:
+                        continue
+
+    def delete_document(self, norme_id: int, document_id: int) -> bool:
+        """Retire un document de la norme. Le PDF déposé est effacé. La norme reste."""
+        from app.services.norme_document_depot import DEPOT_ORIGIN, absolute_depot_path, depot_root
+
+        self.ensure_ready()
+        connection = _connect()
+        removed = None
+        committed = False
+        try:
+            row = connection.execute(
+                """
+                SELECT id, relative_path, origin
+                FROM qualite_norme_documents
+                WHERE id = ? AND norme_id = ?
+                """,
+                (document_id, norme_id),
+            ).fetchone()
+            if row is None:
+                return False
+            if (row["origin"] or "") == DEPOT_ORIGIN:
+                try:
+                    path = absolute_depot_path(row["relative_path"] or "")
+                except NormeReferentielError:
+                    path = None
+                if path is not None and path.is_file():
+                    removed = path
+            connection.execute(
+                "DELETE FROM qualite_norme_document_familles WHERE document_id = ?",
+                (document_id,),
+            )
+            deleted = connection.execute(
+                "DELETE FROM qualite_norme_documents WHERE id = ? AND norme_id = ?",
+                (document_id, norme_id),
+            )
+            connection.commit()
+            committed = deleted.rowcount > 0
+            return committed
+        finally:
+            connection.close()
+            if committed and removed is not None:
+                try:
+                    removed.unlink(missing_ok=True)
+                    parent = removed.parent
+                    root = depot_root().resolve()
+                    if parent != root and parent.is_dir() and not any(parent.iterdir()):
+                        parent.rmdir()
+                except OSError:
+                    pass
+
     def duplicates(self) -> list[dict]:
         """Signale les références normalisées partagées. Ne fusionne rien."""
         connection = _connect()
@@ -1447,7 +1593,7 @@ class NormeReferentielRepository:
         edition_id: int | None = None,
     ) -> dict | None:
         """Enregistre un PDF dans le dépôt local et son chemin interne en base."""
-        from app.services.norme_document_depot import absolute_depot_path, prepare_pdf
+        from app.services.norme_document_depot import DEPOT_ORIGIN, absolute_depot_path, prepare_pdf
 
         original = prepare_pdf(content, original_name)
         self.ensure_ready()
@@ -1463,6 +1609,18 @@ class NormeReferentielRepository:
                 return None
             if edition_id is not None and self._edition_on_norme(connection, norme_id, edition_id) is None:
                 raise NormeReferentielError("L'édition n'appartient pas à cette norme.")
+            already = connection.execute(
+                """
+                SELECT id FROM qualite_norme_documents
+                WHERE norme_id = ? AND origin = ?
+                LIMIT 1
+                """,
+                (norme_id, DEPOT_ORIGIN),
+            ).fetchone()
+            if already is not None:
+                raise NormeReferentielError(
+                    "Un PDF est déjà déposé pour cette norme. Supprimez-le avant d'en déposer un autre."
+                )
             relative = f"{int(norme_id)}/{secrets.token_hex(12)}.pdf"
             written = absolute_depot_path(relative)
             written.parent.mkdir(parents=True, exist_ok=True)

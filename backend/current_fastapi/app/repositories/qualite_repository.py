@@ -22,6 +22,7 @@ from app.services.metrology_status import (
     AmbiguousMetrologyPlanError,
     MetrologyPlanLinkError,
     SITUATION_RESULT_MISSING,
+    _as_bool,
     add_months,
     count_due,
     count_situation,
@@ -38,6 +39,48 @@ def _get_db():
 
 def _today() -> str:
     return date.today().isoformat()
+
+
+def _row_value(row, name, default=None):
+    if row is None or name not in row.keys():
+        return default
+    return row[name]
+
+
+def refresh_calculated_due_dates(con, plan_id: int, months: Optional[int]) -> int:
+    """Pose l'échéance calculée sur les opérations de la règle qui ne sont pas forcées.
+
+    Une date saisie à la main et une échéance venue de la source restent en place.
+    """
+    if months is None:
+        return 0
+    rows = con.execute(
+        """SELECT id, performed_on, valid_until, due_date_overridden, due_origin, import_batch
+           FROM qualite_metrology WHERE metrology_plan_id=?""",
+        [plan_id],
+    ).fetchall()
+    stamp = now_iso()
+    changed = 0
+    for row in rows:
+        if _as_bool(_row_value(row, "due_date_overridden", 0)):
+            continue
+        if str(_row_value(row, "due_origin") or "") == "source":
+            continue
+        current = str(_row_value(row, "valid_until") or "")[:10]
+        if _row_value(row, "import_batch") and current:
+            continue
+        performed = str(_row_value(row, "performed_on") or "")[:10]
+        computed = add_months(performed, int(months)) if performed else None
+        if not computed or computed == current:
+            continue
+        con.execute(
+            """UPDATE qualite_metrology
+               SET valid_until=?, due_date_overridden=0, override_reason=NULL, updated_at=?
+               WHERE id=?""",
+            [computed, stamp, row["id"]],
+        )
+        changed += 1
+    return changed
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -184,6 +227,8 @@ class EquipmentRepository:
     def update(self, uid: int, data: EquipmentUpdateSchema) -> Optional[EquipmentRecord]:
         fields = data.model_dump(exclude_unset=True)
         if not fields: return self.get(uid)
+        if "metrology_required" in fields:
+            fields["metrology_required"] = 1 if fields["metrology_required"] else 0
         fields["updated_at"] = datetime.now().isoformat()
         sets = ", ".join(f"{k}=?" for k in fields)
         con = _get_db()
@@ -426,13 +471,42 @@ class MetrologyRepository:
         fields = data.model_dump(exclude_unset=True)
         if not fields:
             return self.get(uid)
-        if "valid_until" in fields:
-            fields["due_date_overridden"] = 1
-        fields["updated_at"] = now_iso()
-        sets = ", ".join(f"{k}=?" for k in fields)
         con = _get_db()
-        con.execute(f"UPDATE qualite_metrology SET {sets} WHERE id=?", list(fields.values()) + [uid])
-        con.commit(); con.close()
+        try:
+            existing = con.execute(
+                "SELECT * FROM qualite_metrology WHERE id=?",
+                [uid],
+            ).fetchone()
+            if existing is None:
+                return None
+            if "valid_until" in fields and fields["valid_until"]:
+                fields["due_date_overridden"] = 1
+            elif "valid_until" in fields:
+                performed = fields.get("performed_on") or existing["performed_on"]
+                plan_id = existing["metrology_plan_id"]
+                months = None
+                if plan_id is not None:
+                    plan = con.execute(
+                        "SELECT periodicity_months FROM qualite_metrology_plan WHERE id=?",
+                        [plan_id],
+                    ).fetchone()
+                    if plan is not None:
+                        months = plan["periodicity_months"]
+                computed = None
+                if performed and months is not None:
+                    computed = add_months(str(performed)[:10], int(months))
+                fields["valid_until"] = computed
+                fields["due_date_overridden"] = 0
+                fields["override_reason"] = None
+            fields["updated_at"] = now_iso()
+            sets = ", ".join(f"{k}=?" for k in fields)
+            con.execute(
+                f"UPDATE qualite_metrology SET {sets} WHERE id=?",
+                list(fields.values()) + [uid],
+            )
+            con.commit()
+        finally:
+            con.close()
         return self.get(uid)
 
     def delete(self, uid: int) -> bool:
@@ -623,6 +697,8 @@ class MetrologyPlanRepository:
             con.close()
             return None
         con.execute(f"UPDATE qualite_metrology_plan SET {sets} WHERE id=?", list(fields.values()) + [uid])
+        if "periodicity_months" in fields and fields["periodicity_months"] is not None:
+            refresh_calculated_due_dates(con, uid, int(fields["periodicity_months"]))
         stays_active = fields["active"] if "active" in fields else existing["active"]
         if stays_active:
             con.execute(

@@ -419,7 +419,8 @@ export default function QualitePage() {
         equipment={formTarget || null}
         defaultLabo={queryLabo}
         pending={saveEquipment.isPending}
-        onClose={() => setFormTarget(undefined)}
+        error={saveEquipment.error?.message || ''}
+        onClose={() => { saveEquipment.reset(); setFormTarget(undefined) }}
         onSubmit={(payload) => saveEquipment.mutate(payload)}
       />
     </FichePageShell>

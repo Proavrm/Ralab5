@@ -8,6 +8,7 @@ import pytest
 from app.core.database import connect_db
 from app.models.qualite import (
     EquipmentCreateSchema,
+    EquipmentUpdateSchema,
     MetrologyCreateSchema,
     MetrologyPlanCreateSchema,
     MetrologyPlanUpdateSchema,
@@ -349,9 +350,47 @@ def test_blank_due_date_is_computed(db_path):
     created = MetrologyRepository().create(blank)
     assert created.valid_until == "2027-10-15"
     assert created.due_date_overridden is False
-    cleared = MetrologyRepository().update(created.uid, MetrologyUpdateSchema(valid_until=""))
-    assert cleared.valid_until is None
-    assert cleared.performed_on == "2026-10-15"
+    recomputed = MetrologyRepository().update(created.uid, MetrologyUpdateSchema(valid_until=""))
+    assert recomputed.valid_until == "2027-10-15"
+    assert recomputed.due_date_overridden is False
+    assert recomputed.performed_on == "2026-10-15"
+
+
+def test_saving_rule_months_fills_open_echeances_and_keeps_forced_dates(db_path):
+    equipment = EquipmentRepository().create(EquipmentCreateSchema(code="CMP", label="Comparateur"))
+    plan = MetrologyPlanRepository().create(equipment.uid, MetrologyPlanCreateSchema(
+        control_type="Étalonnage",
+    ))
+    open_operation = MetrologyRepository().create(MetrologyCreateSchema(
+        equipment_id=equipment.uid,
+        control_type="Étalonnage",
+        metrology_plan_id=plan.uid,
+        performed_on="2025-07-08",
+    ))
+    forced = MetrologyRepository().create(MetrologyCreateSchema(
+        equipment_id=equipment.uid,
+        control_type="Étalonnage",
+        metrology_plan_id=plan.uid,
+        performed_on="2024-07-11",
+        valid_until="2030-01-01",
+    ))
+    assert open_operation.valid_until is None
+    assert forced.due_date_overridden is True
+
+    MetrologyPlanRepository().update(plan.uid, MetrologyPlanUpdateSchema(periodicity_months=12))
+
+    refreshed = MetrologyRepository().get(open_operation.uid)
+    kept = MetrologyRepository().get(forced.uid)
+    assert refreshed.valid_until == "2026-07-08"
+    assert refreshed.due_date_overridden is False
+    assert kept.valid_until == "2030-01-01"
+    assert kept.due_date_overridden is True
+
+    MetrologyPlanRepository().update(plan.uid, MetrologyPlanUpdateSchema(periodicity_months=24))
+    moved = MetrologyRepository().get(open_operation.uid)
+    still_forced = MetrologyRepository().get(forced.uid)
+    assert moved.valid_until == "2027-07-08"
+    assert still_forced.valid_until == "2030-01-01"
 
 
 def test_historical_attachment_stays_unambiguous(db_path):
@@ -590,6 +629,37 @@ def test_qualify_changes_only_the_chosen_fields(db_path):
     assert fresh.notes == "garder"
     assert fresh.status == "En service"
     assert fresh.label == "Série"
+
+
+def test_equipment_update_stores_metrology_required_as_integer(db_path):
+    equipment = EquipmentRepository().create(EquipmentCreateSchema(
+        code="EQ-BOOL",
+        label="Équipement",
+        metrology_required=False,
+    ))
+    enabled = EquipmentRepository().update(
+        equipment.uid,
+        EquipmentUpdateSchema(metrology_required=True, label="Équipement suivi"),
+    )
+    assert enabled is not None
+    assert enabled.metrology_required is True
+    assert enabled.label == "Équipement suivi"
+    disabled = EquipmentRepository().update(
+        equipment.uid,
+        EquipmentUpdateSchema(metrology_required=False),
+    )
+    assert disabled is not None
+    assert disabled.metrology_required is False
+    conn = connect_db()
+    try:
+        stored = conn.execute(
+            "SELECT metrology_required FROM qualite_equipment WHERE id=?",
+            [equipment.uid],
+        ).fetchone()["metrology_required"]
+    finally:
+        conn.close()
+    assert stored in (0, False)
+    assert int(stored) == 0
 
 
 def test_out_of_service_plan_without_operation_is_sans_controle_on_the_full_park(db_path):

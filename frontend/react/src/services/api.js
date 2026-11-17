@@ -963,6 +963,8 @@ export const qualiteApi = {
       updateEdition: (id, editionId, data) => api.put(`/qualite/normes/${Number(id)}/editions/${Number(editionId)}`, data),
       createAlias: (id, data) => api.post(`/qualite/normes/${Number(id)}/aliases`, data),
       deleteAlias: (id, aliasId) => api.delete(`/qualite/normes/${Number(id)}/aliases/${Number(aliasId)}`),
+      remove: (id) => api.delete(`/qualite/normes/${Number(id)}`),
+      removeDocument: (id, documentId) => api.delete(`/qualite/normes/${Number(id)}/documents/${Number(documentId)}`),
       previewExcel: (file) => {
           const form = new FormData()
           form.append('file', file)

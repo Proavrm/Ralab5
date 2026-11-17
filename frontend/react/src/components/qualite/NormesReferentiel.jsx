@@ -3,6 +3,7 @@
  * Le statut déclaré du fichier reste distinct du statut normatif vérifié.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { buildPathWithReturnTo } from '@/lib/detailNavigation'
@@ -90,6 +91,11 @@ const DOCUMENT_LABELS = {
   adresse_incorrecte: 'Adresse incorrecte',
   indisponible: 'Indisponible',
   depot_disponible: 'PDF déposé',
+}
+
+function hasDepositedPdf(row) {
+  if ((row?.documents || []).some((item) => item.origin === 'depot')) return true
+  return Boolean(row?.document_depot_available) || (row?.document_depot_names || []).length > 0
 }
 
 function documentText(row) {
@@ -564,6 +570,21 @@ function sameText(left, right) {
   return String(left || '').trim().localeCompare(String(right || '').trim(), 'fr', { sensitivity: 'accent' }) === 0
 }
 
+function uniqueTexts(values) {
+  const seen = new Set()
+  const result = []
+  values.forEach((value) => {
+    const text = String(value ?? '').replace(/\s+/g, ' ').trim()
+    if (!text) return
+    const key = text.toLocaleLowerCase('fr')
+    if (seen.has(key)) return
+    seen.add(key)
+    result.push(text)
+  })
+  result.sort((left, right) => left.localeCompare(right, 'fr', { sensitivity: 'base' }))
+  return result
+}
+
 function latestConfirmedVerification(row) {
   return (row?.suivi_journal || []).find((item) => item.operation === 'Vérification') || null
 }
@@ -586,7 +607,64 @@ function FormGroup({ label, children, full }) {
   )
 }
 
-export default function NormesReferentiel() {
+function SuggestInput({ value, onChange, options = [], className, placeholder, type }) {
+  const anchor = useRef(null)
+  const [open, setOpen] = useState(false)
+  const [box, setBox] = useState(null)
+  const query = String(value ?? '').trim().toLocaleLowerCase('fr')
+  const matches = (query
+    ? options.filter((item) => {
+      const key = item.toLocaleLowerCase('fr')
+      return key.includes(query) && key !== query
+    })
+    : options
+  ).slice(0, 8)
+
+  function place() {
+    const rect = anchor.current?.getBoundingClientRect()
+    if (!rect) return
+    setBox({ left: rect.left, top: rect.bottom + 4, width: Math.max(rect.width, 180) })
+  }
+
+  return (
+    <div ref={anchor} className={className}>
+      <Input
+        type={type}
+        value={value}
+        placeholder={placeholder}
+        autoComplete="off"
+        onFocus={() => { place(); setOpen(true) }}
+        onChange={(event) => { onChange(event); place(); setOpen(true) }}
+        onBlur={() => window.setTimeout(() => setOpen(false), 160)}
+      />
+      {open && matches.length > 0 && box && createPortal(
+        <ul
+          className="fixed z-[80] max-h-48 overflow-auto rounded border border-border bg-surface shadow-lg"
+          style={{ left: box.left, top: box.top, width: box.width }}
+        >
+          {matches.map((item) => (
+            <li key={item}>
+              <button
+                type="button"
+                className="block w-full truncate px-2 py-1 text-left text-sm hover:bg-bg"
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  onChange({ target: { value: item } })
+                  setOpen(false)
+                }}
+              >
+                {item}
+              </button>
+            </li>
+          ))}
+        </ul>,
+        document.body,
+      )}
+    </div>
+  )
+}
+
+function NormeFiche({ normeId, onClose, onOpen, showList = false }) {
   const qc = useQueryClient()
   const [search, setSearch] = useState('')
   const [includeHistory, setIncludeHistory] = useState(false)
@@ -621,7 +699,8 @@ export default function NormesReferentiel() {
   const [sort, setSort] = useState({ key: 'nf', direction: 'asc' })
   const [columnWidths, setColumnWidths] = useState(loadColumnWidths)
   const columnResizeRef = useRef(null)
-  const [selectedId, setSelectedId] = useState(null)
+  const [selectedId, setSelectedId] = useState(normeId)
+  useEffect(() => { setSelectedId(normeId) }, [normeId])
   const [familiesOpen, setFamiliesOpen] = useState(false)
   const [editionId, setEditionId] = useState(null)
   const [normModal, setNormModal] = useState(null)
@@ -689,11 +768,10 @@ export default function NormesReferentiel() {
     setDepositFile(file)
   }
 
-  async function openDepositedDocument(item, download) {
+  async function openDepositedDocument(item) {
     if (!selected?.uid) return
     const token = window.localStorage.getItem('ralab_token')
-    const query = download ? '?telechargement=1' : ''
-    const response = await fetch(`/api/qualite/normes/${selected.uid}/documents/${item.uid}/fichier${query}`, {
+    const response = await fetch(`/api/qualite/normes/${selected.uid}/documents/${item.uid}/fichier?telechargement=1`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       credentials: 'same-origin',
     })
@@ -704,14 +782,10 @@ export default function NormesReferentiel() {
     }
     const blob = await response.blob()
     const url = URL.createObjectURL(blob)
-    if (download) {
-      const link = window.document.createElement('a')
-      link.href = url
-      link.download = item.file_name || 'norme.pdf'
-      link.click()
-    } else {
-      window.open(url, '_blank', 'noopener')
-    }
+    const link = window.document.createElement('a')
+    link.href = url
+    link.download = item.file_name || 'norme.pdf'
+    link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 60000)
   }
 
@@ -743,10 +817,46 @@ export default function NormesReferentiel() {
   const familles = Array.isArray(famillesQuery.data) ? famillesQuery.data : []
   const parentFamilies = familles.filter((item) => !item.parent_code)
   const subfamilies = familles.filter((item) => item.parent_code && (!familyCode || item.parent_code === familyCode))
-  const categories = useMemo(() => {
-    const values = new Set(rows.map((row) => row.technical_family).filter(Boolean))
-    return [...values].sort((left, right) => left.localeCompare(right, 'fr'))
-  }, [rows])
+  const known = useMemo(() => {
+    const editions = rows.flatMap((row) => row.editions || [])
+    const journal = selected?.suivi_journal || []
+    const verifications = selected?.verifications || []
+    return {
+      search: uniqueTexts(rows.flatMap((row) => [row.canonical_code, row.title])),
+      references: uniqueTexts([
+        ...rows.map((row) => row.canonical_code),
+        ...rows.flatMap((row) => (row.aliases || []).map((alias) => alias.reference)),
+        ...editions.map((edition) => edition.replacement_reference),
+      ]),
+      titles: uniqueTexts([
+        ...rows.map((row) => row.title),
+        ...editions.map((edition) => edition.designation),
+      ]),
+      issuers: uniqueTexts(rows.map((row) => row.issuer)),
+      categories: uniqueTexts([
+        ...rows.map((row) => row.technical_family),
+        ...editions.map((edition) => edition.category),
+      ]),
+      classes: uniqueTexts(editions.map((edition) => edition.classification_code)),
+      documentary: uniqueTexts(editions.map((edition) => edition.documentary_class)),
+      versions: uniqueTexts(editions.map((edition) => edition.version_label)),
+      indexes: uniqueTexts(editions.flatMap((edition) => [edition.european_index, edition.french_index])),
+      sources: uniqueTexts([
+        ...journal.map((item) => item.source),
+        ...verifications.map((item) => item.source_name),
+      ]),
+      people: uniqueTexts([
+        ...journal.map((item) => item.actor),
+        ...verifications.map((item) => item.verified_by),
+      ]),
+      links: uniqueTexts([
+        ...journal.map((item) => item.source_link),
+        ...verifications
+          .map((item) => item.source_url)
+          .filter((url) => url && url !== 'manuel' && !String(url).startsWith('suivi:')),
+      ]),
+    }
+  }, [rows, selected])
 
   const visibleRows = useMemo(() => {
     const filtered = rows.filter((row) => {
@@ -851,7 +961,10 @@ export default function NormesReferentiel() {
       refresh()
       setNormModal(null)
       setFormError(result.pathError || '')
-      if (result.saved?.uid) setSelectedId(result.saved.uid)
+      if (result.saved?.uid) {
+        setSelectedId(result.saved.uid)
+        onOpen?.(result.saved.uid)
+      }
     },
     onError: (error) => setFormError(error.message || 'Enregistrement impossible'),
   })
@@ -884,6 +997,7 @@ export default function NormesReferentiel() {
     mutationFn: ({ file, editionId }) => qualiteApi.normes.deposit(selected.uid, file, editionId),
     onSuccess: () => {
       refresh()
+      setDepositFormOpen(false)
       setDepositFile(null)
       setDepositInputKey((current) => current + 1)
       setDocumentEditionId('')
@@ -907,6 +1021,41 @@ export default function NormesReferentiel() {
     mutationFn: (aliasId) => qualiteApi.normes.deleteAlias(selected.uid, aliasId),
     onSuccess: () => refresh(),
   })
+
+  const deleteDocument = useMutation({
+    mutationFn: (documentId) => qualiteApi.normes.removeDocument(selected.uid, documentId),
+    onSuccess: () => {
+      refresh()
+      setFormError('')
+    },
+    onError: (error) => setFormError(error.message || 'Suppression du document impossible'),
+  })
+
+  function askDeleteDocument(item) {
+    const name = item.file_name || item.label || 'ce PDF'
+    if (!window.confirm(`Supprimer le document ${name} ?\n\nLa norme reste dans le registre.`)) return
+    deleteDocument.mutate(item.uid)
+  }
+
+  const deleteNorm = useMutation({
+    mutationFn: () => qualiteApi.normes.remove(selected.uid),
+    onSuccess: () => {
+      onClose?.()
+      refresh()
+      setFormError('')
+    },
+    onError: (error) => setFormError(error.message || 'Suppression impossible'),
+  })
+
+  function askDeleteNorm() {
+    if (!selected?.uid) return
+    const code = selected.canonical_code || 'cette norme'
+    const accepted = window.confirm(
+      `Supprimer la norme ${code} ?\n\nSes éditions et les PDF déposés pour cette norme seront retirés. Les essais ne sont pas supprimés.`
+    )
+    if (!accepted) return
+    deleteNorm.mutate()
+  }
 
   const saveFamilles = useMutation({
     mutationFn: (codes) => qualiteApi.normes.setFamilles(selected.uid, codes),
@@ -1064,14 +1213,20 @@ export default function NormesReferentiel() {
   })
   const lines = sourceLines(selectedEdition)
 
+  function chooseNorm(uid) {
+    if (onOpen) onOpen(uid)
+    else setSelectedId(uid)
+  }
+
   return (
-    <div className="flex flex-1 overflow-hidden min-h-0 flex-col xl:flex-row">
-      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+    <div className={showList ? 'flex flex-1 overflow-hidden min-h-0 flex-col xl:flex-row' : 'flex h-full min-h-0 w-full flex-col'}>
+      {showList && <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
         <div className="flex items-center gap-2 px-4 py-2.5 bg-surface border-b border-border shrink-0 flex-wrap">
-          <Input
+          <SuggestInput
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="EN, NF, désignation, classement…"
+            options={known.search}
             className="w-[240px] max-w-full"
           />
           <Select value={familyCode} onChange={(event) => { setFamilyCode(event.target.value); setSubfamilyCode('') }} className="text-sm max-w-[200px]">
@@ -1142,6 +1297,7 @@ export default function NormesReferentiel() {
             Inclure l&apos;historique
           </label>
           <span className="text-xs text-text-muted">{visibleRows.length} / {rows.length}</span>
+          <span className="text-[11px] text-[#1f7a4d]">Ligne verte : PDF déposé</span>
           <Button size="sm" variant="primary" className="ml-auto" onClick={openCreateNorm}>+ Norme</Button>
         </div>
 
@@ -1183,7 +1339,7 @@ export default function NormesReferentiel() {
           </div>
         )}
 
-        <div className="flex-1 overflow-auto border-l border-border pl-4">
+        <div className="flex-1 min-h-0 overflow-auto border-l border-border pl-4">
           <table className="border-collapse text-sm" style={{ width: tableWidth, minWidth: tableWidth, tableLayout: 'fixed' }}>
             <colgroup>
               {COLUMNS.map((column) => (
@@ -1231,17 +1387,19 @@ export default function NormesReferentiel() {
                 <tr><td colSpan={COLUMNS.length} className="text-center py-12 text-text-muted text-xs">{normesQuery.isLoading ? 'Chargement…' : 'Aucune norme'}</td></tr>
               ) : visibleRows.map((row) => {
                 const edition = shownEdition(row)
+                const hasPdf = hasDepositedPdf(row)
                 return (
                 <tr
                   key={row.uid}
-                  onClick={() => setSelectedId(row.uid)}
+                  onClick={() => chooseNorm(row.uid)}
                   role="button"
                   tabIndex={0}
                   aria-label={row.canonical_code}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') setSelectedId(row.uid)
+                    if (event.key === 'Enter' || event.key === ' ') chooseNorm(row.uid)
                   }}
-                  className={`border-b border-border cursor-pointer transition-colors ${selectedId === row.uid ? 'bg-[#eeeffe]' : 'hover:bg-bg'}`}
+                  title={hasPdf ? 'PDF déposé dans RaLab5' : undefined}
+                  className={`border-b border-border cursor-pointer transition-colors ${hasPdf ? 'shadow-[inset_3px_0_0_#1f7a4d]' : ''} ${selectedId === row.uid ? 'bg-[#eeeffe]' : hasPdf ? 'bg-[#e7f6ee] hover:bg-[#d9f0e3]' : 'hover:bg-bg'}`}
                 >
                   <td className="px-2 py-2 text-[12px]"><div className="truncate" title={edition?.european_index || ''}>{edition?.european_index || '—'}</div></td>
                   <td className="px-2 py-2 text-[12px]"><div className="truncate" title={edition?.french_index || ''}>{edition?.french_index || '—'}</div></td>
@@ -1284,25 +1442,37 @@ export default function NormesReferentiel() {
             </tbody>
           </table>
         </div>
-      </div>
+      </div>}
 
       {selected && (
-        <div className="xl:w-[440px] xl:min-w-[380px] max-h-[55vh] xl:max-h-none border-t xl:border-t-0 xl:border-l border-border bg-surface flex flex-col overflow-y-auto shrink-0">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0 sticky top-0 bg-surface z-10">
-            <span className="text-xs font-medium text-text-muted uppercase tracking-wide">Fiche norme</span>
-            <button type="button" onClick={() => setSelectedId(null)} className="text-text-muted hover:text-text text-lg leading-none">×</button>
-          </div>
-          <div key={selected.uid} className="p-4 flex flex-col gap-3">
-            <div>
+        <div className="xl:w-[440px] xl:min-w-[380px] min-h-0 max-h-[40vh] xl:max-h-none border-t xl:border-t-0 xl:border-l border-border bg-surface flex flex-col overflow-y-auto shrink-0">
+          <div className="shrink-0 sticky top-0 bg-surface z-10 border-b border-border">
+            <div className="flex items-center justify-between px-4 pt-3">
+              <span className="text-xs font-medium text-text-muted uppercase tracking-wide">Fiche norme</span>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={askDeleteNorm}
+                  disabled={deleteNorm.isPending}
+                  className="text-xs text-text-muted hover:text-danger disabled:opacity-50"
+                >
+                  Supprimer
+                </button>
+                <button type="button" onClick={() => onClose?.()} className="text-text-muted hover:text-text text-lg leading-none">×</button>
+              </div>
+            </div>
+            <div className="px-4 pt-1 pb-3">
               <div className="text-nge text-[16px] font-bold leading-tight">{selected.canonical_code}</div>
               {shownEdition(selected)?.european_index && shownEdition(selected)?.french_index && !sameText(shownEdition(selected).european_index, shownEdition(selected).french_index) && (
                 <p className="text-[12px] text-text-muted mt-1">EN {shownEdition(selected).european_index} · NF {shownEdition(selected).french_index}</p>
               )}
               <div className="text-[14px] font-semibold mt-1">{editionDesignation(selected, shownEdition(selected))}</div>
-              {shownEdition(selected)?.objet && (
-                <p className="text-[12px] text-text mt-1 whitespace-pre-wrap break-words">{shownEdition(selected).objet}</p>
-              )}
             </div>
+          </div>
+          <div key={selected.uid} className="p-4 flex flex-col gap-3">
+            {shownEdition(selected)?.objet && (
+              <p className="text-[12px] text-text whitespace-pre-wrap break-words">{shownEdition(selected).objet}</p>
+            )}
 
             <Section title="Identification" action={<Button size="sm" onClick={openEditNorm}>Modifier</Button>}>
               {selected.reference_role && selected.reference_role !== 'norme' && (
@@ -1358,77 +1528,6 @@ export default function NormesReferentiel() {
               })()}
             </Section>
 
-            <Section title="Situation normative">
-              <div className="grid grid-cols-1 gap-1 mb-2">
-                <Field label="Dernière édition connue" value={editionCaption(latestKnownEdition(selected))} />
-                <Field label="Statut officiel" value={officialStatusText(selected)} />
-                <Field label="Édition de référence entreprise" value={labEdition(selected) ? editionCaption(labEdition(selected)) : 'Non définie'} />
-              </div>
-              {selected.edition_alignment === 'differente' && (
-                <p className="text-[12px] mb-2">Édition de référence différente de la dernière édition connue</p>
-              )}
-              {selected.edition_alignment === 'reference_absente' && (
-                <p className="text-[11px] text-text-muted mb-2">Édition de référence entreprise non définie. La dernière édition connue reste affichée.</p>
-              )}
-              {selected.edition_alignment === 'derniere_absente' && (
-                <p className="text-[11px] text-text-muted mb-2">Dernière édition connue non renseignée. Ce n&apos;est pas une différence entre éditions.</p>
-              )}
-              {selected.edition_alignment === 'absente' && (
-                <p className="text-[11px] text-text-muted mb-2">Dernière édition connue et édition de référence entreprise non renseignées.</p>
-              )}
-              {selected.reference_decision_needed && (
-                <p className="text-[12px] font-medium mb-2">Mise à jour de la référence entreprise à examiner</p>
-              )}
-              {decisionFor === 'situation' ? (
-                <div className="flex flex-col gap-2">
-                  <FormGroup label="Nouvelle édition">
-                    <Select value={decisionEditionId} onChange={(event) => setDecisionEditionId(event.target.value)} className="text-sm">
-                      <option value="">Choisir</option>
-                      {(selected.editions || []).map((edition) => (
-                        <option key={edition.uid} value={edition.uid}>{editionCaption(edition)}</option>
-                      ))}
-                    </Select>
-                  </FormGroup>
-                  <Field label="Édition précédente" value={labEdition(selected) ? editionCaption(labEdition(selected)) : 'Non définie'} />
-                  <FormGroup label="Date de la décision">
-                    <Input type="date" value={decisionDate} onChange={(event) => setDecisionDate(event.target.value)} />
-                  </FormGroup>
-                  <FormGroup label="Responsable">
-                    <Input value={decisionBy} onChange={(event) => setDecisionBy(event.target.value)} />
-                  </FormGroup>
-                  <FormGroup label="Motif ou observations">
-                    <Input value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} />
-                  </FormGroup>
-                  <div className="flex gap-2">
-                    <Button size="sm" onClick={() => setDecisionFor(null)}>Annuler</Button>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      disabled={saveReference.isPending || !decisionBy.trim() || !decisionDate || !decisionEditionId}
-                      onClick={() => {
-                        if (!window.confirm('Enregistrer cette édition comme référence entreprise ?')) return
-                        saveReference.mutate({
-                          edition_id: Number(decisionEditionId),
-                          decided_by: decisionBy.trim(),
-                          observations: decisionNote.trim() || null,
-                          decided_at: decisionDate,
-                        })
-                      }}
-                    >
-                      Enregistrer la décision
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <Button size="sm" onClick={() => {
-                  setDecisionFor('situation')
-                  setDecisionEditionId(String(selected.proposed_edition_id || labEdition(selected)?.uid || latestKnownEdition(selected)?.uid || ''))
-                }}>
-                  Définir comme édition de référence entreprise
-                </Button>
-              )}
-            </Section>
-
             <Section title="Veille normative">
               {latestConfirmedVerification(selected) ? (
                 <div className="grid grid-cols-1 gap-1">
@@ -1464,20 +1563,20 @@ export default function NormesReferentiel() {
                   </Select>
                 </FormGroup>
                 <FormGroup label="Source de vérification">
-                  <Input value={verifySource} onChange={(event) => setVerifySource(event.target.value)} />
+                  <SuggestInput value={verifySource} options={known.sources} onChange={(event) => setVerifySource(event.target.value)} />
                 </FormGroup>
                 <FormGroup label="Lien de la source">
-                  <Input value={verifyLink} onChange={(event) => setVerifyLink(event.target.value)} />
+                  <SuggestInput value={verifyLink} options={known.links} onChange={(event) => setVerifyLink(event.target.value)} />
                 </FormGroup>
                 <FormGroup label="Date de vérification">
                   <Input type="date" value={verifyDate} onChange={(event) => setVerifyDate(event.target.value)} />
                 </FormGroup>
                 <FormGroup label="Vérifié par">
-                  <Input value={verifyBy} onChange={(event) => setVerifyBy(event.target.value)} />
+                  <SuggestInput value={verifyBy} options={known.people} onChange={(event) => setVerifyBy(event.target.value)} />
                 </FormGroup>
                 {verifyStatus === 'remplacee' && (
                   <FormGroup label="Référence de remplacement" full>
-                    <Input value={verifyReplacement} onChange={(event) => setVerifyReplacement(event.target.value)} />
+                    <SuggestInput value={verifyReplacement} options={known.references} onChange={(event) => setVerifyReplacement(event.target.value)} />
                   </FormGroup>
                 )}
                 <FormGroup label="Observations" full>
@@ -1554,6 +1653,77 @@ export default function NormesReferentiel() {
               )}
             </Section>
 
+            <Section title="Situation normative">
+              <div className="grid grid-cols-1 gap-1 mb-2">
+                <Field label="Dernière édition connue" value={editionCaption(latestKnownEdition(selected))} />
+                <Field label="Statut officiel" value={officialStatusText(selected)} />
+                <Field label="Édition de référence entreprise" value={labEdition(selected) ? editionCaption(labEdition(selected)) : 'Non définie'} />
+              </div>
+              {selected.edition_alignment === 'differente' && (
+                <p className="text-[12px] mb-2">Édition de référence différente de la dernière édition connue</p>
+              )}
+              {selected.edition_alignment === 'reference_absente' && (
+                <p className="text-[11px] text-text-muted mb-2">Édition de référence entreprise non définie. La dernière édition connue reste affichée.</p>
+              )}
+              {selected.edition_alignment === 'derniere_absente' && (
+                <p className="text-[11px] text-text-muted mb-2">Dernière édition connue non renseignée. Ce n&apos;est pas une différence entre éditions.</p>
+              )}
+              {selected.edition_alignment === 'absente' && (
+                <p className="text-[11px] text-text-muted mb-2">Dernière édition connue et édition de référence entreprise non renseignées.</p>
+              )}
+              {selected.reference_decision_needed && (
+                <p className="text-[12px] font-medium mb-2">Mise à jour de la référence entreprise à examiner</p>
+              )}
+              {decisionFor === 'situation' ? (
+                <div className="flex flex-col gap-2">
+                  <FormGroup label="Nouvelle édition">
+                    <Select value={decisionEditionId} onChange={(event) => setDecisionEditionId(event.target.value)} className="text-sm">
+                      <option value="">Choisir</option>
+                      {(selected.editions || []).map((edition) => (
+                        <option key={edition.uid} value={edition.uid}>{editionCaption(edition)}</option>
+                      ))}
+                    </Select>
+                  </FormGroup>
+                  <Field label="Édition précédente" value={labEdition(selected) ? editionCaption(labEdition(selected)) : 'Non définie'} />
+                  <FormGroup label="Date de la décision">
+                    <Input type="date" value={decisionDate} onChange={(event) => setDecisionDate(event.target.value)} />
+                  </FormGroup>
+                  <FormGroup label="Responsable">
+                    <SuggestInput value={decisionBy} options={known.people} onChange={(event) => setDecisionBy(event.target.value)} />
+                  </FormGroup>
+                  <FormGroup label="Motif ou observations">
+                    <Input value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} />
+                  </FormGroup>
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={() => setDecisionFor(null)}>Annuler</Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={saveReference.isPending || !decisionBy.trim() || !decisionDate || !decisionEditionId}
+                      onClick={() => {
+                        if (!window.confirm('Enregistrer cette édition comme référence entreprise ?')) return
+                        saveReference.mutate({
+                          edition_id: Number(decisionEditionId),
+                          decided_by: decisionBy.trim(),
+                          observations: decisionNote.trim() || null,
+                          decided_at: decisionDate,
+                        })
+                      }}
+                    >
+                      Enregistrer la décision
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button size="sm" onClick={() => {
+                  setDecisionFor('situation')
+                  setDecisionEditionId(String(selected.proposed_edition_id || labEdition(selected)?.uid || latestKnownEdition(selected)?.uid || ''))
+                }}>
+                  Définir comme édition de référence entreprise
+                </Button>
+              )}
+            </Section>
+
             <Section title="Documents associés">
               {(() => {
                 const documents = selected.documents || []
@@ -1574,7 +1744,7 @@ export default function NormesReferentiel() {
                       <p className="text-[12px] text-text-muted mb-2">Aucun document référencé.</p>
                     )}
                     {deposited.length > 0 && (
-                      <p className="text-[11px] text-text-muted mb-2">PDF déposé dans RaLab5. Le dépôt ne confirme pas la validité officielle de l&apos;édition.</p>
+                      <p className="text-[11px] text-text-muted mb-2">PDF déposé dans RaLab5. Consulter et Télécharger enregistrent le fichier PDF, sans ouvrir une page du navigateur. Le dépôt ne confirme pas la validité officielle de l&apos;édition.</p>
                     )}
                     <ul className="flex flex-col gap-2">
                       {deposited.map((item) => (
@@ -1583,8 +1753,9 @@ export default function NormesReferentiel() {
                           {editionText(item) && <div className="text-text-muted">Édition {editionText(item)}</div>}
                           <div className="text-text-muted">{DOCUMENT_LABELS[item.verification_status] || 'PDF déposé'}</div>
                           <div className="mt-1 flex flex-wrap gap-1">
-                            <Button size="sm" onClick={() => openDepositedDocument(item, false)}>Consulter</Button>
-                            <Button size="sm" onClick={() => openDepositedDocument(item, true)}>Télécharger</Button>
+                            <Button size="sm" onClick={() => openDepositedDocument(item)}>Consulter</Button>
+                            <Button size="sm" onClick={() => openDepositedDocument(item)}>Télécharger</Button>
+                            <Button size="sm" disabled={deleteDocument.isPending} onClick={() => askDeleteDocument(item)}>Supprimer</Button>
                           </div>
                         </li>
                       ))}
@@ -1619,7 +1790,7 @@ export default function NormesReferentiel() {
                 )
               })()}
               {copyNotice && <p className="mt-2 text-[12px] break-all">{copyNotice}</p>}
-              {!depositFormOpen ? (
+              {hasDepositedPdf(selected) ? null : !depositFormOpen ? (
                 <Button size="sm" className="mt-2" onClick={() => setDepositFormOpen(true)}>Déposer un PDF</Button>
               ) : (
               <div className="mt-3 flex flex-col gap-2">
@@ -1735,7 +1906,7 @@ export default function NormesReferentiel() {
               ) : (
                 <div className="mt-2">
                   <div className="flex gap-1">
-                    <Input value={aliasReference} onChange={(event) => setAliasReference(event.target.value)} placeholder="Autre graphie" className="flex-1" />
+                    <SuggestInput value={aliasReference} options={known.references} onChange={(event) => setAliasReference(event.target.value)} placeholder="Autre graphie" className="flex-1" />
                     <Select value={aliasOrigin} onChange={(event) => setAliasOrigin(event.target.value)} className="text-sm">
                       <option value="manuel">Saisie</option>
                       <option value="autre">Autre</option>
@@ -1837,19 +2008,16 @@ export default function NormesReferentiel() {
           <>
             <div className="grid grid-cols-2 gap-3">
               <FormGroup label="Référence principale *">
-                <Input value={normModal.canonical_code} onChange={(event) => setNormModal({ ...normModal, canonical_code: event.target.value })} />
+                <SuggestInput value={normModal.canonical_code} options={known.references} onChange={(event) => setNormModal({ ...normModal, canonical_code: event.target.value })} />
               </FormGroup>
               <FormGroup label="Catégorie">
-                <Input value={normModal.technical_family} onChange={(event) => setNormModal({ ...normModal, technical_family: event.target.value })} list="norme-categories" />
-                <datalist id="norme-categories">
-                  {categories.map((item) => <option key={item} value={item} />)}
-                </datalist>
+                <SuggestInput value={normModal.technical_family} options={known.categories} onChange={(event) => setNormModal({ ...normModal, technical_family: event.target.value })} />
               </FormGroup>
               <FormGroup label="Désignation *" full>
-                <Input value={normModal.title} onChange={(event) => setNormModal({ ...normModal, title: event.target.value })} />
+                <SuggestInput value={normModal.title} options={known.titles} onChange={(event) => setNormModal({ ...normModal, title: event.target.value })} />
               </FormGroup>
               <FormGroup label="Organisme, si connu">
-                <Input value={normModal.issuer} onChange={(event) => setNormModal({ ...normModal, issuer: event.target.value })} placeholder="Non renseigné" />
+                <SuggestInput value={normModal.issuer} options={known.issuers} onChange={(event) => setNormModal({ ...normModal, issuer: event.target.value })} placeholder="Non renseigné" />
               </FormGroup>
               <FormGroup label="Liste COBAZ">
                 <label className="flex items-center gap-2 text-sm mt-2">
@@ -1857,10 +2025,12 @@ export default function NormesReferentiel() {
                   Présente dans la liste COBAZ
                 </label>
               </FormGroup>
-              <FormGroup label="PDF, si disponible" full>
-                <input type="file" accept="application/pdf,.pdf" className="text-[12px]" onChange={(event) => setNormModal({ ...normModal, deposit_file: event.target.files?.[0] || null })} />
-                {normModal.deposit_file && <span className="text-[11px] text-text-muted">{normModal.deposit_file.name}</span>}
-              </FormGroup>
+              {(!normModal.uid || !hasDepositedPdf(selected)) && (
+                <FormGroup label="PDF, si disponible" full>
+                  <input type="file" accept="application/pdf,.pdf" className="text-[12px]" onChange={(event) => setNormModal({ ...normModal, deposit_file: event.target.files?.[0] || null })} />
+                  {normModal.deposit_file && <span className="text-[11px] text-text-muted">{normModal.deposit_file.name}</span>}
+                </FormGroup>
+              )}
             </div>
             {formError && <p className="text-[12px] text-danger pt-2">{formError}</p>}
             <div className="flex justify-end gap-2 pt-3">
@@ -1876,7 +2046,7 @@ export default function NormesReferentiel() {
           <>
             <div className="grid grid-cols-2 gap-3">
               <FormGroup label="Version / Édition">
-                <Input value={editionModal.version_label} onChange={(event) => setEditionModal({ ...editionModal, version_label: event.target.value })} placeholder="Laisser vide si inconnue" />
+                <SuggestInput value={editionModal.version_label} options={known.versions} onChange={(event) => setEditionModal({ ...editionModal, version_label: event.target.value })} placeholder="Laisser vide si inconnue" />
               </FormGroup>
               <FormGroup label="Date de publication">
                 <Input type="date" value={editionModal.issue_date || ''} onChange={(event) => setEditionModal({ ...editionModal, issue_date: event.target.value })} />
@@ -1893,16 +2063,16 @@ export default function NormesReferentiel() {
                 </Select>
               </FormGroup>
               <FormGroup label="Indice européen">
-                <Input value={editionModal.european_index} onChange={(event) => setEditionModal({ ...editionModal, european_index: event.target.value })} />
+                <SuggestInput value={editionModal.european_index} options={known.indexes} onChange={(event) => setEditionModal({ ...editionModal, european_index: event.target.value })} />
               </FormGroup>
               <FormGroup label="Indice français">
-                <Input value={editionModal.french_index} onChange={(event) => setEditionModal({ ...editionModal, french_index: event.target.value })} />
+                <SuggestInput value={editionModal.french_index} options={known.indexes} onChange={(event) => setEditionModal({ ...editionModal, french_index: event.target.value })} />
               </FormGroup>
               <FormGroup label="Classement normatif">
-                <Input value={editionModal.classification_code} onChange={(event) => setEditionModal({ ...editionModal, classification_code: event.target.value })} />
+                <SuggestInput value={editionModal.classification_code} options={known.classes} onChange={(event) => setEditionModal({ ...editionModal, classification_code: event.target.value })} />
               </FormGroup>
               <FormGroup label="Classement documentaire">
-                <Input value={editionModal.documentary_class} onChange={(event) => setEditionModal({ ...editionModal, documentary_class: event.target.value })} />
+                <SuggestInput value={editionModal.documentary_class} options={known.documentary} onChange={(event) => setEditionModal({ ...editionModal, documentary_class: event.target.value })} />
               </FormGroup>
               <FormGroup label="Date de révision prévue">
                 <Input value={editionModal.review_project_date} onChange={(event) => setEditionModal({ ...editionModal, review_project_date: event.target.value })} placeholder="Texte ou date d'origine" />
@@ -1911,7 +2081,7 @@ export default function NormesReferentiel() {
                 <Input value={editionModal.cancellation_date_text} onChange={(event) => setEditionModal({ ...editionModal, cancellation_date_text: event.target.value })} placeholder="Texte d'origine" />
               </FormGroup>
               <FormGroup label="Référence de remplacement">
-                <Input value={editionModal.replacement_reference} onChange={(event) => setEditionModal({ ...editionModal, replacement_reference: event.target.value })} />
+                <SuggestInput value={editionModal.replacement_reference} options={known.references} onChange={(event) => setEditionModal({ ...editionModal, replacement_reference: event.target.value })} />
               </FormGroup>
               <FormGroup label="Date de remplacement">
                 <Input value={editionModal.replacement_date_text} onChange={(event) => setEditionModal({ ...editionModal, replacement_date_text: event.target.value })} placeholder="Texte d'origine" />
@@ -1925,10 +2095,10 @@ export default function NormesReferentiel() {
                 </Select>
               </FormGroup>
               <FormGroup label="Désignation de l'édition" full>
-                <Input value={editionModal.designation} onChange={(event) => setEditionModal({ ...editionModal, designation: event.target.value })} />
+                <SuggestInput value={editionModal.designation} options={known.titles} onChange={(event) => setEditionModal({ ...editionModal, designation: event.target.value })} />
               </FormGroup>
               <FormGroup label="Catégorie d'origine">
-                <Input value={editionModal.category} onChange={(event) => setEditionModal({ ...editionModal, category: event.target.value })} />
+                <SuggestInput value={editionModal.category} options={known.categories} onChange={(event) => setEditionModal({ ...editionModal, category: event.target.value })} />
               </FormGroup>
               <FormGroup label="Objet" full>
                 <textarea value={editionModal.objet} onChange={(event) => setEditionModal({ ...editionModal, objet: event.target.value })} rows={2} className="w-full px-3 py-2 border border-border rounded text-sm bg-bg outline-none focus:border-nge resize-y" />
@@ -1936,10 +2106,12 @@ export default function NormesReferentiel() {
               <FormGroup label="Observations" full>
                 <textarea value={editionModal.notes} onChange={(event) => setEditionModal({ ...editionModal, notes: event.target.value })} rows={2} className="w-full px-3 py-2 border border-border rounded text-sm bg-bg outline-none focus:border-nge resize-y" />
               </FormGroup>
-              <FormGroup label="PDF de cette édition, si disponible" full>
-                <input type="file" accept="application/pdf,.pdf" className="text-[12px]" onChange={(event) => setEditionModal({ ...editionModal, deposit_file: event.target.files?.[0] || null })} />
-                {editionModal.deposit_file && <span className="text-[11px] text-text-muted">{editionModal.deposit_file.name}</span>}
-              </FormGroup>
+              {!hasDepositedPdf(selected) && (
+                <FormGroup label="PDF de cette édition, si disponible" full>
+                  <input type="file" accept="application/pdf,.pdf" className="text-[12px]" onChange={(event) => setEditionModal({ ...editionModal, deposit_file: event.target.files?.[0] || null })} />
+                  {editionModal.deposit_file && <span className="text-[11px] text-text-muted">{editionModal.deposit_file.name}</span>}
+                </FormGroup>
+              )}
               <FormGroup label="Texte d'origine (à jour / remplacement)" full>
                 <textarea value={editionModal.replacement_note} onChange={(event) => setEditionModal({ ...editionModal, replacement_note: event.target.value })} rows={2} className="w-full px-3 py-2 border border-border rounded text-sm bg-bg outline-none focus:border-nge resize-y" />
               </FormGroup>
@@ -1959,5 +2131,18 @@ export default function NormesReferentiel() {
         )}
       </Modal>
     </div>
+  )
+}
+
+export default function NormesReferentiel() {
+  const [selectedId, setSelectedId] = useState(null)
+
+  return (
+    <NormeFiche
+      showList
+      normeId={selectedId}
+      onOpen={setSelectedId}
+      onClose={() => setSelectedId(null)}
+    />
   )
 }

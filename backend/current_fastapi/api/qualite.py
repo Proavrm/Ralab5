@@ -1807,6 +1807,12 @@ def delete_norme_alias(uid: int, alias_id: int):
         raise HTTPException(404, "Référence alternative non trouvée")
 
 
+@router.delete("/normes/{uid}", status_code=204)
+def delete_norme(uid: int):
+    if not _normes.delete(uid):
+        raise HTTPException(404, "Norme non trouvée")
+
+
 @router.put("/normes/{uid}/statut", response_model=NormeResponseSchema)
 def set_norme_manual_status(uid: int, data: ManualNormeStatusSchema):
     updated = _norme_or_400(lambda: _normes.set_manual_status(uid, data.official_status))
@@ -1836,6 +1842,12 @@ async def deposit_norme_document(
     if not created:
         raise HTTPException(404, "Norme non trouvée")
     return DocumentResponseSchema(**created)
+
+
+@router.delete("/normes/{uid}/documents/{document_id}", status_code=204)
+def delete_norme_document(uid: int, document_id: int):
+    if not _normes.delete_document(uid, document_id):
+        raise HTTPException(404, "Document non trouvé")
 
 
 @router.get("/normes/{uid}/documents/{document_id}/fichier")

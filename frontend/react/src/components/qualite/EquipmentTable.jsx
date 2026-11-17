@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { cloneElement, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
@@ -33,20 +33,40 @@ function isBlank(value) {
   return !String(value || '').trim()
 }
 
-const COLUMN_HEADINGS = [
-  'Code',
-  'Désignation',
-  'Type matériel',
-  'Usage',
-  'Laboratoire',
-  'Lieu',
-  'N° série',
-  'État matériel',
-  'Suivi métrologique',
-  'Situation métrologique',
-  'Prochaine échéance',
+const COLUMNS = [
+  { id: 'code', label: 'Code', width: 120 },
+  { id: 'label', label: 'Désignation', width: 320 },
+  { id: 'type', label: 'Type matériel', width: 180 },
+  { id: 'usage', label: 'Usage', width: 160 },
+  { id: 'labo', label: 'Laboratoire', width: 180 },
+  { id: 'lieu', label: 'Lieu', width: 100 },
+  { id: 'serial', label: 'N° série', width: 120 },
+  { id: 'status', label: 'État matériel', width: 130 },
+  { id: 'follow', label: 'Suivi métrologique', width: 90 },
+  { id: 'verification', label: 'Vérification', width: 150 },
+  { id: 'verificationDue', label: 'Échéance vérification', width: 160 },
+  { id: 'calibration', label: 'Étalonnage', width: 150 },
+  { id: 'calibrationDue', label: 'Échéance étalonnage', width: 170 },
 ]
-const COLUMN_WIDTHS = [44, 120, 320, 180, 160, 180, 100, 120, 130, 90, 170, 140]
+const COLUMN_WIDTHS = [44, ...COLUMNS.map((column) => column.width)]
+const COLUMN_STORAGE_KEY = 'ralab5.equipment-table.columns'
+const KNOWN_COLUMN_IDS = new Set(COLUMNS.map((column) => column.id))
+
+function readVisibleColumnIds() {
+  try {
+    const raw = window.localStorage.getItem(COLUMN_STORAGE_KEY)
+    if (!raw) return COLUMNS.map((column) => column.id)
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return COLUMNS.map((column) => column.id)
+    return parsed.filter((id) => KNOWN_COLUMN_IDS.has(id))
+  } catch {
+    return COLUMNS.map((column) => column.id)
+  }
+}
+
+function controlStatus(rows, controlType) {
+  return worstStatusRow((rows || []).filter((row) => row.control_type === controlType))
+}
 
 export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onReprise }) {
   const qc = useQueryClient()
@@ -60,7 +80,10 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
   const [situation, setSituation] = useState('')
   const [selected, setSelected] = useState(() => new Set())
   const [qualifyError, setQualifyError] = useState('')
-  const { widths, getColProps } = useResizableColumns(COLUMN_WIDTHS)
+  const [visibleColumnIds, setVisibleColumnIds] = useState(readVisibleColumnIds)
+  const [columnsOpen, setColumnsOpen] = useState(false)
+  const columnsRef = useRef(null)
+  const { getColProps } = useResizableColumns(COLUMN_WIDTHS)
   const { activeLabs, labLine } = useLaboratoireCatalog()
 
   const { data: rows = [], isLoading } = useQuery({
@@ -164,6 +187,36 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
 
   const visibleIds = visible.map((row) => row.uid)
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id))
+  const visibleColumns = COLUMNS.filter((column) => visibleColumnIds.includes(column.id))
+  const columnCount = 1 + visibleColumns.length
+
+  useEffect(() => {
+    if (!columnsOpen) return undefined
+    function onPointer(event) {
+      if (!columnsRef.current?.contains(event.target)) setColumnsOpen(false)
+    }
+    function onKey(event) {
+      if (event.key === 'Escape') setColumnsOpen(false)
+    }
+    document.addEventListener('mousedown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [columnsOpen])
+
+  function toggleColumn(id) {
+    setVisibleColumnIds((current) => {
+      const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+      try {
+        window.localStorage.setItem(COLUMN_STORAGE_KEY, JSON.stringify(next))
+      } catch {
+        // A escolha fica na sessão se o browser recusar a escrita.
+      }
+      return next
+    })
+  }
 
   function toggle(id) {
     setSelected((current) => {
@@ -226,7 +279,26 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
           <option value="">— Situation métrologique —</option>
           {situationOptions.map((item) => <option key={item}>{item}</option>)}
         </Select>
-        <span className="text-xs text-text-muted ml-auto">{visible.length} matériel{visible.length !== 1 ? 's' : ''}</span>
+        <div ref={columnsRef} className="relative ml-auto">
+          <Button size="sm" aria-expanded={columnsOpen} aria-haspopup="true" onClick={() => setColumnsOpen((open) => !open)}>
+            Colonnes
+          </Button>
+          {columnsOpen ? (
+            <div className="absolute right-0 top-full z-30 mt-1 w-64 rounded border border-border bg-surface p-2 shadow-lg">
+              {COLUMNS.map((column) => (
+                <label key={column.id} className="flex items-center gap-2 px-2 py-1 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={visibleColumnIds.includes(column.id)}
+                    onChange={() => toggleColumn(column.id)}
+                  />
+                  {column.label}
+                </label>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <span className="text-xs text-text-muted">{visible.length} matériel{visible.length !== 1 ? 's' : ''}</span>
         {onReprise ? <Button size="sm" onClick={onReprise}>Reprise inventaire</Button> : null}
         <Button size="sm" variant="primary" onClick={onCreate}>+ Ajouter</Button>
       </div>
@@ -246,8 +318,9 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
           style={{ width: 'max-content', tableLayout: 'fixed' }}
         >
           <colgroup>
-            {widths.map((width, index) => (
-              <col key={index} style={{ width, minWidth: width, maxWidth: width }} />
+            <col style={getColProps(0).style} />
+            {visibleColumns.map((column) => (
+              <col key={column.id} style={getColProps(COLUMNS.indexOf(column) + 1).style} />
             ))}
           </colgroup>
           <thead>
@@ -256,12 +329,12 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
                 <input type="checkbox" checked={allVisibleSelected} onChange={toggleVisible} aria-label="Sélectionner les matériels affichés" />
                 <span {...getColProps(0).resizerProps} role="separator" aria-orientation="vertical" aria-label="Largeur de la sélection" />
               </th>
-              {COLUMN_HEADINGS.map((heading, index) => {
-                const { style, resizerProps } = getColProps(index + 1)
+              {visibleColumns.map((column) => {
+                const { style, resizerProps } = getColProps(COLUMNS.indexOf(column) + 1)
                 return (
-                  <th key={heading} style={style} className="relative bg-bg px-3 py-2 text-left text-[11px] font-medium text-text-muted border-b border-border whitespace-nowrap sticky top-0 z-10">
-                    {heading}
-                    <span {...resizerProps} role="separator" aria-orientation="vertical" aria-label={`Largeur ${heading}`} />
+                  <th key={column.id} style={style} className="relative bg-bg px-3 py-2 text-left text-[11px] font-medium text-text-muted border-b border-border whitespace-nowrap sticky top-0 z-10">
+                    {column.label}
+                    <span {...resizerProps} role="separator" aria-orientation="vertical" aria-label={`Largeur ${column.label}`} />
                   </th>
                 )
               })}
@@ -269,24 +342,18 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
           </thead>
           <tbody>
             {isLoading ? (
-              <tr><td colSpan={12} className="text-center py-12 text-text-muted text-xs">Chargement…</td></tr>
+              <tr><td colSpan={columnCount} className="text-center py-12 text-text-muted text-xs">Chargement…</td></tr>
             ) : visible.length === 0 ? (
-              <tr><td colSpan={12} className="text-center py-12 text-text-muted text-xs">Aucun matériel</td></tr>
+              <tr><td colSpan={columnCount} className="text-center py-12 text-text-muted text-xs">Aucun matériel</td></tr>
             ) : visible.map((row) => {
-              const current = worstStatusRow(byEquipment.get(row.uid) || [])
+              const rules = byEquipment.get(row.uid) || []
+              const verification = controlStatus(rules, 'Vérification')
+              const calibration = controlStatus(rules, 'Étalonnage')
               const suggestion = suggestionById.get(Number(row.uid))
-              return (
-                <tr key={row.uid} onClick={() => onOpen(row.uid)} className="border-b border-border cursor-pointer hover:bg-bg">
-                  <td className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
-                    <input
-                      type="checkbox"
-                      checked={selected.has(row.uid)}
-                      onChange={() => toggle(row.uid)}
-                      aria-label={`Sélectionner ${row.code}`}
-                    />
-                  </td>
-                  <td className="px-3 py-2 font-mono text-[12px] text-nge font-bold whitespace-nowrap">{row.code}</td>
-                  <td className="px-3 py-2" title={row.label || ''}>{row.label}</td>
+              const cells = {
+                code: <td className="px-3 py-2 font-mono text-[12px] text-nge font-bold whitespace-nowrap">{row.code}</td>,
+                label: <td className="px-3 py-2" title={row.label || ''}>{row.label}</td>,
+                type: (
                   <td className="px-3 py-2 text-xs">
                     {isBlank(row.equipment_type) ? (
                       <div>
@@ -306,18 +373,35 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
                       </div>
                     ) : row.equipment_type}
                   </td>
-                  <td className="px-3 py-2 text-xs">{row.usage_scope || '—'}</td>
+                ),
+                usage: <td className="px-3 py-2 text-xs">{row.usage_scope || '—'}</td>,
+                labo: (
                   <td className="px-3 py-2 text-xs whitespace-nowrap">
                     {isBlank(row.labo_code)
                       ? <span className="font-medium text-[#854f0b]">Laboratoire à renseigner</span>
                       : labLine(row.labo_code)}
                   </td>
-                  <td className="px-3 py-2 text-xs">{row.lieu || '—'}</td>
-                  <td className="px-3 py-2 text-xs">{row.serial_number || '—'}</td>
-                  <td className="px-3 py-2"><EquipmentStatusBadge status={row.status} /></td>
-                  <td className="px-3 py-2 text-xs">{row.metrology_required ? 'Oui' : 'Non'}</td>
-                  <td className="px-3 py-2"><SituationBadge situation={current?.metrology_situation} /></td>
-                  <td className="px-3 py-2 text-xs whitespace-nowrap">{formatDue(current?.last_valid_until)}</td>
+                ),
+                lieu: <td className="px-3 py-2 text-xs">{row.lieu || '—'}</td>,
+                serial: <td className="px-3 py-2 text-xs">{row.serial_number || '—'}</td>,
+                status: <td className="px-3 py-2"><EquipmentStatusBadge status={row.status} /></td>,
+                follow: <td className="px-3 py-2 text-xs">{row.metrology_required ? 'Oui' : 'Non'}</td>,
+                verification: <td className="px-3 py-2"><SituationBadge situation={verification?.metrology_situation} /></td>,
+                verificationDue: <td className="px-3 py-2 text-xs whitespace-nowrap">{formatDue(verification?.last_valid_until)}</td>,
+                calibration: <td className="px-3 py-2"><SituationBadge situation={calibration?.metrology_situation} /></td>,
+                calibrationDue: <td className="px-3 py-2 text-xs whitespace-nowrap">{formatDue(calibration?.last_valid_until)}</td>,
+              }
+              return (
+                <tr key={row.uid} onClick={() => onOpen(row.uid)} className="border-b border-border cursor-pointer hover:bg-bg">
+                  <td className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selected.has(row.uid)}
+                      onChange={() => toggle(row.uid)}
+                      aria-label={`Sélectionner ${row.code}`}
+                    />
+                  </td>
+                  {visibleColumns.map((column) => cloneElement(cells[column.id], { key: column.id }))}
                 </tr>
               )
             })}

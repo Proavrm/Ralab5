@@ -50,7 +50,7 @@ function Section({ title }) {
   return <div className="col-span-2 text-[10px] font-bold uppercase tracking-wide text-text-muted pt-2 border-t border-border">{title}</div>
 }
 
-export default function EquipmentFormModal({ open, equipment, defaultLabo = '', onClose, onSubmit, pending }) {
+export default function EquipmentFormModal({ open, equipment, defaultLabo = '', onClose, onSubmit, pending, error = '' }) {
   const [form, setForm] = useState(EMPTY)
   const { activeLabs, labLine } = useLaboratoireCatalog()
   const { data: catalog } = useQuery({
@@ -178,6 +178,7 @@ export default function EquipmentFormModal({ open, equipment, defaultLabo = '', 
           <Textarea value={form.notes || ''} onChange={(event) => set('notes', event.target.value)} rows={3} />
         </Field>
       </div>
+      {error ? <p className="text-xs text-danger pt-3">{error}</p> : null}
       <div className="flex justify-end gap-2 pt-4">
         <Button onClick={onClose}>Annuler</Button>
         <Button

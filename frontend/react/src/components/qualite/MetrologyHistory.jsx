@@ -6,6 +6,7 @@ import { fetchAuthorizedStorageBlobUrl, qualiteApi } from '@/services/api'
 import { formatDate } from '@/lib/utils'
 import { DOCUMENT_KINDS, HISTORY_FILTERS, Pill, RESULT_CLS, formatDue } from './metrologyUi'
 import MetrologyConstat from './MetrologyConstat'
+import MetrologyOperationModal from './MetrologyOperationModal'
 import Modal from '@/components/ui/Modal'
 
 async function openStoredFile(storedPath, downloadName) {
@@ -84,6 +85,8 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [constatSession, setConstatSession] = useState(null)
+  const [editing, setEditing] = useState(null)
+  const [editError, setEditError] = useState('')
   const [filter, setFilter] = useState('Tous')
   const { data: sessions = [] } = useQuery({
     queryKey: ['metrology-checks', equipmentId],
@@ -94,6 +97,24 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
     sessions.filter((item) => item.operation_id).map((item) => [Number(item.operation_id), item]),
   )
   const visible = filter === 'Tous' ? operations : operations.filter((row) => row.control_type === filter)
+  const updateMut = useMutation({
+    mutationFn: async (payload) => {
+      const nextStatus = payload.equipment_status
+      const operation = { ...payload }
+      delete operation.equipment_status
+      if (nextStatus) await qualiteApi.equipment.update(equipmentId, { status: nextStatus })
+      return qualiteApi.metrology.update(editing.uid, operation)
+    },
+    onSuccess: () => {
+      setEditing(null)
+      setEditError('')
+      qc.invalidateQueries({ queryKey: ['qualite-metro-eq', equipmentId] })
+      qc.invalidateQueries({ queryKey: ['qualite-metrology-status'] })
+      qc.invalidateQueries({ queryKey: ['qualite-equipment'] })
+      qc.invalidateQueries({ queryKey: ['qualite-stats'] })
+    },
+    onError: (error) => setEditError(error.message || 'Modification impossible'),
+  })
   const deleteMut = useMutation({
     mutationFn: (operationId) => qualiteApi.metrology.delete(operationId),
     onSuccess: () => {
@@ -199,22 +220,45 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
                   ) : null}
                 </div>
               ) : null}
-              <button
-                type="button"
-                className="mt-2 text-[11px] text-danger hover:underline"
-                onClick={() => {
-                  if (window.confirm('Supprimer cette ligne d\'historique ? Cette action retire aussi ses certificats. Les autres opérations restent.')) {
-                    deleteMut.mutate(row.uid)
-                  }
-                }}
-              >
-                Supprimer cette ligne
-              </button>
+              <div className="mt-2 flex gap-3">
+                {row.control_type === 'Étalonnage' ? (
+                  <button
+                    type="button"
+                    className="text-[11px] text-nge hover:underline"
+                    onClick={() => {
+                      setEditError('')
+                      setEditing(row)
+                    }}
+                  >
+                    Modifier
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="text-[11px] text-danger hover:underline"
+                  onClick={() => {
+                    if (window.confirm('Supprimer cette ligne d\'historique ? Cette action retire aussi ses certificats. Les autres opérations restent.')) {
+                      deleteMut.mutate(row.uid)
+                    }
+                  }}
+                >
+                  Supprimer cette ligne
+                </button>
+              </div>
             </article>
           ))}
         </div>
       )}
       </>) : null}
+      <MetrologyOperationModal
+        open={!!editing}
+        operation={editing}
+        equipmentStatus={equipment?.status || ''}
+        pending={updateMut.isPending}
+        error={editError}
+        onClose={() => { setEditing(null); setEditError('') }}
+        onSubmit={(payload) => updateMut.mutate(payload)}
+      />
       <Modal open={!!constatSession} onClose={() => setConstatSession(null)} title="Constat de vérification" size="lg">
         <MetrologyConstat session={constatSession} equipment={equipment} />
         <div className="flex justify-end mt-3">

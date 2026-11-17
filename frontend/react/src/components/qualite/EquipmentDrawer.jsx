@@ -82,7 +82,13 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
   }, [equipmentId, focus, equipment, statusRows.length, plans.length])
 
   const createOp = useMutation({
-    mutationFn: (payload) => qualiteApi.metrology.create(equipmentId, payload),
+    mutationFn: async (payload) => {
+      const nextStatus = payload.equipment_status
+      const operation = { ...payload }
+      delete operation.equipment_status
+      if (nextStatus) await qualiteApi.equipment.update(equipmentId, { status: nextStatus })
+      return qualiteApi.metrology.create(equipmentId, operation)
+    },
     onSuccess: () => {
       setOperationOpen(false)
       setOperationError('')
@@ -352,6 +358,7 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
       <MetrologyOperationModal
         open={operationOpen}
         plans={plans}
+        equipmentStatus={equipment?.status || ''}
         pending={createOp.isPending}
         error={operationError}
         onClose={() => setOperationOpen(false)}

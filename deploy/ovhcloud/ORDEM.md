@@ -13,7 +13,7 @@ A Beta local continua com `RALAB_DB_PURPOSE=development` e `RALAB_ALLOW_DEV_DATA
 5. Correr `layout-storage.sh --confirm-future-install`. A pasta da versão fica ligada a `/var/lib/ralab5/storage`.
 6. Copiar `ralab5.env.example` para `/etc/ralab5/ralab5.env`, substituir os marcadores `CHANGE_ME` no servidor e deixar o ficheiro no modo `600`, dono `ralab5`.
 7. Aplicar `postgres/listen-local.conf` para o PostgreSQL escutar só em `localhost:5432`.
-8. Correr `init-postgres.sh --confirm-future-install`, com `RALAB_DB_PASSWORD` definido só nesse comando. O Alembic aplica `0001`, `0002` e `0003`. A semente acrescenta os referenciais mínimos. `core.affaires_rst` e `security.users` ficam a zero.
+8. Correr `init-postgres.sh --confirm-future-install`. O script lê a palavra-passe em `/etc/ralab5/ralab5.env` e não a escreve na linha de comandos nem nos registos. O Alembic aplica `0001`, `0002` e `0003`. A semente acrescenta os referenciais mínimos. `core.affaires_rst` e `security.users` ficam a zero.
 9. Instalar `ralab5.service` e iniciar o serviço.
 10. Correr `verify.sh --confirm-future-install` e, no servidor, `vps-acceptance.sh --confirm-future-install`.
 11. Só numa autorização seguinte: criar o túnel com `cloudflared.config.example.yml` e a política Cloudflare Access. Até lá o serviço não tem nome público.
