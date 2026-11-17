@@ -116,9 +116,9 @@ def _serve_frontend_path(relative_path: str = "") -> FileResponse:
     return _frontend_response(FRONTEND_INDEX_FILE)
 
 app = FastAPI(
-    title="RaLab4 API",
+    title="RaLab5 API",
     version="0.1.0-beta.1",
-    description="Geotechnical laboratory management API for RaLab4",
+    description="Geotechnical laboratory management API for RaLab5",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -229,7 +229,7 @@ def startup_event() -> None:
 def status() -> dict[str, str | bool]:
     return {
         "status": "ok",
-        "app": "RaLab4 API",
+        "app": "RaLab5 API",
         "version": "0.1.0-beta.1",
         "frontend_built": _frontend_is_built(),
         "auth_mode": os.environ.get("RALAB_AUTH_MODE", "passwordless"),
@@ -244,7 +244,7 @@ def root():
 
     return {
         "status": "ok",
-        "app": "RaLab4 API",
+        "app": "RaLab5 API",
         "version": "0.1.0-beta.1",
     }
 

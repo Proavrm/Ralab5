@@ -58,6 +58,7 @@ class RouterSmokeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(payload.get("status"), "ok")
+        self.assertEqual(payload.get("app"), "RaLab5 API")
 
     def test_public_get_routes(self):
         for path in PUBLIC_GET_PATHS:
@@ -78,7 +79,9 @@ class RouterSmokeTests(unittest.TestCase):
     def test_openapi_lists_core_paths(self):
         response = self.client.get("/openapi.json")
         self.assertEqual(response.status_code, 200)
-        paths = set(response.json().get("paths", {}).keys())
+        document = response.json()
+        self.assertEqual(document.get("info", {}).get("title"), "RaLab5 API")
+        paths = set(document.get("paths", {}).keys())
         for prefix in OPENAPI_REQUIRED_PREFIXES:
             self.assertIn(prefix, paths, msg=f"missing OpenAPI path {prefix}")
 
