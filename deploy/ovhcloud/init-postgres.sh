@@ -38,22 +38,37 @@ database = parsed.path.strip("/")
 if user != "ralab5" or database != "ralab5" or parsed.hostname not in {"127.0.0.1", "localhost"} or not password:
     raise SystemExit("A URL de produção tem de ficar em localhost, com o utilizador e a base ralab5.")
 
-role_code = r"""
-import sys
-from psycopg import sql
-import psycopg
+def quote_sql(value: str) -> str:
+    if any(char in value for char in "\r\n\x00"):
+        raise SystemExit("A palavra-passe no ficheiro de ambiente não pode conter quebras de linha.")
+    return "'" + value.replace("'", "''") + "'"
 
-password = sys.stdin.read()
-with psycopg.connect("dbname=postgres user=postgres host=/var/run/postgresql") as connection:
-    connection.autocommit = True
-    exists = connection.execute("SELECT 1 FROM pg_roles WHERE rolname = 'ralab5'").fetchone()
-    statement = "ALTER ROLE ralab5 PASSWORD {}" if exists else (
-        "CREATE ROLE ralab5 LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD {}"
+def psql(sql: str, fail: str) -> str:
+    completed = subprocess.run(
+        ["sudo", "-u", "postgres", "psql", "-q", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-tA"],
+        input=sql,
+        text=True,
+        capture_output=True,
+        check=False,
     )
-    connection.execute(sql.SQL(statement).format(sql.Literal(password)))
-    if connection.execute("SELECT 1 FROM pg_database WHERE datname = 'ralab5'").fetchone() is None:
-        connection.execute("CREATE DATABASE ralab5 OWNER ralab5")
-"""
+    detail = f"{completed.stdout}\n{completed.stderr}".replace(password, "***")
+    if completed.returncode != 0:
+        sys.stderr.write(detail)
+        raise SystemExit(fail)
+    return completed.stdout.strip()
+
+role_exists = psql("SELECT 1 FROM pg_roles WHERE rolname = 'ralab5';", "A leitura dos papéis PostgreSQL falhou.") == "1"
+role_sql = (
+    f"ALTER ROLE ralab5 PASSWORD {quote_sql(password)};"
+    if role_exists else
+    "CREATE ROLE ralab5 LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE "
+    f"PASSWORD {quote_sql(password)};"
+)
+psql(role_sql, "A criação do papel ralab5 falhou.")
+database_exists = psql("SELECT 1 FROM pg_database WHERE datname = 'ralab5';", "A leitura das bases PostgreSQL falhou.") == "1"
+if not database_exists:
+    psql("CREATE DATABASE ralab5 OWNER ralab5;", "A criação da base ralab5 falhou.")
+
 def run_hidden(command, env=None, fail="A inicialização PostgreSQL falhou."):
     completed = subprocess.run(
         command,
@@ -69,18 +84,6 @@ def run_hidden(command, env=None, fail="A inicialização PostgreSQL falhou."):
         sys.stderr.write(detail)
         raise SystemExit(fail)
     return completed
-
-created = subprocess.run(
-    ["sudo", "-u", "postgres", sys.executable, "-c", role_code],
-    input=password,
-    text=True,
-    capture_output=True,
-    check=False,
-)
-if created.returncode != 0:
-    detail = f"{created.stdout}\n{created.stderr}".replace(password, "***")
-    sys.stderr.write(detail)
-    raise SystemExit("A criação da base ralab5 falhou.")
 
 env = os.environ.copy()
 env["RALAB_DATABASE_URL"] = url
@@ -98,7 +101,12 @@ run_hidden(
 import psycopg
 
 native = url.replace("postgresql+psycopg://", "postgresql://", 1)
-with psycopg.connect(native) as connection:
+try:
+    connection = psycopg.connect(native)
+except Exception as exc:
+    sys.stderr.write(str(exc).replace(password, "***") + "\n")
+    raise SystemExit("A verificação da base ralab5 falhou.") from None
+with connection:
     tables = connection.execute(
         """
         SELECT COUNT(*) FROM information_schema.tables
