@@ -5,6 +5,8 @@ import { Select } from '@/components/ui/Input'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
 import { qualiteApi } from '@/services/api'
 import { formatDate } from '@/lib/utils'
+import EquipmentLifeSections, { EquipmentLifeFolded } from './EquipmentLifeMock'
+import EquipmentLifeSheet from './EquipmentLifeSheet'
 import MetrologyHistory from './MetrologyHistory'
 import MetrologyOperationModal from './MetrologyOperationModal'
 import MetrologyPlan from './MetrologyPlan'
@@ -35,6 +37,7 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
   const [operationError, setOperationError] = useState('')
   const [actionError, setActionError] = useState('')
   const [labChoice, setLabChoice] = useState('')
+  const [lifeOpen, setLifeOpen] = useState(false)
 
   const { data: equipment } = useQuery({
     queryKey: ['qualite-equipment', 'fiche', equipmentId],
@@ -71,6 +74,10 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
     select: (rows) => (rows || []).filter((row) => Number(row.equipment_id) === Number(equipmentId)),
   })
   const statusRows = statusQuery.data || []
+
+  useEffect(() => {
+    setLifeOpen(false)
+  }, [equipmentId])
 
   useEffect(() => {
     if (!equipmentId || focus !== 'metrologie') return
@@ -173,6 +180,9 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
                 </span>
               ) : null}
             </div>
+            <button type="button" className="mt-2 text-[11px] text-nge hover:underline" onClick={() => setLifeOpen(true)}>
+              Voir la fiche de vie
+            </button>
             {(usability?.blocking_reasons || []).length ? (
               <div className="mt-1 flex flex-col gap-0.5">
                 {usability.blocking_reasons.map((reason) => (
@@ -321,12 +331,17 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
 
           <MetrologyPlan equipmentId={equipmentId} equipmentType={equipment?.equipment_type || ''} suggestedType={suggestion} history={history} initialSessionId={sessionId} />
           <MetrologyHistory equipmentId={equipmentId} equipment={equipment} operations={history} />
+          <EquipmentLifeSections
+            ownerLabel={equipment?.labo_code ? labLine(equipment.labo_code) : ''}
+            equipmentStatus={equipment?.status || ''}
+          />
           {equipment?.notes ? (
             <section className="border-t border-border pt-4">
               <h3 className="text-[11px] font-bold uppercase tracking-wide text-text-muted mb-1">Notes</h3>
               <p className="text-sm whitespace-pre-wrap">{equipment.notes}</p>
             </section>
           ) : null}
+          <EquipmentLifeFolded />
         </div>
 
         <div className="px-5 py-3 border-t border-border shrink-0 flex flex-col gap-2">
@@ -355,6 +370,16 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
           ) : null}
         </div>
       </aside>
+      {lifeOpen ? (
+        <EquipmentLifeSheet
+          equipment={equipment}
+          ownerLabel={equipment?.labo_code ? labLine(equipment.labo_code) : ''}
+          technical={technical}
+          statusRows={statusRows}
+          history={history}
+          onClose={() => setLifeOpen(false)}
+        />
+      ) : null}
       <MetrologyOperationModal
         open={operationOpen}
         plans={plans}
