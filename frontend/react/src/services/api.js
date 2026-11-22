@@ -815,6 +815,24 @@ export const qualiteApi = {
       typeQualification: () => api.post('/qualite/equipment/type-qualification', {}),
       parkClosure: (siteScope = 'SP') => api.get(`/qualite/equipment/park-closure?site_scope=${encodeURIComponent(siteScope)}`),
       applyTypeGroup: (payload) => api.post('/qualite/equipment/type-qualification/apply', payload),
+      lifeSheet: (id) => api.get(`/qualite/equipment/${Number(id)}/life-sheet`),
+      commission: (id, data) => api.post(`/qualite/equipment/${Number(id)}/life/commissioning`, data),
+      openLoan: (id, data) => api.post(`/qualite/equipment/${Number(id)}/life/loans`, data),
+      loanProposal: (id, eventId) => api.get(`/qualite/equipment/${Number(id)}/life/loans/${Number(eventId)}`),
+      closeLoan: (id, eventId, data) => api.post(`/qualite/equipment/${Number(id)}/life/loans/${Number(eventId)}/close`, data),
+      transfer: (id, data) => api.post(`/qualite/equipment/${Number(id)}/life/transfers`, data),
+      changeState: (id, data) => api.post(`/qualite/equipment/${Number(id)}/life/state`, data),
+      openService: (id, data) => api.post(`/qualite/equipment/${Number(id)}/life/services`, data),
+      closeService: (id, eventId, data) => api.post(`/qualite/equipment/${Number(id)}/life/services/${Number(eventId)}/close`, data),
+      endLife: (id, data) => api.post(`/qualite/equipment/${Number(id)}/life/end`, data),
+      lifeDocuments: (eventId) => api.get(`/qualite/equipment/life/${Number(eventId)}/documents`),
+      uploadLifeDocument: (eventId, file, documentKind = 'autre') => {
+          const form = new FormData()
+          form.append('file', file)
+          const kind = encodeURIComponent(documentKind || 'autre')
+          return api.postForm(`/qualite/equipment/life/${Number(eventId)}/documents/upload?document_kind=${kind}`, form)
+      },
+      deleteLifeDocument: (documentId) => api.delete(`/qualite/equipment/life/documents/${Number(documentId)}`),
   },
   equipmentCandidates: {
       list: (role, context = {}) => {

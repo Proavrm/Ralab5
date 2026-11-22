@@ -1222,6 +1222,20 @@ async def upload_equipment_life_document(
         raise
 
 
+@router.get("/equipment/life/documents/{doc_uid}/fichier")
+def read_equipment_life_document(doc_uid: int):
+    document = _life_result(lambda service: service.get_document(doc_uid))
+    stored = _life_storage_file(document["stored_path"])
+    if stored is None or not stored.is_file():
+        raise HTTPException(404, "Document non trouvé")
+    return FileResponse(
+        stored,
+        media_type=document["content_type"] or "application/octet-stream",
+        filename=document["file_name"] or "document",
+        content_disposition_type="inline",
+    )
+
+
 @router.delete("/equipment/life/documents/{doc_uid}", status_code=204)
 def delete_equipment_life_document(doc_uid: int):
     document = _life_result(lambda service: service.delete_document(doc_uid))

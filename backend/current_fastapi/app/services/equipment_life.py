@@ -5,6 +5,7 @@ Aucune reprise du parc existant.
 """
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import date, datetime
 from typing import Any
 
@@ -597,6 +598,17 @@ class EquipmentLifeService:
             return [_public_document(row) for row in rows]
         return self._run(run)
 
+    def get_document(self, document_id: int) -> dict:
+        def run(conn):
+            row = conn.execute(
+                "SELECT * FROM qualite_equipment_life_document WHERE id=?",
+                [int(document_id)],
+            ).fetchone()
+            if row is None:
+                raise EquipmentLifeError("Document non trouvé.", 404)
+            return _public_document(row)
+        return self._run(run)
+
     def delete_document(self, document_id: int) -> dict:
         def run(conn):
             row = conn.execute(
@@ -623,15 +635,10 @@ class EquipmentLifeService:
             ).fetchall()
             event_ids = [int(item["id"]) for item in events]
             changes = []
-            documents = []
             if event_ids:
                 marks = ", ".join("?" for _ in event_ids)
                 changes = conn.execute(
                     f"SELECT * FROM qualite_equipment_life_change WHERE event_id IN ({marks}) ORDER BY id",
-                    event_ids,
-                ).fetchall()
-                documents = conn.execute(
-                    f"SELECT * FROM qualite_equipment_life_document WHERE event_id IN ({marks}) ORDER BY id",
                     event_ids,
                 ).fetchall()
             operations = conn.execute(
@@ -643,7 +650,7 @@ class EquipmentLifeService:
                 """,
                 [int(equipment_id)],
             ).fetchall()
-            return assemble_life_sheet(conn, row, events, changes, documents, operations)
+            return assemble_life_sheet(conn, row, events, changes, [], operations)
         return self._run(run)
 
     def _run(self, fn):
@@ -656,6 +663,9 @@ class EquipmentLifeService:
 
 
 def _public_document(row) -> dict:
+    created = row["created_at"]
+    if created is not None and not isinstance(created, str):
+        created = created.isoformat()
     return {
         "id": int(row["id"]),
         "event_id": int(row["event_id"]),
@@ -664,6 +674,7 @@ def _public_document(row) -> dict:
         "stored_path": row["stored_path"],
         "content_type": row["content_type"] or "",
         "created_by": row["created_by"] or "",
+        "created_at": created or "",
     }
 
 
@@ -809,6 +820,85 @@ def _transfer_text(changes) -> str:
     return " ; ".join(parts)
 
 
+def _purchase_day(equipment) -> str:
+    if "purchase_date" not in equipment.keys():
+        return ""
+    text = _blank(equipment["purchase_date"])[:10]
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return ""
+    return text
+
+
+def _shift_months(day: str, months: int) -> str:
+    year, month, day_num = (int(part) for part in day.split("-"))
+    index = year * 12 + (month - 1) - int(months)
+    year, month_index = divmod(index, 12)
+    month = month_index + 1
+    day_num = min(day_num, monthrange(year, month)[1])
+    return date(year, month, day_num).isoformat()
+
+
+def _calibration_rows(conn, equipment_id: int):
+    return conn.execute(
+        """
+        SELECT m.performed_on, m.source_periodicity_months, p.periodicity_months AS plan_months
+        FROM qualite_metrology m
+        LEFT JOIN qualite_metrology_plan p ON p.id = m.metrology_plan_id
+        WHERE m.equipment_id = ? AND m.control_type = 'Étalonnage'
+        ORDER BY m.performed_on NULLS LAST, m.id
+        """,
+        [int(equipment_id)],
+    ).fetchall()
+
+
+def _dated_calibrations(rows) -> list[tuple[str, object]]:
+    dated = []
+    for row in rows:
+        text = _blank(row["performed_on"])[:10]
+        try:
+            date.fromisoformat(text)
+        except ValueError:
+            continue
+        dated.append((text, row))
+    return dated
+
+
+def _periodicity_months(conn, equipment_id: int, row) -> int:
+    months = row["source_periodicity_months"] or row["plan_months"]
+    if not months:
+        plan = conn.execute(
+            """
+            SELECT periodicity_months
+            FROM qualite_metrology_plan
+            WHERE equipment_id = ? AND control_type = 'Étalonnage' AND active = 1
+              AND periodicity_months IS NOT NULL AND periodicity_months > 0
+            ORDER BY id
+            LIMIT 1
+            """,
+            [int(equipment_id)],
+        ).fetchone()
+        months = plan["periodicity_months"] if plan else None
+    try:
+        months = int(months)
+    except (TypeError, ValueError):
+        return 0
+    return months if months > 0 else 0
+
+
+def _estimated_commissioning(conn, equipment_id: int) -> str:
+    """Début approché : premier étalonnage moins sa périodicité, sans rien enregistrer."""
+    dated = _dated_calibrations(_calibration_rows(conn, equipment_id))
+    if not dated:
+        return ""
+    text, row = dated[0]
+    months = _periodicity_months(conn, equipment_id, row)
+    if not months:
+        return ""
+    return _shift_months(text, months)
+
+
 def _party(event, changes, phase: str) -> str:
     if _blank(event["intervener"]):
         return _blank(event["intervener"])
@@ -818,13 +908,10 @@ def _party(event, changes, phase: str) -> str:
     return _blank(event["created_by"])
 
 
-def assemble_life_sheet(conn, equipment, events, changes, documents, operations) -> dict:
+def assemble_life_sheet(conn, equipment, events, changes, _documents, operations) -> dict:
     by_event: dict[int, list] = {}
     for change in changes:
         by_event.setdefault(int(change["event_id"]), []).append(change)
-    docs: dict[int, list] = {}
-    for document in documents:
-        docs.setdefault(int(document["event_id"]), []).append(document)
 
     event_by_id = {int(event["id"]): event for event in events}
     points = []
@@ -854,18 +941,22 @@ def assemble_life_sheet(conn, equipment, events, changes, documents, operations)
     du = ""
     au = ""
     for event in events:
-        if event["event_type"] == "mise_en_service" and not du:
-            du = str(event["start_date"])[:10]
         if event["event_type"] == "fin_de_vie":
             au = str(event["start_date"])[:10]
+    purchased = _purchase_day(equipment)
+    if purchased:
+        du = purchased
+    else:
+        du = _estimated_commissioning(conn, int(equipment["id"]))
+    if not au and _blank(equipment["status"]) != "Réformé":
+        au = date.today().isoformat()
 
     items = []
     for event in events:
         if event["event_type"] in {"mise_en_service", "fin_de_vie"}:
             continue
         event_changes = by_event.get(int(event["id"]), [])
-        names = [item["file_name"] for item in docs.get(int(event["id"]), [])]
-        document = _blank(event["reference"]) or (names[0] if names else "")
+        document = _blank(event["reference"])
         if event["event_type"] == "pret" or event["event_type"] in SERVICE_TYPES:
             for phase, when, statut in (
                 ("open", str(event["start_date"])[:10], "En cours"),
@@ -881,6 +972,7 @@ def assemble_life_sheet(conn, equipment, events, changes, documents, operations)
                     "statut": statut,
                     "intervenant": _party(event, event_changes, phase),
                     "document": document,
+                    "event_id": int(event["id"]),
                     "_sort": sort_key,
                 })
             continue
@@ -896,6 +988,7 @@ def assemble_life_sheet(conn, equipment, events, changes, documents, operations)
             "statut": "Clôturé",
             "intervenant": intervenant,
             "document": document,
+            "event_id": int(event["id"]),
             "_sort": sort_key,
         })
 
@@ -933,12 +1026,10 @@ def assemble_life_sheet(conn, equipment, events, changes, documents, operations)
     user = _blank(equipment["user_labo_code"]) if "user_labo_code" in equipment.keys() else ""
     location = _blank(equipment["current_location"]) if "current_location" in equipment.keys() else ""
     warranty = equipment["warranty_end_date"] if "warranty_end_date" in equipment.keys() else None
-    open_loan = next((int(event["id"]) for event in events if event["event_type"] == "pret" and event["status"] == "en_cours"), None)
-    open_service = next((
-        {"id": int(event["id"]), "event_type": event["event_type"]}
-        for event in events
-        if event["event_type"] in SERVICE_TYPES and event["status"] == "en_cours"
-    ), None)
+    loan_event = next((event for event in events if event["event_type"] == "pret" and event["status"] == "en_cours"), None)
+    service_event = next((event for event in events if event["event_type"] in SERVICE_TYPES and event["status"] == "en_cours"), None)
+    open_loan = int(loan_event["id"]) if loan_event else None
+    open_service = _open_process(service_event)
     return {
         "equipment_id": int(equipment["id"]),
         "du": du,
@@ -966,10 +1057,26 @@ def assemble_life_sheet(conn, equipment, events, changes, documents, operations)
             "affectation": _blank(equipment["affectation"]) if "affectation" in equipment.keys() else "",
             "status": _blank(equipment["status"]),
             "open_loan_id": open_loan,
+            "open_loan": _open_process(loan_event),
             "open_service": open_service,
         },
         "metrology": {"latest": latest, "future": future},
         "history": history,
+    }
+
+
+def _open_process(event) -> dict | None:
+    if event is None:
+        return None
+    expected = event["expected_end_date"]
+    return {
+        "id": int(event["id"]),
+        "event_type": event["event_type"],
+        "start_date": str(event["start_date"])[:10],
+        "expected_end_date": str(expected)[:10] if expected else "",
+        "intervener": _blank(event["intervener"]),
+        "reference": _blank(event["reference"]),
+        "reason": _blank(event["reason"]),
     }
 
 
@@ -1000,5 +1107,8 @@ def _future_plans(conn, equipment_id: int) -> list[dict]:
             "valid_until": row.get("last_valid_until"),
             "situation": row.get("metrology_situation") or "",
             "frequency_mode": row.get("frequency_mode") or "",
+            "frequency_text": row.get("frequency_text") or "",
+            "periodicity_months": row.get("periodicity_months"),
+            "mode": row.get("mode") or "",
         })
     return future

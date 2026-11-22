@@ -7,6 +7,7 @@ import pytest
 
 from app.models.qualite import EquipmentCreateSchema, EquipmentUpdateSchema, MetrologyCreateSchema, MetrologyPlanCreateSchema
 from app.repositories.qualite_repository import EquipmentRepository, MetrologyPlanRepository, MetrologyRepository
+from app.services.equipment_life import EquipmentLifeError
 from app.services import equipment_trial_selection as selection
 from app.services.equipment_trial_selection import list_candidates
 from app.services.metrology_status import list_status as real_list_status
@@ -130,7 +131,9 @@ def test_gamma_uses_type_and_keeps_calibration_apart_from_verification(db_path):
     assert chosen["snapshot"]["serial_number"] == "SN-1"
     assert any(rule["control_type"] == "Vérification" for rule in chosen["snapshot"]["rules"])
     frozen = dict(chosen["snapshot"])
-    EquipmentRepository().update(gauge.uid, EquipmentUpdateSchema(label="Troxler renommé", status="Hors service"))
+    with pytest.raises(EquipmentLifeError):
+        EquipmentRepository().update(gauge.uid, EquipmentUpdateSchema(label="Troxler renommé", status="Hors service"))
+    EquipmentRepository().update(gauge.uid, EquipmentUpdateSchema(label="Troxler renommé"))
     assert frozen["label"] == "Troxler"
     assert frozen["equipment_status"] != "Hors service"
 

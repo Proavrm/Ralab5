@@ -23,6 +23,9 @@ const EMPTY = {
   lieu: '',
   serial_number: '',
   supplier: '',
+  manufacturer: '',
+  model_name: '',
+  warranty_end_date: '',
   purchase_date: '',
   status: 'En service',
   metrology_required: false,
@@ -130,23 +133,28 @@ export default function EquipmentFormModal({ open, equipment, defaultLabo = '', 
           </Select>
         </Field>
         <Field label="Laboratoire">
-          <Select value={form.labo_code} onChange={(event) => set('labo_code', event.target.value)} className="w-full">
+          <Select value={form.labo_code} onChange={(event) => set('labo_code', event.target.value)} className="w-full" disabled={!!equipment}>
             <option value="">—</option>
             {labOptions.map((lab) => <option key={lab.code} value={lab.code}>{lab.label}</option>)}
           </Select>
+          {equipment ? <span className="text-[10px] text-text-muted">Se modifie par un transfert.</span> : null}
         </Field>
         <Field label="Lieu"><Input value={form.lieu || ''} onChange={(event) => set('lieu', event.target.value)} /></Field>
 
         <Section title="Identification fabricant" />
         <Field label="N° série"><Input value={form.serial_number || ''} onChange={(event) => set('serial_number', event.target.value)} /></Field>
+        <Field label="Constructeur"><Input value={form.manufacturer || ''} onChange={(event) => set('manufacturer', event.target.value)} /></Field>
+        <Field label="Modèle"><Input value={form.model_name || ''} onChange={(event) => set('model_name', event.target.value)} /></Field>
         <Field label="Fournisseur"><Input value={form.supplier || ''} onChange={(event) => set('supplier', event.target.value)} /></Field>
+        <Field label="Fin de garantie"><Input type="date" value={String(form.warranty_end_date || '').slice(0, 10)} onChange={(event) => set('warranty_end_date', event.target.value)} /></Field>
         <Field label="Date d'achat"><Input type="date" value={form.purchase_date || ''} onChange={(event) => set('purchase_date', event.target.value)} /></Field>
 
         <Section title="État" />
         <Field label="État matériel">
-          <Select value={form.status} onChange={(event) => set('status', event.target.value)} className="w-full">
+          <Select value={form.status} onChange={(event) => set('status', event.target.value)} className="w-full" disabled={!!equipment}>
             {EQUIPMENT_STATUSES.map((status) => <option key={status}>{status}</option>)}
           </Select>
+          {equipment ? <span className="text-[10px] text-text-muted">Se modifie par la Vie du matériel.</span> : null}
         </Field>
         <Field label="Suivi métrologique">
           <Select

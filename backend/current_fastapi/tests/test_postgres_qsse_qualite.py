@@ -24,6 +24,7 @@ from app.models.metrology_check import (
     CheckSessionWrite,
     CheckTemplateWrite,
 )
+from app.services.equipment_life import EquipmentLifeError
 from app.services.equipment_retention import EquipmentRetentionError
 from app.models.qualite import (
     EquipmentCreateSchema,
@@ -172,7 +173,8 @@ def test_repository_writes_roll_back(monkeypatch):
             MetrologyPlanRepository().delete(plan.uid)
             with pytest.raises(EquipmentRetentionError):
                 EquipmentRepository().delete(created.uid)
-            EquipmentRepository().update(created.uid, EquipmentUpdateSchema(status="Hors service"))
+            with pytest.raises(EquipmentLifeError):
+                EquipmentRepository().update(created.uid, EquipmentUpdateSchema(status="Hors service"))
             procedure = ProcedureRepository().create(ProcedureCreateSchema(code="ZZ-BETA-PROC", title="Procédure beta"))
             nonconformity = NcRepository().create(NcCreateSchema(title="NC beta", source_type="Essai"))
             ProcedureRepository().delete(procedure.uid)

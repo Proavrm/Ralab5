@@ -102,7 +102,11 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
       const nextStatus = payload.equipment_status
       const operation = { ...payload }
       delete operation.equipment_status
-      if (nextStatus) await qualiteApi.equipment.update(equipmentId, { status: nextStatus })
+      if (nextStatus && nextStatus !== equipment?.status) {
+        const now = new Date()
+        const onDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+        await qualiteApi.equipment.changeState(equipmentId, { on_date: onDate, status: nextStatus })
+      }
       return qualiteApi.metrology.update(editing.uid, operation)
     },
     onSuccess: () => {

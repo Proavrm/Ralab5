@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date
 
 import pytest
 
@@ -295,7 +296,7 @@ def test_service_followup_end_and_sheet(env):
     end_changes = _changes(ended["event_id"])
     assert any(item["field_name"] == "status" and item["value_after"] == "Réformé" for item in end_changes)
     sheet = service.life_sheet(equipment_id)
-    assert sheet["du"] == "2024-01-15"
+    assert sheet["du"] == ""
     assert sheet["au"] == "2026-08-01"
     names = [line["intervention"] for line in sheet["history"]]
     assert "Mise en service" not in names
@@ -451,3 +452,100 @@ def _followup_matrix(equipment_id: int) -> None:
         )
         assert followup_satisfied(conn, equipment_id, "controle_interne", "2026-09-01") is True
         assert outside["id"]
+
+
+def test_service_folder_keeps_several_documents_off_the_life_sheet(env):
+    owner, _borrower = _labs()
+    equipment_id = _equipment(owner)
+    service = EquipmentLifeService()
+    opened = service.open_service(equipment_id, {
+        "event_type": "sav",
+        "start_date": "2026-11-22",
+        "reference": "DOS-SAV-01",
+        "provided": {"event_type", "start_date", "reference"},
+    }, ACTOR)
+    event_id = opened["event_id"]
+    for kind, name in (("devis", "devis-a.pdf"), ("devis", "devis-b.pdf"), ("facture", "facture-1.pdf")):
+        service.add_document(event_id, {
+            "document_kind": kind,
+            "file_name": name,
+            "stored_path": f"qualite/life/{event_id}/{name}",
+            "content_type": "application/pdf",
+        }, ACTOR)
+    listed = service.list_documents(event_id)
+    assert [item["document_kind"] for item in listed] == ["devis", "devis", "facture"]
+    assert [item["file_name"] for item in listed] == ["devis-a.pdf", "devis-b.pdf", "facture-1.pdf"]
+    assert all(item["created_by"] == ACTOR and item["created_at"] for item in listed)
+    sheet = service.life_sheet(equipment_id)
+    sav_lines = [line for line in sheet["history"] if line["intervention"] in {"SAV", "Retour SAV"}]
+    assert [line["intervention"] for line in sav_lines] == ["SAV"]
+    assert sav_lines[0]["document"] == "DOS-SAV-01"
+    assert all(line["document"] != "devis-a.pdf" for line in sheet["history"])
+
+
+def test_life_span_uses_purchase_or_first_calibration(env):
+    owner, _borrower = _labs()
+    purchased = EquipmentRepository().create(EquipmentCreateSchema(
+        code=f"ZZ-VIE-{uuid.uuid4().hex[:8]}",
+        label="Matériel de test vie",
+        status="En service",
+        labo_code=owner,
+        lieu="Site importé",
+        equipment_type="balance",
+        usage_scope="Labo",
+        metrology_required=False,
+        purchase_date="2021-05-01",
+    ))
+    sheet = EquipmentLifeService().life_sheet(int(purchased.uid))
+    assert sheet["du"] == "2021-05-01"
+    assert sheet["au"] == date.today().isoformat()
+
+    bare = _equipment(owner)
+    from app.core.database import connect_domain
+
+    with connect_domain("core") as conn:
+        plan = conn.execute(
+            """
+            INSERT INTO qualite_metrology_plan
+                (equipment_id, control_type, periodicity_months, active)
+            VALUES (?, 'Étalonnage', 12, 1)
+            RETURNING id
+            """,
+            [bare],
+        ).fetchone()
+        conn.execute(
+            """
+            INSERT INTO qualite_metrology
+                (equipment_id, control_type, status, performed_on, metrology_plan_id)
+            VALUES (?, 'Étalonnage', 'Valide', '2022-04-07', ?)
+            """,
+            [bare, int(plan["id"])],
+        )
+    estimated = EquipmentLifeService().life_sheet(bare)
+    assert estimated["du"] == "2021-04-07"
+    assert estimated["au"] == date.today().isoformat()
+
+    reformed = _equipment(owner)
+    service = EquipmentLifeService()
+    service.change_state(reformed, "2024-03-01", "Réformé", ACTOR, "Sans fin de vie")
+    with connect_domain("core") as conn:
+        plan = conn.execute(
+            """
+            INSERT INTO qualite_metrology_plan
+                (equipment_id, control_type, periodicity_months, active)
+            VALUES (?, 'Étalonnage', 12, 1)
+            RETURNING id
+            """,
+            [reformed],
+        ).fetchone()
+        conn.execute(
+            """
+            INSERT INTO qualite_metrology
+                (equipment_id, control_type, status, performed_on, metrology_plan_id)
+            VALUES (?, 'Étalonnage', 'Valide', '2025-01-15', ?)
+            """,
+            [reformed, int(plan["id"])],
+        )
+    closed = service.life_sheet(reformed)
+    assert closed["situation"]["status"] == "Réformé"
+    assert closed["au"] == ""

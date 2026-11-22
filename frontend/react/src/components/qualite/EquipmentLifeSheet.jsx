@@ -1,23 +1,9 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
+import { frenchDate } from './EquipmentLifePanel'
 import { formatDue } from './metrologyUi'
 
-const DEMO_DU = '02/11/2023'
-const DEMO_PRET = '—'
-const DEMO_SAV = '—'
-
-const LIFE_ROWS = [
-  { date: '29/01/2025', intervention: 'Vérification périodique', etat: 'En service', statut: 'Conforme', intervenant: 'CERIB', document: 'M_YB250078' },
-  { date: '07/08/2025', intervention: 'Étalonnage', etat: 'En service', statut: 'Conforme', intervenant: 'CERIB', document: 'M_EXEMPLE' },
-  { date: '11/02/2026', intervention: 'SAV', etat: 'En SAV', statut: 'En cours', intervenant: 'CERIB', document: 'SAV-2026-014' },
-  { date: '18/02/2026', intervention: 'Retour SAV', etat: 'En service', statut: 'Clôturé', intervenant: 'CERIB', document: 'SAV-2026-014' },
-  { date: '03/03/2026', intervention: "Changement d'état", etat: 'Hors service', statut: 'Appliqué', intervenant: 'Responsable matériel', document: '' },
-  { date: '06/04/2026', intervention: 'Maintenance', etat: 'En maintenance', statut: 'Réalisée', intervenant: 'Atelier interne', document: 'MAINT-2026-008' },
-  { date: '22/04/2026', intervention: 'Réparation', etat: 'En service', statut: 'Clôturée', intervenant: 'Constructeur', document: 'REP-2026-002' },
-  { date: '15/06/2026', intervention: 'Transfert', etat: 'Déplacé', statut: 'Clôturé', intervenant: 'SP — Saint-Priest', document: '' },
-  { date: '11/12/2026', intervention: 'Prêt', etat: 'Sorti', statut: 'En cours', intervenant: 'LC — La Chavane', document: '' },
-  { date: '19/12/2026', intervention: 'Retour de prêt', etat: 'En service', statut: 'Clôturé', intervenant: 'PDC — Pont-du-Château', document: '' },
-]
+const SERVICE_LABELS = { sav: 'SAV', maintenance: 'Maintenance', reparation: 'Réparation' }
 
 const PRINT_STYLE = `
 .life-sheet {
@@ -79,6 +65,22 @@ const PRINT_STYLE = `
   border-collapse: collapse;
   table-layout: fixed;
 }
+.life-grid col.c1 { width: 14%; }
+.life-grid col.c2 { width: 12%; }
+.life-grid col.c3 { width: 13%; }
+.life-grid col.c4 { width: 7%; }
+.life-grid col.c5 { width: 7%; }
+.life-grid col.c6 { width: 10%; }
+.life-grid col.c7 { width: 10%; }
+.life-grid col.c8 { width: 16%; }
+.life-grid col.c9 { width: 5%; }
+.life-grid col.c10 { width: 6%; }
+.life-history col.d1 { width: 9%; }
+.life-history col.d2 { width: 20%; }
+.life-history col.d3 { width: 12%; }
+.life-history col.d4 { width: 14%; }
+.life-history col.d5 { width: 25%; }
+.life-history col.d6 { width: 20%; }
 .life-grid th, .life-grid td, .life-history th, .life-history td {
   border: 1px solid #1a4a73;
   padding: 2px 5px;
@@ -114,7 +116,7 @@ const PRINT_STYLE = `
   border-bottom: 0;
 }
 @media print {
-  @page { size: A4 landscape; margin: 7mm; }
+  @page { size: A4 landscape; margin: 8mm 12mm; }
   html, body {
     width: auto !important;
     height: auto !important;
@@ -128,11 +130,13 @@ const PRINT_STYLE = `
     position: static !important;
     inset: auto !important;
     display: block !important;
-    width: 100% !important;
+    width: auto !important;
     max-width: 100% !important;
     height: auto !important;
     min-height: 0 !important;
     overflow: visible !important;
+    box-sizing: border-box !important;
+    padding: 0 10mm !important;
     background: #fff !important;
   }
   .life-sheet-toolbar { display: none !important; }
@@ -161,18 +165,18 @@ const PRINT_STYLE = `
   .life-grid col.c1 { width: 14%; }
   .life-grid col.c2 { width: 12%; }
   .life-grid col.c3 { width: 13%; }
-  .life-grid col.c4 { width: 8%; }
+  .life-grid col.c4 { width: 7%; }
   .life-grid col.c5 { width: 7%; }
-  .life-grid col.c6 { width: 12%; }
-  .life-grid col.c7 { width: 12%; }
-  .life-grid col.c8 { width: 7%; }
-  .life-grid col.c9 { width: 8%; }
-  .life-grid col.c10 { width: 7%; }
-  .life-history col.d1 { width: 12%; }
-  .life-history col.d2 { width: 18%; }
+  .life-grid col.c6 { width: 10%; }
+  .life-grid col.c7 { width: 10%; }
+  .life-grid col.c8 { width: 16%; }
+  .life-grid col.c9 { width: 5%; }
+  .life-grid col.c10 { width: 6%; }
+  .life-history col.d1 { width: 9%; }
+  .life-history col.d2 { width: 20%; }
   .life-history col.d3 { width: 12%; }
   .life-history col.d4 { width: 14%; }
-  .life-history col.d5 { width: 24%; }
+  .life-history col.d5 { width: 25%; }
   .life-history col.d6 { width: 20%; }
   .life-k, .life-v, .life-history th, .life-history td {
     white-space: normal !important;
@@ -208,15 +212,20 @@ function sheetDate(value) {
   return text
 }
 
-function latestOperation(history) {
-  return [...(history || [])].sort((left, right) => String(right.performed_on || '').localeCompare(String(left.performed_on || '')))[0] || null
-}
-
-export default function EquipmentLifeSheet({ equipment, ownerLabel, technical = [], statusRows = [], history = [], onClose }) {
-  const latest = latestOperation(history)
-  const rules = (statusRows || []).filter((row) => row.plan_id)
-  const precisionField = technical.find(([key]) => key === 'precision' || key === 'division')
-  const precisionValue = precisionField ? String(equipment?.[precisionField[0]] || '') : ''
+export default function EquipmentLifeSheet({ equipment, sheet, ownerLabel, plans = [], labLine = (code) => code, onClose }) {
+  const identity = sheet?.identification || {}
+  const situation = sheet?.situation || {}
+  const latest = sheet?.metrology?.latest || null
+  const future = (sheet?.metrology?.future || []).filter((row) => row.frequency_mode !== 'before_use')
+  const futureRows = future.length ? future : [null]
+  const planById = new Map((plans || []).map((plan) => [plan.uid, plan]))
+  const precisionValue = identity.precision || identity.division || ''
+  const history = sheet?.history || []
+  const userLabel = situation.effective_labo_code ? labLine(situation.effective_labo_code) : ''
+  const loanLabel = situation.open_loan ? 'Prêt en cours' : ''
+  const serviceLabel = situation.open_service
+    ? `${SERVICE_LABELS[situation.open_service.event_type] || situation.open_service.event_type} en cours`
+    : ''
 
   useEffect(() => {
     function start() {
@@ -263,9 +272,9 @@ export default function EquipmentLifeSheet({ equipment, ownerLabel, technical = 
             </div>
             <div className="life-span">
               <span>du :</span>
-              <span className="life-pill">{DEMO_DU}</span>
+              <span className="life-pill">{frenchDate(sheet?.du) === '—' ? '' : frenchDate(sheet?.du)}</span>
               <span>au :</span>
-              <span className="life-pill" />
+              <span className="life-pill">{frenchDate(sheet?.au) === '—' ? '' : frenchDate(sheet?.au)}</span>
             </div>
           </div>
         </div>
@@ -278,45 +287,45 @@ export default function EquipmentLifeSheet({ equipment, ownerLabel, technical = 
           <tbody>
             <tr>
               <th className="life-k">Désignation :</th>
-              <td className="life-v" colSpan={5}>{shown(equipment?.label)}</td>
+              <td className="life-v" colSpan={5}>{shown(identity.label || equipment?.label)}</td>
               <th className="life-k">Précision :</th>
               <td className="life-v" colSpan={3}>{shown(precisionValue)}</td>
             </tr>
             <tr>
               <th className="life-k">Modèle :</th>
-              <td className="life-v" colSpan={3}>NIMBUS 423e</td>
+              <td className="life-v" colSpan={3}>{shown(identity.model_name)}</td>
               <th className="life-k">N° de série :</th>
-              <td className="life-v" colSpan={2}>{shown(equipment?.serial_number)}</td>
+              <td className="life-v" colSpan={2}>{shown(identity.serial_number || equipment?.serial_number)}</td>
               <th className="life-k">Date d&apos;achat :</th>
-              <td className="life-v" colSpan={2}>{shown(sheetDate(equipment?.purchase_date))}</td>
+              <td className="life-v" colSpan={2}>{shown(sheetDate(identity.purchase_date || equipment?.purchase_date))}</td>
             </tr>
             <tr>
               <th className="life-k">Constructeur :</th>
-              <td className="life-v" colSpan={3}>ADAM</td>
+              <td className="life-v" colSpan={3}>{shown(identity.manufacturer)}</td>
               <th className="life-k">Fournisseur :</th>
-              <td className="life-v" colSpan={2}>{shown(equipment?.supplier)}</td>
+              <td className="life-v" colSpan={2}>{shown(identity.supplier || equipment?.supplier)}</td>
               <th className="life-k">Date de fin de garantie :</th>
-              <td className="life-v" colSpan={2}>02/05/2018</td>
+              <td className="life-v" colSpan={2}>{shown(sheetDate(identity.warranty_end_date))}</td>
             </tr>
             <tr>
               <th className="life-k">Site propr. :</th>
               <td className="life-v" colSpan={3}>{shown(ownerLabel)}</td>
               <th className="life-k">Site util. :</th>
-              <td className="life-v" colSpan={2}>PDC — Pont-du-Château</td>
+              <td className="life-v" colSpan={2}>{shown(userLabel)}</td>
               <th className="life-k">Affectation :</th>
-              <td className="life-v" colSpan={2}>Pesées laboratoire</td>
+              <td className="life-v" colSpan={2}>{shown(situation.affectation)}</td>
             </tr>
             <tr>
               <th className="life-k">État du matériel :</th>
-              <td className="life-v" colSpan={3}>{shown(equipment?.status)}</td>
+              <td className="life-v" colSpan={3}>{shown(situation.status || equipment?.status)}</td>
               <th className="life-k">Domaine utilisation :</th>
-              <td className="life-v" colSpan={5}>{shown(equipment?.usage_scope)}</td>
+              <td className="life-v" colSpan={5}>{shown(identity.usage_scope || equipment?.usage_scope)}</td>
             </tr>
             <tr>
               <th className="life-k">Prêt éventuel :</th>
-              <td className="life-v" colSpan={4}>{DEMO_PRET}</td>
+              <td className="life-v" colSpan={4}>{shown(loanLabel)}</td>
               <th className="life-k">SAV éventuel :</th>
-              <td className="life-v" colSpan={4}>{DEMO_SAV}</td>
+              <td className="life-v" colSpan={4}>{shown(serviceLabel)}</td>
             </tr>
             <tr>
               <th className="life-k">Dernière interv. :</th>
@@ -326,20 +335,25 @@ export default function EquipmentLifeSheet({ equipment, ownerLabel, technical = 
               <th className="life-k">par :</th>
               <td className="life-v" colSpan={2}>{shown(latest?.provider)}</td>
             </tr>
-            {(rules.length ? rules : [null]).map((row, index) => (
+            {futureRows.map((row, index) => {
+              const plan = row?.plan_id ? planById.get(row.plan_id) : null
+              const cadence = row?.frequency_text || (row?.periodicity_months ? `${row.periodicity_months} mois` : '')
+              const due = row?.frequency_mode === 'before_use' ? '' : row?.valid_until
+              return (
               <tr key={row?.plan_id || `future-${index}`}>
                 <th className="life-k">Future interv. :</th>
                 <td className="life-v">{shown(row?.control_type)}</td>
                 <th className="life-k">Prévue avant le :</th>
-                <td className="life-v">{row ? shown(sheetDate(row.last_valid_until)) : '—'}</td>
+                <td className="life-v">{due ? shown(sheetDate(due)) : '—'}</td>
                 <th className="life-k">par :</th>
-                <td className="life-v">{shown(row?.provider)}</td>
+                <td className="life-v">{shown(plan?.default_provider || row?.mode)}</td>
                 <th className="life-k">Périodicité :</th>
-                <td className="life-v">{row?.periodicity_months ? `${row.periodicity_months} mois` : '—'}</td>
+                <td className="life-v">{shown(cadence)}</td>
                 <th className="life-k">Échéance :</th>
-                <td className="life-v">{row ? shown(sheetDate(row.last_valid_until)) : '—'}</td>
+                <td className="life-v">{due ? shown(sheetDate(due)) : '—'}</td>
               </tr>
-            ))}
+              )
+            })}
           </tbody>
         </table>
 
@@ -359,13 +373,13 @@ export default function EquipmentLifeSheet({ equipment, ownerLabel, technical = 
             </tr>
           </thead>
           <tbody>
-            {LIFE_ROWS.map((event) => (
-              <tr key={`${event.date}-${event.intervention}`}>
-                <td>{event.date}</td>
-                <td>{event.intervention}</td>
-                <td>{event.etat}</td>
-                <td>{event.statut}</td>
-                <td>{event.intervenant}</td>
+            {(history.length ? history : [{ date: '', intervention: '', etat: '', statut: '', intervenant: '', document: '' }]).map((event, index) => (
+              <tr key={`${event.date}-${event.intervention}-${index}`}>
+                <td>{event.date ? frenchDate(event.date) : '—'}</td>
+                <td>{event.intervention || '—'}</td>
+                <td>{event.etat || '—'}</td>
+                <td>{event.statut || '—'}</td>
+                <td>{event.intervenant || '—'}</td>
                 <td>{event.document || '—'}</td>
               </tr>
             ))}

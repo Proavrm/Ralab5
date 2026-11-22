@@ -184,10 +184,15 @@ export function buildEquipmentPayload(form, { creating = false } = {}) {
   const payload = {
     code: String(form.code || '').trim(),
     label: String(form.label || '').trim(),
-    status: normalizeEquipmentStatus(form.status),
+    ...(creating ? {
+      status: normalizeEquipmentStatus(form.status),
+      labo_code: optionalText(form.labo_code) || '',
+    } : {}),
     equipment_type: optionalText(form.equipment_type),
     usage_scope: usage,
-    labo_code: optionalText(form.labo_code) || '',
+    manufacturer: optionalText(form.manufacturer),
+    model_name: optionalText(form.model_name),
+    warranty_end_date: optionalText(form.warranty_end_date),
     lieu: optionalText(form.lieu),
     serial_number: optionalText(form.serial_number),
     supplier: optionalText(form.supplier),

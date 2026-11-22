@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
-import { Select } from '@/components/ui/Input'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
 import { qualiteApi } from '@/services/api'
 import { formatDate } from '@/lib/utils'
-import EquipmentLifeSections, { EquipmentLifeFolded } from './EquipmentLifeMock'
+import EquipmentLifeSections, { EquipmentLifeFolded, refreshEquipmentLife, useEquipmentLife } from './EquipmentLifePanel'
 import EquipmentLifeSheet from './EquipmentLifeSheet'
 import MetrologyHistory from './MetrologyHistory'
 import MetrologyOperationModal from './MetrologyOperationModal'
@@ -32,12 +31,12 @@ function Line({ label, value }) {
 
 export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessionId = null, onClose, onEdit }) {
   const qc = useQueryClient()
-  const { activeLabs, labLine } = useLaboratoireCatalog()
+  const { labLine } = useLaboratoireCatalog()
   const [operationOpen, setOperationOpen] = useState(false)
   const [operationError, setOperationError] = useState('')
   const [actionError, setActionError] = useState('')
-  const [labChoice, setLabChoice] = useState('')
   const [lifeOpen, setLifeOpen] = useState(false)
+  const lifeQuery = useEquipmentLife(equipmentId)
 
   const { data: equipment } = useQuery({
     queryKey: ['qualite-equipment', 'fiche', equipmentId],
@@ -93,7 +92,11 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
       const nextStatus = payload.equipment_status
       const operation = { ...payload }
       delete operation.equipment_status
-      if (nextStatus) await qualiteApi.equipment.update(equipmentId, { status: nextStatus })
+      if (nextStatus && nextStatus !== equipment?.status) {
+        const now = new Date()
+        const onDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+        await qualiteApi.equipment.changeState(equipmentId, { on_date: onDate, status: nextStatus })
+      }
       return qualiteApi.metrology.create(equipmentId, operation)
     },
     onSuccess: () => {
@@ -103,6 +106,7 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
       qc.invalidateQueries({ queryKey: ['qualite-metrology-status'] })
       qc.invalidateQueries({ queryKey: ['qualite-equipment'] })
       qc.invalidateQueries({ queryKey: ['qualite-stats'] })
+      refreshEquipmentLife(qc, equipmentId)
     },
     onError: (error) => setOperationError(error.message || 'Enregistrement impossible'),
   })
@@ -126,13 +130,19 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
     qc.invalidateQueries({ queryKey: ['qualite-stats'] })
   }
 
-  const patchEquipment = useMutation({
-    mutationFn: (payload) => qualiteApi.equipment.update(equipmentId, payload),
+  const changeState = useMutation({
+    mutationFn: (status) => {
+      if (!status || status === equipment?.status) return null
+      const now = new Date()
+      const onDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+      return qualiteApi.equipment.changeState(equipmentId, { on_date: onDate, status })
+    },
     onSuccess: () => {
       setActionError('')
       refreshEquipment()
+      refreshEquipmentLife(qc, equipmentId)
     },
-    onError: (error) => setActionError(error.message || 'Mise à jour impossible'),
+    onError: (error) => setActionError(error.message || 'Changement d’état impossible'),
   })
   const applySuggestion = useMutation({
     mutationFn: () => qualiteApi.equipment.applyTypeSuggestions([equipmentId]),
@@ -227,25 +237,7 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
                 {equipment?.labo_code ? (
                   <span className="text-[13px] font-medium">{labLine(equipment.labo_code)}</span>
                 ) : (
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[13px] font-medium text-[#854f0b]">Laboratoire à renseigner</span>
-                    <div className="flex items-center gap-1">
-                      <Select value={labChoice} onChange={(event) => setLabChoice(event.target.value)} className="text-xs py-1">
-                        <option value="">—</option>
-                        {activeLabs.map((lab) => (
-                          <option key={lab.code} value={String(lab.code || '').toUpperCase()}>{labLine(lab.code)}</option>
-                        ))}
-                      </Select>
-                      <button
-                        type="button"
-                        className="text-[11px] text-nge hover:underline"
-                        disabled={!labChoice}
-                        onClick={() => patchEquipment.mutate({ labo_code: labChoice })}
-                      >
-                        Appliquer
-                      </button>
-                    </div>
-                  </div>
+                  <span className="text-[13px] font-medium text-[#854f0b]">Laboratoire à renseigner</span>
                 )}
               </div>
               <Line label="Lieu" value={equipment?.lieu} />
@@ -331,17 +323,14 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
 
           <MetrologyPlan equipmentId={equipmentId} equipmentType={equipment?.equipment_type || ''} suggestedType={suggestion} history={history} initialSessionId={sessionId} />
           <MetrologyHistory equipmentId={equipmentId} equipment={equipment} operations={history} />
-          <EquipmentLifeSections
-            ownerLabel={equipment?.labo_code ? labLine(equipment.labo_code) : ''}
-            equipmentStatus={equipment?.status || ''}
-          />
+          <EquipmentLifeSections equipmentId={equipmentId} labLine={labLine} />
           {equipment?.notes ? (
             <section className="border-t border-border pt-4">
               <h3 className="text-[11px] font-bold uppercase tracking-wide text-text-muted mb-1">Notes</h3>
               <p className="text-sm whitespace-pre-wrap">{equipment.notes}</p>
             </section>
           ) : null}
-          <EquipmentLifeFolded />
+          <EquipmentLifeFolded equipmentId={equipmentId} />
         </div>
 
         <div className="px-5 py-3 border-t border-border shrink-0 flex flex-col gap-2">
@@ -353,8 +342,8 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
                 <Button
                   key={status}
                   size="sm"
-                  disabled={patchEquipment.isPending}
-                  onClick={() => patchEquipment.mutate({ status: status === 'Archivé' ? 'Archivé' : status })}
+                  disabled={changeState.isPending || status === equipment?.status}
+                  onClick={() => changeState.mutate(status)}
                 >
                   {status === 'Archivé' ? 'Archiver le matériel' : status}
                 </Button>
@@ -373,10 +362,10 @@ export default function EquipmentDrawer({ equipmentId, focus = 'identite', sessi
       {lifeOpen ? (
         <EquipmentLifeSheet
           equipment={equipment}
+          sheet={lifeQuery.data}
           ownerLabel={equipment?.labo_code ? labLine(equipment.labo_code) : ''}
-          technical={technical}
-          statusRows={statusRows}
-          history={history}
+          plans={plans}
+          labLine={labLine}
           onClose={() => setLifeOpen(false)}
         />
       ) : null}
