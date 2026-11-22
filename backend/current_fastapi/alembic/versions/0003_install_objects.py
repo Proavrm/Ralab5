@@ -1,7 +1,9 @@
-"""Vistas, índices e restrições que a Beta já tem e a estrutura inicial não criava.
+"""Vues, index et contraintes absents de la structure initiale.
 
-Não copia linhas. As duas restrições históricas ficam NOT VALID, como na Beta.
+Ne copie aucune ligne. Ne recrée pas une fonction déjà présente.
+Ne change aucun propriétaire. Les deux contraintes historiques restent NOT VALID.
 """
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -13,6 +15,10 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 POSTGRES = Path(__file__).resolve().parents[2] / "postgres"
+_VIEW_NAME = re.compile(
+    r"CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+(?:core\.)?([A-Za-z_][A-Za-z0-9_]*)",
+    re.IGNORECASE,
+)
 
 INDEXES = (
     """
@@ -70,9 +76,71 @@ def _split_sql(script: str) -> list[str]:
     return statements
 
 
+def _install_view(statement: str) -> None:
+    match = _VIEW_NAME.search(statement)
+    if match is None:
+        raise RuntimeError("La vue PostgreSQL à installer n'a pas de nom reconnu.")
+    name = match.group(1)
+    op.execute(
+        f"""
+        DO $install$
+        DECLARE
+            view_owner text;
+            view_sql text;
+        BEGIN
+            SELECT pg_get_userbyid(c.relowner), pg_get_viewdef(c.oid, true)
+              INTO view_owner, view_sql
+            FROM pg_class AS c
+            JOIN pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'core'
+              AND c.relname = '{name}'
+              AND c.relkind = 'v';
+            IF NOT FOUND THEN
+                EXECUTE $sql${statement}$sql$;
+            ELSIF view_owner = current_user AND view_sql ILIKE '%%sqlite_json_text%%' THEN
+                EXECUTE $sql${statement}$sql$;
+            END IF;
+        END
+        $install$;
+        """
+    )
+
+
+def _retire_owned_sqlite_json_text() -> None:
+    """Retire la fonction seulement si le rôle courant en est propriétaire et si plus rien ne l'utilise."""
+    op.execute(
+        """
+        DO $retire$
+        DECLARE
+            fn_owner text;
+        BEGIN
+            SELECT pg_get_userbyid(p.proowner)
+              INTO fn_owner
+            FROM pg_proc AS p
+            JOIN pg_namespace AS n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'core'
+              AND p.proname = 'sqlite_json_text';
+            IF NOT FOUND OR fn_owner IS DISTINCT FROM current_user THEN
+                RETURN;
+            END IF;
+            IF EXISTS (
+                SELECT 1
+                FROM pg_views
+                WHERE definition ILIKE '%%sqlite_json_text%%'
+            ) THEN
+                RETURN;
+            END IF;
+            DROP FUNCTION core.sqlite_json_text(text, text);
+        END
+        $retire$;
+        """
+    )
+
+
 def upgrade() -> None:
     for statement in _split_sql((POSTGRES / "operational_views.sql").read_text(encoding="utf-8")):
-        op.execute(statement)
+        _install_view(statement)
+    _retire_owned_sqlite_json_text()
     for statement in INDEXES:
         op.execute(statement)
     op.execute(

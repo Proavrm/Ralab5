@@ -1,4 +1,4 @@
-"""Alembic de RaLab5 Beta. N'est pas importé par l'application SQLite actuelle."""
+"""Alembic RaLab5. PostgreSQL uniquement."""
 from __future__ import annotations
 
 import os
@@ -14,12 +14,13 @@ if config.config_file_name is not None:
 database_url = os.environ.get("RALAB_DATABASE_URL", "").strip()
 if not database_url:
     raise RuntimeError(
-        "RALAB_DATABASE_URL é obrigatório para o Alembic. "
-        "Use a base de desenvolvimento ou, nos testes, a base de testes. "
-        "Não há transferência de dados SQLite neste passo."
+        "RALAB_DATABASE_URL est obligatoire pour Alembic. "
+        "Indiquez l'URL PostgreSQL de la base déjà en service."
     )
 if database_url.startswith("sqlite"):
-    raise RuntimeError("O Alembic da Beta recusa URLs SQLite.")
+    raise RuntimeError(
+        "Alembic exige une URL PostgreSQL. RALAB_DATABASE_URL ne doit pas commencer par sqlite."
+    )
 config.set_main_option("sqlalchemy.url", database_url)
 
 target_metadata = None

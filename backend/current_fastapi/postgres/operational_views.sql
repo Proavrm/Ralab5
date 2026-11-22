@@ -1,23 +1,6 @@
--- Três vistas operacionais que o SQLite aceita e o PostgreSQL recusava.
--- As contagens ficam em subconsultas para o resultado coincidir com o GROUP BY
--- original, sem depender de colunas soltas. json_extract devolve NULL se o
--- texto não for JSON; a função faz o mesmo.
-
-CREATE OR REPLACE FUNCTION core.sqlite_json_text(payload text, item_key text)
-RETURNS text
-LANGUAGE plpgsql
-IMMUTABLE
-AS $$
-BEGIN
-    IF payload IS NULL OR btrim(payload) = '' THEN
-        RETURN NULL;
-    END IF;
-    RETURN (payload::json ->> item_key);
-EXCEPTION
-    WHEN others THEN
-        RETURN NULL;
-END;
-$$;
+-- Vues opérationnelles PostgreSQL.
+-- Le texte JSON invalide ou vide reste nul, comme un extracteur qui n'échoue pas
+-- sur une observation libre. pg_input_is_valid est natif depuis PostgreSQL 16.
 
 CREATE OR REPLACE VIEW core.v_affaires_synthese AS
 SELECT
@@ -104,9 +87,27 @@ SELECT
     i.reference AS reference,
     i.demande_id AS demande_id,
     i.date_intervention AS candidate_date,
-    COALESCE(core.sqlite_json_text(i.observations, 'zone_intervention'), '') AS zone,
+    COALESCE(
+        CASE
+            WHEN i.observations IS NOT NULL
+             AND btrim(i.observations) <> ''
+             AND pg_input_is_valid(i.observations, 'jsonb')
+            THEN i.observations::jsonb ->> 'zone_intervention'
+            ELSE NULL
+        END,
+        ''
+    ) AS zone,
     i.technicien AS technicien,
-    COALESCE(core.sqlite_json_text(i.observations, 'finalite_intervention'), '') AS finalite,
+    COALESCE(
+        CASE
+            WHEN i.observations IS NOT NULL
+             AND btrim(i.observations) <> ''
+             AND pg_input_is_valid(i.observations, 'jsonb')
+            THEN i.observations::jsonb ->> 'finalite_intervention'
+            ELSE NULL
+        END,
+        ''
+    ) AS finalite,
     i.tri_comment AS notes,
     1 AS source_count
 FROM core.interventions AS i
