@@ -762,10 +762,15 @@ def equipment_type_suggestions():
 
 @router.post("/equipment/qualify", response_model=EquipmentBulkResultSchema)
 def qualify_equipment(data: EquipmentQualifySchema):
+    from app.services.equipment_life import EquipmentLifeError
+
     fields = _qualify_fields(data)
     if not fields:
         raise HTTPException(400, "Aucun champ à modifier.")
-    updated, skipped = _eq.qualify(data.ids, fields)
+    try:
+        updated, skipped = _eq.qualify(data.ids, fields)
+    except EquipmentLifeError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
     return EquipmentBulkResultSchema(updated=updated, skipped=skipped)
 
 
@@ -957,9 +962,272 @@ def create_equipment(data: EquipmentCreateSchema):
 
 @router.put("/equipment/{uid}", response_model=EquipmentResponseSchema)
 def update_equipment(uid: int, data: EquipmentUpdateSchema):
-    r = _eq.update(uid, data)
+    from app.services.equipment_life import EquipmentLifeError
+
+    try:
+        r = _eq.update(uid, data)
+    except EquipmentLifeError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
     if not r: raise HTTPException(404, "Équipement non trouvé")
     return EquipmentResponseSchema(**_to_dict(r))
+
+
+def _life_actor(authorization: Optional[str]) -> str:
+    return _optional_validator(authorization) or ""
+
+
+def _life_payload(data: BaseModel) -> dict:
+    payload = data.model_dump()
+    payload["provided"] = set(data.model_fields_set)
+    return payload
+
+
+def _life_result(action):
+    from app.services.equipment_life import EquipmentLifeError, EquipmentLifeService
+
+    try:
+        return action(EquipmentLifeService())
+    except EquipmentLifeError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+
+
+class LifeCommissionSchema(BaseModel):
+    start_date: str
+    details: Optional[str] = None
+
+
+class LifeLoanOpenSchema(BaseModel):
+    start_date: str
+    user_labo_code: str
+    current_location: Optional[str] = None
+    expected_end_date: Optional[str] = None
+    intervener: Optional[str] = None
+    reference: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class LifeLoanCloseSchema(BaseModel):
+    end_date: str
+    user_labo_code: str = ""
+    current_location: str = ""
+    intervener: Optional[str] = None
+    details: Optional[str] = None
+
+
+class LifeTransferSchema(BaseModel):
+    on_date: str
+    labo_code: Optional[str] = None
+    user_labo_code: Optional[str] = None
+    user_decision: Optional[str] = None
+    current_location: Optional[str] = None
+    affectation: Optional[str] = None
+    reason: Optional[str] = None
+    reference: Optional[str] = None
+    intervener: Optional[str] = None
+
+
+class LifeStateSchema(BaseModel):
+    on_date: str
+    status: str
+    reason: Optional[str] = None
+
+
+class LifeServiceOpenSchema(BaseModel):
+    event_type: str
+    start_date: str
+    expected_end_date: Optional[str] = None
+    intervener: Optional[str] = None
+    reference: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class LifeServiceCloseSchema(BaseModel):
+    end_date: str
+    metrology_followup: str
+    status: Optional[str] = None
+    intervener: Optional[str] = None
+    reference: Optional[str] = None
+    details: Optional[str] = None
+
+
+class LifeFollowupSchema(BaseModel):
+    metrology_followup: str
+
+
+class LifeEndSchema(BaseModel):
+    on_date: str
+    reason: Optional[str] = None
+
+
+@router.get("/equipment/{uid}/life-sheet")
+def equipment_life_sheet(uid: int):
+    sheet = _life_result(lambda service: service.life_sheet(uid))
+    if sheet is None:
+        raise HTTPException(404, "Équipement non trouvé")
+    return sheet
+
+
+@router.post("/equipment/{uid}/life/commissioning", status_code=201)
+def equipment_life_commissioning(
+    uid: int,
+    data: LifeCommissionSchema,
+    authorization: Optional[str] = Header(None),
+):
+    return _life_result(lambda service: service.commissioning(
+        uid, data.start_date, _life_actor(authorization), data.details,
+    ))
+
+
+@router.post("/equipment/{uid}/life/loans", status_code=201)
+def equipment_life_open_loan(
+    uid: int,
+    data: LifeLoanOpenSchema,
+    authorization: Optional[str] = Header(None),
+):
+    return _life_result(lambda service: service.open_loan(uid, _life_payload(data), _life_actor(authorization)))
+
+
+@router.get("/equipment/{uid}/life/loans/{event_id}")
+def equipment_life_loan_proposal(uid: int, event_id: int):
+    return _life_result(lambda service: service.loan_proposal(uid, event_id))
+
+
+@router.post("/equipment/{uid}/life/loans/{event_id}/close")
+def equipment_life_close_loan(
+    uid: int,
+    event_id: int,
+    data: LifeLoanCloseSchema,
+    authorization: Optional[str] = Header(None),
+):
+    return _life_result(lambda service: service.close_loan(
+        uid, event_id, _life_payload(data), _life_actor(authorization),
+    ))
+
+
+@router.post("/equipment/{uid}/life/transfers", status_code=201)
+def equipment_life_transfer(
+    uid: int,
+    data: LifeTransferSchema,
+    authorization: Optional[str] = Header(None),
+):
+    return _life_result(lambda service: service.transfer(uid, _life_payload(data), _life_actor(authorization)))
+
+
+@router.post("/equipment/{uid}/life/state", status_code=201)
+def equipment_life_state(
+    uid: int,
+    data: LifeStateSchema,
+    authorization: Optional[str] = Header(None),
+):
+    return _life_result(lambda service: service.change_state(
+        uid, data.on_date, data.status, _life_actor(authorization), data.reason,
+    ))
+
+
+@router.post("/equipment/{uid}/life/services", status_code=201)
+def equipment_life_open_service(
+    uid: int,
+    data: LifeServiceOpenSchema,
+    authorization: Optional[str] = Header(None),
+):
+    return _life_result(lambda service: service.open_service(uid, _life_payload(data), _life_actor(authorization)))
+
+
+@router.post("/equipment/{uid}/life/services/{event_id}/close")
+def equipment_life_close_service(
+    uid: int,
+    event_id: int,
+    data: LifeServiceCloseSchema,
+    authorization: Optional[str] = Header(None),
+):
+    return _life_result(lambda service: service.close_service(
+        uid, event_id, _life_payload(data), _life_actor(authorization),
+    ))
+
+
+@router.post("/equipment/{uid}/life/services/{event_id}/followup")
+def equipment_life_followup(
+    uid: int,
+    event_id: int,
+    data: LifeFollowupSchema,
+    authorization: Optional[str] = Header(None),
+):
+    return _life_result(lambda service: service.qualify_followup(
+        uid, event_id, data.metrology_followup, _life_actor(authorization),
+    ))
+
+
+@router.post("/equipment/{uid}/life/end", status_code=201)
+def equipment_life_end(
+    uid: int,
+    data: LifeEndSchema,
+    authorization: Optional[str] = Header(None),
+):
+    return _life_result(lambda service: service.end_of_life(
+        uid, data.on_date, _life_actor(authorization), data.reason,
+    ))
+
+
+LIFE_STORAGE_ROOT = PROJECT_ROOT / "storage" / "qualite" / "life"
+
+
+def _life_storage_file(stored_path: str) -> Optional[Path]:
+    raw = str(stored_path or "").replace("\\", "/").lstrip("/")
+    if not raw.startswith("qualite/life/"):
+        return None
+    root = LIFE_STORAGE_ROOT.resolve()
+    target = (PROJECT_ROOT / "storage" / raw).resolve()
+    if target != root and root not in target.parents:
+        return None
+    return target
+
+
+@router.get("/equipment/life/{event_id}/documents")
+def list_equipment_life_documents(event_id: int):
+    return _life_result(lambda service: service.list_documents(event_id))
+
+
+@router.post("/equipment/life/{event_id}/documents/upload", status_code=201)
+async def upload_equipment_life_document(
+    event_id: int,
+    file: UploadFile = File(...),
+    document_kind: str = Query("autre"),
+    authorization: Optional[str] = Header(None),
+):
+    original_name = Path(file.filename or "document").name
+    suffix = Path(original_name).suffix.lower()
+    if suffix not in METROLOGY_DOCUMENT_EXTENSIONS:
+        raise HTTPException(400, "Format non supporté. Utilisez un PDF ou une image.")
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "Fichier vide.")
+    if len(content) > METROLOGY_DOCUMENT_SIZE_LIMIT:
+        raise HTTPException(400, "Fichier trop volumineux (max 25 Mo).")
+    target_dir = LIFE_STORAGE_ROOT / str(int(event_id))
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stored_name = f"{secrets.token_hex(12)}{suffix}"
+    target_path = target_dir / stored_name
+    target_path.write_bytes(content)
+    stored_path = f"qualite/life/{int(event_id)}/{stored_name}"
+    try:
+        return _life_result(lambda service: service.add_document(event_id, {
+            "document_kind": (document_kind or "autre").strip() or "autre",
+            "file_name": original_name,
+            "stored_path": stored_path,
+            "content_type": file.content_type or "application/octet-stream",
+            "provided": {"document_kind", "file_name", "stored_path", "content_type"},
+        }, _life_actor(authorization)))
+    except Exception:
+        target_path.unlink(missing_ok=True)
+        raise
+
+
+@router.delete("/equipment/life/documents/{doc_uid}", status_code=204)
+def delete_equipment_life_document(doc_uid: int):
+    document = _life_result(lambda service: service.delete_document(doc_uid))
+    stored = _life_storage_file(document["stored_path"])
+    if stored is not None and stored.is_file():
+        stored.unlink()
 
 
 @router.delete("/equipment/{uid}", status_code=204)

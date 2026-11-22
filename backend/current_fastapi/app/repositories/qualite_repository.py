@@ -114,6 +114,12 @@ class EquipmentRepository:
             next_metrology=r["next_metrology"] if "next_metrology" in k else None,
             last_calibration=r["last_calibration"] if "last_calibration" in k else (r["last_metrology"] if "last_metrology" in k else None),
             next_calibration=r["next_calibration"] if "next_calibration" in k else (r["next_metrology"] if "next_metrology" in k else None),
+            user_labo_code=r["user_labo_code"] if "user_labo_code" in k else None,
+            current_location=r["current_location"] if "current_location" in k else None,
+            affectation=r["affectation"] if "affectation" in k else None,
+            manufacturer=r["manufacturer"] if "manufacturer" in k else None,
+            model_name=r["model_name"] if "model_name" in k else None,
+            warranty_end_date=(str(r["warranty_end_date"])[:10] if r["warranty_end_date"] else None) if "warranty_end_date" in k else None,
         )
 
     def all(self, search=None, category=None, status=None, labo_code=None) -> list[EquipmentRecord]:
@@ -225,22 +231,39 @@ class EquipmentRepository:
         )
 
     def update(self, uid: int, data: EquipmentUpdateSchema) -> Optional[EquipmentRecord]:
+        from app.services.equipment_life import strip_unchanged_situation
+        from app.services.equipment_life_schema import ensure_equipment_life_schema
+
         fields = data.model_dump(exclude_unset=True)
-        if not fields: return self.get(uid)
-        if "metrology_required" in fields:
-            fields["metrology_required"] = 1 if fields["metrology_required"] else 0
-        fields["updated_at"] = datetime.now().isoformat()
-        sets = ", ".join(f"{k}=?" for k in fields)
         con = _get_db()
-        con.execute(f"UPDATE qualite_equipment SET {sets} WHERE id=?", list(fields.values()) + [uid])
-        self._sync_legacy_intervals(
-            con,
-            uid,
-            fields.get("etalonnage_interval") if "etalonnage_interval" in fields else None,
-            fields.get("verification_interval") if "verification_interval" in fields else None,
-        )
-        con.commit(); con.close()
-        return self.get(uid)
+        try:
+            ensure_equipment_life_schema(con)
+            current = con.execute(
+                """SELECT labo_code, status, user_labo_code, current_location, affectation
+                   FROM qualite_equipment WHERE id=?""",
+                [uid],
+            ).fetchone()
+            if not current:
+                return None
+            if fields:
+                fields = strip_unchanged_situation(current, fields)
+            if not fields:
+                return self.get(uid)
+            if "metrology_required" in fields:
+                fields["metrology_required"] = 1 if fields["metrology_required"] else 0
+            fields["updated_at"] = datetime.now().isoformat()
+            sets = ", ".join(f"{k}=?" for k in fields)
+            con.execute(f"UPDATE qualite_equipment SET {sets} WHERE id=?", list(fields.values()) + [uid])
+            self._sync_legacy_intervals(
+                con,
+                uid,
+                fields.get("etalonnage_interval") if "etalonnage_interval" in fields else None,
+                fields.get("verification_interval") if "verification_interval" in fields else None,
+            )
+            con.commit()
+            return self.get(uid)
+        finally:
+            con.close()
 
     def delete(self, uid: int) -> bool:
         from app.services.equipment_retention import EquipmentRetentionError, retention_reasons
@@ -263,10 +286,15 @@ class EquipmentRepository:
         """Met à jour seulement les clés présentes dans fields."""
         if not fields:
             return 0, len(ids)
+        from app.services.equipment_life import refuse_qualify_situation
+        from app.services.equipment_life_schema import ensure_equipment_life_schema
+
+        refuse_qualify_situation(fields)
         updated = 0
         skipped = 0
         con = _get_db()
         try:
+            ensure_equipment_life_schema(con)
             for uid in ids:
                 exists = con.execute("SELECT 1 FROM qualite_equipment WHERE id=?", [uid]).fetchone()
                 if not exists:

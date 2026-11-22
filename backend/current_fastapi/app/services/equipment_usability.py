@@ -214,5 +214,8 @@ def assess_equipment(conn, equipment_id: int) -> dict | None:
     if summary is None:
         return None
     summary.pop("rules", None)
+    from app.services.equipment_life import apply_life_blocks, life_blocking_index
+
+    apply_life_blocks(summary, life_blocking_index(conn).get(int(equipment_id), []))
     summary["required_before_use_checks"] = required_before_use_checks(conn, equipment_id)
     return summary

@@ -2122,6 +2122,7 @@ def _seed_alize_material_properties(conn: sqlite3.Connection) -> None:
 def ensure_ralab5_schema(db_path: Path | None = None) -> Path:
     from app.core.db_engine import refuse_sqlite_reference
     from app.core.postgres_engine import assert_postgres_operational
+    from app.services.equipment_life_schema import ensure_equipment_life_schema
     from app.services.essai_lifecycle import ensure_essai_lifecycle_schema
 
     if db_path is not None:
@@ -2129,6 +2130,7 @@ def ensure_ralab5_schema(db_path: Path | None = None) -> Path:
     assert_postgres_operational()
     with connect_domain("core") as conn:
         ensure_essai_lifecycle_schema(conn)
+        ensure_equipment_life_schema(conn)
     return get_db_path() if db_path is None else Path(db_path)
 
 

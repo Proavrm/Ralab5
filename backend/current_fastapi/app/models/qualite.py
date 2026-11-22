@@ -89,6 +89,12 @@ class EquipmentRecord:
     created_at: str = ""; updated_at: str = ""
     last_metrology: Optional[str] = None; next_metrology: Optional[str] = None
     last_calibration: Optional[str] = None; next_calibration: Optional[str] = None
+    user_labo_code: Optional[str] = None
+    current_location: Optional[str] = None
+    affectation: Optional[str] = None
+    manufacturer: Optional[str] = None
+    model_name: Optional[str] = None
+    warranty_end_date: Optional[str] = None
 
 class EquipmentCreateSchema(BaseModel):
     code: str = Field(..., min_length=1); label: str = Field(..., min_length=1)
@@ -104,6 +110,9 @@ class EquipmentCreateSchema(BaseModel):
     equipment_type: Optional[str] = None
     usage_scope: Optional[str] = None
     metrology_required: bool = False
+    manufacturer: Optional[str] = None
+    model_name: Optional[str] = None
+    warranty_end_date: Optional[str] = None
 
 class EquipmentQualifySchema(BaseModel):
     """Champs absents du corps : inchangés. Une chaîne vide est ignorée."""
@@ -143,6 +152,9 @@ class EquipmentUpdateSchema(BaseModel):
     equipment_type: Optional[str] = None
     usage_scope: Optional[str] = None
     metrology_required: Optional[bool] = None
+    manufacturer: Optional[str] = None
+    model_name: Optional[str] = None
+    warranty_end_date: Optional[str] = None
 
 class EquipmentResponseSchema(BaseModel):
     uid: int; code: str; label: str; category: str; domain: Optional[str]
@@ -160,6 +172,12 @@ class EquipmentResponseSchema(BaseModel):
     created_at: str = ""; updated_at: str = ""
     last_metrology: Optional[str] = None; next_metrology: Optional[str] = None
     last_calibration: Optional[str] = None; next_calibration: Optional[str] = None
+    user_labo_code: Optional[str] = None
+    current_location: Optional[str] = None
+    affectation: Optional[str] = None
+    manufacturer: Optional[str] = None
+    model_name: Optional[str] = None
+    warranty_end_date: Optional[str] = None
     model_config = {"from_attributes": True}
 
 

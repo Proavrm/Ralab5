@@ -235,6 +235,12 @@ def list_candidates(conn, role: str, on_date: date | None = None, labo_code: str
     required_labo = normalize_labo_code(labo_code)
     if not required_labo:
         raise ValueError("Laboratoire d'essai requis.")
+    from app.services.equipment_effective_lab import effective_labo_code
+    from app.services.equipment_life import apply_life_blocks, life_blocking_index
+    from app.services.equipment_life_schema import ensure_equipment_life_schema
+
+    ensure_equipment_life_schema(conn)
+    life_blocks = life_blocking_index(conn)
     assessed = on_date or date.today()
     status_rows = list_status(
         conn,
@@ -248,12 +254,16 @@ def list_candidates(conn, role: str, on_date: date | None = None, labo_code: str
     before_use = required_before_use_index(conn)
     equipment_rows = conn.execute(
         """SELECT id, code, label, equipment_type, serial_number, status, domain, notes, category,
-                  labo_code, m_tare, volume_cm3, facteur_k, capacite, sensibilite, division, precision
+                  labo_code, user_labo_code, m_tare, volume_cm3, facteur_k, capacite, sensibilite,
+                  division, precision
            FROM qualite_equipment"""
     ).fetchall()
     candidates = []
     for equipment in equipment_rows:
-        equipment_labo = normalize_labo_code(equipment["labo_code"])
+        equipment_labo = effective_labo_code(
+            equipment["labo_code"],
+            equipment["user_labo_code"] if "user_labo_code" in equipment.keys() else None,
+        )
         if not equipment_labo or equipment_labo != required_labo:
             continue
         matched, match = _matches(role, equipment)
@@ -263,6 +273,7 @@ def list_candidates(conn, role: str, on_date: date | None = None, labo_code: str
         usability = summarize_status_rows(rules) if rules else None
         if usability is None:
             continue
+        apply_life_blocks(usability, life_blocks.get(int(equipment["id"]), []))
         ordered_rules = usability.pop("rules")
         technical = {
             "m_tare": equipment["m_tare"],

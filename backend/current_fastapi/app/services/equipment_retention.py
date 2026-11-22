@@ -80,12 +80,21 @@ def retention_reasons(conn: sqlite3.Connection, equipment_id: int) -> list[str]:
     if used_plans:
         reasons.append(f"{int(used_plans)} règle(s) déjà utilisée(s)")
 
+    life_table = conn.execute("SELECT to_regclass('qualite_equipment_life_event')").fetchone()
+    if life_table and life_table[0]:
+        life_events = conn.execute(
+            "SELECT COUNT(*) FROM qualite_equipment_life_event WHERE equipment_id=?",
+            (equipment_id,),
+        ).fetchone()[0]
+        if life_events:
+            reasons.append(f"{int(life_events)} événement(s) de vie du matériel")
+
     tables = conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table'"
     ).fetchall()
     for table in tables:
         name = _safe_ident(table[0])
-        if not name or name in _OWN_TABLES or name.startswith("sqlite_"):
+        if not name or name in _OWN_TABLES or name.startswith("sqlite_") or name.startswith("qualite_equipment_life_"):
             continue
         columns = conn.execute(f"PRAGMA table_info({name})").fetchall()
         for column in columns:
