@@ -79,7 +79,7 @@ class RiomPlancheCalculTests(unittest.TestCase):
 
     def test_gel_non_recale_et_fatigue_absente(self):
         gel = self.report["gel"]
-        self.assertAlmostEqual(gel["IA_simplifiee_ralab"], 57.96, delta=0.05)
+        self.assertAlmostEqual(gel["IA_simplifiee_ralab"], 98.50, delta=0.05)
         self.assertEqual(gel["IA_indice_B"], 116.9)
         self.assertFalse(gel["conformite_declaree"])
         self.assertEqual(gel["marge_externe_ia_moins_ir"], 1.9)

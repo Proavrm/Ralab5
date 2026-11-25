@@ -102,7 +102,7 @@ class TestGel(unittest.TestCase):
 
         variante = thermique_variante()
         self.assertEqual(variante["zpf_m"], 0.20)
-        self.assertAlmostEqual(variante["simplifiee"]["IA"], 22.93, places=1)
+        self.assertAlmostEqual(variante["simplifiee"]["IA"], 41.56, places=2)
         self.assertAlmostEqual(variante["propagation"]["IA"], 53.41, places=1)
         self.assertFalse(variante["couvre_IR"])
         self.assertFalse(variante["sgn_conditionnel"]["retenu"])

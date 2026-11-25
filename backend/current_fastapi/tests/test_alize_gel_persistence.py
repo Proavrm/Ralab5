@@ -124,7 +124,7 @@ class GelDocumentReferenceTests(unittest.TestCase):
         self.assertEqual(out["input_snapshot"]["source_type"], "document_reference")
         self.assertAlmostEqual(out["input_snapshot"]["an"], 12)
         self.assertAlmostEqual(out["input_snapshot"]["hn_m"], 0.52)
-        self.assertAlmostEqual(out["results"]["IA_simplifiee"]["value"], 57.96, delta=2.0)
+        self.assertAlmostEqual(out["results"]["IA_simplifiee"]["value"], 98.50, delta=0.01)
         self.assertAlmostEqual(applied["ia_etude"]["value"], 116.9)
         self.assertNotAlmostEqual(out["results"]["IA_simplifiee"]["value"], 116.9, delta=1.0)
 

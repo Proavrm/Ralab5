@@ -20,7 +20,7 @@ class TestPrecisionGelSgn(unittest.TestCase):
     def test_chaine_et_ecart_avec_la_note(self):
         chaine = self.out["chaine"]
         self.assertAlmostEqual(chaine["QPF"], 5.234, places=3)
-        self.assertAlmostEqual(chaine["IA_simplifiee"], 57.96, places=2)
+        self.assertAlmostEqual(chaine["IA_simplifiee"], 98.50, places=2)
         self.assertAlmostEqual(chaine["IA_1d"], 115.59, places=2)
         self.assertTrue(chaine["conversion_IS_IA_coherente"])
         self.assertAlmostEqual(self.out["ecart_indice_b"]["ecart_c_j"], -1.31, places=2)

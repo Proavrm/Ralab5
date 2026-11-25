@@ -5,14 +5,14 @@ Qng = An × hn² / (hn + 0,10)     [unité : (°C.j)^0.5]
 QPF = Qng + Qg + Qm
 It  = QPF²                        [unité : °C.j]
 
-IA simplifiée (Éq. 11 à 13) — schéma linéarisé, conservatif :
-  a, b = moyennes pondérées Tableau G.10
-  IS = (1 + a·h) · It + b·h
+IA simplifiée, équation H.9, annexe H.3 :
+  aG, bG = moyennes pondérées des couches de chaussée, tableau H.2
+  IS = [(1 + aG·h) · QPF + bG·h]²
   IA = IS / 0,7 + 10
 
-Ce schéma n'est PAS le modèle numérique Fourier/Stefan d'Alizé (annexe J).
-Un IA d'étude (ex. 116,9 °C.j) reste une valeur documentaire tant que le
-modèle 1D n'est pas implémenté — on ne le recale pas.
+L'expression historique IS = (1 + a·h)·It + b·h reste disponible
+sous la version « equations_11_12 ». Elle n'est pas l'équation H.9.
+La couche de forme entre dans Qng, pas dans h.
 """
 
 from __future__ import annotations
@@ -108,13 +108,16 @@ THERMAL_MODE_USER = "user_input"
 G10_RULESET_VERSION = "NF_P98-086_Tableau_G.10"
 # Règle déjà codée. Coefficients inchangés. Édition 2019 : status = to_verify.
 G10_RULESET_STATUS = "to_verify"
+H2_RULESET_VERSION = "NF_P98-086_2019_Tableau_H.2"
+H9_METHOD_VERSION = "NF_P98-086_2019_equation_H.9"
+G10_METHOD_VERSION = "NF_P98-086_equations_11_12"
+H2_RULESET_STATUS = "confirme_page_95"
 G9_SOURCE_TYPE = "catalog"
 G9_STATUS = "to_confirm"
 
 
-# NF P98-086 Tableau G.10 — a, b en (°C.j)^0.5 / m
-# Valeurs inchangées. Édition 2019 non recoupée.
-COEFF_AB = {
+# Ancien tableau G.10. Sert uniquement à rejouer la méthode historique.
+COEFF_AB_G10 = {
     "BB": (0.8, 6.0),
     "GB": (0.8, 6.0),
     "EME": (0.8, 6.0),
@@ -129,6 +132,45 @@ COEFF_AB = {
     "SL": (1.2, 15.0),
     "SC": (1.2, 15.0),
 }
+
+# NF P 98-086:2019, tableau H.2. aG en m^-1, bG en (°C.j)^0,5/m.
+# BBSG et BBME suivent la ligne BB. LTCC suit les sols fins traités.
+COEFF_AB_H2 = {
+    "BB": (0.8, 6.0),
+    "GB": (0.8, 6.0),
+    "EME": (0.8, 6.0),
+    "BBME": (0.8, 6.0),
+    "BBSG": (0.8, 6.0),
+    "BC": (0.8, 10.0),
+    "GC": (0.8, 10.0),
+    "GL": (0.8, 10.0),
+    "GNT": (0.8, 10.0),
+    "GCV": (0.8, 10.0),
+    "SOL_SABLEUX_GRAVELEUX_TRAITE": (0.8, 10.0),
+    "SOL_FIN_TRAITE": (1.2, 14.0),
+    "LTCC": (1.2, 14.0),
+    "SL": (1.2, 15.0),
+    "SC": (1.2, 15.0),
+}
+_COEFF_KEY_ORDER = (
+    "SOL_SABLEUX_GRAVELEUX_TRAITE",
+    "SOL_FIN_TRAITE",
+    "BBME",
+    "BBSG",
+    "EME",
+    "GNT",
+    "GCV",
+    "LTCC",
+    "GB",
+    "GC",
+    "GL",
+    "BC",
+    "BB",
+    "SL",
+    "SC",
+)
+# Dictionnaire actif des nouveaux calculs. Le rejeu historique lit COEFF_AB_G10.
+COEFF_AB = COEFF_AB_H2
 
 HN_OFFSET_M = 0.10  # m — terme normatif (hn + 0,10), pas une constante « métier » cachée
 
@@ -390,7 +432,7 @@ def _thermal_thickness_m(layer: dict | None) -> float | None:
 
 
 def stamp_resolved_ab(thermal: list[dict] | None) -> list[dict]:
-    """Fige a/b G.10 au moment du calcul. Ne change pas les coefficients du tableau."""
+    """Fige aG/bG du tableau H.2 au moment du calcul. Ne change pas les coefficients du tableau."""
     out = []
     for layer in thermal or []:
         row = dict(layer)
@@ -404,7 +446,7 @@ def stamp_resolved_ab(thermal: list[dict] | None) -> list[dict]:
         row["a"] = a
         row["b"] = b
         row["ab_source_reference"] = origin
-        row["ruleset_version"] = G10_RULESET_VERSION
+        row["ruleset_version"] = H2_RULESET_VERSION
         out.append(row)
     return out
 
@@ -424,8 +466,8 @@ def thermal_snapshot_rows(thermal: list[dict] | None) -> list[dict[str, Any]]:
             "source_type": layer.get("source_type") or THERMAL_MODE_STRUCTURE,
             "source_reference": layer.get("source_reference") or "",
             "inferred_from_structure": bool(layer.get("inferred_from_structure") or layer.get("inferred")),
-            "ab_source_reference": layer.get("ab_source_reference") or "NF P98-086 Tableau G.10",
-            "ruleset_version": layer.get("ruleset_version") or G10_RULESET_VERSION,
+            "ab_source_reference": layer.get("ab_source_reference") or "NF P 98-086:2019 tableau H.2",
+            "ruleset_version": layer.get("ruleset_version") or H2_RULESET_VERSION,
             "ordre": index,
         })
     return rows
@@ -544,6 +586,7 @@ def build_gel_input_snapshot(
         "source_reference": gel.get("source_reference") or "",
         "entry_mode": gel.get("entry_mode") or "",
         "input_signature": gel_input_signature(gel, layers),
+        "methode_simplifiee": H9_METHOD_VERSION,
     }
     if hn_hint is not None:
         snap["hn_hint"] = {**hn_hint, "used_as_input": False}
@@ -626,29 +669,33 @@ def compute_qng(*, an: float, hn_m: float) -> dict[str, Any]:
     )
 
 
-def coeff_ab_for(materiau: str, explicit: tuple[float, float] | None = None) -> tuple[float | None, float | None, str]:
+def coeff_ab_for(
+    materiau: str,
+    explicit: tuple[float, float] | None = None,
+    *,
+    table: dict[str, tuple[float, float]] | None = None,
+    source_label: str = "NF P 98-086:2019 tableau H.2",
+) -> tuple[float | None, float | None, str]:
     if explicit:
         return float(explicit[0]), float(explicit[1]), "saisie"
+    catalog = COEFF_AB_H2 if table is None else table
     code = str(materiau or "").strip().upper().replace(" ", "")
-    for key in ("BBME", "BBSG", "EME", "GNT", "GCV", "LTCC", "GB", "GC", "GL", "BC", "BB", "SL", "SC"):
-        if code.startswith(key) and key in COEFF_AB:
-            pair = COEFF_AB[key]
-            return pair[0], pair[1], f"NF P98-086 Tableau G.10 — {key}"
+    for key in _COEFF_KEY_ORDER:
+        if code.startswith(key) and key in catalog:
+            pair = catalog[key]
+            return pair[0], pair[1], f"{source_label} — {key}"
     return None, None, "inconnu"
 
 
-def compute_ia_simplifiee(
-    *,
-    qpf: float,
-    thermal_layers: list[dict] | None = None,
-) -> dict[str, Any]:
-    it = float(qpf) ** 2
-    layers = [l for l in (thermal_layers or []) if not l.get("halfspace")]
+def _simplified_layers(thermal_layers: list[dict] | None, table: dict[str, tuple[float, float]], source_label: str):
+    """Couches de chaussée seulement. Le demi-espace et la couche de forme n'y entrent pas."""
     sum_h = 0.0
     sum_ah = 0.0
     sum_bh = 0.0
     used = []
-    for layer in layers:
+    for layer in thermal_layers or []:
+        if layer.get("halfspace"):
+            continue
         h = traced_num(layer.get("epaisseur_m") if isinstance(layer.get("epaisseur_m"), dict) else {"value": layer.get("epaisseur_m")})
         if h is None:
             h = _num(layer.get("h_m") or layer.get("epaisseur_m"))
@@ -657,7 +704,12 @@ def compute_ia_simplifiee(
         a_exp = layer.get("a")
         b_exp = layer.get("b")
         explicit = (float(a_exp), float(b_exp)) if a_exp not in (None, "") and b_exp not in (None, "") else None
-        a, b, origin = coeff_ab_for(str(layer.get("coeff_ab") or layer.get("materiau") or ""), explicit)
+        a, b, origin = coeff_ab_for(
+            str(layer.get("coeff_ab") or layer.get("materiau") or ""),
+            explicit,
+            table=table,
+            source_label=source_label,
+        )
         if a is None or b is None:
             used.append({"materiau": layer.get("materiau"), "h_m": h, "a": None, "b": None, "origin": origin, "ignored": True})
             continue
@@ -665,36 +717,128 @@ def compute_ia_simplifiee(
         sum_ah += a * h
         sum_bh += b * h
         used.append({"materiau": layer.get("materiau"), "h_m": h, "a": a, "b": b, "origin": origin})
-
     if sum_h > 0:
-        a_bar = sum_ah / sum_h
-        b_bar = sum_bh / sum_h
-        is_val = (1.0 + a_bar * sum_h) * it + b_bar * sum_h
-        methode = "NF P98-086 Éq. 11-12 (simplifiée, conservative)"
+        return sum_h, sum_ah / sum_h, sum_bh / sum_h, used
+    return 0.0, 0.0, 0.0, used
+
+
+def compute_ia_simplifiee(
+    *,
+    qpf: float,
+    thermal_layers: list[dict] | None = None,
+    methode: str = H9_METHOD_VERSION,
+) -> dict[str, Any]:
+    """Méthode simplifiée. H.9 par défaut. L'ancienne expression reste nommée."""
+    version = str(methode or H9_METHOD_VERSION)
+    if version in {G10_METHOD_VERSION, "g10", "eq_11", "historique"}:
+        return _ia_simplifiee_g10(qpf=qpf, thermal_layers=thermal_layers)
+    if version not in {H9_METHOD_VERSION, "h9"}:
+        raise ValueError(f"Version de méthode simplifiée inconnue : {version}")
+    return _ia_simplifiee_h9(qpf=qpf, thermal_layers=thermal_layers)
+
+
+def _ia_simplifiee_h9(*, qpf: float, thermal_layers: list[dict] | None) -> dict[str, Any]:
+    quantity = float(qpf)
+    it = quantity ** 2
+    h_sum, a_bar, b_bar, used = _simplified_layers(
+        thermal_layers, COEFF_AB_H2, "NF P 98-086:2019 tableau H.2",
+    )
+    if h_sum > 0:
+        bracket = (1.0 + a_bar * h_sum) * quantity + b_bar * h_sum
+        is_val = bracket ** 2
+        methode = "NF P 98-086:2019 équation H.9"
     else:
-        a_bar = b_bar = 0.0
+        bracket = quantity
         is_val = it
-        methode = "Pas de couche thermique supérieure — IS = It = QPF²"
+        methode = "Pas de couche de chaussée — IS = QPF²"
     ia = is_val / 0.7 + 10.0
+    return _simplified_payload(
+        qpf=quantity,
+        it=it,
+        h_sum=h_sum,
+        a_bar=a_bar,
+        b_bar=b_bar,
+        is_val=is_val,
+        ia=ia,
+        methode=methode,
+        version=H9_METHOD_VERSION,
+        formule="IS = [(1 + aG·h)·QPF + bG·h]²",
+        source="NF P 98-086:2019 équation H.9 — tableau H.2",
+        status=H2_RULESET_STATUS,
+        used=used,
+        bracket=bracket,
+    )
+
+
+def _ia_simplifiee_g10(*, qpf: float, thermal_layers: list[dict] | None) -> dict[str, Any]:
+    """Expression historique. Conservée pour rejouer les calculs déjà enregistrés."""
+    quantity = float(qpf)
+    it = quantity ** 2
+    h_sum, a_bar, b_bar, used = _simplified_layers(
+        thermal_layers, COEFF_AB_G10, "NF P98-086 tableau G.10",
+    )
+    if h_sum > 0:
+        is_val = (1.0 + a_bar * h_sum) * it + b_bar * h_sum
+        methode = "NF P98-086 équations 11-12, version historique"
+    else:
+        is_val = it
+        methode = "Pas de couche de chaussée — IS = It = QPF², version historique"
+    ia = is_val / 0.7 + 10.0
+    return _simplified_payload(
+        qpf=quantity,
+        it=it,
+        h_sum=h_sum,
+        a_bar=a_bar,
+        b_bar=b_bar,
+        is_val=is_val,
+        ia=ia,
+        methode=methode,
+        version=G10_METHOD_VERSION,
+        formule="IS = (1 + a·h)·It + b·h",
+        source="NF P98-086 équations 11-12 — tableau G.10, version historique",
+        status=G10_RULESET_STATUS,
+        used=used,
+        bracket=None,
+    )
+
+
+def _simplified_payload(
+    *,
+    qpf: float,
+    it: float,
+    h_sum: float,
+    a_bar: float,
+    b_bar: float,
+    is_val: float,
+    ia: float,
+    methode: str,
+    version: str,
+    formule: str,
+    source: str,
+    status: str,
+    used: list,
+    bracket: float | None,
+) -> dict[str, Any]:
     return {
         "It": traced(it, "°C.j", source_type="calculated", formule="It = QPF²", details={"QPF": qpf}),
-        "h_m": traced(sum_h, "m", source_type="calculated", source_reference="Somme des couches thermiques hors demi-espace"),
-        "a": traced(a_bar, "(°C.j)^0.5 / m", source_type="calculated", status=G10_RULESET_STATUS, source_reference="Moyenne pondérée Tableau G.10"),
-        "b": traced(b_bar, "(°C.j)^0.5 / m", source_type="calculated", status=G10_RULESET_STATUS, source_reference="Moyenne pondérée Tableau G.10"),
-        "IS": traced(is_val, "°C.j", source_type="calculated", formule="IS = (1 + a·h)·It + b·h", details={"methode": methode}),
+        "h_m": traced(h_sum, "m", source_type="calculated", source_reference="Somme des couches de chaussée, hors couche de forme et hors demi-espace"),
+        "a": traced(a_bar, "1/m" if version == H9_METHOD_VERSION else "(°C.j)^0.5 / m", source_type="calculated", status=status, source_reference=source),
+        "b": traced(b_bar, "(°C.j)^0.5 / m", source_type="calculated", status=status, source_reference=source),
+        "IS": traced(is_val, "°C.j", source_type="calculated", formule=formule, details={"methode": methode, "bracket": bracket}),
         "IA": traced(
             ia,
             "°C.j",
             source_type="calculated",
             calculated_by="RaLab",
-            source_reference="NF P98-086 Éq. 13 — IA = IS/0,7 + 10 (France métropolitaine)",
+            source_reference="IA = IS / 0,7 + 10, France métropolitaine hors milieu urbain",
             formule="IA = IS / 0,7 + 10",
-            details={"methode": methode, "couches": used},
+            details={"methode": methode, "methode_version": version, "couches": used},
         ),
         "methode": methode,
+        "methode_version": version,
         "limite": (
-            "Méthode simplifiée NF P98-086. Distincte du modèle numérique Fourier/Stefan (Alizé, annexe J). "
-            "Ne pas forcer IA = 116,9 °C.j."
+            f"{methode}. Contrôle informatif, distinct du modèle numérique Fourier/Stefan. "
+            f"Version : {version}."
         ),
     }
 
@@ -984,7 +1128,7 @@ def run_gel_payload(gel: dict | None, layers: list[dict] | None = None) -> dict[
         "avis": _avis(ia_calc),
         "source_type": "calculated",
         "calculated_by": "RaLab",
-        "methode": "NF P98-086 Éq. 11-13",
+        "methode": H9_METHOD_VERSION,
     }
 
     ecart_methode = None
@@ -1165,7 +1309,11 @@ def migrate_structure_thermal_if_matches(gel: dict | None, layers: list[dict] | 
 
 
 def reproduce_ia_from_gel_snapshot(snapshot: dict | None) -> dict[str, Any]:
-    """Rejoue QPF / It / IS / IA depuis le snapshot figé — sans relire la structure ni G.10."""
+    """Rejoue QPF / It / IS / IA depuis le snapshot figé.
+
+    Sans version enregistrée, la formule historique est rejouée.
+    Une version H.9 rejoue l'équation H.9 avec les aG et bG figés.
+    """
     snap = snapshot or {}
     an = traced_num(snap.get("an"))
     hn = traced_num(snap.get("hn_m"))
@@ -1175,30 +1323,18 @@ def reproduce_ia_from_gel_snapshot(snapshot: dict | None) -> dict[str, Any]:
     qg = traced_num(snap.get("qg")) or 0.0
     qm = traced_num(snap.get("qm")) or 0.0
     qpf = float(qng["value"]) + qg + qm
-    it = qpf ** 2
-    sum_h = 0.0
-    sum_ah = 0.0
-    sum_bh = 0.0
+    version = str(snap.get("methode_simplifiee") or G10_METHOD_VERSION)
+    layers = []
     for layer in snap.get("thermal_layers") or []:
-        h = _thermal_thickness_m(layer)
-        a = layer.get("a")
-        b = layer.get("b")
-        if h is None or h <= 0 or a is None or b is None:
-            continue
-        sum_h += float(h)
-        sum_ah += float(a) * float(h)
-        sum_bh += float(b) * float(h)
-    if sum_h > 0:
-        a_bar = sum_ah / sum_h
-        b_bar = sum_bh / sum_h
-        is_val = (1.0 + a_bar * sum_h) * it + b_bar * sum_h
-    else:
-        is_val = it
-    ia = is_val / 0.7 + 10.0
+        row = dict(layer)
+        row["epaisseur_m"] = _thermal_thickness_m(layer)
+        layers.append(row)
+    played = compute_ia_simplifiee(qpf=qpf, thermal_layers=layers, methode=version)
     return {
         "Qng": qng["value"],
         "QPF": qpf,
-        "It": it,
-        "IS": is_val,
-        "IA": ia,
+        "It": played["It"]["value"],
+        "IS": played["IS"]["value"],
+        "IA": played["IA"]["value"],
+        "methode_version": played["methode_version"],
     }

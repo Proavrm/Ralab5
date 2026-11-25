@@ -185,6 +185,155 @@ def test_optional_html_modules_stay_hidden_without_their_data():
     assert "planche" not in full
 
 
+def _randan_traffic(detail):
+    detail.alize["traffic"].update({
+        "cam": 0.3,
+        "cam_bitumineux": 0.3,
+        "cam_sol": 0.5,
+        "npl_calcule": 365000,
+        "ne_calcule": 109500,
+        "ne_bitumineux": 109500,
+        "ne_sol": 182500,
+        "ne_retenu": 109500,
+    })
+    return detail
+
+
+def test_legacy_traffic_does_not_invent_a_second_cam():
+    text = _text(build_annexe_pdf_bytes(_detail()))
+    assert "cam : 1,00" in text
+    assert "ne : 1 000" in text
+    assert "cam bitumineux" not in text
+    assert "ne granulaires" not in text
+    assert "npl :" not in text
+
+
+def test_differentiated_traffic_is_printed_from_stored_values():
+    text = _text(build_annexe_pdf_bytes(_randan_traffic(_detail())))
+    assert "npl : 365 000 pl" in text
+    assert "cam bitumineux : 0,30" in text
+    assert "cam granulaires et sol support : 0,50" in text
+    assert "ne bitumineux : 109 500" in text
+    assert "ne granulaires et sol support : 182 500" in text
+
+
+def test_platform_half_space_uses_the_recorded_platform_when_it_is_not_a_layer():
+    detail = _detail()
+    detail.alize["layers"] = [
+        layer for layer in detail.alize["layers"] if not str(layer["materiau"]).upper().startswith("PF")
+    ]
+    detail.alize["platform"] = {
+        "arase": {"E": 80, "module": 80, "poisson": 0.35},
+        "plateforme": {"classe_plateforme_visee": "PF2+"},
+    }
+    text = _text(build_annexe_pdf_bytes(detail))
+    assert "pf2+ – support de calcul" in text
+    assert "demi-espace semi-infini" in text
+    assert "80 mpa" in text
+    assert "0,35" in text
+
+
+def test_platform_layer_without_poisson_uses_the_platform_value():
+    detail = _detail()
+    detail.alize["layers"][-1]["poisson"] = None
+    detail.alize["platform"]["poisson"] = 0.35
+    text = _text(build_annexe_pdf_bytes(detail))
+    assert "pf2 – support de calcul" in text
+    assert "demi-espace semi-infini" in text
+    assert text.count("pf2") >= 1
+    assert "0,35" in text
+
+
+def test_moduli_keep_e15_only_when_it_is_stored():
+    text = _text(build_annexe_pdf_bytes(_detail()))
+    assert "e10" in text and "eθ" in text and "e15" in text
+    assert "9 000" in text
+    assert "11 880" in text
+    detail = _detail()
+    detail.alize["layers"][1]["meta"] = {"e10": 12300, "e_theta": 9300, "eps6": 80, "b": -0.2, "kc": 1.3, "sn": 0.3}
+    detail.alize["layers"][1]["module"] = 9300
+    bare = _text(build_annexe_pdf_bytes(detail))
+    assert "9 300" in bare
+    assert "12 300" in bare
+
+
+def test_library_source_note_is_not_presented_as_a_validation():
+    detail = _detail()
+    detail.alize["layers"][1]["from_library"] = True
+    detail.alize["layers"][1]["justification"] = "Bibliothèque NF P98-086 2019"
+    text = _text(build_annexe_pdf_bytes(detail))
+    assert "validation des caractéristiques" not in text
+    assert "bibliothèque nf p98-086 2019" not in text
+    assert "état administratif" in text
+    assert "résultat mécanique" in text
+
+
+def test_material_validation_stays_apart_from_mechanical_and_admin_status():
+    plain = _text(build_annexe_pdf_bytes(_detail()))
+    assert "validation des caractéristiques" not in plain
+    assert "à confirmer" not in plain
+    detail = _detail()
+    detail.statut = "À vérifier"
+    detail.alize["layers"][1]["justification"] = (
+        "Hypothèse de dimensionnement à confirmer, hors catalogue permanent"
+    )
+    detail.alize["layers"][1]["meta"]["hypothesis_status"] = "a_confirmer"
+    text = _text(build_annexe_pdf_bytes(detail))
+    mechanical = text.index("résultat mécanique")
+    administrative = text.index("état administratif du calcul")
+    validation = text.index("validation des caractéristiques des matériaux")
+    assert mechanical < administrative < validation
+    assert "hypothèse de dimensionnement à confirmer, hors catalogue permanent" in text
+
+
+def _overflows(pdf: bytes) -> list[str]:
+    doc = fitz.open(stream=pdf, filetype="pdf")
+    problems = []
+    try:
+        for page in doc:
+            words = page.get_text("words")
+            for word in words:
+                x0, y0, x1, y1 = word[:4]
+                if x0 < -1 or y0 < -1 or x1 > 596 or y1 > 836:
+                    problems.append(f"hors page {word[4]!r} {x0:.1f},{y0:.1f},{x1:.1f},{y1:.1f}")
+                if y1 > 805 and y0 < 830 and word[4] not in {"C2-LIMITÉ", ":", "Propriété", "de", "NGE"}:
+                    if y0 < 800:
+                        problems.append(f"chevauche le pied {word[4]!r}")
+            for index, left in enumerate(words):
+                for right in words[index + 1:]:
+                    if left[5] != right[5] or left[6] != right[6]:
+                        continue
+                    gap = right[0] - left[2]
+                    if gap < -0.6 and abs(left[1] - right[1]) < 2:
+                        problems.append(f"chevauchement {left[4]!r} / {right[4]!r}")
+    finally:
+        doc.close()
+    return problems
+
+
+def test_sheet_text_stays_inside_the_page():
+    detail = _randan_traffic(_detail())
+    detail.nom_calcul = (
+        "Étude d'optimisation – Hypothèses de matériaux à confirmer — DCE — "
+        "6 cm BBSG3 + 13 cm GB2 / PF2 50 MPa"
+    )
+    detail.alize["layers"] = [
+        layer for layer in detail.alize["layers"] if not str(layer["materiau"]).upper().startswith("PF")
+    ]
+    detail.alize["layers"][0]["meta"] = {"e10": 9310, "e_theta": 7000, "eps6": 100, "b": -0.2, "kc": 1.1, "sn": 0.25}
+    detail.alize["layers"][1]["materiau"] = "GB2"
+    detail.alize["layers"][1]["epaisseur"] = 13
+    detail.alize["layers"][1]["module"] = 9300
+    detail.alize["layers"][1]["justification"] = "Hypothèse de dimensionnement à confirmer, hors catalogue permanent"
+    detail.alize["layers"][1]["meta"] = {"e10": 12300, "e_theta": 9300, "eps6": 80, "b": -0.2, "kc": 1.3, "sn": 0.3}
+    detail.alize["platform"] = {
+        "arase": {"E": 50, "poisson": 0.35},
+        "plateforme": {"classe_plateforme_visee": "PF2"},
+    }
+    pdf = build_annexe_pdf_bytes(detail)
+    assert _overflows(pdf) == []
+
+
 def test_eeq_module_remains_available_when_the_calculation_has_its_data():
     alize = _detail().alize
     alize["results"] = {
@@ -214,3 +363,94 @@ def test_eeq_module_remains_available_when_the_calculation_has_its_data():
     pdf = _text(build_annexe_pdf_bytes(_detail(results=alize["results"])))
     assert "mâchefer" not in pdf
     assert "planche" not in pdf
+
+
+def _gel_detail():
+    detail = _detail()
+    detail.alize["criteria"] = []
+    detail.alize["layers"] = [
+        {"materiau": "BBSG3", "epaisseur": 6, "fonction": "Roulement"},
+        {"materiau": "GB2", "epaisseur": 13, "fonction": "Assise"},
+    ]
+    detail.alize["results"] = {
+        "gel_status": "current",
+        "gel": {
+            "ok": True,
+            "Qng": {"value": 6.171428571428573, "unit": "(°C.j)^0.5"},
+            "Qg": {"value": 0, "unit": "(°C.j)^0.5"},
+            "Qm": {"value": 0, "unit": "(°C.j)^0.5"},
+            "QPF": {"value": 6.171428571428573, "unit": "(°C.j)^0.5"},
+            "IR": {"value": 115, "unit": "°C.j", "source_reference": "HRNE, Vichy et Clermont-Ferrand"},
+            "hn_m": {"value": 0.60, "unit": "m"},
+            "an": {"value": 12, "unit": "(°C.j)^0.5/m", "source_reference": "Hypothèse An = 12"},
+            "qpf_level": "tête de plateforme, le mâchefer n'entre pas",
+            "thermal_above_level": "couches au-dessus du mâchefer",
+            "simplifie": {
+                "It": {"value": 38.086530612244914},
+                "IS": {"value": 45.0},
+                "limite": "Ne pas forcer IA = 116,9 °C.j.",
+            },
+            "IA_simplifiee": {"value": 74.308},
+            "alize_1d": {
+                "status": "calculated",
+                "IA": {"value": 136.891, "details": {"is_c_j": 88.82365146447778, "zpf_m": 0.19}},
+            },
+            "thermal_layers": [
+                {
+                    "materiau": "BBSG3",
+                    "epaisseur_m": {"value": 0.06},
+                    "rho_d": {"value": 2350, "source_reference": "NF P98-086 Tableau G.9"},
+                    "w_pct": {"value": 1},
+                    "lambda_u": {"value": 2.0},
+                    "lambda_f": {"value": 2.1},
+                }
+            ],
+            "conclusion": "Deux verdicts indépendants",
+        },
+    }
+    detail.alize["gel"] = {
+        "ir": {"value": 115, "source_reference": "HRNE, Vichy et Clermont-Ferrand"},
+        "hn_m": {"value": 0.60},
+        "an": {"value": 12, "source_reference": "Hypothèse An = 12"},
+    }
+    return detail
+
+
+def test_three_sheet_modes_keep_their_own_content():
+    mechanical = _text(build_annexe_pdf_bytes(_detail()))
+    assert "dimensionnement des structures" in mechanical
+    assert "vérification au gel-dégel des structures" not in mechanical
+    assert "feuille thermique jointe" not in mechanical
+
+    thermal_detail = _gel_detail()
+    thermal_pdf = _text(build_annexe_pdf_bytes(thermal_detail))
+    thermal_html = build_annexe_html(thermal_detail).lower()
+    for document in (thermal_pdf, thermal_html):
+        assert "vérification au gel-dégel des structures de chaussées" in document
+        assert "136,891" in document
+        assert "74,308" in document
+        assert "115,000" in document or "115,00" in document or "115" in document
+        assert "mâchefer" not in document
+        assert "116,9" not in document
+        assert "none" not in document
+        assert "dimensionnement des structures de chaussées" not in document
+        assert "chargement" not in document
+    assert "conclusion thermique non définitive" in thermal_pdf
+    assert "bbsg3" in thermal_pdf
+    assert "couche de forme" in thermal_pdf
+
+    combined = _detail()
+    combined.alize["gel"] = thermal_detail.alize["gel"]
+    combined.alize["results"] = {
+        **combined.alize["results"],
+        "gel": thermal_detail.alize["results"]["gel"],
+        "gel_status": "current",
+    }
+    combined_pdf = _text(build_annexe_pdf_bytes(combined))
+    combined_html = build_annexe_html(combined).lower()
+    assert "dimensionnement des structures" in combined_pdf
+    assert "vérification au gel-dégel des structures de chaussées" in combined_pdf
+    assert "feuille thermique jointe" in combined_pdf
+    assert "136,891" in combined_html
+    assert "mâchefer" not in combined_html
+    assert "116,9" not in combined_html

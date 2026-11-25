@@ -55,7 +55,7 @@ class ThermalSnapshotTests(unittest.TestCase):
         self.assertEqual(rows[1]["layer_id"], 102)
         self.assertEqual(rows[1]["a"], 0.8)
         self.assertEqual(rows[1]["b"], 10.0)
-        self.assertAlmostEqual(out["results"]["IA_simplifiee"]["value"], 57.96, delta=2.0)
+        self.assertAlmostEqual(out["results"]["IA_simplifiee"]["value"], 98.50, delta=0.01)
 
 
 class ThermalStaleTests(unittest.TestCase):
