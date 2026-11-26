@@ -205,3 +205,77 @@ def format_qualification_matrix(rows: list[dict[str, Any]]) -> str:
 
 def qualification_rows(**solver_kwargs) -> list[dict[str, Any]]:
     return [replay_case(name, **solver_kwargs) for name in REFERENCES]
+
+
+def compare_case_2019(name: str, **solver_kwargs) -> dict[str, Any]:
+    """Compare un cas du dépôt au scénario 2019. Le solveur historique n'est pas la référence."""
+    from app.services.frost_normative_2019 import propagate_frost_2019
+
+    case = REFERENCES[name]
+    structure = [
+        {"materiau": layer.get("materiau"), "epaisseur_m": layer.get("epaisseur_m")}
+        for layer in (case.get("layers") or [])
+    ]
+    platform = case.get("platform") or {}
+    base = {
+        "cas": name,
+        "structure": structure,
+        "hypotheses": {
+            "zpf_m": case.get("zpf_m"),
+            "qpf": case.get("qpf"),
+            "an": platform.get("an"),
+            "hn_m": platform.get("hn_m"),
+            "qg": platform.get("qg"),
+            "qm": platform.get("qm"),
+        },
+        "qpf": case.get("qpf"),
+        "ia_alize": case.get("ia"),
+        "ia_ralab_2019": None,
+        "ecart_absolu": None,
+        "ecart_relatif": None,
+        "scenario": "6.2.2",
+        "solver_id": "propagate_frost_2019",
+    }
+    missing = []
+    if not case.get("replay"):
+        missing.append(case.get("reason") or "cas non rejouable")
+    if not case.get("layers") or case.get("zpf_m") in (None, ""):
+        missing.append("structure ou profondeur de plateforme absente")
+    if case.get("qpf") in (None, ""):
+        missing.append("QPF absent")
+    if platform.get("an") is None or platform.get("hn_m") is None:
+        missing.append("décomposition An, hn, Qg, Qm absente : QPF est utilisé tel qu'il est stocké")
+    if missing and (not case.get("replay") or not case.get("layers") or case.get("qpf") in (None, "")):
+        base["statut"] = "DONNEES_INSUFFISANTES"
+        base["analyse"] = " ".join(missing)
+        return base
+    solved = propagate_frost_2019(
+        case["layers"],
+        zpf_m=float(case["zpf_m"]),
+        qpf=float(case["qpf"]),
+        t_end_days=solver_kwargs.pop("t_end_days", 80.0),
+        store_curves=False,
+        **solver_kwargs,
+    )
+    ia = solved.get("ia_c_j") if solved.get("status") == "calculated" else None
+    ref = case.get("ia")
+    delta = None if ia is None or ref is None else float(ia) - float(ref)
+    relative = None if delta is None or not ref else delta / float(ref)
+    base.update({
+        "statut": "COMPARE" if ia is not None else solved.get("status"),
+        "ia_ralab_2019": ia,
+        "ecart_absolu": delta,
+        "ecart_relatif": relative,
+        "temps_j": solved.get("temps_j"),
+        "zgel_m": solved.get("zgel_m"),
+        "limites": missing,
+        "analyse": (
+            "Écart entre l'IA stockée comme cible Alizé et l'IA du scénario 2019 sur la structure et le QPF du dépôt. "
+            "Le solveur historique n'est pas utilisé. Le dossier ne contient pas le fichier de calcul Alizé ni son profil initial."
+        ),
+    })
+    return base
+
+
+def comparison_2019_rows(**solver_kwargs) -> list[dict[str, Any]]:
+    return [compare_case_2019(name, **solver_kwargs) for name in REFERENCES]
