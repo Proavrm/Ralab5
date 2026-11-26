@@ -437,7 +437,9 @@ def test_three_sheet_modes_keep_their_own_content():
         assert "none" not in document
         assert "dimensionnement des structures de chaussées" not in document
         assert "chargement" not in document
-    assert "conclusion thermique non définitive" in thermal_pdf
+    assert "marge thermique" in thermal_pdf
+    assert "0,5 %" in thermal_pdf
+    assert "avis :" in thermal_pdf
     assert "bbsg3" in thermal_pdf
     assert "couche de forme" in thermal_pdf
 
@@ -486,7 +488,9 @@ def test_revision_2019_nomme_sa_methode_et_pas_l_archive():
         assert "d.16" in rendered
         assert "g.9" not in rendered
         assert "11-12" not in rendered
-        assert "vérification ia" in rendered or "verification ia" in rendered
+        assert "marge thermique" in rendered
+        assert "avis :" in rendered
         assert "transmission du gel" in rendered
-        assert "0,5 %" in rendered
+        assert "qpf(t)" in rendered
+        assert "kg/m" in rendered
         assert "conforme à la norme" not in rendered or "pas" in rendered
