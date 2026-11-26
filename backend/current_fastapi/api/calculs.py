@@ -196,6 +196,18 @@ def run_alize_special_matrix(calculation_id: int, body: SpecialLoadMatrixSchema)
     return row
 
 
+@router.post("/calculations/{calculation_id}/alize/run-gel")
+def run_alize_gel(calculation_id: int):
+    """Gel seul. Le calcul mécanique n'est pas relancé."""
+    try:
+        row = _repo.run_gel(calculation_id, user_name=_user())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not row:
+        raise HTTPException(404, f"Calcul Alizé #{calculation_id} introuvable")
+    return row
+
+
 @router.post("/calculations/{calculation_id}/alize/run-complet")
 def run_alize_complet(calculation_id: int):
     """Etape 1 + 2 : VA réglementaires puis sollicitations mécaniques."""

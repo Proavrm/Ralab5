@@ -135,7 +135,7 @@ class RiomGelTests(unittest.TestCase):
         self.assertIsNone(gel.get("methode_conformite_retenue"))
         self.assertEqual(res["verdict_externe"]["avis"], "FAVORABLE")
         self.assertEqual(res["verdict_simplifie_ralab"]["avis"], "DEFAVORABLE")
-        self.assertAlmostEqual(res["IA_calculee"]["value"], 98.50, delta=0.01)
+        self.assertAlmostEqual(res["IA_calculee"]["value"], 57.96, delta=0.01)
         self.assertIn("Écart de méthode", res["ecart_methode"]["message"])
         self.assertIn("pas de GEL CONFORME", res.get("conclusion") or "")
 
@@ -158,7 +158,7 @@ class RiomGelTests(unittest.TestCase):
         ia_layers = _gres(with_layers)["IA_calculee"]["value"]
         it_bare = _gres(without)["simplifie"]["It"]["value"]
         self.assertAlmostEqual(it_bare, 27.4, delta=0.2)
-        self.assertAlmostEqual(ia_layers, 98.50, delta=0.01)
+        self.assertAlmostEqual(ia_layers, 57.96, delta=0.01)
         self.assertGreater(ia_layers, _gres(without)["IA_calculee"]["value"])
         self.assertTrue(any(l.get("inferred") for l in _gres(with_layers)["thermal_layers"]))
         self.assertNotIn("thermal_layers", with_layers["gel"])
@@ -483,9 +483,9 @@ class NormativeHardeningTests(unittest.TestCase):
         self.assertEqual(ia.get("source_type"), "calculated")
         self.assertEqual(ia.get("calculated_by"), "RaLab")
         self.assertNotEqual(ia.get("source_type"), "calculated_by_ralab")
-        self.assertAlmostEqual(ia["value"], 98.50, delta=0.01)
+        self.assertAlmostEqual(ia["value"], 57.96, delta=0.01)
         self.assertNotAlmostEqual(ia["value"], 116.9, delta=1.0)
-        self.assertIn("H.9", _gres(out)["simplifie"]["methode"])
+        self.assertIn("11-12", _gres(out)["simplifie"]["methode"])
         self.assertEqual(_gres(out)["verdict_simplifie_ralab"].get("source_type"), "calculated")
         self.assertEqual(_gres(out)["verdict_simplifie_ralab"].get("calculated_by"), "RaLab")
 

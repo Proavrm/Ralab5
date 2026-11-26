@@ -256,10 +256,19 @@ def is_thermal_excluded_layer(layer: dict | None) -> bool:
     return "machefer" in blob
 
 
-def infer_thermal_layers(layers: list[dict] | None, *, include_sol_a: bool = False) -> list[dict]:
+D16_CONVENTIONAL = "NF P 98-086:2019 tableau D.16 — valeur conventionnelle"
+
+
+def infer_thermal_layers(
+    layers: list[dict] | None,
+    *,
+    include_sol_a: bool = False,
+    catalogue: str = "g9",
+) -> list[dict]:
     """
-    Couches thermiques au-dessus de la plateforme / mâchefer (Qng).
-    Propriétés : Tableau G.9, catalogue à confirmer — pas des mesures.
+    Couches thermiques au-dessus de la plateforme (Qng).
+    Le rejeu historique cite le tableau G.9. Le chemin 2019 cite le tableau D.16.
+    Ces valeurs sont conventionnelles : ce ne sont pas des mesures de chantier.
     Sol A n'est ajouté que sur assimilation explicite.
     """
     out: list[dict] = []
@@ -271,6 +280,10 @@ def infer_thermal_layers(layers: list[dict] | None, *, include_sol_a: bool = Fal
         ep_cm = _num(layer.get("epaisseur"))
         if not ep_cm or ep_cm <= 0:
             continue
+        edition_2019 = catalogue == "d16"
+        property_source = D16_CONVENTIONAL if edition_2019 else "NF P98-086 Tableau G.9"
+        property_type = "normatif" if edition_2019 else G9_SOURCE_TYPE
+        property_status = "conventionnel" if edition_2019 else G9_STATUS
         g9_key = _g9_family(code)
         link = {
             "layer_id": layer.get("id") if layer.get("id") not in (None, "") else layer.get("ordre"),
@@ -307,27 +320,31 @@ def infer_thermal_layers(layers: list[dict] | None, *, include_sol_a: bool = Fal
                     source_type=THERMAL_MODE_STRUCTURE,
                     source_reference="alize_layers",
                 ),
-                "rho_d": traced(props["rho_d"], "kg/m³", source_type=G9_SOURCE_TYPE, status=G9_STATUS, source_reference="NF P98-086 Tableau G.9"),
-                "w_pct": traced(props["w_pct"], "%", source_type=G9_SOURCE_TYPE, status=G9_STATUS, source_reference="NF P98-086 Tableau G.9"),
-                "lambda_u": traced(props["lambda_u"], "W/(m·K)", source_type=G9_SOURCE_TYPE, status=G9_STATUS, source_reference="NF P98-086 Tableau G.9 kng"),
-                "lambda_f": traced(props["lambda_f"], "W/(m·K)", source_type=G9_SOURCE_TYPE, status=G9_STATUS, source_reference="NF P98-086 Tableau G.9 kg"),
+                "rho_d": traced(props["rho_d"], "kg/m³", source_type=property_type, status=property_status, source_reference=property_source),
+                "w_pct": traced(props["w_pct"], "%", source_type=property_type, status=property_status, source_reference=property_source),
+                "lambda_u": traced(props["lambda_u"], "W/(m·K)", source_type=property_type, status=property_status, source_reference=property_source),
+                "lambda_f": traced(props["lambda_f"], "W/(m·K)", source_type=property_type, status=property_status, source_reference=property_source),
                 "coeff_ab": props["coeff_ab"],
                 "inferred": True,
             }
         )
     if include_sol_a:
-        out.append(_sol_a_halfspace(assumed=True))
+        out.append(_sol_a_halfspace(assumed=True, catalogue=catalogue))
     return out
 
 
-def _sol_a_halfspace(*, assumed: bool = True) -> dict:
+def _sol_a_halfspace(*, assumed: bool = True, catalogue: str = "g9") -> dict:
+    edition_2019 = catalogue == "d16"
+    source = D16_CONVENTIONAL if edition_2019 else "NF P98-086 Tableau G.9 — Sol A"
+    status = "conventionnel" if edition_2019 else "to_confirm"
+    source_type = "assumed" if assumed else ("normatif" if edition_2019 else G9_SOURCE_TYPE)
     return {
         "materiau": "Support thermique (demi-espace Sol A)",
         "epaisseur_m": None,
-        "rho_d": traced(G9_THERMAL["SOL_A"]["rho_d"], "kg/m³", source_type="assumed" if assumed else G9_SOURCE_TYPE, status="to_confirm", source_reference="NF P98-086 Tableau G.9 — Sol A"),
-        "w_pct": traced(G9_THERMAL["SOL_A"]["w_pct"], "%", source_type="assumed" if assumed else G9_SOURCE_TYPE, status="to_confirm", source_reference="NF P98-086 Tableau G.9 — Sol A"),
-        "lambda_u": traced(G9_THERMAL["SOL_A"]["lambda_u"], "W/(m·K)", source_type="assumed" if assumed else G9_SOURCE_TYPE, status="to_confirm", source_reference="NF P98-086 Tableau G.9 kng Sol A"),
-        "lambda_f": traced(G9_THERMAL["SOL_A"]["lambda_f"], "W/(m·K)", source_type="assumed" if assumed else G9_SOURCE_TYPE, status="to_confirm", source_reference="NF P98-086 Tableau G.9 kg Sol A"),
+        "rho_d": traced(G9_THERMAL["SOL_A"]["rho_d"], "kg/m³", source_type=source_type, status=status, source_reference=source),
+        "w_pct": traced(G9_THERMAL["SOL_A"]["w_pct"], "%", source_type=source_type, status=status, source_reference=source),
+        "lambda_u": traced(G9_THERMAL["SOL_A"]["lambda_u"], "W/(m·K)", source_type=source_type, status=status, source_reference=source),
+        "lambda_f": traced(G9_THERMAL["SOL_A"]["lambda_f"], "W/(m·K)", source_type=source_type, status=status, source_reference=source),
         "halfspace": True,
         "inferred": True,
         "assumed_sol_a": True,
@@ -560,12 +577,41 @@ def gel_input_signature(gel: dict | None, layers: list[dict] | None = None) -> s
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+MODE_2019 = "numerique_2019"
+MODE_H9 = "simplifie_h9"
+MODE_HISTORIQUE = "rejeu_historique"
+SOLVER_HISTORIQUE = "propagate_frost"
+SOLVER_2019 = "propagate_frost_2019"
+
+
+def resolve_gel_mode(gel: dict | None) -> str:
+    """Sans mode explicite, le chemin reste le rejeu historique."""
+    raw = str((gel or {}).get("mode_gel") or (gel or {}).get("solver_id") or "").strip().lower()
+    if raw in {MODE_2019, SOLVER_2019, "nf_p98_086_2019", "2019"}:
+        return MODE_2019
+    if raw in {MODE_H9, "h9", "h.9"}:
+        return MODE_H9
+    return MODE_HISTORIQUE
+
+
+def resolve_simplified_method(gel: dict | None, mode: str) -> str:
+    explicit = str((gel or {}).get("methode_simplifiee") or "").strip()
+    if explicit in {H9_METHOD_VERSION, "h9", "h.9"}:
+        return H9_METHOD_VERSION
+    if explicit in {G10_METHOD_VERSION, "g10", "eq_11", "historique"}:
+        return G10_METHOD_VERSION
+    if mode in {MODE_2019, MODE_H9}:
+        return H9_METHOD_VERSION
+    return G10_METHOD_VERSION
+
+
 def build_gel_input_snapshot(
     gel: dict | None,
     *,
     thermal_used: list[dict] | None = None,
     hn_hint: dict | None = None,
     layers: list[dict] | None = None,
+    methode_simplifiee: str | None = None,
 ) -> dict[str, Any]:
     """Copie exacte des inputs utilisés — hn_hint n'est jamais recopié dans hn_m."""
     gel = persistable_gel_inputs(gel)
@@ -586,7 +632,8 @@ def build_gel_input_snapshot(
         "source_reference": gel.get("source_reference") or "",
         "entry_mode": gel.get("entry_mode") or "",
         "input_signature": gel_input_signature(gel, layers),
-        "methode_simplifiee": H9_METHOD_VERSION,
+        "methode_simplifiee": methode_simplifiee or resolve_simplified_method(gel, resolve_gel_mode(gel)),
+        "mode_gel": (gel or {}).get("mode_gel") or "",
     }
     if hn_hint is not None:
         snap["hn_hint"] = {**hn_hint, "used_as_input": False}
@@ -895,8 +942,20 @@ def _alize_1d_result(
     include_sol_a: bool,
     qpf: float,
     qpf_incomplete: bool,
+    mode: str = MODE_HISTORIQUE,
 ) -> dict[str, Any]:
-    """Moteur principal. La méthode simplifiée reste un contrôle à part."""
+    """Moteur principal. Sans mode 2019, le chemin exécuté reste propagate_frost."""
+    from app.services.frost_postprocess import QUALIFICATION_LIMITE, QUALIFICATION_STATUS, qpf_control
+
+    if mode == MODE_H9:
+        return {
+            "status": "non_demande",
+            "role": "non_execute",
+            "solver_id": None,
+            "qualification_status": QUALIFICATION_STATUS,
+            "qualification_limite": QUALIFICATION_LIMITE,
+            "reason": "Révision en méthode simplifiée H.9. Le solveur numérique n'a pas été exécuté.",
+        }
     if qpf_incomplete:
         return {
             "status": "qpf_incomplet",
@@ -908,6 +967,7 @@ def _alize_1d_result(
             "status": "qpf_incomplet",
             "role": "methode_principale",
             "reason": "Qpf nul ou négatif.",
+            "qpf_control": qpf_control(0.0, qpf),
         }
     column, zpf, reason = _frost_column(thermal, include_sol_a=include_sol_a)
     if column is None or zpf is None:
@@ -916,10 +976,18 @@ def _alize_1d_result(
             "role": "methode_principale",
             "reason": reason,
         }
-    from app.services.frost_thermal_solver import ENGINE_VERSION, propagate_frost
+    if mode == MODE_2019:
+        from app.services.frost_normative_2019 import propagate_frost_2019
 
+        solver = propagate_frost_2019
+        solver_label = "Moteur gel 1D propagate_frost_2019 — scénario 6.2.2, IA = Is/0,7 + 10"
+    else:
+        from app.services.frost_thermal_solver import propagate_frost
+
+        solver = propagate_frost
+        solver_label = "Moteur gel 1D propagate_frost — palier initial 1 °C, IA = Is/0,7 + 10"
     try:
-        solved = propagate_frost(column, zpf_m=zpf, qpf=qpf)
+        solved = solver(column, zpf_m=zpf, qpf=qpf)
     except ValueError as exc:
         return {
             "status": "donnees_insuffisantes",
@@ -930,7 +998,10 @@ def _alize_1d_result(
         return {
             "status": solved.get("status") or "qpf_non_atteint",
             "role": "methode_principale",
-            "engine_version": ENGINE_VERSION,
+            "engine_version": solved.get("engine_version"),
+            "solver_id": solved.get("solver_id"),
+            "qualification_status": solved.get("qualification_status") or QUALIFICATION_STATUS,
+            "qualification_limite": QUALIFICATION_LIMITE,
             "reason": "Qpf non atteint sur la durée d'observation.",
             "zpf_m": zpf,
         }
@@ -939,7 +1010,7 @@ def _alize_1d_result(
         "°C.j",
         source_type="calculated",
         calculated_by="RaLab",
-        source_reference=f"Moteur gel 1D {ENGINE_VERSION} — front mobile, IA = Is/0,7 + 10",
+        source_reference=solver_label,
         status="calculated",
         formule="IA = Is / 0,7 + 10",
         details={
@@ -953,13 +1024,26 @@ def _alize_1d_result(
     return {
         "status": "calculated",
         "role": "methode_principale",
-        "engine_version": ENGINE_VERSION,
+        "engine_version": solved.get("engine_version"),
+        "solver_id": solved.get("solver_id"),
+        "implementation_version": solved.get("implementation_version") or solved.get("engine_version"),
+        "scenario": solved.get("scenario"),
+        "phase_change_model": solved.get("phase_change_model") or "enthalpie",
+        "fine_depth_m": solved.get("fine_depth_m"),
+        "dt_days": solved.get("dt_days"),
+        "dz_fine_m": solved.get("dz_fine_m"),
+        "n_nodes": solved.get("n_nodes"),
+        "qualification_status": solved.get("qualification_status") or QUALIFICATION_STATUS,
+        "qualification_limite": QUALIFICATION_LIMITE,
+        "precision_qpf": solved.get("precision_qpf"),
         "IA": ia,
         "temps_j": solved["temps_j"],
         "zgel_m": solved["zgel_m"],
         "is_c_j": solved["is_c_j"],
         "qpf": qpf,
         "zpf_m": zpf,
+        "series": list(solved.get("curves") or []),
+        "profil_t_star": list(solved.get("profil_t_star") or []),
         "source_type": "calculated",
         "calculated_by": "RaLab",
     }
@@ -1031,6 +1115,8 @@ def run_gel_payload(gel: dict | None, layers: list[dict] | None = None) -> dict[
     existing_thermal = [layer for layer in (gel_inputs.get("thermal_layers") or []) if layer]
     user_thermal = [layer for layer in existing_thermal if not layer.get("inferred")]
     include_sol_a = bool(gel_inputs.get("sol_a_assumed") or gel_inputs.get("assimilate_sol_a"))
+    gel_mode = resolve_gel_mode(gel_inputs)
+    catalogue = "d16" if gel_mode in {MODE_2019, MODE_H9} else "g9"
     if mode == THERMAL_MODE_USER and user_thermal:
         thermal = []
         for layer in user_thermal:
@@ -1041,8 +1127,13 @@ def run_gel_payload(gel: dict | None, layers: list[dict] | None = None) -> dict[
             row.setdefault("material", row.get("materiau"))
             thermal.append(row)
     else:
-        thermal = infer_thermal_layers(layers, include_sol_a=include_sol_a)
-        if thermal:
+        thermal = infer_thermal_layers(layers, include_sol_a=include_sol_a, catalogue=catalogue)
+        if thermal and catalogue == "d16":
+            warnings.append(
+                "Couches thermiques issues de la structure + NF P 98-086:2019 tableau D.16, "
+                "valeurs conventionnelles, pas des mesures de chantier."
+            )
+        elif thermal:
             warnings.append(
                 "Couches thermiques issues de la structure (thermal_layers_mode=structure_snapshot) + NF P98-086 Tableau G.9."
             )
@@ -1054,18 +1145,37 @@ def run_gel_payload(gel: dict | None, layers: list[dict] | None = None) -> dict[
     )
     if include_sol_a:
         if not has_sol_a:
-            thermal = list(thermal) + [_sol_a_halfspace(assumed=True)]
+            thermal = list(thermal) + [_sol_a_halfspace(assumed=True, catalogue=catalogue)]
             has_sol_a = True
-        warnings.append("Support thermique assimilé à Sol A (NF P98-086 Tableau G.9) — hypothèse à confirmer.")
+        if catalogue == "d16":
+            warnings.append(
+                "Support thermique assimilé à Sol A, tableau D.16. "
+                "La gélivité du sol support reste une hypothèse de projet."
+            )
+        else:
+            warnings.append("Support thermique assimilé à Sol A (NF P98-086 Tableau G.9) — hypothèse à confirmer.")
     elif not has_sol_a:
         warnings.append("DONNÉES THERMIQUES SUPPORT ABSENTES — Sol A non appliqué automatiquement.")
     if has_sol_a and not include_sol_a:
-        warnings.append("Support thermique Sol A présent dans les couches saisies — hypothèse G.9 à confirmer.")
+        if catalogue == "d16":
+            warnings.append(
+                "Support thermique Sol A présent dans les couches saisies — "
+                "valeurs conventionnelles du tableau D.16, pas une mesure de chantier."
+            )
+        else:
+            warnings.append("Support thermique Sol A présent dans les couches saisies — hypothèse G.9 à confirmer.")
     if any(layer.get("g9_unknown") for layer in thermal):
-        warnings.append(
-            "Couche(s) hors Tableau G.9 : ρd/λ et a,b non inventés (pas de défaut BB). Confirmer les caractéristiques thermiques."
-        )
-    simpl = compute_ia_simplifiee(qpf=qpf_val, thermal_layers=thermal)
+        if catalogue == "d16":
+            warnings.append(
+                "Couche(s) hors tableau D.16 : ρd/λ et a,b non inventés. Confirmer les caractéristiques thermiques."
+            )
+        else:
+            warnings.append(
+                "Couche(s) hors Tableau G.9 : ρd/λ et a,b non inventés (pas de défaut BB). Confirmer les caractéristiques thermiques."
+            )
+    mode = gel_mode
+    methode = resolve_simplified_method(gel_inputs, mode)
+    simpl = compute_ia_simplifiee(qpf=qpf_val, thermal_layers=thermal, methode=methode)
     ir = traced_num(gel_inputs.get("ir"))
     ia_calc = float(simpl["IA"]["value"])
     ia_etude = traced_num(gel_inputs.get("ia_etude"))
@@ -1128,7 +1238,7 @@ def run_gel_payload(gel: dict | None, layers: list[dict] | None = None) -> dict[
         "avis": _avis(ia_calc),
         "source_type": "calculated",
         "calculated_by": "RaLab",
-        "methode": H9_METHOD_VERSION,
+        "methode": methode,
     }
 
     ecart_methode = None
@@ -1163,6 +1273,7 @@ def run_gel_payload(gel: dict | None, layers: list[dict] | None = None) -> dict[
         include_sol_a=include_sol_a,
         qpf=qpf_val,
         qpf_incomplete=qpf_incomplete,
+        mode=mode,
     )
     ia_1d = traced_num((alize_1d or {}).get("IA"))
 
@@ -1204,12 +1315,16 @@ def run_gel_payload(gel: dict | None, layers: list[dict] | None = None) -> dict[
         "ok": True,
         "result_status": "current",
         "input_signature": signature,
+        "mode_gel": mode,
         "Qng": qng,
         "Qg": qg_out,
         "Qm": qm_out,
         "QPF": qpf,
         "qpf_level": "tête de plateforme / sommet couche de forme (hn saisi explicitement)",
-        "thermal_above_level": "couches au-dessus du mâchefer — le mâchefer n'entre pas dans IS",
+        "thermal_above_level": (
+            "Les couches de chaussée forment la colonne au-dessus de la plateforme. "
+            "hn est l'épaisseur de couche de forme et n'est pas une couche de cette colonne."
+        ),
         "epsZ_level": "sommet arase (demi-espace mécanique) — distinct du niveau QPF",
         "thermal_layers": thermal,
         "simplifie": simpl,
@@ -1217,6 +1332,23 @@ def run_gel_payload(gel: dict | None, layers: list[dict] | None = None) -> dict[
         "IA_calculee": ia_simpl_payload,
         "IA_alize": alize_1d.get("IA"),
         "alize_1d": alize_1d,
+        "moteur": {
+            "solver_id": alize_1d.get("solver_id"),
+            "implementation_version": alize_1d.get("implementation_version") or alize_1d.get("engine_version"),
+            "scenario": alize_1d.get("scenario"),
+            "discretisation": {
+                "dt_days": alize_1d.get("dt_days"),
+                "dz_fine_m": alize_1d.get("dz_fine_m"),
+                "fine_depth_m": alize_1d.get("fine_depth_m"),
+                "n_nodes": alize_1d.get("n_nodes"),
+            },
+            "modele_changement_phase": alize_1d.get("phase_change_model") or "enthalpie",
+            "methode_simplifiee": methode,
+            "qualification_status": alize_1d.get("qualification_status") or "etude",
+            "qualification_limite": alize_1d.get("qualification_limite"),
+            "precision_qpf": alize_1d.get("precision_qpf"),
+            "mode_gel": mode,
+        },
         "IR": ir_out,
         "verdict_externe": verdict_externe,
         "verdict_simplifie_ralab": verdict_simplifie,

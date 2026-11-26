@@ -99,9 +99,16 @@ def build_alize_alerts(
                 "Écart de méthode à justifier : IA simplifiée RaLab et IA externe sont deux verdicts indépendants.",
             )
         if gel.get("sol_a_assumed"):
+            mode = str(gel.get("mode_gel") or "")
+            solver = str((gel.get("alize_1d") or {}).get("solver_id") or "")
+            edition_2019 = mode in {"numerique_2019", "simplifie_h9"} or solver == "propagate_frost_2019"
             add(
                 "sol_a_assumed",
-                "Support thermique assimilé à Sol A (Tableau G.9) — hypothèse à confirmer. Pas une donnée mesurée.",
+                (
+                    "Support thermique assimilé à Sol A (tableau D.16) — hypothèse de gélivité du projet, pas une mesure de chantier."
+                    if edition_2019
+                    else "Support thermique assimilé à Sol A (Tableau G.9) — hypothèse à confirmer. Pas une donnée mesurée."
+                ),
             )
         if gel.get("qpf_level"):
             add("qpf_level", f"QPF : {gel.get('qpf_level')}. {gel.get('thermal_above_level') or ''}", severity="info")

@@ -31,6 +31,7 @@ from app.services.alize_gel import (
     mark_gel_results_stale,
     merge_gel_json,
     persistable_gel_inputs,
+    run_gel_payload,
     split_legacy_gel,
 )
 
@@ -1381,6 +1382,34 @@ class CalculsRepository:
             user_name=user_name,
             notice=outcome.get("message") or "Résultat dépendant des hypothèses de fatigue et de répartition.",
         )
+
+    def run_gel(self, calculation_id: int, *, user_name: str = "") -> CalculationDetailSchema | None:
+        """Exécute seulement le gel. Les couches et le résultat mécanique restent en place."""
+        detail = self.get(calculation_id)
+        if not detail or detail.type_calcul != "alize":
+            return None
+        alize = detail.alize or {}
+        outcome = run_gel_payload(alize.get("gel") or {}, alize.get("layers") or [])
+        if not outcome.get("ok"):
+            raise ValueError("; ".join(outcome.get("warnings") or ["Calcul gel impossible"]))
+        results = dict(alize.get("results") or {})
+        gel_results = dict(outcome.get("results") or {})
+        results["gel"] = gel_results
+        results["gel_status"] = gel_results.get("result_status") or "current"
+        results["gel_input_snapshot"] = outcome.get("input_snapshot") or {}
+        gel_inputs = outcome.get("gel") or persistable_gel_inputs(alize.get("gel"))
+        now = _now()
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE alize_projects SET gel_json = ?, results_json = ?, updated_at = ? WHERE calculation_id = ?",
+                (_json_dumps(gel_inputs), _json_dumps(results), now, calculation_id),
+            )
+            conn.execute(
+                "UPDATE calculations SET updated_at = ? WHERE id = ?",
+                (now, calculation_id),
+            )
+            conn.commit()
+        return self.get(calculation_id)
 
     def run_complet(self, calculation_id: int, *, user_name: str = "") -> CalculationDetailSchema | None:
         detail = self.get(calculation_id)

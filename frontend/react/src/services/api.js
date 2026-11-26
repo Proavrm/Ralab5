@@ -493,6 +493,7 @@ export const calculsApi = {
   updateAlize: (id, data) => api.patch(`/calculs/calculations/${id}/alize`, data),
   runReglementaire: (id) => api.post(`/calculs/calculations/${id}/alize/run-reglementaire`, {}),
   runMecanique: (id) => api.post(`/calculs/calculations/${id}/alize/run-mecanique`, {}),
+  runGel: (id) => api.post(`/calculs/calculations/${id}/alize/run-gel`, {}),
   runComplet: (id) => api.post(`/calculs/calculations/${id}/alize/run-complet`, {}),
   specialLoadPresets: () => api.get('/calculs/special-load-presets'),
   runSpecialLoad: (id) => api.post(`/calculs/calculations/${id}/alize/run-special-load`, {}),
@@ -775,14 +776,33 @@ export const qualiteApi = {
     updateMeeting: (id, data) => api.patch(`/qualite/qsse/meetings/${Number(id)}`, data),
     deleteMeeting: (id) => api.delete(`/qualite/qsse/meetings/${Number(id)}`),
       analysisStats: (params = {}) => api.get('/qualite/qsse/analysis-stats?' + new URLSearchParams(params)),
+    corrections: (recordId) => api.get(`/qualite/qsse/records/${Number(recordId)}/corrections`),
     rexDraft: (recordId) => api.get(`/qualite/qsse/records/${Number(recordId)}/rex-draft`),
     generateRexDraft: (recordId) => api.post(`/qualite/qsse/records/${Number(recordId)}/rex-draft/generate`, {}),
+    rexCases: (params = {}) => api.get('/qualite/qsse/rex/cases?' + new URLSearchParams(params)),
+    rexCase: (caseId) => api.get(`/qualite/qsse/rex/cases/${Number(caseId)}`),
+    createRexCase: (data) => api.post('/qualite/qsse/rex/cases', data),
+    updateRexCase: (caseId, data) => api.patch(`/qualite/qsse/rex/cases/${Number(caseId)}`, data),
+    addRexMembers: (caseId, recordIds) => api.post(`/qualite/qsse/rex/cases/${Number(caseId)}/members`, { record_ids: recordIds }),
+    removeRexMember: (caseId, identityId) => api.delete(`/qualite/qsse/rex/cases/${Number(caseId)}/members/${Number(identityId)}`),
+    rexStatus: (caseId, action) => api.post(`/qualite/qsse/rex/cases/${Number(caseId)}/status`, { action }),
+    rexSources: (params = {}) => api.get('/qualite/qsse/rex/sources?' + new URLSearchParams(params)),
+    rexRecurrences: () => api.get('/qualite/qsse/rex/recurrences'),
+    attachStatisticalYear: (data) => api.post('/qualite/qsse/statistical-attachments', data),
     uploadDocument: (recordId, file) => {
       const form = new FormData()
       form.append('file', file)
       return api.postForm(`/qualite/qsse/records/${Number(recordId)}/documents`, form)
     },
     deleteDocument: (documentId) => api.delete(`/qualite/qsse/documents/${Number(documentId)}`),
+      syncCapability: () => api.get('/qualite/qsse/sync/capability'),
+      syncPreview: (file, year) => {
+          const form = new FormData()
+          form.append('file', file)
+          return api.postForm(`/qualite/qsse/sync/preview?year=${encodeURIComponent(year)}`, form)
+      },
+      syncDecisions: (batchId, decisions) => api.post(`/qualite/qsse/sync/batches/${Number(batchId)}/decisions`, { decisions }),
+      syncApply: (batchId) => api.post(`/qualite/qsse/sync/batches/${Number(batchId)}/apply`, {}),
       refreshLive: (file, year, replaceExisting = true) => {
           const form = new FormData()
           form.append('file', file)
@@ -808,6 +828,13 @@ export const qualiteApi = {
       typeCatalog: () => api.get('/qualite/equipment/type-catalog'),
       typeSuggestions: () => api.get('/qualite/equipment/type-suggestions'),
       qualify: (payload) => api.post('/qualite/equipment/qualify', payload),
+      bulkUpdate: (payload) => api.post('/qualite/equipment/bulk-update', payload),
+      shareDocument: (formData) => api.postForm('/qualite/equipment/documents', formData),
+      sharedDocuments: (ids) => api.get(`/qualite/equipment/documents?ids=${ids.map((id) => Number(id)).join(',')}`),
+      removeSharedDocument: (data) => api.post('/qualite/equipment/documents/removal', {
+          ids: (data.ids || []).map((id) => Number(id)),
+          share_token: data.share_token,
+      }),
       applyTypeSuggestions: (ids) => api.post('/qualite/equipment/apply-type-suggestions', { ids }),
       inventoryPreview: () => api.post('/qualite/equipment/inventory-preview', {}),
       inventoryApply: (payload) => api.post('/qualite/equipment/inventory-apply', payload),
@@ -868,6 +895,12 @@ export const qualiteApi = {
           ).toString()
           return api.get(`/qualite/metrology/status${query ? `?${query}` : ''}`)
       },
+      situation: (params = {}) => {
+          const query = new URLSearchParams(
+              Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '')
+          ).toString()
+          return api.get(`/qualite/metrology/situation${query ? `?${query}` : ''}`)
+      },
       get: (id) => api.get(`/qualite/metrology/${Number(id)}`),
       create: (equipmentId, data) => api.post(`/qualite/equipment/${Number(equipmentId)}/metrology`, data),
       update: (id, data) => api.put(`/qualite/metrology/${Number(id)}`, data),
@@ -888,10 +921,19 @@ export const qualiteApi = {
       update: (id, data) => api.put(`/qualite/metrology-plans/${Number(id)}`, data),
       changePhase: (id, data) => api.post(`/qualite/metrology-plans/${Number(id)}/phase`, data),
       delete: (id) => api.delete(`/qualite/metrology-plans/${Number(id)}`),
+      dependencies: (planIds) => api.get(`/qualite/metrology-plans/dependencies?ids=${(planIds || []).map((id) => Number(id)).join(',')}`),
+      remove: (planIds, action) => api.post('/qualite/metrology-plans/removal', {
+          plan_ids: (planIds || []).map((id) => Number(id)),
+          action,
+      }),
       applyReference: (equipmentId, referenceRuleId) => api.post(
           `/qualite/equipment/${Number(equipmentId)}/metrology-plans/from-reference`,
           { reference_rule_id: Number(referenceRuleId) },
       ),
+      applySelection: (data) => api.post('/qualite/equipment/metrology-plans', {
+          ...data,
+          equipment_ids: (data.equipment_ids || []).map((id) => Number(id)),
+      }),
   },
   metrologyReferences: {
       list: (params = {}) => {

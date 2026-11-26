@@ -94,8 +94,8 @@ def _energy_point(label: str, t_j: float, e_net: float, enthalpy, latent, dz_cel
     }
 
 
-def _mesh(z_max: float, dz_fine: float) -> np.ndarray:
-    z_fine_end = min(z_max, 4.0)
+def _mesh(z_max: float, dz_fine: float, fine_depth_m: float = 4.0) -> np.ndarray:
+    z_fine_end = min(z_max, float(fine_depth_m))
     fine = np.arange(0.0, z_fine_end + dz_fine * 0.5, dz_fine)
     if fine[-1] < z_max - 1e-9:
         coarse_dz = max(dz_fine * 20.0, 0.10)
@@ -217,6 +217,35 @@ def front_depth(z: np.ndarray, temperature: np.ndarray) -> float | None:
     return float(z[i] + frac * (z[i + 1] - z[i]))
 
 
+def _curve_point(t_j, t_surf, t_pf, is_index, i_platform, q_platform, zgel) -> dict:
+    return {
+        "t_j": float(t_j),
+        "t_surface": float(t_surf),
+        "t_platform": float(t_pf),
+        "is": float(is_index),
+        "i_platform": float(i_platform),
+        "q_pf": float(q_platform),
+        "q_platform": float(q_platform),
+        "zgel_m": None if zgel is None else float(zgel),
+    }
+
+
+def _profile_sample(z: np.ndarray, temperature: np.ndarray, *, limit_m: float = 10.0) -> list[dict]:
+    """Profil T(z) sous-échantillonné pour la feuille. Le calcul reste sur la maille fine."""
+    points: list[dict] = []
+    last = -1.0
+    for depth, temp in zip(z, temperature):
+        depth_m = float(depth)
+        if depth_m > limit_m:
+            break
+        step = 0.05 if depth_m <= 4.0 else 0.25
+        if points and depth_m - last < step - 1e-9:
+            continue
+        points.append({"z_m": round(depth_m, 4), "t_c": round(float(temp), 3)})
+        last = depth_m
+    return points
+
+
 def temperature_at(z: np.ndarray, temperature: np.ndarray, depth: float) -> float:
     if depth <= z[0]:
         return float(temperature[0])
@@ -251,6 +280,7 @@ def propagate_frost(
     sample_times: tuple[float, ...] | None = None,
     sample_depths: dict[str, float] | None = None,
     capacity_model: str = "historical",
+    fine_depth_m: float = 4.0,
 ) -> dict[str, Any]:
     if dt_days <= 0 or dz_fine_m <= 0 or zpf_m <= 0:
         raise ValueError("Pas de temps, pas d'espace ou Zpf non physique.")
@@ -266,7 +296,7 @@ def propagate_frost(
     z_max = sum(layer["epaisseur_m"] for layer in resolved)
     if z_max < zpf_m + 5.0:
         raise ValueError("Le massif doit couvrir la plateforme et son support thermique.")
-    z = _mesh(z_max, dz_fine_m) if placement == "node" else _mesh_interfaces_on_faces(resolved, dz_fine_m)
+    z = _mesh(z_max, dz_fine_m, fine_depth_m) if placement == "node" else _mesh_interfaces_on_faces(resolved, dz_fine_m)
     lam_g, lam_ng, c_g, c_ng, latent = _column_arrays(z, resolved, capacities)
     surf = t_surface or tsurf_lcpc
     base = t_base or (lambda _t: 14.0)
@@ -284,6 +314,7 @@ def propagate_frost(
     if record_platform:
         platform_series.append((0.0, float(t_pf_prev), 0.0, 0.0, 0.0))
     curves: list[dict] = []
+    profil_t_star: list[dict] = []
     front_trace: list[dict] = []
     reached = None
     n_maille_changes = 0
@@ -415,9 +446,12 @@ def propagate_frost(
             )
             if audit and energy_ref is not None:
                 energy_points.append(_energy_point("t_star", t_next, e_net, enthalpy, latent, dz_cell, energy_ref))
+            if store_curves:
+                curves.append(_curve_point(t_next, t_surf, t_pf, is_next, i_next, q_next, zgel))
+                profil_t_star = _profile_sample(z, temperature)
             break
         if store_curves and (not curves or t_next - curves[-1]["t_j"] >= 0.25):
-            curves.append({"t_j": t_next, "q_pf": q_next, "zgel_m": zgel, "is": is_next})
+            curves.append(_curve_point(t_next, t_surf, t_pf, is_next, i_next, q_next, zgel))
         t_days = t_next
         is_index = is_next
         i_platform = i_next
@@ -425,6 +459,9 @@ def propagate_frost(
         t_pf_prev = t_pf
         zgel_prev = zgel
         q_prev = q_next
+
+    if store_curves and not profil_t_star:
+        profil_t_star = _profile_sample(z, temperature)
 
     if reached is None:
         status = "qpf_non_atteint" if qpf is not None else "calculated"
@@ -443,6 +480,12 @@ def propagate_frost(
     return {
         "status": status,
         "engine_version": ENGINE_VERSION,
+        "solver_id": "propagate_frost",
+        "implementation_version": ENGINE_VERSION,
+        "scenario": "historique_palier_1c",
+        "phase_change_model": "enthalpie",
+        "fine_depth_m": float(fine_depth_m),
+        "qualification_status": "etude",
         "temps_j": temps,
         "zgel_m": zgel_out,
         "is_c_j": is_out,
@@ -455,6 +498,7 @@ def propagate_frost(
         "n_nodes": int(len(z)),
         "steps": steps,
         "curves": curves,
+        "profil_t_star": profil_t_star if store_curves else [],
         "source_type": "calculated",
         "calculated_by": "RaLab",
         **({"front_trace": front_trace} if (trace_front or trace_window is not None) else {}),

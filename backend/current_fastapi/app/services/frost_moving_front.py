@@ -41,6 +41,9 @@ def propagate_front_fitted(
     dz_fine_m: float = 0.005,
     sample_times: tuple[float, ...] | None = None,
     sample_depths: dict[str, float] | None = None,
+    t_surface=None,
+    t_initial=None,
+    t_base=None,
 ) -> dict[str, Any]:
     if dt_days <= 0 or dz_fine_m <= 0 or zpf_m <= 0:
         raise ValueError("Pas de temps, pas d'espace ou Zpf non physique.")
@@ -50,13 +53,16 @@ def propagate_front_fitted(
         raise ValueError("Le massif doit couvrir la plateforme et son support thermique.")
     base = _mesh(z_max, dz_fine_m)
     props = _props_on_nodes(base, resolved, None)
-    temperature = np.array([t0_lcpc(float(depth), zpf_m) for depth in base], dtype=float)
+    surface = t_surface or tsurf_lcpc
+    initial = t_initial or (lambda depth, zpf=zpf_m: t0_lcpc(float(depth), zpf))
+    base_temperature = t_base or (lambda _t: 14.0)
+    temperature = np.array([initial(float(depth)) for depth in base], dtype=float)
     z = base
     k: int | None = None
     t_days = 0.0
     is_index = 0.0
     i_platform = 0.0
-    t_surf_prev = float(tsurf_lcpc(0.0))
+    t_surf_prev = float(surface(0.0))
     t_pf_prev = float(temperature_at(z, temperature, zpf_m))
     q_prev = 0.0
     s_prev: float | None = None
@@ -78,8 +84,8 @@ def propagate_front_fitted(
         t_next = min(t_end_days, t_days + dt_days)
         dt_step = t_next - t_days
         dt_s = dt_step * _SECONDS_PER_DAY
-        t_surf = float(tsurf_lcpc(t_next))
-        t_bottom = 14.0
+        t_surf = float(surface(t_next))
+        t_bottom = float(base_temperature(t_next))
         if k is None:
             told = temperature.copy()
             temperature = _solve_zone(z, temperature, props, 0, len(z) - 1, dt_s, t_surf, t_bottom, frozen=False, k_front=None)

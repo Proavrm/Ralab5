@@ -432,6 +432,8 @@ def test_three_sheet_modes_keep_their_own_content():
         assert "115,000" in document or "115,00" in document or "115" in document
         assert "mâchefer" not in document
         assert "116,9" not in document
+        assert "pas un résultat h.9" in document
+        assert "historique" in document
         assert "none" not in document
         assert "dimensionnement des structures de chaussées" not in document
         assert "chargement" not in document
@@ -454,3 +456,37 @@ def test_three_sheet_modes_keep_their_own_content():
     assert "136,891" in combined_html
     assert "mâchefer" not in combined_html
     assert "116,9" not in combined_html
+
+
+def test_revision_2019_nomme_sa_methode_et_pas_l_archive():
+    detail = _gel_detail()
+    gel = detail.alize["results"]["gel"]
+    gel["IA_simplifiee"] = {"value": 94.758}
+    gel["simplifie"]["methode_version"] = "NF_P98-086_2019_equation_H.9"
+    gel["simplifie"]["methode"] = "NF P 98-086:2019 équation H.9"
+    gel["alize_1d"] = {
+        "status": "calculated",
+        "solver_id": "propagate_frost_2019",
+        "qualification_status": "etude",
+        "IA": {"value": 116.730, "details": {"is_c_j": 74.711, "zpf_m": 0.14}},
+        "temps_j": 16.4,
+        "series": [
+            {"t_j": 1, "t_surface": 0.2, "t_platform": 1.0, "is": 1.0, "i_platform": 0.0, "q_platform": 0.2, "zgel_m": 0.05},
+            {"t_j": 16, "t_surface": -4.0, "t_platform": -0.4, "is": 74.7, "i_platform": 38.0, "q_platform": 6.17, "zgel_m": 0.41},
+        ],
+    }
+    document = _text(build_annexe_pdf_bytes(detail))
+    html = build_annexe_html(detail).lower()
+    for rendered in (document, html):
+        assert "116,730" in rendered
+        assert "94,758" in rendered
+        assert "propagate_frost_2019" in rendered
+        assert "h.9" in rendered
+        assert "71,703" not in rendered
+        assert "d.16" in rendered
+        assert "g.9" not in rendered
+        assert "11-12" not in rendered
+        assert "vérification ia" in rendered or "verification ia" in rendered
+        assert "transmission du gel" in rendered
+        assert "0,5 %" in rendered
+        assert "conforme à la norme" not in rendered or "pas" in rendered

@@ -276,7 +276,7 @@ def _thermal_facts(detail: Any) -> dict[str, Any]:
             "water": _fr(_traced_float(layer.get("w_pct")), 1),
             "lambda_u": _fr(_traced_float(layer.get("lambda_u")), 1),
             "lambda_f": _fr(_traced_float(layer.get("lambda_f")), 1),
-            "origin": _traced_source(layer.get("rho_d")) or "Tableau G.9 du moteur",
+            "origin": _thermal_origin(layer, edition_2019=_edition_2019(alize_1d, simpl)),
         })
 
     sweep_note = ""
@@ -344,7 +344,131 @@ def _thermal_facts(detail: Any) -> dict[str, Any]:
             "avis": _gel_avis(ia_s, ir),
         },
         "sweep_note": sweep_note,
+        "numerical_role": _numerical_role(alize_1d),
+        "simplified_role": _simplified_role(simpl),
+        "validation": _thermal_validation(alize_1d),
+        "hypotheses": _thermal_hypotheses(alize_1d, simpl),
+        "equations": _thermal_equations(alize_1d, simpl),
+        "charts": _thermal_charts(alize, gel, alize_1d, qpf=_traced_float(gel.get("QPF")), is_1d=is_1d, ia_1d=ia_1d, hn=hn),
+        "series": alize_1d.get("series") if isinstance(alize_1d.get("series"), list) else [],
     }
+
+
+def _thermal_equations(alize_1d: dict, simpl: dict) -> str:
+    common = "Qng = An × hn² / (hn + 0,10). QPF = Qng + Qg + Qm. IA = IS / 0,7 + 10."
+    if not _edition_2019(alize_1d, simpl):
+        return common
+    return (
+        common + " IS est l'intégrale des températures de surface négatives jusqu'au temps t*, "
+        "où la quantité de gel à la plateforme atteint QPF. "
+        "H.9, prédimensionnement : IS = [(1 + ā·h)·QPF + b̄·h]². "
+        "La vérification retient IA ≥ IR."
+    )
+
+
+def _thermal_charts(alize: dict, gel: dict, alize_1d: dict, *, qpf, is_1d, ia_1d, hn) -> dict[str, str]:
+    from app.services.frost_sheet_charts import frost_sheet_svgs
+
+    layers = []
+    for layer in alize.get("layers") or []:
+        if layer.get("materiau"):
+            layers.append({"name": layer.get("materiau"), "epaisseur": layer.get("epaisseur")})
+    if hn is not None:
+        layers.append({"name": "Couche de forme", "thickness_m": hn})
+    series = alize_1d.get("series") if isinstance(alize_1d.get("series"), list) else []
+    profil = alize_1d.get("profil_t_star") if isinstance(alize_1d.get("profil_t_star"), list) else []
+    return frost_sheet_svgs(
+        series,
+        layers,
+        qpf=qpf,
+        temps_j=_traced_float(alize_1d.get("temps_j")),
+        is_c_j=is_1d,
+        ia_c_j=ia_1d,
+        profil=profil or None,
+    )
+
+
+def _edition_2019(alize_1d: dict, simpl: dict) -> bool:
+    solver = str((alize_1d or {}).get("solver_id") or "")
+    version = str((simpl or {}).get("methode_version") or (simpl or {}).get("methode") or "")
+    return solver == "propagate_frost_2019" or "H.9" in version
+
+
+def _thermal_origin(layer: dict, *, edition_2019: bool) -> str:
+    source = _traced_source(layer.get("rho_d"))
+    if not edition_2019:
+        return source or "Tableau G.9 du moteur"
+    if source and "saisie" in source.lower():
+        return "Saisie"
+    return "D.16"
+
+
+def _thermal_hypotheses(alize_1d: dict, simpl: dict) -> str:
+    if _edition_2019(alize_1d, simpl):
+        return (
+            "Hypothèses de projet : gélivité du sol support, caractère non gélif des matériaux, "
+            "coefficient An, quantité de gel admissible Qg et protection mécanique Qm. "
+            "Les caractéristiques thermiques non saisies sont les valeurs conventionnelles du tableau D.16 "
+            "de la NF P 98-086:2019."
+        )
+    return _THERMAL_HYPOTHESES
+
+
+def _simplified_role(simpl: dict) -> str:
+    version = str(simpl.get("methode_version") or simpl.get("methode") or "")
+    if "H.9" in version:
+        return "Méthode simplifiée H.9 : prédimensionnement informatif. Ce n'est pas le résultat numérique."
+    return "Méthode simplifiée historique, équations 11-12. Ce résultat n'est pas un résultat H.9."
+
+
+def _numerical_role(alize_1d: dict) -> str:
+    solver = str(alize_1d.get("solver_id") or "")
+    if alize_1d.get("status") == "non_demande":
+        return "Solveur numérique non exécuté pour cette révision."
+    if solver == "propagate_frost_2019":
+        return (
+            "Solveur propagate_frost_2019 exécuté, scénario du paragraphe 6.2.2. "
+            "Qualification normative non démontrée. Utilisable en étude."
+        )
+    return (
+        "Solveur historique propagate_frost exécuté. "
+        "Qualification normative non démontrée. Utilisable en étude."
+    )
+
+
+def _thermal_validation(alize_1d: dict) -> str:
+    solver = str(alize_1d.get("solver_id") or "")
+    if alize_1d.get("status") == "non_demande":
+        return "Aucun solveur numérique n'a été exécuté. Le résultat de cette révision est la méthode simplifiée indiquée."
+    if solver == "propagate_frost_2019":
+        def _pas(value: Any) -> str:
+            number = float(value)
+            text = f"{number:.3f}".rstrip("0").rstrip(".")
+            return text.replace(".", ",")
+
+        dt = alize_1d.get("dt_days")
+        dz = alize_1d.get("dz_fine_m")
+        fine = alize_1d.get("fine_depth_m")
+        mesh = ""
+        if dt is not None and dz is not None:
+            mesh = (
+                f" Discrétisation de production de ce calcul : pas {_pas(dt)} j, maille fine {_pas(dz)} m"
+                + (f" jusqu'à {_pas(fine)} m" if fine is not None else "")
+                + ", puis maille grossière. Le domaine thermique descend à 40 m sous la plateforme."
+            )
+        return (
+            "Solveur propagate_frost_2019, scénario 6.2.2, tableau D.16, annexe H.1. "
+            "Vérification d'étude : IA comparé à IR. "
+            "Réserve : la précision de 0,5 % sur QPF(t) à chaque instant du scénario complet n'est pas démontrée."
+            + mesh
+        )
+    return (
+        "Validation du moteur : non démontrée. Le solveur exécuté est le modèle historique propagate_frost, "
+        "avec un palier initial de 1 °C jusqu'à la plateforme. "
+        "Le profil du paragraphe 6.2.2 n'est pas le chemin de ce résultat. "
+        "La précision absolue de 0,5 % sur QPF(t) n'est pas démontrée. "
+        "Le moteur est utilisable en étude. Il n'est pas qualifié conforme à la norme."
+    )
 
 
 _THERMAL_VALIDATION = (
@@ -434,19 +558,21 @@ def _thermal_html_section(alize_or_detail: Any) -> str:
   <table><thead><tr><th>Couche</th><th>h</th><th>ρd</th><th>w</th><th>λ non gelé</th><th>λ gelé</th><th>Origine</th></tr></thead>
   <tbody>{thermal}</tbody></table>
 </div></div>
+<div class="section"><div class="section-title">Équations</div><div class="section-body">{_esc(facts['equations'])}</div></div>
+<div class="section"><div class="section-title">Graphiques</div><div class="section-body">{"".join(svg for svg in facts["charts"].values() if svg)}</div></div>
 <div class="section"><div class="section-title">Climat et quantités de gel</div><div class="section-body">
   {climate}{quantities}
 </div></div>
 <div class="grid2">
-  {method_box("Résultat numérique 1D", "Solveur historique exécuté pour ce calcul. Validation normative non démontrée.", facts["numerical"])}
-  {method_box("Contrôle simplifié", "Annexe H.3, équation H.9 : contrôle informatif, approché et conservatif.", facts["simplified"])}
+  {method_box("Résultat numérique 1D", facts["numerical_role"], facts["numerical"])}
+  {method_box("Contrôle simplifié", facts["simplified_role"], facts["simplified"])}
 </div>
 <div class="section"><div class="section-title">Validation</div><div class="section-body">
-  <div class="meta-line">{_esc(_THERMAL_VALIDATION)}</div>
-  <div class="meta-line">{_esc(_THERMAL_HYPOTHESES)}</div>
+  <div class="meta-line">{_esc(facts["validation"])}</div>
+  <div class="meta-line">{_esc(facts["hypotheses"])}</div>
   {sweep}
 </div></div>
-<div class="conclusion"><b>{_esc(_THERMAL_CONCLUSION)}</b></div>
+<div class="conclusion"><b>Vérification IA ≥ IR : {_esc(facts['numerical']['avis'] or '—')}.</b> {_esc(_THERMAL_CONCLUSION)}</div>
 """
 
 
@@ -482,6 +608,62 @@ th {{ background: #f8fafc; color: #003170; font-size: 10px; text-transform: uppe
 {section}
 <div class="footer"><div>C2-LIMITÉ : Propriété de NGE · RaLab5</div><div>{_esc(facts['reference'])}</div></div>
 </body></html>"""
+
+
+def _pdf_frost_charts(state, text, font, left, right, facts, blue, ensure) -> None:
+    import fitz
+
+    from app.services.frost_sheet_charts import _points, draw_chart, draw_structure
+
+    series = facts.get("series") or []
+    charts = facts.get("charts") or {}
+    if not series and not charts:
+        return
+    qpf = None
+    for label, value in facts.get("lines") or []:
+        if label == "QPF" and value:
+            try:
+                qpf = float(str(value).split()[0].replace(",", "."))
+            except ValueError:
+                qpf = None
+    temps = None
+    if series:
+        temps = series[-1].get("t_j")
+    width = (right - left - 8) / 2
+    height = 108
+    blocks = [
+        ("structure", None, [], []),
+        ("Transmission du gel à la plateforme", [{"label": "Q", "points": _points(series, "t_j", "q_platform")}], [(qpf, "QPF")] if qpf is not None else [], [(temps, "t*")] if temps else []),
+        ("Températures surface et plateforme", [
+            {"label": "Surface", "points": _points(series, "t_j", "t_surface")},
+            {"label": "Plateforme", "points": _points(series, "t_j", "t_platform")},
+        ], [], []),
+        ("Indices de gel cumulés", [
+            {"label": "IS", "points": _points(series, "t_j", "is")},
+            {"label": "I plateforme", "points": _points(series, "t_j", "i_platform")},
+        ], [], []),
+        ("Propagation du front de gel", [{"label": "Zgel", "points": _points(series, "t_j", "zgel_m")}], [], [(temps, "t*")] if temps else []),
+    ]
+    text(left, state["y"], "Graphiques", size=10, bold=True, color=blue)
+    state["y"] += 12
+    col = 0
+    row_top = state["y"]
+    for title, traces, hlines, vlines in blocks:
+        if col == 0:
+            ensure(height + 8)
+            row_top = state["y"]
+        x0 = left + col * (width + 8)
+        rect = fitz.Rect(x0, row_top, x0 + width, row_top + height)
+        if title == "structure":
+            draw_structure(state["page"], rect, facts.get("structure") or [])
+        elif traces and traces[0]["points"]:
+            draw_chart(state["page"], rect, title, traces, hlines=hlines, vlines=vlines)
+        col += 1
+        if col == 2:
+            col = 0
+            state["y"] = row_top + height + 8
+    if col:
+        state["y"] = row_top + height + 8
 
 
 def _thermal_pdf_bytes(detail: Any) -> bytes:
@@ -575,6 +757,8 @@ def _thermal_pdf_bytes(detail: Any) -> bytes:
     rows = [[row["name"], row["thickness"], row["role"]] for row in facts["structure"]]
     _pdf_table(state, text, font_r, left, right, cols, "Structure", headers, rows, blue, white, ink, line_gray, row_alt, ensure)
     paragraph("Position de la plateforme et de l'arase", facts["positions"])
+    paragraph("Équations", [facts["equations"]])
+    _pdf_frost_charts(state, text, font_r, left, right, facts, blue, ensure)
     _pdf_table(
         state, text, font_r, left, right,
         [120, 62, 52, 40, 62, 55, 140],
@@ -596,18 +780,13 @@ def _thermal_pdf_bytes(detail: Any) -> bytes:
                 lines.append(f"{label} : {values[key]}")
         paragraph(title, lines)
 
-    method_lines(
-        "Résultat numérique 1D",
-        "Solveur historique exécuté pour ce calcul. Sa validation au paragraphe 6.2.2 n'est pas démontrée.",
-        facts["numerical"],
+    method_lines("Résultat numérique 1D", facts["numerical_role"], facts["numerical"])
+    method_lines("Contrôle simplifié", facts["simplified_role"], facts["simplified"])
+    paragraph("Validation du moteur et des hypothèses", [facts["validation"], facts["hypotheses"], facts["sweep_note"]])
+    conclusion_lines = _wrap(
+        f"Vérification IA ≥ IR : {facts['numerical']['avis'] or '—'}. {_THERMAL_CONCLUSION}",
+        font_r, 8.5, width - 16,
     )
-    method_lines(
-        "Contrôle simplifié",
-        "Annexe H.3, équation H.9 : contrôle informatif, approché et conservatif.",
-        facts["simplified"],
-    )
-    paragraph("Validation du moteur et des hypothèses", [_THERMAL_VALIDATION, _THERMAL_HYPOTHESES, facts["sweep_note"]])
-    conclusion_lines = _wrap(_THERMAL_CONCLUSION, font_r, 8.5, width - 16)
     ensure(24 + 11 * len(conclusion_lines))
     state["page"].draw_rect(
         fitz.Rect(left, state["y"], right, state["y"] + 22 + 11 * len(conclusion_lines)),

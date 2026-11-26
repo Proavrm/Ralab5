@@ -1,7 +1,7 @@
 """Chemin gel NF P 98-086:2019.
 
-Il n'est pas appelé par les fiches ni par run_gel_payload.
-Le solveur historique reste celui de propagate_frost sans ces arguments.
+run_gel_payload l'appelle quand mode_gel vaut numerique_2019.
+Sans ce mode, le calcul reste sur propagate_frost.
 """
 
 from __future__ import annotations
@@ -11,13 +11,16 @@ from typing import Any
 from app.services.frost_initial import normative_initial_temperature
 from app.services.frost_materials import D16_SOURCE, normative_family, normative_properties
 from app.services.frost_platform_volume import propagate_split_volume
-from app.services.frost_postprocess import atmospheric_index
+from app.services.frost_postprocess import assess_qpf_precision, atmospheric_index
 from app.services.frost_surface import lcpc_setra_surface
 from app.services.frost_thermal_solver import ENGINE_VERSION, propagate_frost
 
 SOL_A_BELOW_PLATFORM_M = 40.0
 KCR_METROPOLE_HORS_URBAIN = 0.7
 IA_OFFSET_C_J = 10.0
+PRODUCTION_DT_DAYS = 0.005
+PRODUCTION_DZ_FINE_M = 0.005
+PRODUCTION_FINE_DEPTH_M = 4.0
 INTERFACE_LEGACY = "legacy"
 INTERFACE_MIXED = "mixed_material"
 _THERMAL_KEYS = ("rho", "w_pct", "lambda_ng", "lambda_g")
@@ -65,8 +68,11 @@ def extend_sol_a(layers: list[dict], zpf_m: float) -> list[dict]:
             sol_at = index
             break
     if sol_at is None:
-        cover = sum(float(layer["epaisseur_m"]) for layer in prepared)
-        if abs(cover - float(zpf_m)) > 1e-4:
+        total = sum(float(layer["epaisseur_m"]) for layer in prepared)
+        support = total - float(zpf_m)
+        if support + 1e-9 >= SOL_A_BELOW_PLATFORM_M:
+            return prepared
+        if abs(total - float(zpf_m)) > 1e-4:
             raise ValueError("La couverture thermique ne coïncide pas avec la profondeur de plateforme.")
         prepared.append(complete_normative_layer({"materiau": "SOL_A", "epaisseur_m": SOL_A_BELOW_PLATFORM_M}))
         return prepared
@@ -155,8 +161,8 @@ def propagate_frost_2019(
     zpf_m: float,
     qpf: float | None,
     t_end_days: float = 80.0,
-    dt_days: float = 0.005,
-    dz_fine_m: float = 0.005,
+    dt_days: float = PRODUCTION_DT_DAYS,
+    dz_fine_m: float = PRODUCTION_DZ_FINE_M,
     audit: bool = False,
     sample_times: tuple[float, ...] | None = None,
     sample_depths: dict[str, float] | None = None,
@@ -164,14 +170,17 @@ def propagate_frost_2019(
     ia_offset: float = IA_OFFSET_C_J,
     interface_volume_model: str = INTERFACE_LEGACY,
     mesh_offset_m: float = 0.0,
+    fine_depth_m: float = PRODUCTION_FINE_DEPTH_M,
+    store_curves: bool = True,
 ) -> dict[str, Any]:
-    """Propagation avec le profil §6.2.2, 40 m de sol A, le tableau H.1 et l'équation 18.
+    """Propagation §6.2.2. run_gel_payload l'appelle seulement si le mode numerique_2019 est demandé.
 
-    interface_volume_model vaut « legacy » par défaut : le solveur historique
-    est appelé tel quel. « mixed_material » assemble les volumes coupés par
+    L'absence de mode conserve propagate_frost. interface_volume_model vaut
+    « legacy » par défaut. « mixed_material » assemble les volumes coupés par
     une interface. Le décalage de maille n'est pas un réglage normatif.
-    Kcr = 0,7 est le coefficient de la France métropolitaine hors milieu urbain,
-    équation 21. Il n'est pas ajusté à une agglomération.
+    Kcr = 0,7 est le coefficient de la France métropolitaine hors milieu urbain.
+    Il n'est pas ajusté à une agglomération. La discrétisation fine s'arrête
+    à fine_depth_m, 4 m par défaut, comme le chemin historique.
     """
     if interface_volume_model not in _INTERFACE_MODELS:
         raise ValueError("Modèle de volume d'interface inconnu.")
@@ -193,9 +202,11 @@ def propagate_frost_2019(
             coefficient_a=float(kcr),
             coefficient_b=float(ia_offset),
             capacity_model="h1",
+            fine_depth_m=float(fine_depth_m),
             audit=audit,
             sample_times=sample_times,
             sample_depths=sample_depths,
+            store_curves=store_curves,
         )
     else:
         quantity = "interface" if interface_volume_model == INTERFACE_MIXED else "noeud"
@@ -227,6 +238,12 @@ def propagate_frost_2019(
         )
     out = dict(result)
     out["path"] = "nf_p98_086_2019"
+    out["solver_id"] = "propagate_frost_2019"
+    out["implementation_version"] = str(out.get("engine_version") or "")
+    out["scenario"] = "6.2.2"
+    out["phase_change_model"] = "enthalpie"
+    out["fine_depth_m"] = float(fine_depth_m)
+    out["qualification_status"] = "etude"
     out["profile"] = "6.2.2"
     out["capacity_model"] = "h1"
     out["surface_law"] = "équation 18"
@@ -235,4 +252,15 @@ def propagate_frost_2019(
     out["interface_volume_model"] = interface_volume_model
     out["mesh_offset_m"] = float(mesh_offset_m)
     out["sol_a_below_platform_m"] = float(out["z_max_m"]) - float(zpf_m)
+    out["precision_qpf"] = assess_qpf_precision()
+    out["discretisation_production"] = {
+        "dt_days": float(dt_days),
+        "dz_fine_m": float(dz_fine_m),
+        "fine_depth_m": float(fine_depth_m),
+        "motif": (
+            "Maille fine jusqu'à 4 m sous la surface, puis maille grossière. "
+            "Le contrôle déjà réalisé jusqu'à 10 m sous la plateforme n'a pas déplacé Q. "
+            "Une maille millimétrique sur les 40 m du domaine n'est pas retenue."
+        ),
+    }
     return out

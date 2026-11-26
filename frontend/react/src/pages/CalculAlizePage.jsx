@@ -488,6 +488,7 @@ export default function CalculAlizePage() {
         qm: gel.qm,
         ia_etude: gel.ia_etude,
         sol_a_assumed: gel.sol_a_assumed,
+        mode_gel: gel.mode_gel || (results?.gel?.ok ? undefined : 'numerique_2019'),
         methode_conformite_retenue: gel.methode_conformite_retenue ?? null,
         methode_conformite_justification: gel.methode_conformite_justification || '',
         thermal_layers: (gel.thermal_layers || []).filter((layer) => !layer?.inferred),
@@ -797,6 +798,25 @@ export default function CalculAlizePage() {
       setInfo('PDF téléchargé')
     } catch (err) {
       setError(getApiErrorMessage(err, 'Export PDF impossible'))
+    }
+  }
+
+  async function runGel() {
+    setRunningCalcul(true)
+    setError('')
+    setInfo('')
+    try {
+      await persistDraft()
+      const row = await calculsApi.runGel(calcId)
+      skipAutoOnceRef.current = true
+      hydrateFromDetail(row)
+      const ia = row?.alize?.results?.gel?.alize_1d?.IA?.value
+      const simple = row?.alize?.results?.gel?.IA_simplifiee?.value
+      setInfo(`Gel enregistré — numérique ${ia ?? '—'} · simplifié ${simple ?? '—'}`)
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Calcul gel impossible'))
+    } finally {
+      setRunningCalcul(false)
     }
   }
 
@@ -1199,11 +1219,16 @@ export default function CalculAlizePage() {
             <LoadSketch params={params} />
           )}
         </div>
+        <div className="flex justify-end">
+          <Button size="sm" onClick={runGel} disabled={runningCalcul}>
+            {runningCalcul ? 'Calcul gel…' : 'Exécuter le calcul gel'}
+          </Button>
+        </div>
         <GelPanel
           gel={gel}
           layers={layers}
           results={results}
-          snapshot={params?.input_snapshot}
+          snapshot={results?.gel_input_snapshot}
           onChange={(next) => setGel(persistableGel(next))}
         />
       </FicheMain>

@@ -82,3 +82,70 @@ def qualify_relative(calculated: float | None, reference: float | None, *, kind:
     else:
         status = "CALCULE"
     return {"status": status, "delta_abs": delta, "delta_rel": rel}
+
+
+QUALIFICATION_STATUS = "etude"
+QUALIFICATION_LIMITE = (
+    "Erreur par rapport à une référence indépendante de QPF(t) : non disponible sur le scénario complet. "
+    "Erreur numérique estimée : elle n'est pas déduite d'un écart entre deux mailles. "
+    "Écart entre discrétisations : le contrôle déjà réalisé, maille fine jusqu'à 4 m puis jusqu'à 10 m sous la plateforme, n'a pas déplacé Q. "
+    "Incertitude résiduelle : la précision de 0,5 % sur QPF(t) à chaque instant n'est pas démontrée. "
+    "Le moteur est utilisable en étude. Il n'est pas qualifié conforme à la norme."
+)
+
+
+def qpf_control(reference: float | None, candidate: float | None, *, near: float = 1e-3) -> dict[str, Any]:
+    """Contrôle de QPF. Le critère relatif est inutilisable quand QPF est quasi nul."""
+    if reference is None or candidate is None:
+        return {"kind": "indetermine", "absolute": None, "relative": None}
+    absolute = float(candidate) - float(reference)
+    if abs(float(reference)) < near and abs(float(candidate)) < near:
+        return {
+            "kind": "qpf_quasi_nul",
+            "absolute": absolute,
+            "relative": None,
+            "note": "QPF nul ou quasi nul : le critère relatif de 0,5 % ne s'applique pas. Le contrôle porte sur l'écart absolu.",
+        }
+    if abs(float(reference)) < near:
+        return {"kind": "reference_quasi_nulle", "absolute": absolute, "relative": None}
+    return {"kind": "relatif", "absolute": absolute, "relative": absolute / float(reference)}
+
+
+def assess_qpf_precision(
+    *,
+    reference: float | None = None,
+    candidate: float | None = None,
+    coarse: float | None = None,
+    fine: float | None = None,
+) -> dict[str, Any]:
+    """Sépare erreur de référence, écart de discrétisation et incertitude résiduelle.
+
+    Le critère de 0,5 % n'est déclaré démontré que si une référence indépendante
+    est fournie et que l'écart relatif reste dans cette borne. Un écart entre
+    deux discrétisations n'est pas une erreur absolue.
+    """
+    demonstrated = False
+    reference_error = None
+    if reference is not None and candidate is not None:
+        reference_error = qpf_control(reference, candidate)
+        relative = reference_error.get("relative")
+        demonstrated = (
+            reference_error.get("kind") == "relatif"
+            and relative is not None
+            and abs(float(relative)) <= 0.005
+        )
+    gap = qpf_control(fine, coarse) if coarse is not None and fine is not None else None
+    return {
+        "erreur_reference": reference_error,
+        "erreur_numerique_estimee": {
+            "kind": "non_estimee_par_le_seul_ecart",
+            "note": "L'écart entre discrétisations n'est pas une erreur absolue.",
+        } if gap is not None else None,
+        "ecart_discretisation": gap,
+        "incertitude_residuelle": (
+            "Écart relatif à la référence fournie inférieur ou égal à 0,5 %."
+            if demonstrated
+            else QUALIFICATION_LIMITE
+        ),
+        "precision_0_5_pct_demontree": demonstrated,
+    }

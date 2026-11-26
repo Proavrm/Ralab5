@@ -182,6 +182,7 @@ export function gelInputCanonical(gel, layers) {
     thermal_layers_mode: mode,
     thermal: thermal,
     sol_a_assumed: Boolean(gel?.sol_a_assumed || gel?.assimilate_sol_a),
+    mode_gel: gel?.mode_gel || '',
     methode_conformite_retenue: gel?.methode_conformite_retenue || null,
     methode_conformite_justification: String(gel?.methode_conformite_justification || '').trim(),
     climat_fd: climatCanonical(gel?.climat_fd),
@@ -230,14 +231,10 @@ export function gelInputsChanged(gel, snapshotOrResults, layers) {
       ordre: layer.ordre,
     })),
     sol_a_assumed: Boolean(snap.sol_a_assumed),
+    mode_gel: snap.mode_gel || '',
     methode_conformite_retenue: snap.methode_conformite_retenue || null,
     methode_conformite_justification: String(snap.methode_conformite_justification || '').trim(),
     climat_fd: climatCanonical(snap.climat_fd),
-  }
-  if (current.thermal_layers_mode === 'structure_snapshot') {
-    const now = current.thermal.map((layer) => `${layer.layer_id}|${layer.material}|${layer.thickness}`)
-    const then = (snap.thermal_layers || []).map((layer) => `${layer.layer_id ?? ''}|${layer.material || layer.materiau || ''}|${thicknessToCm(layer)}`)
-    if (JSON.stringify(now) !== JSON.stringify(then)) return true
   }
   return JSON.stringify({ ...current, thermal: undefined }) !== JSON.stringify({ ...stored, thermal: undefined })
 }

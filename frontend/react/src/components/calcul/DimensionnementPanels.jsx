@@ -33,6 +33,52 @@ function CalcCell({ children }) {
   return <span className="font-semibold tabular-nums text-[#003170]">{children}</span>
 }
 
+function sparkline(series, yKey, color) {
+  const pts = (series || []).filter((row) => row[yKey] != null && row.t_j != null)
+  if (pts.length < 2) return null
+  const xs = pts.map((row) => Number(row.t_j))
+  const ys = pts.map((row) => Number(row[yKey]))
+  const x0 = Math.min(...xs)
+  const x1 = Math.max(...xs)
+  const y0 = Math.min(...ys)
+  const y1 = Math.max(...ys)
+  const w = 220
+  const h = 64
+  const path = pts.map((row, index) => {
+    const x = 4 + ((Number(row.t_j) - x0) / (x1 - x0 || 1)) * (w - 8)
+    const y = h - 8 - ((Number(row[yKey]) - y0) / ((y1 - y0) || 1)) * (h - 16)
+    return `${index ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`
+  }).join(' ')
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-16 w-full" role="img">
+      <path d={path} fill="none" stroke={color} strokeWidth="1.6" />
+    </svg>
+  )
+}
+
+function FrostSeriesCharts({ gelRes }) {
+  const series = gelRes?.alize_1d?.series || []
+  if (series.length < 2) return null
+  const cards = [
+    ['Transmission du gel — Q plateforme', 'q_platform', '#003170'],
+    ['Température de surface', 't_surface', '#003170'],
+    ['Température à la plateforme', 't_platform', '#b45309'],
+    ['Indice de gel de surface', 'is', '#003170'],
+    ['Indice de gel à la plateforme', 'i_platform', '#0f766e'],
+    ['Front de gel', 'zgel_m', '#9f1239'],
+  ]
+  return (
+    <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-2">
+      {cards.map(([title, key, color]) => (
+        <div key={key} className="rounded border border-[#dbe1ea] bg-white px-2 py-1">
+          <div className="text-[10px] font-bold uppercase text-[#003170]">{title}</div>
+          {sparkline(series, key, color)}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function isAraseOrPf(layer) {
   const fn = String(layer?.fonction || '').toLowerCase()
   const fam = String(layer?.famille || '').toLowerCase()
@@ -448,7 +494,11 @@ export function GelPanel({ gel, onChange, layers, results, snapshot }) {
   const vExt = gelRes.verdict_externe
   const vSimp = gelRes.verdict_simplifie_ralab
   const detail = gelRes.detail || gelRes.simplifie || {}
-  const stale = gelRes.result_status === 'stale' || (gelRes.ok && gelInputsChanged(gel, snapshot || gelRes, layers))
+  const methodeVersion = String(gelRes.simplifie?.methode_version || gelRes.moteur?.methode_simplifiee || '')
+  const h9 = methodeVersion.includes('H.9')
+  const executedSolver = gelRes.alize_1d?.solver_id || ''
+  const modeValue = gel?.mode_gel || (gelRes.ok ? (executedSolver === 'propagate_frost_2019' ? 'numerique_2019' : 'rejeu_historique') : 'numerique_2019')
+  const stale = gelRes.result_status === 'stale' || (Boolean(snapshot) && gelRes.ok && gelInputsChanged(gel, snapshot, layers))
   const tone = (avis) => (
     String(avis || '').includes('DEFAVOR') ? 'border-red-300 bg-red-50 text-red-900'
       : String(avis || '').includes('FAVOR') ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
@@ -484,6 +534,25 @@ export function GelPanel({ gel, onChange, layers, results, snapshot }) {
           </label>
         ))}
       </div>
+      <label className="mt-2 block text-[11px]">
+        <span className="mb-0.5 block font-semibold uppercase text-text-muted">Méthode de calcul</span>
+        <Select
+          className="w-full"
+          value={modeValue}
+          onChange={(e) => onChange?.(persistableGel({ ...gel, mode_gel: e.target.value }))}
+        >
+          <option value="numerique_2019">Calcul numérique NF P 98-086:2019</option>
+          <option value="simplifie_h9">Calcul simplifié H.9</option>
+          {modeValue === 'rejeu_historique' ? <option value="rejeu_historique">Rejeu historique</option> : null}
+        </Select>
+      </label>
+      <p className="mt-1 text-[11px] text-text-muted">
+        {modeValue === 'numerique_2019'
+          ? 'Méthode des nouvelles études. Scénario NF P 98-086:2019. H.9 reste le prédimensionnement. Statut : étude. La précision de 0,5 % sur QPF(t) n’est pas démontrée.'
+          : modeValue === 'simplifie_h9'
+            ? 'H.9 est un prédimensionnement. Le solveur numérique n’est pas exécuté.'
+            : 'Archive. Rejeu du solveur historique. Ce choix n’est pas proposé pour une nouvelle étude.'}
+      </p>
       <p className="mt-2 text-[11px] text-text-muted">
         Les champs vides restent vides. Une suggestion n’est pas une saisie. Calculer n’invente pas IR / An / hn / Qg / Qm.
       </p>
@@ -507,7 +576,7 @@ export function GelPanel({ gel, onChange, layers, results, snapshot }) {
           <div>IA = <CalcCell>{fmt(vSimp?.IA ?? ia, 1, '°C.j')}</CalcCell></div>
           <div>IR = <CalcCell>{fmt(vSimp?.IR ?? ir, 1, '°C.j')}</CalcCell></div>
           <div className="font-bold">{vSimp?.avis || '—'}</div>
-          <div className="text-[10px] opacity-80">secondaire · NF Éq. 11-13 · pas l’équivalent Alizé</div>
+          <div className="text-[10px] opacity-80">{h9 ? 'H.9 · prédimensionnement' : 'méthode simplifiée historique · équations 11-12'}</div>
         </div>
       </div>
       <div className={`mt-2 rounded border px-2 py-1.5 text-[12px] ${iaAlize?.status === 'calculated' ? 'border-[#003170] bg-[#f4f7fb]' : 'border-slate-300 bg-white'}`}>
@@ -516,7 +585,11 @@ export function GelPanel({ gel, onChange, layers, results, snapshot }) {
           <>
             <div>IA = <CalcCell>{fmt(iaAlize.IA, 1, '°C.j')}</CalcCell></div>
             <div>Temps = <CalcCell>{fmt(iaAlize.temps_j, 2, 'j')}</CalcCell> · Zgel = <CalcCell>{fmt(iaAlize.zgel_m, 3, 'm')}</CalcCell> · Is = <CalcCell>{fmt(iaAlize.is_c_j, 1, '°C.j')}</CalcCell></div>
-            <div className="text-[10px] text-text-muted">source_type = calculated · {iaAlize.engine_version}</div>
+            <div className="text-[10px] text-text-muted">
+              {iaAlize.solver_id || 'propagate_frost'} · {iaAlize.implementation_version || iaAlize.engine_version}
+              {' · '}{iaAlize.scenario || 'historique'} · statut {iaAlize.qualification_status || 'etude'}
+            </div>
+            {iaAlize.qualification_limite ? <div className="text-[10px] text-text-muted">{iaAlize.qualification_limite}</div> : null}
           </>
         ) : (
           <div className="text-[12px] text-text-muted">
@@ -572,15 +645,17 @@ export function GelPanel({ gel, onChange, layers, results, snapshot }) {
           <li>Qng = An × hn² / (hn + 0,10) = {fmt(detail.Qng || qng, 3, '(°C.j)^0.5')}</li>
           <li>QPF = Qng + Qg + Qm = {fmt(detail.QPF || qpf, 3, '(°C.j)^0.5')}</li>
           <li>It = QPF² = {fmt(detail.It || gelRes.simplifie?.It, 2, '°C.j')}</li>
-          <li>ā = {fmt(detail.a_bar || gelRes.simplifie?.a, 3, '(°C.j)^0.5 / m')}</li>
+          <li>ā = {fmt(detail.a_bar || gelRes.simplifie?.a, 3, h9 ? '1/m' : '(°C.j)^0.5 / m')}</li>
           <li>b̄ = {fmt(detail.b_bar || gelRes.simplifie?.b, 3, '(°C.j)^0.5 / m')}</li>
           <li>h = {fmt(detail.h_m || gelRes.simplifie?.h_m, 3, 'm')}</li>
-          <li>IS = (1 + ā·h)·It + b̄·h = {fmt(detail.IS || gelRes.simplifie?.IS, 2, '°C.j')}</li>
+          <li>{h9 ? 'IS = [(1 + ā·h)·QPF + b̄·h]²' : 'IS = (1 + ā·h)·It + b̄·h'} = {fmt(detail.IS || gelRes.simplifie?.IS, 2, '°C.j')}</li>
           <li>IA = IS / 0,7 + 10 = {fmt(detail.IA || ia, 2, '°C.j')}</li>
         </ul>
       </details>
       <details className="mt-2 rounded border border-[#dbe1ea] bg-[#f8fafc] px-2 py-1.5" open={Boolean(thermal.length)}>
-        <summary className="cursor-pointer text-[11px] font-bold uppercase tracking-wide text-[#003170]">Hypothèses thermiques — Catalogue — à confirmer</summary>
+        <summary className="cursor-pointer text-[11px] font-bold uppercase tracking-wide text-[#003170]">
+          {modeValue === 'rejeu_historique' ? 'Hypothèses thermiques — catalogue historique' : 'Valeurs conventionnelles — tableau D.16'}
+        </summary>
         <table className="mt-1 w-full text-left text-[11px]">
           <thead><tr className="text-text-muted"><th className="py-1">Couche</th><th>h [m]</th><th>ρd [kg/m³]</th><th>w [%]</th><th>λu</th><th>λf</th></tr></thead>
           <tbody>
@@ -597,11 +672,9 @@ export function GelPanel({ gel, onChange, layers, results, snapshot }) {
           </tbody>
         </table>
         <p className="mt-1 text-[10px] text-text-muted">
-          {(() => {
-            const anVal = num(gel?.an)
-            if (anVal != null) return `An = ${anVal} est une hypothèse de modélisation, pas une mesure. ρd / λ : Catalogue — à confirmer (Tableau G.9, non qualifié NF P98-086:2019).`
-            return 'An est une hypothèse de modélisation (unité (°C.j)^0,5/m), à renseigner. ρd / λ : Catalogue — à confirmer (Tableau G.9, non qualifié NF P98-086:2019).'
-          })()}
+          {modeValue === 'rejeu_historique'
+            ? 'Archive. Les caractéristiques affichées suivent le catalogue historique. An, Qg et Qm restent des hypothèses de projet.'
+            : 'ρd, w et λ non saisis sont les valeurs conventionnelles du tableau D.16 de la NF P 98-086:2019. Ce ne sont pas des mesures de chantier. An, la gélivité du sol, Qg et Qm restent des hypothèses de projet.'}
         </p>
         <label className="mt-2 flex items-center gap-2 text-[11px]">
           <input
@@ -609,9 +682,12 @@ export function GelPanel({ gel, onChange, layers, results, snapshot }) {
             checked={Boolean(gel?.sol_a_assumed)}
             onChange={(e) => onChange?.(persistableGel({ ...gel, sol_a_assumed: e.target.checked, assimilate_sol_a: e.target.checked }))}
           />
-          Assimiler le support thermique à Sol A (Tableau G.9) — hypothèse à confirmer
+          {modeValue === 'rejeu_historique'
+            ? 'Assimiler le support thermique à Sol A — hypothèse de l’archive'
+            : 'Assimiler le support à Sol A (tableau D.16) — hypothèse de gélivité du projet, pas une mesure'}
         </label>
       </details>
+      <FrostSeriesCharts gelRes={gelRes} />
       <GelDocumentReferenceForm gel={gel} onChange={onChange} />
       <GelClimatBlock gel={gel} onChange={onChange} comparaison={gelRes.comparaison_climatique} />
     </SectionCard>
