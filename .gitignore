@@ -62,3 +62,9 @@ storage/referentiel/
 
 # Root PDFs (project docs stay outside repo)
 /*.pdf
+
+# Sauvegardes locales, dumps et contrôles de données métier
+/backups/
+*.dump
+backend/current_fastapi/tools/serial_dot_zero_control.csv
+backend/current_fastapi/tools/serial_dot_zero_dry_run.txt
