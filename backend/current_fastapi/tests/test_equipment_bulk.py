@@ -1514,8 +1514,15 @@ def test_real_sieve_situation_keeps_recorded_operations(env):
             row["control_type"]: row
             for row in list_performed_situation(connection, equipment_id=sieve)
         }
-        assert shown["Vérification"]["last_operation_id"] == 251
-        assert str(shown["Vérification"]["last_performed_on"])[:10] == "2026-11-22"
+        # La vérification 251 a été saisie le 25/11/2026, avec une date au 22/11.
+        # Elle a été retirée le soir même, avec les autres essais de cette journée.
+        # La copie du 22/11 ne contient aucune opération pour ce tamis.
+        assert sieve == 399
+        assert connection.execute(
+            "SELECT count(*) AS n FROM qualite_metrology WHERE equipment_id=?",
+            [sieve],
+        ).fetchone()["n"] == 0
+        assert shown == {}
         assert connection.execute(
             """SELECT count(*) AS n FROM qualite_metrology_plan
                WHERE equipment_id=? AND control_type='Étalonnage' AND active=1""",
