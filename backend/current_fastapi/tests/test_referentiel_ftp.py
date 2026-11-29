@@ -198,7 +198,7 @@ def test_empty_upgrade_creates_an_empty_schema_without_touching_laboratories(emp
             WHERE table_schema = 'core' AND table_name = 'laboratoires' AND column_name = 'portee'
             """
         ).fetchone()[0]
-    assert version == "0015_referentiel_ftp"
+    assert version == "0016_ftp_depot_documentaire"
     assert referentiel >= 30
     assert rows == 0
     assert codes == 0
@@ -537,7 +537,7 @@ def test_downgrade_drops_an_empty_schema_and_refuses_data():
             kept = connection.execute("SELECT count(*) FROM referentiel.famille").fetchone()[0]
             version = connection.execute("SELECT version_num FROM public.alembic_version").fetchone()[0]
         assert kept == 1
-        assert version == "0015_referentiel_ftp"
+        assert version == "0016_ftp_depot_documentaire"
     finally:
         _drop(EMPTY_DATABASE + "_retour")
 
@@ -581,7 +581,7 @@ def test_upgrade_from_a_restored_0014_keeps_existing_data():
             after_rows = connection.execute("SELECT count(*) FROM core.essais").fetchone()[0]
             referentiel_rows = connection.execute("SELECT count(*) FROM referentiel.produit").fetchone()[0]
             lc2 = connection.execute("SELECT count(*) FROM core.laboratoires WHERE code = 'LC2'").fetchone()[0]
-        assert after_version == "0015_referentiel_ftp"
+        assert after_version == "0016_ftp_depot_documentaire"
         assert after_labs == before_labs
         assert after_rows == before_rows
         assert referentiel_rows == 0
