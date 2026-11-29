@@ -18,5 +18,6 @@ Avant un développement du cycle opérationnel (affaire, passation, demande, cam
 - Ne pas développer ici le Planning, l'Implantation, QSSE, la métrologie, les moteurs PL/PLD/WES ni les importateurs : ces périmètres sont différés.
 - Ne pas déclarer un scénario validé sans la vérification prévue, en particulier la recette manuelle de l'utilisateur.
 - Ne supprimer aucun champ, aucune action et aucune fonctionnalité existante sans demande explicite ou validation préalable du responsable du projet. Cette règle est permanente.
+- La description visuelle et l'état apparent sont un mécanisme commun. Chaque méthode a un profil. Les constatations visuelles, les conditions d'essai, les observations de mesure et les conclusions techniques restent distinctes. Un champ existant qui répond au besoin n'est pas dupliqué. Aucune constatation visuelle ne produit une conformité.
 
 Exemple : ouvrir une feuille PLD existante ne crée pas une nouvelle feuille et n'ouvre pas la dernière feuille du même code.
