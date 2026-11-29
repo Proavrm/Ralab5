@@ -7,6 +7,7 @@ informática, não uma validação normativa.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 import subprocess
@@ -79,7 +80,7 @@ const pld = await import(pathToFileURL(src + "/lib/pldEssai.js").href)
 const fwd = await import(pathToFileURL(src + "/lib/fwdEssai.js").href)
 const de = await import(pathToFileURL(src + "/lib/de/compute.js").href)
 const store = await import(pathToFileURL(src + "/services/modelWorkLocalStore.js").href)
-const pmt = await import(pathToFileURL(src + "/lib/pmt/compute.js").href)
+const pmt = await import(pathToFileURL(src + "/lib/pmt/engine.js").href)
 const plPayload = pl.serializePlPayload({
   critere_ev2_min_mpa: "50",
   points: [{ ev1_mpa: "20", ev2_mpa: "60" }, { ev1_mpa: "30", ev2_mpa: "40" }],
@@ -105,8 +106,8 @@ console.log(JSON.stringify({
   deRows,
   deConform: de.computeDeConformiteValue(4, 2, 6),
   deIncomplete: de.computeDeConformiteValue(null, 2, 6),
-  pmt: pmt.computePmtFromDiameterAndVolume("200", "25000"),
-  pmtMissing: pmt.computePmtFromDiameterAndVolume("", "25000"),
+  pmt: pmt.pmtFromVolumeAndMean("25000", "200"),
+  pmtMissing: pmt.pmtFromVolumeAndMean("25000", ""),
 }))
 """.strip(),
         encoding="utf-8",
@@ -140,9 +141,26 @@ def test_terrain_calculators_round_trip(monkeypatch, tmp_path):
     calculated = _calculators()
     assert calculated["deConform"] == "conforme"
     assert calculated["deIncomplete"] == "pour_info"
-    assert calculated["pmtMissing"] is None
+    assert calculated["de"]["points"] == 2
+    assert calculated["de"]["moyenne_mv"] == 2.35
+    assert calculated["de"]["moyenne_compacite_pct"] == 96
+    assert calculated["de"]["moyenne_vides_pct"] == 4
+    assert calculated["pl"]["moyenne_ev1_mpa"] == 25
+    assert calculated["pl"]["moyenne_ev2_mpa"] == 50
+    assert calculated["pl"]["moyenne_rapport_ev2_ev1"] == 2.17
     assert calculated["plEmpty"]["moyenne_ev2_mpa"] is None
-    assert calculated["pmt"] is not None
+    assert calculated["pld"]["moyenne_module_dyn_mpa"] == 40
+    assert calculated["pld"]["valeur_min_mpa"] == 30
+    assert calculated["pld"]["valeur_max_mpa"] == 50
+    assert calculated["fwd"]["moyenne_deflexion_mm"] == 0.6
+    assert calculated["fwd"]["taux_conformes_percent"] == 50
+    # Volume 25 000 mm³, diamètre moyen 200 mm. L'ordre des arguments est inversé
+    # par rapport à l'ancienne fonction : volume puis diamètre.
+    expected_pmt = (4 * 25000) / (math.pi * 200 * 200)
+    assert calculated["pmt"]["reason"] == ""
+    assert abs(calculated["pmt"]["pmt"] - expected_pmt) < 1e-12
+    assert calculated["pmtMissing"]["pmt"] is None
+    assert calculated["pmtMissing"]["reason"] == "diametre_absent"
 
     before = _sequences()
     tables = (
