@@ -42,6 +42,7 @@ function hydratePmtDraft(values) {
   return storedResume ? { ...normalized, resume: storedResume } : normalized
 }
 import { sanitizePmtNumberFieldInput, summarizePmtRows } from '../../lib/pmt/compute'
+import { pmtConstatTargets, writeConstat } from '@/lib/constatVisuel'
 import {
   TERRAIN_FABRICATION_SITE_SELECT_OPTIONS,
   TERRAIN_FORMULA_SELECT_OPTIONS,
@@ -436,6 +437,24 @@ export default function ModelePMTPage() {
     })
   }
 
+  function patchConstat(target, slot, value) {
+    setDraft((prev) => {
+      if (target.grain === 'surface') {
+        const surfaces = (Array.isArray(prev?.preparation?.surfaces) ? prev.preparation.surfaces : []).map((surface) => (
+          String(surface?.id || '') === target.id ? writeConstat(surface, { [slot]: value }) : surface
+        ))
+        return normalizePmtRuntimeValues({
+          ...prev,
+          preparation: { ...(prev?.preparation || {}), surfaces },
+        })
+      }
+      return normalizePmtRuntimeValues({
+        ...prev,
+        meta: writeConstat(prev?.meta, { [slot]: value }),
+      })
+    })
+  }
+
   function handleMetaChange(key, value) {
     if (key === 'acquisition_pmt') {
       setDraft((prev) => ({
@@ -583,6 +602,7 @@ export default function ModelePMTPage() {
     : String(draft?.meta?.operateur || sheetRecord?.operateur || '').split(',').map((item) => item.trim()).filter(Boolean)
   const operatorIdentityRows = operatorIdentities(operatorNames, users, draft?.meta?.operateur_identites)
   const plan = Array.isArray(draft?.preparation?.surfaces) ? draft.preparation.surfaces[0] : null
+  const constatTargets = pmtConstatTargets(draft)
   const dateEssaiStockee = String(draft?.meta?.date_essai || '')
   const dateDebutPrevue = String(draft?.preparation?.date_prevue || '').match(/\d{4}-\d{2}-\d{2}/)?.[0] || ''
   const evaluation = evaluationContext({ dateEssai: dateEssaiStockee, datePrevue: dateDebutPrevue })
@@ -648,6 +668,10 @@ export default function ModelePMTPage() {
             lifecycle={pmtValidationMeta}
             reportId={selectedEssaiId ? `PMT:${selectedEssaiId}` : ''}
             onReload={reloadPmt}
+            enableDocumentSignatures
+            dirty={hasUnsavedChanges}
+            designatedRedacteur={draft?.document_signatures?.redacteur?.email || draft?.redacteur?.email || ''}
+            signedRealisation={(draft?.document_signatures?.applicable?.realisation || []).map((item) => item.signature_display_name || item.email).filter(Boolean).join(', ')}
             beforeSubmit={async () => {
               const warnings = submissionWarnings(draft?.meta?.equipement_utilise, equipmentCandidates, competence, operatorIdentityRows)
               if (!warnings.length) return true
@@ -775,6 +799,34 @@ export default function ModelePMTPage() {
                   Plan d'implantation{plan.plan_reference ? ` ${plan.plan_reference}` : ''}
                 </a>
               ) : null}
+            </div>
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead>
+                  <tr className="text-xs text-text-muted">
+                    {constatTargets.some((item) => item.grain === 'surface') ? <th className="px-2 py-2 text-left font-medium">Surface</th> : null}
+                    <th className="px-2 py-2 text-left font-medium">Description visuelle</th>
+                    <th className="px-2 py-2 text-left font-medium">État apparent</th>
+                    <th className="px-2 py-2 text-left font-medium">Anomalies visibles</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {constatTargets.map((target) => (
+                    <tr className="border-t border-border" key={target.grain === 'surface' ? target.id || target.libelle : 'fiche'}>
+                      {target.grain === 'surface' ? <td className="px-2 py-1.5 align-middle">{target.libelle}</td> : null}
+                      <td className="px-2 py-1.5 align-middle">
+                        <Input value={target.constat.description} onChange={(event) => patchConstat(target, 'description', event.target.value)} readOnly={isModelLocked} />
+                      </td>
+                      <td className="px-2 py-1.5 align-middle">
+                        <Input value={target.constat.etat_apparent} onChange={(event) => patchConstat(target, 'etat_apparent', event.target.value)} readOnly={isModelLocked} />
+                      </td>
+                      <td className="px-2 py-1.5 align-middle">
+                        <Input value={target.constat.anomalies} onChange={(event) => patchConstat(target, 'anomalies', event.target.value)} readOnly={isModelLocked} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </StructureCard>
 
