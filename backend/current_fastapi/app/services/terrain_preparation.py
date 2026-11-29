@@ -132,10 +132,21 @@ def _normalize_requirement(source: dict, value_keys: tuple[str, ...]) -> dict:
     return requirement
 
 
+def _kept_constat(value: object) -> dict | None:
+    if not isinstance(value, dict):
+        return None
+    stored = {}
+    for slot in ("description", "etat_apparent", "anomalies"):
+        if _kept(value.get(slot)):
+            stored[slot] = str(value.get(slot))
+    return stored or None
+
+
 def _normalize_surface(item: object, index: int) -> dict:
     zone = item if isinstance(item, dict) else {}
     criteria = zone.get("criteres") if isinstance(zone.get("criteres"), dict) else {}
-    return {
+    constat = _kept_constat(zone.get("constat_visuel"))
+    surface = {
         **empty_pmt_surface(index),
         "id": _text(zone.get("id")) or f"s{index + 1}",
         "identification": _kept(zone.get("identification")),
@@ -160,6 +171,9 @@ def _normalize_surface(item: object, index: int) -> dict:
             ),
         },
     }
+    if constat:
+        surface["constat_visuel"] = constat
+    return surface
 
 
 def _equipment_snapshots(value: dict) -> list[dict]:

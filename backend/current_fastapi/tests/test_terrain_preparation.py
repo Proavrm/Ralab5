@@ -332,3 +332,42 @@ def test_official_criteria_do_not_replace_the_historical_threshold():
     assert edited["preparation"]["surfaces"][0]["criteres"]["individuel"]["actif"] is True
     assert any(change["champ"] == "criteres" for change in changes)
     assert not any(change["champ"] == "criteria_pmt_min" for change in changes)
+
+
+def test_visual_record_remains_on_the_sheet_and_is_not_copied():
+    from app.services.terrain_preparation import apply_pmt_preparation_edit, normalize_pmt_method
+
+    stored = {
+        "meta": {
+            "constat_visuel": {"description": "Surface fermée"},
+            "commentaires": "Conclusion",
+            "conditions_meteo": "Sec",
+            "criteria_pmt_min": "0.4",
+        },
+        "preparation": {
+            "surfaces": [
+                {
+                    "id": "s1",
+                    "identification": "A",
+                    "observations": "Note de zone",
+                    "constat_visuel": {"etat_apparent": "Fermé"},
+                },
+                {"id": "s2", "identification": "B", "constat_visuel": {"anomalies": "Nids"}},
+            ],
+        },
+        "points_rows": [{"point": "1", "observations": "Note de mesure"}],
+    }
+    edited, _changes = apply_pmt_preparation_edit(stored, {"couche": "Roulement"})
+    assert edited["meta"]["constat_visuel"] == {"description": "Surface fermée"}
+    assert edited["meta"]["commentaires"] == "Conclusion"
+    assert edited["meta"]["conditions_meteo"] == "Sec"
+    assert edited["meta"]["criteria_pmt_min"] == "0.4"
+    assert edited["preparation"]["surfaces"][0]["constat_visuel"] == {"etat_apparent": "Fermé"}
+    assert edited["preparation"]["surfaces"][0]["observations"] == "Note de zone"
+    assert edited["preparation"]["surfaces"][1]["constat_visuel"] == {"anomalies": "Nids"}
+    assert edited["points_rows"][0]["observations"] == "Note de mesure"
+    normalized = normalize_pmt_method({"surfaces": stored["preparation"]["surfaces"]})
+    assert normalized["surfaces"][0]["constat_visuel"]["etat_apparent"] == "Fermé"
+    assert "constat_visuel" not in normalize_pmt_method({
+        "surfaces": [{"identification": "C", "constat_visuel": {"description": "   "}}],
+    })["surfaces"][0]

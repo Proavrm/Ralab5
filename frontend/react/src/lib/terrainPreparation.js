@@ -47,6 +47,15 @@ function kept(value) {
   return String(value).trim()
 }
 
+function keptConstat(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const stored = {}
+  ;['description', 'etat_apparent', 'anomalies'].forEach((slot) => {
+    if (kept(value[slot])) stored[slot] = String(value[slot])
+  })
+  return Object.keys(stored).length ? stored : null
+}
+
 export function emptyPmtCriteria() {
   return {
     individuel: { actif: false, pmt_min_mm: '', source: '', reference: '' },
@@ -143,6 +152,7 @@ export function normalizePmtMethod(raw) {
         plan_uid: kept(zone.plan_uid),
         plan_reference: kept(zone.plan_reference),
         observations: kept(zone.observations),
+        ...(keptConstat(zone.constat_visuel) ? { constat_visuel: keptConstat(zone.constat_visuel) } : {}),
         criteres: {
           individuel: normalizeRequirement(criteria.individuel, ['pmt_min_mm']),
           moyenne: normalizeRequirement(criteria.moyenne, ['pmt_moyenne_min_mm']),
