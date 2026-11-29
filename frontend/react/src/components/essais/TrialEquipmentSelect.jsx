@@ -43,17 +43,24 @@ export function TrialEquipmentSelect({
   essaiUid = '',
   echantillonId = null,
   interventionId = null,
+  demandeId = null,
+  onDate = '',
+  evaluationScope = '',
 }) {
   const resolvedEssaiUid = positiveId(essaiUid) || ''
   const resolvedEchantillonId = positiveId(echantillonId)
   const resolvedInterventionId = positiveId(interventionId)
-  const contextReady = Boolean(resolvedEssaiUid || resolvedEchantillonId || resolvedInterventionId)
+  const resolvedDemandeId = positiveId(demandeId)
+  const contextReady = Boolean(resolvedEssaiUid || resolvedEchantillonId || resolvedInterventionId || resolvedDemandeId)
   const { data: candidates = [], isLoading, error } = useQuery({
-    queryKey: ['equipment-candidates', role, resolvedEssaiUid, resolvedEchantillonId, resolvedInterventionId],
+    queryKey: ['equipment-candidates', role, resolvedEssaiUid, resolvedEchantillonId, resolvedInterventionId, resolvedDemandeId, onDate || '', evaluationScope || ''],
     queryFn: () => qualiteApi.equipmentCandidates.list(role, {
       essaiUid: resolvedEssaiUid,
       echantillonId: resolvedEchantillonId,
       interventionId: resolvedInterventionId,
+      demandeId: resolvedDemandeId,
+      onDate,
+      evaluationScope,
     }),
     staleTime: 60 * 1000,
     enabled: contextReady,

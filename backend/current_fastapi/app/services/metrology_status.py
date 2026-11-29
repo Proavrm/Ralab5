@@ -223,6 +223,11 @@ def _latest_rows(conn, partition_sql: str, where_sql: str) -> list:
     ).fetchall()
 
 
+def _operation_stamp(value) -> Optional[str]:
+    text = str(value or "").strip()
+    return text or None
+
+
 def _load_latest_by_plan(conn) -> dict[int, dict]:
     found: dict[int, dict] = {}
     for row in _latest_rows(conn, "metrology_plan_id", "metrology_plan_id IS NOT NULL"):
@@ -329,6 +334,8 @@ def list_status(
             "last_operation_id": None,
             "last_performed_on": None,
             "last_valid_until": None,
+            "last_operation_created_at": None,
+            "last_operation_updated_at": None,
             "last_operation_status": None,
             "days_until_due": None,
             "metrology_situation": "",
@@ -384,6 +391,8 @@ def list_status(
                 row["last_operation_id"] = int(operation["id"])
                 row["last_performed_on"] = operation.get("performed_on")
                 row["last_valid_until"] = operation.get("valid_until")
+                row["last_operation_created_at"] = _operation_stamp(operation.get("created_at"))
+                row["last_operation_updated_at"] = _operation_stamp(operation.get("updated_at"))
                 row["last_operation_status"] = operation.get("status")
                 row["days_until_due"] = remaining
                 row["metrology_situation"] = situation_label
@@ -455,6 +464,114 @@ def fetch_status(**kwargs) -> list[dict]:
 
 def count_due(conn, *, days: int = 60, today: Optional[date] = None) -> int:
     return len(current_alerts(conn, days=days, today=today))
+
+
+def list_performed_situation(conn, *, equipment_id: int, today: Optional[date] = None) -> list[dict]:
+    """Dernière opération réalisée par type de contrôle.
+
+    La date de réalisation départage les opérations, puis l'identifiant,
+    comme l'historique. Une règle sans opération ne produit pas de ligne.
+    Une vérification avant utilisation réalisée reste visible.
+    """
+    current_day = today or date.today()
+    equipment = conn.execute(
+        "SELECT * FROM qualite_equipment WHERE id=?",
+        [int(equipment_id)],
+    ).fetchone()
+    if equipment is None:
+        return []
+    operations = conn.execute(
+        f"""
+        SELECT m.*
+        FROM qualite_metrology m
+        JOIN (
+            SELECT id
+            FROM (
+                SELECT id,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY control_type
+                           ORDER BY {_LATEST_OPERATION_ORDER}
+                       ) AS rn
+                FROM qualite_metrology
+                WHERE equipment_id=?
+            ) ranked
+            WHERE rn = 1
+        ) latest ON latest.id = m.id
+        ORDER BY m.control_type, m.id
+        """,
+        [int(equipment_id)],
+    ).fetchall()
+    plans = {
+        int(row["id"]): row
+        for row in conn.execute(
+            "SELECT * FROM qualite_metrology_plan WHERE equipment_id=?",
+            [int(equipment_id)],
+        ).fetchall()
+    }
+    templates = _validated_templates(conn)
+    equipment_type = str(equipment["equipment_type"] or "") if "equipment_type" in equipment.keys() else ""
+    rows = []
+    for operation in operations:
+        def cell(key, default=None):
+            return operation[key] if key in operation.keys() else default
+
+        plan_key = cell("metrology_plan_id")
+        plan = plans.get(int(plan_key)) if plan_key else None
+        situation_label, remaining = classify_operation(
+            cell("status"),
+            cell("valid_until"),
+            current_day,
+        )
+        row = {
+            "equipment_id": int(equipment["id"]),
+            "equipment_code": equipment["code"] or "",
+            "equipment_label": equipment["label"] or "",
+            "labo_code": equipment["labo_code"] or "",
+            "equipment_type": equipment_type,
+            "usage_scope": (equipment["usage_scope"] or "") if "usage_scope" in equipment.keys() else "",
+            "category": equipment["category"] or "",
+            "equipment_status": equipment["status"] or "",
+            "metrology_required": _as_bool(equipment["metrology_required"]) if "metrology_required" in equipment.keys() else False,
+            "plan_id": int(plan["id"]) if plan is not None else None,
+            "control_type": cell("control_type") or "",
+            "periodicity_months": plan["periodicity_months"] if plan is not None else None,
+            "mode": plan["mode"] if plan is not None else None,
+            "plan_reference": plan["reference"] if plan is not None else None,
+            "last_operation_id": int(operation["id"]),
+            "last_performed_on": cell("performed_on"),
+            "last_valid_until": cell("valid_until"),
+            "last_operation_created_at": _operation_stamp(cell("created_at")),
+            "last_operation_updated_at": _operation_stamp(cell("updated_at")),
+            "last_operation_status": cell("status"),
+            "operation_provider": _operation_stamp(cell("provider")),
+            "operation_reference": _operation_stamp(cell("reference")),
+            "days_until_due": remaining,
+            "metrology_situation": situation_label,
+            "due_date_overridden": _as_bool(cell("due_date_overridden")),
+            "due_origin": cell("due_origin") or None,
+            "frequency_mode": "",
+            "frequency_text": "",
+            "frequency_phase": "",
+            "check_template_id": None,
+            "template_name": "",
+            "template_version": None,
+            "verification_to_perform": False,
+            "usability_verdict": "",
+        }
+        if plan is not None:
+            _attach_plan_context(row, plan, templates, False)
+        rows.append(row)
+    return rows
+
+
+def fetch_performed_situation(equipment_id: int, *, today: Optional[date] = None) -> list[dict]:
+    from app.core.database import connect_domain
+
+    conn = connect_domain("core")
+    try:
+        return list_performed_situation(conn, equipment_id=equipment_id, today=today)
+    finally:
+        conn.close()
 
 
 def count_situation(conn, situation: str, *, today: Optional[date] = None) -> int:

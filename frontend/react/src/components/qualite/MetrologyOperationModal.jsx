@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import Button from '@/components/ui/Button'
 import Input, { Select, Textarea } from '@/components/ui/Input'
 import Modal from '@/components/ui/Modal'
-import { CONTROL_RESULTS } from './metrologyUi'
+import { operationPlanSignature } from './equipmentBulk'
+import { CONTROL_RESULTS, DOCUMENT_KINDS } from './metrologyUi'
 
 function Field({ label, children }) {
   return (
@@ -37,7 +38,7 @@ function EquipmentStatusLine({ value, onChange }) {
   )
 }
 
-export default function MetrologyOperationModal({ open, plans = [], operation = null, equipmentStatus = '', onClose, onSubmit, pending, error }) {
+export default function MetrologyOperationModal({ open, plans = [], operation = null, equipmentStatus = '', allowEquipmentStatus = true, certificateShared = false, onClose, onSubmit, pending, error }) {
   const activePlans = plans.filter((plan) => plan.active)
   const [planId, setPlanId] = useState('')
   const [performedOn, setPerformedOn] = useState('')
@@ -49,6 +50,9 @@ export default function MetrologyOperationModal({ open, plans = [], operation = 
   const [overrideReason, setOverrideReason] = useState('')
   const [dueTouched, setDueTouched] = useState(false)
   const [nextEquipmentStatus, setNextEquipmentStatus] = useState('')
+  const [certificateFile, setCertificateFile] = useState(null)
+  const [certificateInputKey, setCertificateInputKey] = useState(0)
+  const [documentKind, setDocumentKind] = useState('certificat')
 
   useEffect(() => {
     if (!open) return
@@ -63,6 +67,9 @@ export default function MetrologyOperationModal({ open, plans = [], operation = 
       setOverrideReason(operation.override_reason || '')
       setDueTouched(false)
       setNextEquipmentStatus(initialEquipmentStatus(operation.status || 'Valide', equipmentStatus))
+      setCertificateFile(null)
+      setCertificateInputKey((key) => key + 1)
+      setDocumentKind('certificat')
       return
     }
     const first = plans.find((plan) => plan.active)
@@ -76,6 +83,9 @@ export default function MetrologyOperationModal({ open, plans = [], operation = 
     setOverrideReason('')
     setDueTouched(false)
     setNextEquipmentStatus('')
+    setCertificateFile(null)
+    setCertificateInputKey((key) => key + 1)
+    setDocumentKind('certificat')
     // Réinitialise seulement à l'ouverture, pas à chaque rafraîchissement des règles.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, operation?.uid])
@@ -101,7 +111,7 @@ export default function MetrologyOperationModal({ open, plans = [], operation = 
   }
 
   const controlType = operation?.control_type || plan?.control_type || ''
-  const showEquipmentStatus = controlType === 'Étalonnage' && status === 'Non conforme'
+  const showEquipmentStatus = allowEquipmentStatus && controlType === 'Étalonnage' && status === 'Non conforme'
 
   function attachEquipmentStatus(payload) {
     if (!showEquipmentStatus || !nextEquipmentStatus || nextEquipmentStatus === equipmentStatus) return payload
@@ -135,10 +145,12 @@ export default function MetrologyOperationModal({ open, plans = [], operation = 
       onSubmit(attachEquipmentStatus(payload))
       return
     }
-    if (!plan) return
+    if (!plan || !certificateFile) return
     const payload = {
       metrology_plan_id: plan.uid,
       control_type: plan.control_type,
+      plan_signature: plan.plan_signature || operationPlanSignature(plan),
+      document_kind: documentKind,
       status,
       performed_on: performedOn,
       reference: reference.trim() || null,
@@ -149,6 +161,7 @@ export default function MetrologyOperationModal({ open, plans = [], operation = 
       payload.valid_until = validUntil
       payload.override_reason = overrideReason.trim() || null
     }
+    if (certificateFile) payload.certificateFile = certificateFile
     onSubmit(attachEquipmentStatus(payload))
   }
 
@@ -219,7 +232,7 @@ export default function MetrologyOperationModal({ open, plans = [], operation = 
                   <option key={item.uid} value={item.uid}>
                     {item.control_type}
                     {item.mode ? ` · ${item.mode}` : ''}
-                    {item.periodicity_months ? ` · ${item.periodicity_months} mois` : ''}
+                    {item.periodicity_months ? ` · ${item.periodicity_months} mois` : (item.frequency_text ? ` · ${item.frequency_text}` : '')}
                   </option>
                 ))}
               </Select>
@@ -281,12 +294,39 @@ export default function MetrologyOperationModal({ open, plans = [], operation = 
               <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={2} />
             </Field>
           </div>
+          <div className="col-span-2">
+            <Field label="Document justificatif">
+              <Select value={documentKind} onChange={(event) => setDocumentKind(event.target.value)} className="w-full">
+                {DOCUMENT_KINDS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </Select>
+              <input
+                key={certificateInputKey}
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                className="mt-1 text-xs"
+                onChange={(event) => setCertificateFile(event.target.files?.[0] || null)}
+              />
+              {certificateFile ? (
+                <button
+                  type="button"
+                  className="mt-1 self-start text-[11px] text-text-muted hover:underline"
+                  onClick={() => {
+                    setCertificateFile(null)
+                    setCertificateInputKey((key) => key + 1)
+                  }}
+                >
+                  Retirer le fichier
+                </button>
+              ) : null}
+            </Field>
+            <p className="text-[11px] text-text-muted mt-1">{certificateShared ? 'Obligatoire. Le même fichier est associé à l’opération de chaque matériel.' : 'Obligatoire.'}</p>
+          </div>
         </div>
       )}
       {error ? <p className="text-xs text-danger mt-3">{error}</p> : null}
       <div className="flex justify-end gap-2 pt-4">
         <Button onClick={onClose}>Annuler</Button>
-        <Button variant="primary" disabled={!performedOn || (!operation && !plan) || (showEquipmentStatus && !nextEquipmentStatus) || pending} onClick={submit}>
+        <Button variant="primary" disabled={!performedOn || (!operation && (!plan || !certificateFile)) || (showEquipmentStatus && !nextEquipmentStatus) || pending} onClick={submit}>
           {pending ? '…' : 'Enregistrer'}
         </Button>
       </div>

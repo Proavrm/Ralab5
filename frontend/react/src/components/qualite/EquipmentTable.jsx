@@ -2,10 +2,10 @@ import { cloneElement, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
+import TablePrintButton from '@/components/print/TablePrintButton'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
 import { useResizableColumns } from '@/hooks/useResizableColumns'
 import { qualiteApi } from '@/services/api'
-import EquipmentQualifyBar from './EquipmentQualifyBar'
 import {
   EQUIPMENT_STATUSES,
   MISSING_VALUE,
@@ -68,7 +68,7 @@ function controlStatus(rows, controlType) {
   return worstStatusRow((rows || []).filter((row) => row.control_type === controlType))
 }
 
-export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onReprise }) {
+export default function EquipmentTable({ laboCode = '', onOpen, onOpenSelection, onCreate, onReprise, notice = '' }) {
   const qc = useQueryClient()
   const search = useDebounced()
   const [labo, setLabo] = useState(laboCode || '')
@@ -79,7 +79,6 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
   const [followUp, setFollowUp] = useState('')
   const [situation, setSituation] = useState('')
   const [selected, setSelected] = useState(() => new Set())
-  const [qualifyError, setQualifyError] = useState('')
   const [visibleColumnIds, setVisibleColumnIds] = useState(readVisibleColumnIds)
   const [columnsOpen, setColumnsOpen] = useState(false)
   const columnsRef = useRef(null)
@@ -108,27 +107,13 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
     return map
   }, [suggestions])
 
-  const qualifyMut = useMutation({
-    mutationFn: (payload) => qualiteApi.equipment.qualify({ ids: [...selected], ...payload }),
-    onSuccess: () => {
-      setQualifyError('')
-      setSelected(new Set())
-      qc.invalidateQueries({ queryKey: ['qualite-equipment'] })
-      qc.invalidateQueries({ queryKey: ['qualite-equipment-type-suggestions'] })
-      qc.invalidateQueries({ queryKey: ['qualite-equipment-type-catalog'] })
-      qc.invalidateQueries({ queryKey: ['qualite-metrology-status'] })
-    },
-    onError: (error) => setQualifyError(error.message || 'Qualification impossible'),
-  })
   const applyMut = useMutation({
     mutationFn: (ids) => qualiteApi.equipment.applyTypeSuggestions(ids),
     onSuccess: () => {
-      setQualifyError('')
       qc.invalidateQueries({ queryKey: ['qualite-equipment'] })
       qc.invalidateQueries({ queryKey: ['qualite-equipment-type-suggestions'] })
       qc.invalidateQueries({ queryKey: ['qualite-equipment-type-catalog'] })
     },
-    onError: (error) => setQualifyError(error.message || 'Application impossible'),
   })
 
   const byEquipment = useMemo(() => {
@@ -186,8 +171,62 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
   })
 
   const visibleIds = visible.map((row) => row.uid)
+  const selectedVisible = visible.filter((row) => selected.has(row.uid))
+  const hiddenSelected = [...selected].filter((id) => !visibleIds.includes(id)).length
+
+  function openSelectedFiche() {
+    if (selectedVisible.length === 1) onOpen?.(selectedVisible[0].uid)
+    else if (selectedVisible.length > 1) onOpenSelection?.(selectedVisible, hiddenSelected)
+  }
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id))
   const visibleColumns = COLUMNS.filter((column) => visibleColumnIds.includes(column.id))
+  const printModel = useMemo(() => {
+    const filters = []
+    if (search.debounced.trim()) filters.push({ label: 'Recherche', value: search.debounced.trim() })
+    if (labo === MISSING_VALUE) filters.push({ label: 'Laboratoire', value: 'Laboratoire non renseigné' })
+    else if (labo) filters.push({ label: 'Laboratoire', value: labLine(labo) })
+    if (lieu === MISSING_VALUE) filters.push({ label: 'Lieu', value: 'Lieu non renseigné' })
+    else if (lieu) filters.push({ label: 'Lieu', value: lieu })
+    if (equipmentType === MISSING_VALUE) filters.push({ label: 'Type', value: 'Type non renseigné' })
+    else if (equipmentType) filters.push({ label: 'Type', value: equipmentType })
+    if (usage) filters.push({ label: 'Usage', value: usage })
+    if (status) filters.push({ label: 'État', value: status })
+    if (followUp === 'oui') filters.push({ label: 'Suivi', value: 'Oui' })
+    if (followUp === 'non') filters.push({ label: 'Suivi', value: 'Non' })
+    if (situation) filters.push({ label: 'Situation', value: situation })
+    const text = (value) => {
+      const raw = String(value ?? '').trim()
+      return raw || '—'
+    }
+    const values = {
+      code: (row) => text(row.code),
+      label: (row) => text(row.label),
+      type: (row) => (isBlank(row.equipment_type) ? 'Type à qualifier' : text(row.equipment_type)),
+      usage: (row) => text(row.usage_scope),
+      labo: (row) => (isBlank(row.labo_code) ? 'Laboratoire à renseigner' : text(labLine(row.labo_code))),
+      lieu: (row) => text(row.lieu),
+      serial: (row) => text(row.serial_number),
+      status: (row) => text(normalizeEquipmentStatus(row.status) || row.status),
+      follow: (row) => (row.metrology_required ? 'Oui' : 'Non'),
+      verification: (row) => text(controlStatus(byEquipment.get(row.uid) || [], 'Vérification')?.metrology_situation),
+      verificationDue: (row) => formatDue(controlStatus(byEquipment.get(row.uid) || [], 'Vérification')?.last_valid_until),
+      calibration: (row) => text(controlStatus(byEquipment.get(row.uid) || [], 'Étalonnage')?.metrology_situation),
+      calibrationDue: (row) => formatDue(controlStatus(byEquipment.get(row.uid) || [], 'Étalonnage')?.last_valid_until),
+    }
+    const selectedRows = visible.filter((row) => selected.has(row.uid))
+    return {
+      title: 'Liste du matériel',
+      rows: visible,
+      columns: visibleColumns.map((column) => ({ id: column.id, label: column.label, value: values[column.id] })),
+      activeFilters: filters,
+      context: labo && labo !== MISSING_VALUE ? labLine(labo) : '',
+      defaultOrientation: 'landscape',
+      selectedRows,
+      formatCount: (count) => `${count} matériel${count !== 1 ? 's' : ''}`,
+      loadedCount: visible.length,
+      totalCount: visible.length,
+    }
+  }, [search.debounced, labo, lieu, equipmentType, usage, status, followUp, situation, visible, visibleColumns, byEquipment, selected, labLine])
   const columnCount = 1 + visibleColumns.length
 
   useEffect(() => {
@@ -279,7 +318,8 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
           <option value="">— Situation métrologique —</option>
           {situationOptions.map((item) => <option key={item}>{item}</option>)}
         </Select>
-        <div ref={columnsRef} className="relative ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+        <div ref={columnsRef} className="relative">
           <Button size="sm" aria-expanded={columnsOpen} aria-haspopup="true" onClick={() => setColumnsOpen((open) => !open)}>
             Colonnes
           </Button>
@@ -298,20 +338,24 @@ export default function EquipmentTable({ laboCode = '', onOpen, onCreate, onRepr
             </div>
           ) : null}
         </div>
+        <TablePrintButton model={printModel} />
+        </div>
         <span className="text-xs text-text-muted">{visible.length} matériel{visible.length !== 1 ? 's' : ''}</span>
+        {notice && selected.size === 0 ? <span className="text-xs">{notice}</span> : null}
         {onReprise ? <Button size="sm" onClick={onReprise}>Reprise inventaire</Button> : null}
         <Button size="sm" variant="primary" onClick={onCreate}>+ Ajouter</Button>
       </div>
-      {selected.size > 0 && (
-        <EquipmentQualifyBar
-          count={selected.size}
-          pending={qualifyMut.isPending || applyMut.isPending}
-          error={qualifyError}
-          onQualify={(payload) => qualifyMut.mutate(payload)}
-          onApplySuggestions={() => applyMut.mutate([...selected])}
-          onClear={() => { setSelected(new Set()); setQualifyError('') }}
-        />
-      )}
+      {selected.size > 0 ? (
+        <div className="flex items-center gap-2 px-4 py-2 border-b border-border bg-[#f7f6f2] shrink-0">
+          <span className="text-xs font-semibold">{selected.size} sélectionné{selected.size > 1 ? 's' : ''}</span>
+          <Button size="sm" disabled={!selectedVisible.length} onClick={openSelectedFiche}>Ouvrir la fiche</Button>
+          <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Annuler la sélection</Button>
+          {hiddenSelected > 0 ? (
+            <span className="text-xs text-text-muted">{hiddenSelected} masqué{hiddenSelected > 1 ? 's' : ''}, exclu{hiddenSelected > 1 ? 's' : ''}</span>
+          ) : null}
+          {notice ? <span className="text-xs">{notice}</span> : null}
+        </div>
+      ) : null}
       <div className="flex-1 overflow-auto">
         <table
           className="border-collapse text-sm [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap"

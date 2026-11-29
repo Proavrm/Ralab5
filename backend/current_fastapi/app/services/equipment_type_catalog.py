@@ -23,6 +23,7 @@ _RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("Pycnomètre", "any", ("pycnometre",)),
     ("Règle à araser", "all", ("regle", "araser")),
     ("Règle", "any", ("regle",)),
+    ("Westergaard", "any", ("westergaard",)),
     ("Dynaplaque", "any", ("dynaplaque",)),
     ("Pales", "any", ("pales",)),
     ("Agitateur", "any", ("agitateur",)),

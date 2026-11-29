@@ -148,6 +148,15 @@ def _lock(conn, equipment_id: int):
     return row
 
 
+_FORM_COLUMNS = {
+    "label", "category", "domain", "serial_number", "supplier", "purchase_date", "lieu",
+    "etalonnage_interval", "verification_interval", "presence", "notes",
+    "m_tare", "volume_cm3", "division", "precision", "capacite", "sensibilite", "facteur_k",
+    "equipment_type", "usage_scope", "metrology_required",
+    "manufacturer", "model_name", "warranty_end_date",
+}
+
+
 def _apply_equipment(conn, equipment_id: int, values: dict) -> None:
     if not values:
         return
@@ -241,6 +250,129 @@ def _before_open(changes, field: str, current: str) -> str:
         if change["field_name"] == field and change["phase"] == "open":
             return _blank(change["value_before"])
     return current
+
+
+def _assert_status_change(conn, row, new_status: str) -> str:
+    if new_status not in STATUTS_EQ:
+        raise EquipmentLifeError("État matériel invalide.", 400)
+    current = _blank(row["status"])
+    if new_status == current:
+        raise EquipmentLifeError("L'état est déjà celui-ci.", 400)
+    if _one_of(conn, row["id"], "fin_de_vie"):
+        raise EquipmentLifeError("La fin de vie est enregistrée. L'état ne peut plus changer.", 409)
+    if new_status == "Réformé" and (_open_loan(conn, row["id"]) or _open_service(conn, row["id"])):
+        raise EquipmentLifeError("Un prêt ou une intervention est encore ouvert.", 409)
+    return current
+
+
+def _write_status(conn, row, new_status: str, on_date: str, actor: str, reason: str | None) -> int:
+    current = _assert_status_change(conn, row, new_status)
+    who = _actor(actor)
+    day = _iso_date(on_date, "Date")
+    event_id = _insert_event(conn, {
+        "equipment_id": int(row["id"]),
+        "event_type": "changement_etat",
+        "status": "cloture",
+        "start_date": day,
+        "end_date": day,
+        "reason": _text(reason),
+        "created_by": who,
+        "closed_by": who,
+        "closed_at": datetime.now().isoformat(),
+    })
+    _insert_change(conn, event_id, "close", "status", current, new_status, who)
+    _apply_equipment(conn, row["id"], {"status": new_status})
+    return event_id
+
+
+def _correct_owner_lab(conn, row, new_lab: str, reason: str, actor: str) -> int:
+    chosen = _known_lab(new_lab)
+    previous = normalize_labo_code(_blank(row["labo_code"]))
+    if chosen == previous:
+        return 0
+    why = _blank(reason)
+    if not why:
+        raise EquipmentLifeError(
+            "La justification de la correction du laboratoire propriétaire est obligatoire.",
+            400,
+        )
+    who = _actor(actor)
+    day = date.today().isoformat()
+    event_id = _insert_event(conn, {
+        "equipment_id": int(row["id"]),
+        "event_type": "correction_laboratoire",
+        "status": "cloture",
+        "start_date": day,
+        "end_date": day,
+        "reason": why[:500],
+        "created_by": who,
+        "closed_by": who,
+        "closed_at": datetime.now().isoformat(),
+    })
+    _insert_change(conn, event_id, "close", "labo_code", previous, chosen, who)
+    values = {"labo_code": chosen}
+    user = _blank(row["user_labo_code"])
+    if not user and previous:
+        _insert_change(conn, event_id, "close", "user_labo_code", "", previous, who)
+        values["user_labo_code"] = previous
+    _apply_equipment(conn, row["id"], values)
+    return event_id
+
+
+def _commissioning_row(conn, equipment_id: int):
+    return conn.execute(
+        """
+        SELECT id, start_date, details
+        FROM qualite_equipment_life_event
+        WHERE equipment_id=? AND event_type='mise_en_service'
+        """,
+        [int(equipment_id)],
+    ).fetchone()
+
+
+def _store_commissioning(conn, equipment_id: int, raw_date: str, actor: str) -> bool:
+    """Crée ou corrige l'unique mise en service. Une date vide n'enregistre rien."""
+    existing = _commissioning_row(conn, equipment_id)
+    text = _blank(raw_date)
+    if not text:
+        if existing:
+            raise EquipmentLifeError(
+                "La date de mise en service déjà enregistrée ne s'efface pas.",
+                400,
+            )
+        return False
+    day = _iso_date(text, "Date de mise en service")
+    if existing:
+        previous = str(existing["start_date"])[:10]
+        if previous == day:
+            return False
+        note = _blank(existing["details"])
+        extra = f"Date précédente : {previous}"
+        details = f"{note} | {extra}" if note else extra
+        conn.execute(
+            "UPDATE qualite_equipment_life_event SET start_date=?, details=? WHERE id=?",
+            [day, details, int(existing["id"])],
+        )
+        return True
+    who = _actor(actor)
+    _insert_event(conn, {
+        "equipment_id": int(equipment_id),
+        "event_type": "mise_en_service",
+        "status": "cloture",
+        "start_date": day,
+        "details": None,
+        "created_by": who,
+        "closed_by": who,
+        "closed_at": datetime.now().isoformat(),
+    })
+    return True
+
+
+def _real_commissioning_date(events) -> str:
+    for event in events:
+        if event["event_type"] == "mise_en_service":
+            return str(event["start_date"])[:10]
+    return ""
 
 
 class EquipmentLifeService:
@@ -426,28 +558,92 @@ class EquipmentLifeService:
     def change_state(self, equipment_id: int, on_date: str, status: str, actor: str, reason: str | None = None) -> dict:
         def run(conn):
             row = _lock(conn, equipment_id)
-            who = _actor(actor)
-            new_status = _blank(status)
-            if new_status not in STATUTS_EQ:
-                raise EquipmentLifeError("État matériel invalide.", 400)
-            current = _blank(row["status"])
-            if new_status == current:
-                raise EquipmentLifeError("L'état est déjà celui-ci.", 400)
-            event_id = _insert_event(conn, {
-                "equipment_id": int(row["id"]),
-                "event_type": "changement_etat",
-                "status": "cloture",
-                "start_date": _iso_date(on_date, "Date"),
-                "end_date": _iso_date(on_date, "Date"),
-                "reason": _text(reason),
-                "created_by": who,
-                "closed_by": who,
-                "closed_at": datetime.now().isoformat(),
-            })
-            _insert_change(conn, event_id, "close", "status", current, new_status, who)
-            _apply_equipment(conn, row["id"], {"status": new_status})
+            event_id = _write_status(conn, row, _blank(status), on_date, actor, reason)
             return {"event_id": event_id}
         return self._run(run)
+
+    def save_form(self, equipment_id: int, data, actor: str, authorizations=None):
+        """Enregistre la fiche dans une seule transaction.
+
+        L'état, la correction de laboratoire et la mise en service passent par
+        la Vie du matériel. Un champ inchangé n'écrit aucun événement.
+        """
+        fields = data.model_dump(exclude_unset=True)
+        reason = fields.pop("owner_lab_reason", None)
+        commissioning_sent = "commissioning_date" in fields
+        commissioning = fields.pop("commissioning_date", None)
+
+        def run(conn):
+            row = _lock(conn, equipment_id)
+            if "code" in fields:
+                incoming = _blank(fields.pop("code"))
+                if incoming != _blank(row["code"]):
+                    raise EquipmentLifeError("Le code matériel ne se modifie plus.", 409)
+            new_status = None
+            if "status" in fields:
+                candidate = _blank(fields.pop("status"))
+                if candidate != _blank(row["status"]):
+                    _assert_status_change(conn, row, candidate)
+                    new_status = candidate
+            new_lab = None
+            if "labo_code" in fields:
+                candidate = normalize_labo_code(fields.pop("labo_code"))
+                current_lab = normalize_labo_code(_blank(row["labo_code"]))
+                if candidate != current_lab:
+                    if authorizations is not None:
+                        from app.services.post_authorizations import module_http_allowed
+
+                        if not module_http_allowed(authorizations, "qualite", "PUT"):
+                            raise EquipmentLifeError(
+                                "Cette action n'est pas ouverte pour votre poste.",
+                                403,
+                            )
+                    if not _blank(reason):
+                        raise EquipmentLifeError(
+                            "La justification de la correction du laboratoire propriétaire est obligatoire.",
+                            400,
+                        )
+                    _known_lab(candidate)
+                    new_lab = candidate
+            if commissioning_sent and not _blank(commissioning) and _commissioning_row(conn, row["id"]):
+                raise EquipmentLifeError(
+                    "La date de mise en service déjà enregistrée ne s'efface pas.",
+                    400,
+                )
+            ordinary = {}
+            for key, value in fields.items():
+                if key not in _FORM_COLUMNS:
+                    raise EquipmentLifeError(f"Champ non enregistrable sur la fiche : {key}.", 400)
+                ordinary[key] = value
+            if "metrology_required" in ordinary:
+                ordinary["metrology_required"] = 1 if ordinary["metrology_required"] else 0
+            if ordinary:
+                ordinary["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                sets = ", ".join(f"{key}=?" for key in ordinary)
+                conn.execute(
+                    f"UPDATE qualite_equipment SET {sets} WHERE id=?",
+                    [*ordinary.values(), int(row["id"])],
+                )
+                from app.repositories.qualite_repository import EquipmentRepository
+
+                EquipmentRepository()._sync_legacy_intervals(
+                    conn,
+                    int(row["id"]),
+                    ordinary.get("etalonnage_interval") if "etalonnage_interval" in ordinary else None,
+                    ordinary.get("verification_interval") if "verification_interval" in ordinary else None,
+                )
+            if new_status is not None:
+                _write_status(conn, row, new_status, date.today().isoformat(), actor, None)
+            if new_lab is not None:
+                _correct_owner_lab(conn, row, new_lab, reason, actor)
+            if commissioning_sent:
+                _store_commissioning(conn, int(row["id"]), commissioning or "", actor)
+            return int(row["id"])
+
+        saved = self._run(run)
+        from app.repositories.qualite_repository import EquipmentRepository
+
+        return EquipmentRepository().get(saved)
 
     def open_service(self, equipment_id: int, payload: dict, actor: str) -> dict:
         def run(conn):
@@ -940,11 +1136,14 @@ def assemble_life_sheet(conn, equipment, events, changes, _documents, operations
 
     du = ""
     au = ""
+    commissioned = _real_commissioning_date(events)
     for event in events:
         if event["event_type"] == "fin_de_vie":
             au = str(event["start_date"])[:10]
     purchased = _purchase_day(equipment)
-    if purchased:
+    if commissioned:
+        du = commissioned
+    elif purchased:
         du = purchased
     else:
         du = _estimated_commissioning(conn, int(equipment["id"]))
@@ -978,12 +1177,21 @@ def assemble_life_sheet(conn, equipment, events, changes, _documents, operations
             continue
         when = str(event["start_date"])[:10]
         sort_key = (when, int(event["id"]), 1)
-        intervenant = _transfer_text(event_changes) if event["event_type"] == "transfert" else (
-            _blank(event["reason"]) or _blank(event["created_by"])
-        )
+        if event["event_type"] == "correction_laboratoire":
+            intervenant = _transfer_text(event_changes)
+            reason = _blank(event["reason"])
+            if reason:
+                intervenant = f"{intervenant} · {reason}" if intervenant else reason
+            intervention = "Correction administrative"
+        elif event["event_type"] == "transfert":
+            intervenant = _transfer_text(event_changes)
+            intervention = "Transfert"
+        else:
+            intervenant = _blank(event["reason"]) or _blank(event["created_by"])
+            intervention = "Changement d'état"
         items.append({
             "date": when,
-            "intervention": "Transfert" if event["event_type"] == "transfert" else "Changement d'état",
+            "intervention": intervention,
             "etat": status_at(sort_key),
             "statut": "Clôturé",
             "intervenant": intervenant,
@@ -1034,6 +1242,7 @@ def assemble_life_sheet(conn, equipment, events, changes, _documents, operations
         "equipment_id": int(equipment["id"]),
         "du": du,
         "au": au,
+        "commissioning_date": commissioned,
         "identification": {
             "code": equipment["code"] or "",
             "label": equipment["label"] or "",

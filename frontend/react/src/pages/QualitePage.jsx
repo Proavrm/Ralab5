@@ -1,6 +1,6 @@
 /**
- * QualitePage.jsx — 5 tabs fidèles à qualite.html
- * Équipements · Métrologie · Procédures · Normes · QSSE / FNC
+ * QualitePage.jsx — trois espaces Qualité.
+ * Matériel & Métrologie · Normes & Procédures · QSSE / FNC
  */
 import { useState, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -79,19 +79,18 @@ function DetailPanel({ visible, onClose, children }) {
   )
 }
 
-function StatsBar({ stats }) {
+function StatsBar({ stats, keys }) {
   if (!stats) return null
   const items = [
-    { n: stats.equipment_active,     label: 'Équip. actifs',   cls: 'text-[#3b6d11]' },
-    { n: stats.equipment_hs,         label: 'Hors service',    cls: 'text-[#a32d2d]' },
-    { n: stats.metrology_due,        label: 'Étalonn. à faire',cls: stats.metrology_due > 0 ? 'text-[#854f0b]' : '' },
-    { n: stats.metrology_result_missing, label: 'Résultat non renseigné', cls: stats.metrology_result_missing > 0 ? 'text-[#854f0b]' : '' },
-    { n: stats.procedures_total,     label: 'Procédures',      cls: '' },
-    { n: stats.normes_total,         label: 'Normes',          cls: '' },
-    { n: stats.editions_total,       label: 'Éditions',        cls: '' },
-    { n: stats.normes_a_suivre,      label: 'Cycle de vie à confirmer', cls: stats.normes_a_suivre > 0 ? 'text-[#854f0b]' : '' },
-    { n: stats.nc_open,              label: 'NC ouvertes',     cls: stats.nc_open > 0 ? 'text-[#a32d2d]' : '' },
-  ]
+    { key: 'equipment_active', n: stats.equipment_active, label: 'Équip. actifs', cls: 'text-[#3b6d11]' },
+    { key: 'equipment_hs', n: stats.equipment_hs, label: 'Hors service', cls: 'text-[#a32d2d]' },
+    { key: 'metrology_due', n: stats.metrology_due, label: 'Étalonn. à faire', cls: stats.metrology_due > 0 ? 'text-[#854f0b]' : '' },
+    { key: 'metrology_result_missing', n: stats.metrology_result_missing, label: 'Résultat non renseigné', cls: stats.metrology_result_missing > 0 ? 'text-[#854f0b]' : '' },
+    { key: 'procedures_total', n: stats.procedures_total, label: 'Procédures', cls: '' },
+    { key: 'normes_total', n: stats.normes_total, label: 'Normes', cls: '' },
+    { key: 'editions_total', n: stats.editions_total, label: 'Éditions', cls: '' },
+    { key: 'normes_a_suivre', n: stats.normes_a_suivre, label: 'Cycle de vie à confirmer', cls: stats.normes_a_suivre > 0 ? 'text-[#854f0b]' : '' },
+  ].filter((item) => keys.includes(item.key))
   return (
     <div className="flex items-center gap-5 px-6 py-2.5 bg-surface border-b border-border shrink-0 flex-wrap">
       {items.map(({ n, label, cls }) => (
@@ -259,19 +258,41 @@ function TabProcedures({ meta }) {
 // ═══════════════════════════════════════════════════════════════════════════
 // PAGE PRINCIPALE
 // ═══════════════════════════════════════════════════════════════════════════
-const TABS = [
-  { id: 'equipment',  label: 'Matériel' },
-  { id: 'metrology',  label: 'Métrologie' },
-  { id: 'procedures', label: '📄 Procédures' },
-  { id: 'standards',  label: '📐 Normes' },
-  { id: 'qsse',       label: '🧭 QSSE / FNC' },
-]
+const SPACES = {
+  materiel: {
+    title: 'Matériel & Métrologie',
+    subtitle: 'Parc matériel et suivi métrologique.',
+    tabs: [
+      { id: 'equipment', label: 'Matériel' },
+      { id: 'metrology', label: 'Métrologie' },
+    ],
+    statKeys: ['equipment_active', 'equipment_hs', 'metrology_due', 'metrology_result_missing'],
+  },
+  normes: {
+    title: 'Normes & Procédures',
+    subtitle: 'Référentiel des normes et des procédures.',
+    tabs: [
+      { id: 'standards', label: 'Normes' },
+      { id: 'procedures', label: 'Procédures' },
+    ],
+    statKeys: ['normes_total', 'editions_total', 'normes_a_suivre', 'procedures_total'],
+  },
+  qsse: {
+    title: 'QSSE / FNC',
+    subtitle: 'Registres, indicateurs, REX et réunions.',
+    tabs: [],
+    statKeys: [],
+  },
+}
 
-export default function QualitePage() {
+export default function QualitePage({ space = 'materiel' }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
-  const queryTab = TABS.some((item) => item.id === searchParams.get('tab')) ? searchParams.get('tab') : 'equipment'
+  const spaceConfig = SPACES[space] || SPACES.materiel
+  const queryTab = spaceConfig.tabs.some((item) => item.id === searchParams.get('tab'))
+    ? searchParams.get('tab')
+    : (spaceConfig.tabs[0]?.id || 'qsse')
   const initialMetrologyDays = [30, 60, 90, 180].includes(Number(searchParams.get('days')))
     ? Number(searchParams.get('days'))
     : null
@@ -282,6 +303,8 @@ export default function QualitePage() {
   const [checkLaunch, setCheckLaunch] = useState(null)
   const [equipmentView, setEquipmentView] = useState('parc')
   const [formTarget, setFormTarget] = useState(undefined)
+  const [formHidden, setFormHidden] = useState(0)
+  const [bulkNotice, setBulkNotice] = useState('')
 
   const { data: stats } = useQuery({
     queryKey: ['qualite-stats'],
@@ -297,47 +320,58 @@ export default function QualitePage() {
 
   const saveEquipment = useMutation({
     mutationFn: (payload) => (
-      formTarget?.uid
-        ? qualiteApi.equipment.update(formTarget.uid, payload)
-        : qualiteApi.equipment.create(payload)
+      Array.isArray(formTarget)
+        ? qualiteApi.equipment.bulkUpdate({ ids: formTarget.map((item) => item.uid), fields: payload })
+        : formTarget?.uid
+          ? qualiteApi.equipment.update(formTarget.uid, payload)
+          : qualiteApi.equipment.create(payload)
     ),
     onSuccess: (saved) => {
       qc.invalidateQueries({ queryKey: ['qualite-equipment'] })
       qc.invalidateQueries({ queryKey: ['qualite-stats'] })
       qc.invalidateQueries({ queryKey: ['qualite-metrology-status'] })
+      qc.invalidateQueries({ queryKey: ['equipment-life-sheet'] })
+      if (Array.isArray(formTarget)) {
+        const count = Number(saved?.updated || 0)
+        setBulkNotice(`${count} matériel${count > 1 ? 's' : ''} modifié${count > 1 ? 's' : ''}.`)
+        setFormTarget(undefined)
+        return
+      }
+      setBulkNotice('')
       setFormTarget(undefined)
       if (saved?.uid) setFiche({ id: saved.uid, focus: 'identite' })
     },
   })
-
   return (
     <FichePageShell>
       <FicheTopbar
         backLabel="← Accueil"
         onBack={() => navigate('/dashboard')}
         eyebrow="Qualité"
-        title="Qualité"
-        subtitle="Parc matériel, suivi métrologique, procédures, normes et QSSE."
+        title={spaceConfig.title}
+        subtitle={spaceConfig.subtitle}
       />
 
-      <div className="flex items-center gap-0 px-6 bg-surface border-b border-border shrink-0 overflow-x-auto">
-        {TABS.map(t => (
-          <button key={t.id} onClick={() => {
-            const params = new URLSearchParams(searchParams)
-            params.set('tab', t.id)
-            setSearchParams(params, { replace: true })
-          }}
-            className={`px-4 py-2.5 text-[13px] font-medium border-b-2 transition-colors whitespace-nowrap ${
-              tab === t.id
-                ? 'border-nge text-nge'
-                : 'border-transparent text-text-muted hover:text-text'
-            }`}>
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {spaceConfig.tabs.length > 0 && (
+        <div className="flex items-center gap-0 px-6 bg-surface border-b border-border shrink-0 overflow-x-auto">
+          {spaceConfig.tabs.map(t => (
+            <button key={t.id} onClick={() => {
+              const params = new URLSearchParams(searchParams)
+              params.set('tab', t.id)
+              setSearchParams(params, { replace: true })
+            }}
+              className={`px-4 py-2.5 text-[13px] font-medium border-b-2 transition-colors whitespace-nowrap ${
+                tab === t.id
+                  ? 'border-nge text-nge'
+                  : 'border-transparent text-text-muted hover:text-text'
+              }`}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
 
-      <StatsBar stats={stats} />
+      {spaceConfig.statKeys.length > 0 && <StatsBar stats={stats} keys={spaceConfig.statKeys} />}
 
       <div className="flex flex-1 overflow-hidden min-h-0">
         {tab === 'equipment' && (
@@ -346,7 +380,11 @@ export default function QualitePage() {
           ) : (
             <EquipmentTable
               laboCode={queryLabo}
+              notice={bulkNotice}
               onOpen={(id) => setFiche({ id, focus: 'identite' })}
+              onOpenSelection={(items, hidden) => {
+                setFiche({ ids: items.map((item) => item.uid), focus: 'identite', hidden: hidden || 0 })
+              }}
               onCreate={() => setFormTarget(null)}
               onReprise={() => setEquipmentView('reprise')}
             />
@@ -389,7 +427,7 @@ export default function QualitePage() {
         )}
         {tab === 'procedures' && <TabProcedures meta={meta} />}
         {tab === 'standards' && <NormesReferentiel meta={meta} />}
-        {tab === 'qsse' && <TabQSSE forcedWorkspaceMode="register" analysisHref="/qualite/qsse/analyse" />}
+        {space === 'qsse' && <TabQSSE forcedWorkspaceMode="register" analysisHref="/qualite/qsse/analyse" registerHref="/qualite/qsse" />}
       </div>
 
       {checkLaunch ? (
@@ -407,16 +445,23 @@ export default function QualitePage() {
       ) : null}
       {fiche ? (
         <EquipmentDrawer
-          equipmentId={fiche.id}
+          equipmentId={fiche.ids?.length ? null : fiche.id}
+          equipmentIds={fiche.ids?.length ? fiche.ids : null}
+          hiddenCount={fiche.hidden || 0}
           focus={fiche.focus}
           sessionId={fiche.sessionId || null}
           onClose={() => setFiche(null)}
-          onEdit={(equipment) => setFormTarget(equipment)}
+          onEdit={(equipment) => {
+            setFormHidden(Array.isArray(equipment) ? (fiche.hidden || 0) : 0)
+            setFormTarget(equipment)
+          }}
         />
       ) : null}
       <EquipmentFormModal
         open={formTarget !== undefined}
-        equipment={formTarget || null}
+        equipment={Array.isArray(formTarget) ? null : (formTarget || null)}
+        items={Array.isArray(formTarget) ? formTarget : null}
+        hiddenCount={formHidden}
         defaultLabo={queryLabo}
         pending={saveEquipment.isPending}
         error={saveEquipment.error?.message || ''}

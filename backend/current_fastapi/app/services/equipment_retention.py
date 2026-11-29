@@ -28,16 +28,33 @@ class EquipmentRetentionError(Exception):
 
 
 class MetrologyPlanInUseError(Exception):
-    def __init__(self, operation_count: int):
+    def __init__(
+        self,
+        operation_count: int = 0,
+        session_count: int = 0,
+        open_session_count: int = 0,
+        message: str | None = None,
+    ):
         self.operation_count = operation_count
-        super().__init__(self.message)
+        self.session_count = session_count
+        self.open_session_count = open_session_count
+        self._message = message or plan_delete_message("", "", {
+            "operations": operation_count,
+            "sessions": session_count,
+            "open_sessions": open_session_count,
+        })
+        super().__init__(self._message)
 
     @property
     def message(self) -> str:
-        return (
-            f"Suppression impossible : cette règle a {self.operation_count} "
-            "opération(s) dans l'historique. Désactivez-la. L'historique est conservé."
-        )
+        return self._message
+
+
+class MetrologyPlanRemovalError(Exception):
+    def __init__(self, message: str, status_code: int = 409):
+        self.message = message
+        self.status_code = status_code
+        super().__init__(message)
 
 
 def _safe_ident(name: str) -> str | None:
@@ -118,3 +135,157 @@ def plan_operation_count(conn: sqlite3.Connection, plan_id: int) -> int:
         (plan_id,),
     ).fetchone()
     return int(row[0] if row else 0)
+
+
+def plan_dependencies(conn: sqlite3.Connection, plan_id: int) -> dict:
+    """Compte les opérations et les sessions qui retiennent une règle."""
+    sessions = conn.execute(
+        "SELECT COUNT(*) FROM qualite_metrology_check_session WHERE metrology_plan_id = ?",
+        (plan_id,),
+    ).fetchone()
+    open_sessions = conn.execute(
+        """SELECT COUNT(*) FROM qualite_metrology_check_session
+           WHERE metrology_plan_id = ? AND status IN ('draft', 'in_progress')""",
+        (plan_id,),
+    ).fetchone()
+    return {
+        "operations": plan_operation_count(conn, plan_id),
+        "sessions": int(sessions[0] if sessions else 0),
+        "open_sessions": int(open_sessions[0] if open_sessions else 0),
+    }
+
+
+def plan_delete_message(code: str, control_type: str, links: dict) -> str:
+    parts = []
+    if links.get("operations"):
+        parts.append(f"{int(links['operations'])} opération(s) dans l'historique")
+    if links.get("sessions"):
+        parts.append(f"{int(links['sessions'])} session(s) de vérification")
+    if not parts:
+        parts.append("une donnée liée")
+    label = " — ".join(part for part in (code, control_type) if part)
+    prefix = f"{label} : " if label else ""
+    if links.get("operations") and links.get("sessions"):
+        kept = "L'historique et les sessions sont conservés."
+    elif links.get("sessions"):
+        kept = "La session est conservée."
+    else:
+        kept = "L'historique est conservé."
+    ongoing = " Une vérification est encore en cours." if links.get("open_sessions") else ""
+    return (
+        f"Suppression impossible : {prefix}{' et '.join(parts)}. "
+        f"Désactivez la règle. {kept}{ongoing}"
+    )
+
+
+def _constraint_message(code: str, control_type: str) -> str:
+    label = " — ".join(part for part in (code, control_type) if part)
+    subject = f"la règle {label}" if label else "cette règle"
+    return (
+        f"Suppression impossible : {subject} est encore liée à une donnée. "
+        "Désactivez la règle. Aucune session n'est supprimée."
+    )
+
+
+def _plan_ids(plan_ids) -> list[int]:
+    found = []
+    seen = set()
+    for raw in plan_ids or []:
+        try:
+            uid = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise MetrologyPlanRemovalError("Identifiant de règle invalide.", 400) from exc
+        if uid in seen:
+            continue
+        seen.add(uid)
+        found.append(uid)
+    if not found:
+        raise MetrologyPlanRemovalError("Aucune règle.", 400)
+    return found
+
+
+def remove_metrology_plans(plan_ids, action: str) -> dict:
+    """Supprime ou désactive des règles dans une seule transaction."""
+    from app.core.database import connect_domain
+    from app.core.domain_connection import DatabaseIntegrityError
+    from app.services.metrology_status import now_iso
+
+    chosen = _blank_action(action)
+    unique = sorted(_plan_ids(plan_ids))
+    connection = connect_domain("core")
+    try:
+        rows = []
+        for plan_id in unique:
+            row = connection.execute(
+                """SELECT p.id, p.active, p.control_type, e.code
+                   FROM qualite_metrology_plan p
+                   JOIN qualite_equipment e ON e.id = p.equipment_id
+                   WHERE p.id=?
+                   FOR UPDATE""",
+                [plan_id],
+            ).fetchone()
+            if row is None:
+                raise MetrologyPlanRemovalError("Règle métrologique non trouvée.", 404)
+            rows.append(row)
+        if chosen == "delete":
+            blocked = []
+            for row in rows:
+                links = plan_dependencies(connection, int(row["id"]))
+                if links["operations"] or links["sessions"]:
+                    blocked.append(plan_delete_message(row["code"], row["control_type"], links))
+            if blocked:
+                raise MetrologyPlanInUseError(message=" ".join(blocked))
+            for row in rows:
+                try:
+                    connection.execute("DELETE FROM qualite_metrology_plan WHERE id=?", [int(row["id"])])
+                except DatabaseIntegrityError as exc:
+                    raise MetrologyPlanInUseError(
+                        message=_constraint_message(row["code"], row["control_type"]),
+                    ) from exc
+            connection.commit()
+            return {"action": "delete", "count": len(rows)}
+        changed = 0
+        moment = now_iso()
+        for row in rows:
+            if int(row["active"] or 0):
+                connection.execute(
+                    "UPDATE qualite_metrology_plan SET active=0, updated_at=? WHERE id=?",
+                    [moment, int(row["id"])],
+                )
+                changed += 1
+        connection.commit()
+        return {"action": "deactivate", "count": changed}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def _blank_action(action: str) -> str:
+    chosen = str(action or "").strip().lower()
+    if chosen not in {"delete", "deactivate"}:
+        raise MetrologyPlanRemovalError("Choisissez de supprimer ou de désactiver la règle.", 400)
+    return chosen
+
+
+def dependency_map(plan_ids) -> list[dict]:
+    """Expose les dépendances avant que l'utilisateur ne choisisse l'action."""
+    from app.core.database import connect_domain
+
+    unique = _plan_ids(plan_ids)
+    connection = connect_domain("core")
+    try:
+        found = []
+        for plan_id in unique:
+            exists = connection.execute(
+                "SELECT 1 FROM qualite_metrology_plan WHERE id=?",
+                [plan_id],
+            ).fetchone()
+            if exists is None:
+                continue
+            links = plan_dependencies(connection, plan_id)
+            found.append({"plan_id": plan_id, **links})
+        return found
+    finally:
+        connection.close()

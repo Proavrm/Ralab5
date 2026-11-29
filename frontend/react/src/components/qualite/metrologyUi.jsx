@@ -142,52 +142,64 @@ export function resolveEquipmentProfile(item) {
   return keywordProfile(item)
 }
 
+const TECHNICAL_CATALOG = {
+  comparateur: [
+    ['division', 'Division'],
+    ['precision', 'Précision'],
+  ],
+  moule: [
+    ['m_tare', 'Masse à vide (g)'],
+    ['volume_cm3', 'Volume (cm³)'],
+  ],
+  anneau: [
+    ['capacite', 'Capacité (kN)'],
+    ['sensibilite', 'Sensibilité (kN/div)'],
+    ['facteur_k', 'Facteur k (kN/div)'],
+  ],
+  gammadensimetre: [],
+  generic: [
+    ['m_tare', 'Masse à vide (g)'],
+    ['volume_cm3', 'Volume (cm³)'],
+    ['division', 'Division'],
+    ['precision', 'Précision'],
+    ['capacite', 'Capacité (kN)'],
+    ['sensibilite', 'Sensibilité (kN/div)'],
+    ['facteur_k', 'Facteur k (kN/div)'],
+  ],
+}
+
+export function sharedTechnicalFields(items) {
+  if (!items?.length) return []
+  const profiles = items.map((item) => resolveEquipmentProfile(item))
+  const same = profiles.every((profile) => profile === profiles[0])
+  if (!same) return []
+  const fields = TECHNICAL_CATALOG[profiles[0]] || []
+  if (profiles[0] === 'generic') {
+    return fields.filter(([key]) => items.some((item) => item?.[key] != null && String(item[key]).trim() !== ''))
+  }
+  return fields
+}
+
 export function technicalFieldsFor(item) {
   const profile = resolveEquipmentProfile(item)
-  const catalog = {
-    comparateur: [
-      ['division', 'Division'],
-      ['precision', 'Précision'],
-    ],
-    moule: [
-      ['m_tare', 'Masse à vide (g)'],
-      ['volume_cm3', 'Volume (cm³)'],
-    ],
-    anneau: [
-      ['capacite', 'Capacité (kN)'],
-      ['sensibilite', 'Sensibilité (kN/div)'],
-      ['facteur_k', 'Facteur k (kN/div)'],
-    ],
-    gammadensimetre: [],
-    generic: [
-      ['m_tare', 'Masse à vide (g)'],
-      ['volume_cm3', 'Volume (cm³)'],
-      ['division', 'Division'],
-      ['precision', 'Précision'],
-      ['capacite', 'Capacité (kN)'],
-      ['sensibilite', 'Sensibilité (kN/div)'],
-      ['facteur_k', 'Facteur k (kN/div)'],
-    ],
-  }
-  const fields = catalog[profile] || catalog.generic
+  const fields = TECHNICAL_CATALOG[profile] || TECHNICAL_CATALOG.generic
   if (profile === 'generic') {
     return fields.filter(([key]) => item?.[key] != null && item[key] !== '')
   }
   const known = new Set(fields.map(([key]) => key))
-  const extras = catalog.generic.filter(([key]) => !known.has(key) && item?.[key] != null && item[key] !== '')
+  const extras = TECHNICAL_CATALOG.generic.filter(([key]) => !known.has(key) && item?.[key] != null && item[key] !== '')
   return [...fields, ...extras]
 }
 
-export function buildEquipmentPayload(form, { creating = false } = {}) {
+export function buildEquipmentPayload(form, { creating = false, ownerReason = '' } = {}) {
   const profile = resolveEquipmentProfile(form)
   const usage = optionalText(form.usage_scope)
   const payload = {
     code: String(form.code || '').trim(),
     label: String(form.label || '').trim(),
-    ...(creating ? {
-      status: normalizeEquipmentStatus(form.status),
-      labo_code: optionalText(form.labo_code) || '',
-    } : {}),
+    status: normalizeEquipmentStatus(form.status),
+    labo_code: optionalText(form.labo_code) || '',
+    commissioning_date: optionalText(form.commissioning_date),
     equipment_type: optionalText(form.equipment_type),
     usage_scope: usage,
     manufacturer: optionalText(form.manufacturer),
@@ -201,6 +213,7 @@ export function buildEquipmentPayload(form, { creating = false } = {}) {
     metrology_required: Boolean(form.metrology_required),
     domain: optionalText(form.domain),
   }
+  if (!creating && String(ownerReason || '').trim()) payload.owner_lab_reason = String(ownerReason).trim()
   if (creating && (usage === 'Labo' || usage === 'Terrain')) payload.category = usage
   if (creating && usage === 'Mixte') payload.category = 'Autre'
 

@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS qualite_equipment_life_event (
     closed_at timestamptz,
     CONSTRAINT life_event_type_chk CHECK (event_type IN (
         'mise_en_service', 'pret', 'transfert', 'changement_etat',
-        'sav', 'maintenance', 'reparation', 'fin_de_vie'
+        'sav', 'maintenance', 'reparation', 'fin_de_vie', 'correction_laboratoire'
     )),
     CONSTRAINT life_event_status_chk CHECK (status IN ('en_cours', 'cloture')),
     CONSTRAINT life_followup_chk CHECK (
@@ -105,6 +105,32 @@ def ensure_equipment_life_schema(conn) -> None:
         """
     ).fetchone()
     table = conn.execute("SELECT to_regclass('qualite_equipment_life_document')").fetchone()
-    if row and table and table[0]:
+    if not (row and table and table[0]):
+        conn.executescript(DDL)
+    _ensure_owner_correction_type(conn)
+
+
+def _ensure_owner_correction_type(conn) -> None:
+    """Ajoute le type de correction administrative sans réécrire les événements existants."""
+    found = conn.execute(
+        """
+        SELECT pg_get_constraintdef(c.oid) AS definition
+        FROM pg_constraint c
+        JOIN pg_class t ON t.oid = c.conrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE c.conname = 'life_event_type_chk'
+          AND n.nspname = current_schema()
+        """
+    ).fetchone()
+    if not found or "correction_laboratoire" in str(found["definition"] or found[0]):
         return
-    conn.executescript(DDL)
+    conn.execute("ALTER TABLE qualite_equipment_life_event DROP CONSTRAINT life_event_type_chk")
+    conn.execute(
+        """
+        ALTER TABLE qualite_equipment_life_event
+        ADD CONSTRAINT life_event_type_chk CHECK (event_type IN (
+            'mise_en_service', 'pret', 'transfert', 'changement_etat',
+            'sav', 'maintenance', 'reparation', 'fin_de_vie', 'correction_laboratoire'
+        ))
+        """
+    )

@@ -113,6 +113,7 @@ class EquipmentCreateSchema(BaseModel):
     manufacturer: Optional[str] = None
     model_name: Optional[str] = None
     warranty_end_date: Optional[str] = None
+    commissioning_date: Optional[str] = None
 
 class EquipmentQualifySchema(BaseModel):
     """Champs absents du corps : inchangés. Une chaîne vide est ignorée."""
@@ -155,6 +156,8 @@ class EquipmentUpdateSchema(BaseModel):
     manufacturer: Optional[str] = None
     model_name: Optional[str] = None
     warranty_end_date: Optional[str] = None
+    commissioning_date: Optional[str] = None
+    owner_lab_reason: Optional[str] = None
 
 class EquipmentResponseSchema(BaseModel):
     uid: int; code: str; label: str; category: str; domain: Optional[str]
@@ -556,7 +559,11 @@ class MetrologyStatusSchema(BaseModel):
     last_operation_id: Optional[int] = None
     last_performed_on: Optional[str] = None
     last_valid_until: Optional[str] = None
+    last_operation_created_at: Optional[str] = None
+    last_operation_updated_at: Optional[str] = None
     last_operation_status: Optional[str] = None
+    operation_provider: Optional[str] = None
+    operation_reference: Optional[str] = None
     days_until_due: Optional[int] = None
     metrology_situation: str
     due_date_overridden: bool = False

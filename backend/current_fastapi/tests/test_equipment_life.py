@@ -296,7 +296,7 @@ def test_service_followup_end_and_sheet(env):
     end_changes = _changes(ended["event_id"])
     assert any(item["field_name"] == "status" and item["value_after"] == "Réformé" for item in end_changes)
     sheet = service.life_sheet(equipment_id)
-    assert sheet["du"] == ""
+    assert sheet["du"] == "2024-01-15"
     assert sheet["au"] == "2026-08-01"
     names = [line["intervention"] for line in sheet["history"]]
     assert "Mise en service" not in names
@@ -549,3 +549,330 @@ def test_life_span_uses_purchase_or_first_calibration(env):
     closed = service.life_sheet(reformed)
     assert closed["situation"]["status"] == "Réformé"
     assert closed["au"] == ""
+
+
+WRITER = {
+    "full_control": False,
+    "cells": [{"module_code": "qualite", "action_code": "update", "allowed": True}],
+}
+VIEWER = {
+    "full_control": False,
+    "cells": [{"module_code": "qualite", "action_code": "view", "allowed": True}],
+}
+
+
+def _events(equipment_id: int, kind: str | None = None):
+    from app.core.database import connect_domain
+
+    with connect_domain("core") as conn:
+        sql = """
+            SELECT id, event_type, start_date::text AS start_date, reason, created_by, details
+            FROM qualite_equipment_life_event
+            WHERE equipment_id=?
+        """
+        params = [equipment_id]
+        if kind:
+            sql += " AND event_type=?"
+            params.append(kind)
+        sql += " ORDER BY id"
+        return conn.execute(sql, params).fetchall()
+
+
+def test_code_stays_fixed_after_creation(env):
+    owner, _borrower = _labs()
+    code = f"ZZ-VIE-{uuid.uuid4().hex[:8]}"
+    created = EquipmentRepository().create(EquipmentCreateSchema(
+        code=code,
+        label="Matériel de test vie",
+        status="En service",
+        labo_code=owner,
+        lieu="Site importé",
+        equipment_type="balance",
+        usage_scope="Labo",
+        metrology_required=False,
+    ))
+    assert created.code == code
+    saved = EquipmentLifeService().save_form(
+        int(created.uid),
+        EquipmentUpdateSchema(code=code, label="Libellé corrigé", manufacturer="MATEST"),
+        ACTOR,
+        WRITER,
+    )
+    assert saved.code == code
+    assert saved.label == "Libellé corrigé"
+    assert saved.manufacturer == "MATEST"
+    with pytest.raises(EquipmentLifeError) as refused:
+        EquipmentRepository().update(int(created.uid), EquipmentUpdateSchema(code=f"{code}-X", label="Refusé"))
+    assert refused.value.status_code == 409
+    assert _row(int(created.uid))["label"] == "Libellé corrigé"
+    with pytest.raises(EquipmentLifeError):
+        EquipmentLifeService().save_form(
+            int(created.uid),
+            EquipmentUpdateSchema(code="ZZ-AUTRE", manufacturer="NOPE"),
+            ACTOR,
+            WRITER,
+        )
+    assert (_row(int(created.uid))["manufacturer"] or "") == "MATEST"
+
+
+def test_form_status_uses_life_and_can_return_to_service(env):
+    owner, borrower = _labs()
+    service = EquipmentLifeService()
+    bare = _equipment(owner)
+    service.save_form(
+        bare,
+        EquipmentUpdateSchema(status="Hors service", manufacturer="ACME"),
+        ACTOR,
+        WRITER,
+    )
+    assert _row(bare)["status"] == "Hors service"
+    assert _row(bare)["manufacturer"] == "ACME"
+    states = _events(bare, "changement_etat")
+    assert len(states) == 1
+    assert states[0]["created_by"] == ACTOR
+    traced = _changes(int(states[0]["id"]))
+    assert any(item["value_before"] == "En service" and item["value_after"] == "Hors service" for item in traced)
+    before = len(_events(bare))
+    service.save_form(bare, EquipmentUpdateSchema(status="Hors service", notes="sans nouvel état"), ACTOR, WRITER)
+    assert len(_events(bare)) == before
+
+    service.save_form(bare, EquipmentUpdateSchema(status="En service"), ACTOR, WRITER)
+    assert _row(bare)["status"] == "En service"
+    assert len(_events(bare, "changement_etat")) == 2
+
+    measured = _equipment(owner)
+    _operation(measured, "Étalonnage", "Valide", "2024-01-15")
+    service.save_form(measured, EquipmentUpdateSchema(status="Non utilisé"), ACTOR, WRITER)
+    service.save_form(measured, EquipmentUpdateSchema(status="En service"), ACTOR, WRITER)
+    assert _row(measured)["status"] == "En service"
+    assert len(_events(measured, "changement_etat")) == 2
+
+    loaned = _equipment(owner)
+    service.open_loan(loaned, {
+        "start_date": "2026-04-01",
+        "user_labo_code": borrower,
+        "provided": {"start_date", "user_labo_code"},
+    }, ACTOR)
+    with pytest.raises(EquipmentLifeError, match="encore ouvert"):
+        service.save_form(
+            loaned,
+            EquipmentUpdateSchema(status="Réformé", manufacturer="BLOQUE"),
+            ACTOR,
+            WRITER,
+        )
+    assert _row(loaned)["status"] == "En service"
+    assert not (_row(loaned)["manufacturer"] or "").strip()
+
+    reformed = _equipment(owner)
+    service.save_form(reformed, EquipmentUpdateSchema(status="Réformé"), ACTOR, WRITER)
+    assert _events(reformed, "fin_de_vie") == []
+    assert _row(reformed)["status"] == "Réformé"
+    service.end_of_life(reformed, "2026-08-01", ACTOR, "Fin")
+    with pytest.raises(EquipmentLifeError, match="fin de vie"):
+        service.save_form(
+            reformed,
+            EquipmentUpdateSchema(status="En service", label="Ne doit pas passer"),
+            ACTOR,
+            WRITER,
+        )
+    assert _row(reformed)["status"] == "Réformé"
+    assert _row(reformed)["label"] == "Matériel de test vie"
+
+
+def test_owner_correction_is_administrative_and_keeps_transfer(env):
+    owner, borrower = _labs()
+    service = EquipmentLifeService()
+    equipment_id = _equipment(owner)
+    from app.core.database import connect_domain
+
+    with connect_domain("core") as conn:
+        conn.execute(
+            """
+            UPDATE qualite_equipment
+            SET user_labo_code=?, current_location=?, affectation=?
+            WHERE id=?
+            """,
+            [borrower, "Atelier", "Chantier A", equipment_id],
+        )
+        plan = conn.execute(
+            """
+            INSERT INTO qualite_metrology_plan
+                (equipment_id, control_type, periodicity_months, active)
+            VALUES (?, 'Étalonnage', 12, 1)
+            RETURNING id
+            """,
+            [equipment_id],
+        ).fetchone()
+        conn.execute(
+            """
+            INSERT INTO qualite_metrology
+                (equipment_id, control_type, status, performed_on, reference, metrology_plan_id)
+            VALUES (?, 'Étalonnage', 'Valide', '2024-05-01', 'CERT-1', ?)
+            """,
+            [equipment_id, int(plan["id"])],
+        )
+    with pytest.raises(EquipmentLifeError, match="justification"):
+        service.save_form(
+            equipment_id,
+            EquipmentUpdateSchema(labo_code=borrower, manufacturer="SANS"),
+            ACTOR,
+            WRITER,
+        )
+    assert (_row(equipment_id)["labo_code"] or "").upper() == owner
+    assert not (_row(equipment_id)["manufacturer"] or "").strip()
+    with pytest.raises(EquipmentLifeError) as denied:
+        service.save_form(
+            equipment_id,
+            EquipmentUpdateSchema(labo_code=borrower, owner_lab_reason="Erreur de saisie"),
+            ACTOR,
+            VIEWER,
+        )
+    assert denied.value.status_code == 403
+    assert (_row(equipment_id)["labo_code"] or "").upper() == owner
+
+    service.save_form(
+        equipment_id,
+        EquipmentUpdateSchema(
+            labo_code=borrower,
+            owner_lab_reason="Enregistré dans le mauvais laboratoire",
+            manufacturer="CONTROLE",
+        ),
+        ACTOR,
+        WRITER,
+    )
+    row = _row(equipment_id)
+    assert (row["labo_code"] or "").upper() == borrower
+    assert (row["user_labo_code"] or "").upper() == borrower
+    assert row["current_location"] == "Atelier"
+    assert row["affectation"] == "Chantier A"
+    assert row["manufacturer"] == "CONTROLE"
+    assert row["lieu"] == "Site importé"
+    corrections = _events(equipment_id, "correction_laboratoire")
+    assert len(corrections) == 1
+    assert corrections[0]["reason"] == "Enregistré dans le mauvais laboratoire"
+    assert corrections[0]["created_by"] == ACTOR
+    traced = _changes(int(corrections[0]["id"]))
+    assert any(item["field_name"] == "labo_code" and item["value_after"] == borrower for item in traced)
+    assert _events(equipment_id, "transfert") == []
+    sheet = service.life_sheet(equipment_id)
+    assert any(line["intervention"] == "Correction administrative" for line in sheet["history"])
+    assert not any(line["intervention"] == "Transfert" for line in sheet["history"])
+    with connect_domain("core") as conn:
+        operations = conn.execute(
+            "SELECT reference FROM qualite_metrology WHERE equipment_id=?",
+            [equipment_id],
+        ).fetchall()
+        plans = conn.execute(
+            "SELECT id FROM qualite_metrology_plan WHERE equipment_id=? AND active=1",
+            [equipment_id],
+        ).fetchall()
+    assert [item["reference"] for item in operations] == ["CERT-1"]
+    assert len(plans) == 1
+
+    implicit = _equipment(owner)
+    service.save_form(
+        implicit,
+        EquipmentUpdateSchema(labo_code=borrower, owner_lab_reason="Laboratoire vide à l'origine"),
+        ACTOR,
+        WRITER,
+    )
+    kept = _row(implicit)
+    assert (kept["labo_code"] or "").upper() == borrower
+    assert (kept["user_labo_code"] or "").upper() == owner
+    assert _events(implicit, "transfert") == []
+
+    service.transfer(implicit, {
+        "on_date": "2026-11-25",
+        "current_location": "Dépôt",
+        "provided": {"on_date", "current_location"},
+    }, ACTOR)
+    moved = _row(implicit)
+    assert moved["current_location"] == "Dépôt"
+    assert len(_events(implicit, "transfert")) == 1
+    assert (moved["labo_code"] or "").upper() == borrower
+
+
+def test_commissioning_date_is_single_and_orders_the_life_sheet(env):
+    owner, _borrower = _labs()
+    service = EquipmentLifeService()
+    dated = EquipmentRepository().create(EquipmentCreateSchema(
+        code=f"ZZ-VIE-{uuid.uuid4().hex[:8]}",
+        label="Matériel de test vie",
+        status="En service",
+        labo_code=owner,
+        purchase_date="2020-01-01",
+        commissioning_date="2020-02-02",
+        equipment_type="balance",
+        usage_scope="Labo",
+        metrology_required=False,
+    ), actor=ACTOR)
+    sheet = service.life_sheet(int(dated.uid))
+    assert sheet["commissioning_date"] == "2020-02-02"
+    assert sheet["du"] == "2020-02-02"
+    assert len(_events(int(dated.uid), "mise_en_service")) == 1
+
+    purchased = EquipmentRepository().create(EquipmentCreateSchema(
+        code=f"ZZ-VIE-{uuid.uuid4().hex[:8]}",
+        label="Matériel de test vie",
+        status="En service",
+        labo_code=owner,
+        purchase_date="2019-06-01",
+        equipment_type="balance",
+        usage_scope="Labo",
+        metrology_required=False,
+    ))
+    purchased_sheet = service.life_sheet(int(purchased.uid))
+    assert purchased_sheet["du"] == "2019-06-01"
+    assert purchased_sheet["commissioning_date"] == ""
+    assert _events(int(purchased.uid), "mise_en_service") == []
+
+    empty = _equipment(owner)
+    empty_sheet = service.life_sheet(empty)
+    assert empty_sheet["du"] == ""
+    assert empty_sheet["commissioning_date"] == ""
+    assert _events(empty) == []
+
+    service.save_form(
+        int(dated.uid),
+        EquipmentUpdateSchema(commissioning_date="2020-03-03", manufacturer="DATE"),
+        ACTOR,
+        WRITER,
+    )
+    corrected = service.life_sheet(int(dated.uid))
+    assert corrected["du"] == "2020-03-03"
+    assert corrected["commissioning_date"] == "2020-03-03"
+    assert len(_events(int(dated.uid), "mise_en_service")) == 1
+    service.save_form(
+        int(dated.uid),
+        EquipmentUpdateSchema(commissioning_date="2020-03-03", notes="même date"),
+        ACTOR,
+        WRITER,
+    )
+    assert len(_events(int(dated.uid), "mise_en_service")) == 1
+
+    estimated_id = _equipment(owner)
+    from app.core.database import connect_domain
+
+    with connect_domain("core") as conn:
+        plan = conn.execute(
+            """
+            INSERT INTO qualite_metrology_plan
+                (equipment_id, control_type, periodicity_months, active)
+            VALUES (?, 'Étalonnage', 12, 1)
+            RETURNING id
+            """,
+            [estimated_id],
+        ).fetchone()
+        conn.execute(
+            """
+            INSERT INTO qualite_metrology
+                (equipment_id, control_type, status, performed_on, metrology_plan_id)
+            VALUES (?, 'Étalonnage', 'Valide', '2022-04-07', ?)
+            """,
+            [estimated_id, int(plan["id"])],
+        )
+    estimated = service.life_sheet(estimated_id)
+    assert estimated["du"] == "2021-04-07"
+    assert estimated["commissioning_date"] == ""
+    assert _events(estimated_id, "mise_en_service") == []
+    assert estimated["au"] == date.today().isoformat()

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueries, useQueryClient } from '@tanstack/react-query'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
 import { fetchAuthorizedBlobUrl, qualiteApi } from '@/services/api'
 import { EQUIPMENT_STATUSES } from './metrologyUi'
+import { DIFFERENT, shownText } from './equipmentBulk'
 
 const SERVICE_LABELS = {
   sav: 'SAV',
@@ -288,13 +289,11 @@ export function EquipmentLifeFolded({ equipmentId }) {
           {!loan ? <button type="button" className="text-[11px] text-nge hover:underline" onClick={() => setAction('loan')}>Prêter</button> : null}
           {loan ? <button type="button" className="text-[11px] text-nge hover:underline" onClick={() => setAction('return')}>Enregistrer un retour</button> : null}
           <button type="button" className="text-[11px] text-nge hover:underline" onClick={() => setAction('transfer')}>Transférer</button>
-          {!sheet?.du ? <button type="button" className="text-[11px] text-nge hover:underline" onClick={() => setAction('commission')}>Mise en service</button> : null}
           {!sheet?.au ? <button type="button" className="text-[11px] text-nge hover:underline" onClick={() => setAction('end')}>Fin de vie</button> : null}
         </div>
         {action === 'loan' ? <LoanForm equipmentId={equipmentId} situation={situation} labs={activeLabs} labLine={labLine} onCancel={() => setAction('')} onDone={done} /> : null}
         {action === 'return' && loan ? <ReturnForm equipmentId={equipmentId} loan={loan} labs={activeLabs} labLine={labLine} onCancel={() => setAction('')} onDone={done} /> : null}
         {action === 'transfer' ? <TransferForm equipmentId={equipmentId} situation={situation} labs={activeLabs} labLine={labLine} onCancel={() => setAction('')} onDone={done} /> : null}
-        {action === 'commission' ? <CommissionForm equipmentId={equipmentId} onCancel={() => setAction('')} onDone={done} /> : null}
         {action === 'end' ? <EndForm equipmentId={equipmentId} situation={situation} code={sheet?.identification?.code} onCancel={() => setAction('')} onDone={done} /> : null}
         {error ? <p className="text-[11px] text-danger mt-1">{error}</p> : null}
         <div className="mt-3">
@@ -337,6 +336,113 @@ export function EquipmentLifeFolded({ equipmentId }) {
           <HistoryLines events={services} documentKinds={SERVICE_DOCUMENT_KINDS} />
         </div>
       </FoldedSection>
+    </>
+  )
+}
+
+export function EquipmentLifeCollective({ ids, labLine, part = 'all' }) {
+  const queries = useQueries({
+    queries: (ids || []).map((id) => ({
+      queryKey: ['equipment-life-sheet', id],
+      queryFn: () => qualiteApi.equipment.lifeSheet(id),
+      enabled: !!id,
+    })),
+  })
+  const ready = queries.length > 0 && queries.every((query) => query.isSuccess) && queries.length === (ids || []).length
+  const sheets = ready ? queries.map((query) => query.data).filter(Boolean) : []
+  function picked(selector) {
+    if (!ready || sheets.length !== (ids || []).length) return ''
+    const value = shownText(sheets.map(selector))
+    return value && value !== DIFFERENT ? value : ''
+  }
+  function compared(selector) {
+    if (!ready || sheets.length !== (ids || []).length) return ''
+    return shownText(sheets.map(selector))
+  }
+  const owner = picked((sheet) => (sheet.situation?.labo_code ? labLine(sheet.situation.labo_code) : ''))
+  const user = picked((sheet) => {
+    const code = sheet.situation?.user_labo_code || sheet.situation?.effective_labo_code
+    return code ? labLine(code) : ''
+  })
+  const movementSummaries = sheets.map((sheet) => {
+    const situation = sheet.situation || {}
+    const loan = situation.open_loan
+    return loan
+      ? `Prêt en cours · ${labLine(situation.effective_labo_code) || '—'} · départ ${frenchDate(loan.start_date)}`
+      : 'Aucun prêt en cours.'
+  })
+  const serviceSummaries = sheets.map((sheet) => {
+    const service = sheet.situation?.open_service
+    return service
+      ? `${SERVICE_LABELS[service.event_type] || service.event_type} en cours · départ ${frenchDate(service.start_date)}`
+      : 'Aucun SAV, aucune maintenance, aucune réparation en cours.'
+  })
+  const facts = [
+    ['Laboratoire propriétaire', owner],
+    ['Laboratoire utilisateur', user],
+    ['Localisation actuelle', picked((sheet) => sheet.situation?.display_location)],
+    ['Affectation', picked((sheet) => sheet.situation?.affectation)],
+    ['État matériel', picked((sheet) => sheet.situation?.status)],
+    ['Prêt éventuel', picked((sheet) => (sheet.situation?.open_loan ? 'Prêt en cours' : ''))],
+    ['SAV éventuel', picked((sheet) => {
+      const service = sheet.situation?.open_service
+      return service ? (SERVICE_LABELS[service.event_type] || service.event_type) : ''
+    })],
+  ]
+  const movementText = ready ? shownText(movementSummaries) : ''
+  const serviceText = ready ? shownText(serviceSummaries) : ''
+  const loanState = compared((sheet) => (sheet.situation?.open_loan ? 'oui' : 'non'))
+  const serviceState = compared((sheet) => (sheet.situation?.open_service ? 'oui' : 'non'))
+  const auText = compared((sheet) => sheet.au || '')
+  const quiet = 'text-[11px] text-text-muted cursor-not-allowed'
+  const situation = part === 'all' || part === 'situation' ? (
+      <section className="border-t border-border pt-4">
+        <h3 className="text-[11px] font-bold uppercase tracking-wide text-text-muted mb-2">Situation</h3>
+        <div className="grid grid-cols-2 gap-3">
+          {facts.map(([label, value]) => <Fact key={label} label={label} value={value} />)}
+        </div>
+      </section>
+  ) : null
+  const folded = part === 'all' || part === 'folded' ? (
+    <>
+      <FoldedSection title="Prêts / Mouvements" summary={movementText && movementText !== DIFFERENT ? movementText : ''}>
+        {movementText && movementText !== DIFFERENT ? <p className="text-xs text-text-muted mt-2">{movementText}</p> : null}
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+          {loanState !== 'oui' ? <button type="button" className={quiet} disabled>Prêter</button> : null}
+          {loanState !== 'non' ? <button type="button" className={quiet} disabled>Enregistrer un retour</button> : null}
+          <button type="button" className={quiet} disabled>Transférer</button>
+          {auText === '' || auText === DIFFERENT ? <button type="button" className={quiet} disabled>Fin de vie</button> : null}
+        </div>
+        <div className="mt-3">
+          <span className="text-[11px] font-bold uppercase tracking-wide text-text-muted">Historique des mouvements</span>
+          <p className="text-xs text-text-muted mt-2">Aucune ligne enregistrée.</p>
+        </div>
+      </FoldedSection>
+      <FoldedSection title="SAV / Maintenance" summary={serviceText && serviceText !== DIFFERENT ? serviceText : ''}>
+        {serviceText && serviceText !== DIFFERENT ? <p className="text-xs text-text-muted mt-2">{serviceText}</p> : null}
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+          {serviceState !== 'oui' ? (
+            <>
+              <button type="button" className={quiet} disabled>Envoyer en SAV</button>
+              <button type="button" className={quiet} disabled>Maintenance</button>
+              <button type="button" className={quiet} disabled>Réparation</button>
+            </>
+          ) : (
+            <button type="button" className={quiet} disabled>Clôturer</button>
+          )}
+          {serviceState === DIFFERENT ? <button type="button" className={quiet} disabled>Clôturer</button> : null}
+        </div>
+        <div className="mt-3">
+          <span className="text-[11px] font-bold uppercase tracking-wide text-text-muted">Historique SAV / maintenance</span>
+          <p className="text-xs text-text-muted mt-2">Aucune ligne enregistrée.</p>
+        </div>
+      </FoldedSection>
+    </>
+  ) : null
+  return (
+    <>
+      {situation}
+      {folded}
     </>
   )
 }

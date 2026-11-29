@@ -356,7 +356,7 @@ def test_blank_due_date_is_computed(db_path):
     assert recomputed.performed_on == "2026-10-15"
 
 
-def test_saving_rule_months_fills_open_echeances_and_keeps_forced_dates(db_path):
+def test_saving_rule_months_keeps_recorded_due_dates(db_path):
     equipment = EquipmentRepository().create(EquipmentCreateSchema(code="CMP", label="Comparateur"))
     plan = MetrologyPlanRepository().create(equipment.uid, MetrologyPlanCreateSchema(
         control_type="Étalonnage",
@@ -381,16 +381,23 @@ def test_saving_rule_months_fills_open_echeances_and_keeps_forced_dates(db_path)
 
     refreshed = MetrologyRepository().get(open_operation.uid)
     kept = MetrologyRepository().get(forced.uid)
-    assert refreshed.valid_until == "2026-07-08"
+    assert refreshed.valid_until is None
     assert refreshed.due_date_overridden is False
     assert kept.valid_until == "2030-01-01"
     assert kept.due_date_overridden is True
 
     MetrologyPlanRepository().update(plan.uid, MetrologyPlanUpdateSchema(periodicity_months=24))
-    moved = MetrologyRepository().get(open_operation.uid)
+    still_open = MetrologyRepository().get(open_operation.uid)
     still_forced = MetrologyRepository().get(forced.uid)
-    assert moved.valid_until == "2027-07-08"
+    assert still_open.valid_until is None
     assert still_forced.valid_until == "2030-01-01"
+    following = MetrologyRepository().create(MetrologyCreateSchema(
+        equipment_id=equipment.uid,
+        control_type="Étalonnage",
+        metrology_plan_id=plan.uid,
+        performed_on="2026-10-15",
+    ))
+    assert following.valid_until == "2028-10-15"
 
 
 def test_historical_attachment_stays_unambiguous(db_path):

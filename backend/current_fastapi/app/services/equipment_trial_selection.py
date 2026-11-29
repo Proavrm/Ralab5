@@ -16,6 +16,7 @@ from app.services.equipment_usability import (
     summarize_status_rows,
 )
 from app.services.lab_geo_catalog import normalize_labo_code
+from app.services.equipment_control_nature import control_nature
 from app.services.metrology_control_compatibility import FAMILY_CALIBRATION, control_family
 from app.services.metrology_frequency import fold_text
 from app.services.metrology_status import list_status
@@ -73,6 +74,19 @@ ROLES = {
     "plaque_dynamique": {
         "types": ("dynaplaque",),
         "terms": ("dynaplaque",),
+    },
+    # La plaque dynamique légère (PDL) reste hors de ce rôle.
+    "plaque_statique": {
+        "types": ("plaque de portance", "plaque de chargement"),
+        "terms": ("plaque de portance", "plaque de chargement"),
+    },
+    "westergaard": {
+        "types": ("westergaard",),
+        "terms": ("westergaard",),
+    },
+    "macrotexture": {
+        "types": ("macrotexture", "essai a la tache"),
+        "terms": ("macrotexture", "tache de sable", "billes de verre"),
     },
     "tamis_toile": {
         "types": ("tamis toile metallique",),
@@ -218,8 +232,10 @@ def _summary(code: str, label: str, verdict: str, warnings: list[str], blocking:
 
 
 def _rule_snapshot(rule: dict) -> dict:
+    control_type = rule.get("control_type") or ""
     return {
-        "control_type": rule.get("control_type") or "",
+        "control_type": control_type,
+        "nature": control_nature(control_type),
         "mode": rule.get("mode") or "",
         "situation": rule.get("metrology_situation") or "",
         "last_performed_on": rule.get("last_performed_on"),
@@ -229,9 +245,18 @@ def _rule_snapshot(rule: dict) -> dict:
     }
 
 
-def list_candidates(conn, role: str, on_date: date | None = None, labo_code: str | None = None) -> list[dict]:
+def list_candidates(
+    conn,
+    role: str,
+    on_date: date | None = None,
+    labo_code: str | None = None,
+    evaluation_scope: str | None = None,
+) -> list[dict]:
     if role not in ROLES:
         raise ValueError("Rôle matériel inconnu.")
+    scope = _blank(evaluation_scope).lower()
+    if scope and scope not in {"reelle", "previsionnelle", "non_datee"}:
+        raise ValueError("Portée d'évaluation inconnue.")
     required_labo = normalize_labo_code(labo_code)
     if not required_labo:
         raise ValueError("Laboratoire d'essai requis.")
@@ -301,6 +326,7 @@ def list_candidates(conn, role: str, on_date: date | None = None, labo_code: str
             "valid_until": usability["valid_until"],
             "days_until_due": usability["days_until_due"],
             "assessed_on": assessed.isoformat(),
+            **({"evaluation_scope": scope} if scope else {}),
             "blocking_reasons": list(usability["blocking_reasons"]),
             "warnings": list(usability["warnings"]),
             "required_before_use_checks": list(before_use.get(int(equipment["id"]), [])),

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueries, useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
 import Input, { Select, Textarea } from '@/components/ui/Input'
 import Modal from '@/components/ui/Modal'
 import { qualiteApi } from '@/services/api'
 import MetrologyCheckDialog from './MetrologyCheckDialog'
 import { stagedFrequencyLines } from './stagedFrequency'
+import { collectivePlans, commonPlanTrace, planRemovalChoice, planTraceText } from './equipmentBulk'
 
 const CONTROL_TYPES = ['Étalonnage', 'Vérification', 'Vérification interne', 'Vérification intermédiaire', 'Contrôle interne', 'Maintenance préventive']
 const MODES = ['Interne', 'Externe', 'Mixte']
@@ -18,6 +19,26 @@ const EMPTY = {
   default_provider: '',
   intermediate_check: false,
   intermediate_description: '',
+}
+
+function PlanDates({ plans, trace }) {
+  const text = planTraceText(trace || commonPlanTrace(plans))
+  if (!text) return null
+  return <div className="text-[11px] text-text-muted mt-1">{text}</div>
+}
+
+function PlanRemovalButton({ plan, planIds = null, choice, pending, onRemove }) {
+  const deactivate = choice?.action === 'deactivate'
+  return (
+    <button
+      type="button"
+      className={`text-[11px] hover:underline disabled:cursor-wait disabled:no-underline ${deactivate ? 'text-text-muted' : 'text-danger'}`}
+      disabled={!choice?.ready || pending}
+      onClick={() => onRemove(plan, planIds)}
+    >
+      {choice?.label || 'Supprimer'}
+    </button>
+  )
 }
 
 function Field({ label, children }) {
@@ -38,6 +59,39 @@ function foldType(value) {
     .trim()
 }
 
+function planReviewLines(review) {
+  if (!review) return []
+  const lines = []
+  if (review.created?.length) {
+    lines.push(`${review.created.length} sans cette règle : création. ${review.created.map((item) => item.code).join(', ')}`)
+  }
+  if (review.unchanged?.length) {
+    lines.push(`${review.unchanged.length} déjà identique : aucune modification.`)
+  }
+  if (review.changes?.length) {
+    lines.push('Une règle différente existe déjà :')
+    review.changes.forEach((item) => lines.push(`${item.code} : ${item.summary}`))
+  }
+  if (review.alternatives?.length) {
+    lines.push('Plusieurs règles différentes existent déjà. Aucune n’est modifiée sans être désignée.')
+    review.alternatives.forEach((item) => lines.push(`${item.code} : ${item.plans.length} règles`))
+  }
+  if (review.inapplicable?.length) {
+    lines.push(`Référentiel non applicable : ${review.inapplicable.map((item) => item.code).join(', ')}`)
+  }
+  return lines
+}
+
+function PlanReview({ review }) {
+  const lines = planReviewLines(review)
+  if (!lines.length) return null
+  return (
+    <div className="mt-3 max-h-40 overflow-auto rounded border border-border px-3 py-2 text-xs">
+      {lines.map((line) => <p key={line} className="py-0.5">{line}</p>)}
+    </div>
+  )
+}
+
 function sameApparatusFamily(ruleType, equipmentType) {
   const ruleName = foldType(ruleType)
   const typeName = foldType(equipmentType)
@@ -49,7 +103,7 @@ function sameApparatusFamily(ruleType, equipmentType) {
   return ruleHead === typeHead || ruleHead.startsWith(typeHead) || typeHead.startsWith(ruleHead)
 }
 
-export default function MetrologyPlan({ equipmentId, equipmentType = '', suggestedType = '', history = [], initialSessionId = null }) {
+export default function MetrologyPlan({ equipmentId, equipmentIds = null, equipmentCodes = null, equipmentType = '', suggestedType = '', history = [], initialSessionId = null }) {
   const qc = useQueryClient()
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState(EMPTY)
@@ -61,16 +115,34 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
   const [phaseReason, setPhaseReason] = useState('')
   const [phaseError, setPhaseError] = useState('')
   const [resumeId, setResumeId] = useState(initialSessionId)
+  const [planReview, setPlanReview] = useState(null)
+  const [planError, setPlanError] = useState('')
+  const [referenceReview, setReferenceReview] = useState(null)
+  const [referenceError, setReferenceError] = useState('')
 
   useEffect(() => {
     if (initialSessionId) setResumeId(initialSessionId)
   }, [initialSessionId])
 
+  const multiple = Array.isArray(equipmentIds) && equipmentIds.length > 1
   const { data: plans = [] } = useQuery({
     queryKey: ['qualite-metro-plans', equipmentId],
     queryFn: () => qualiteApi.metrologyPlans.list(equipmentId),
-    enabled: !!equipmentId,
+    enabled: !!equipmentId && !multiple,
   })
+  const selectionPlanQueries = useQueries({
+    queries: (multiple ? equipmentIds : []).map((id) => ({
+      queryKey: ['qualite-metro-plans', id],
+      queryFn: () => qualiteApi.metrologyPlans.list(id),
+      enabled: multiple && !!id,
+    })),
+  })
+  const selectionPlanCards = multiple
+    ? collectivePlans(equipmentIds.map((id, index) => ({
+      code: equipmentCodes?.[index] || String(id),
+      plans: selectionPlanQueries[index]?.data || [],
+    })))
+    : []
 
   const { data: sessions = [] } = useQuery({
     queryKey: ['metrology-checks', equipmentId],
@@ -81,22 +153,46 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
 
   const activePlans = plans.filter((plan) => plan.active)
   const inactivePlans = plans.filter((plan) => !plan.active)
+  const watchedPlanIds = (multiple
+    ? selectionPlanCards.flatMap((card) => card.planIds || [])
+    : activePlans.map((plan) => plan.uid)
+  ).map((planId) => Number(planId)).filter(Boolean)
+  const dependencyQuery = useQuery({
+    queryKey: ['metrology-plan-dependencies', watchedPlanIds.join(',')],
+    queryFn: () => qualiteApi.metrologyPlans.dependencies(watchedPlanIds),
+    enabled: watchedPlanIds.length > 0,
+  })
 
   function refresh() {
-    qc.invalidateQueries({ queryKey: ['qualite-metro-plans', equipmentId] })
+    if (multiple) qc.invalidateQueries({ queryKey: ['qualite-metro-plans'] })
+    else qc.invalidateQueries({ queryKey: ['qualite-metro-plans', equipmentId] })
+    qc.invalidateQueries({ queryKey: ['metrology-plan-dependencies'] })
     qc.invalidateQueries({ queryKey: ['qualite-metrology-status'] })
     qc.invalidateQueries({ queryKey: ['qualite-equipment'] })
+    qc.invalidateQueries({ queryKey: ['metrology-checks'] })
   }
 
   const saveMut = useMutation({
-    mutationFn: (payload) => (
-      editing?.uid
-        ? qualiteApi.metrologyPlans.update(editing.uid, payload)
-        : qualiteApi.metrologyPlans.create(equipmentId, payload)
-    ),
-    onSuccess: () => {
+    mutationFn: async ({ payload, action, planIds }) => qualiteApi.metrologyPlans.applySelection({
+      equipment_ids: multiple ? equipmentIds : [equipmentId],
+      confirm: action === 'update',
+      action: action || null,
+      plan_ids: planIds || [],
+      plan: payload,
+    }),
+    onSuccess: (result) => {
+      if (result?.needs_confirmation) {
+        setPlanReview(result)
+        setPlanError('')
+        return
+      }
+      setPlanReview(null)
+      setPlanError('')
       setEditing(null)
       refresh()
+    },
+    onError: (error) => {
+      setPlanError(error.message || 'Enregistrement impossible.')
     },
   })
 
@@ -114,13 +210,8 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
     onError: (error) => setPhaseError(error.message || 'Changement de phase impossible'),
   })
 
-  const deactivateMut = useMutation({
-    mutationFn: (planId) => qualiteApi.metrologyPlans.update(planId, { active: false }),
-    onSuccess: refresh,
-  })
-
-  const deleteMut = useMutation({
-    mutationFn: (planId) => qualiteApi.metrologyPlans.delete(planId),
+  const removalMut = useMutation({
+    mutationFn: ({ planIds, action }) => qualiteApi.metrologyPlans.remove(planIds, action),
     onSuccess: refresh,
     onError: (error) => window.alert(error.message || 'Suppression impossible'),
   })
@@ -131,13 +222,25 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
   })
 
   const applyMut = useMutation({
-    mutationFn: (referenceId) => qualiteApi.metrologyPlans.applyReference(equipmentId, referenceId),
-    onSuccess: () => {
+    mutationFn: ({ referenceId, action }) => qualiteApi.metrologyPlans.applySelection({
+      equipment_ids: multiple ? equipmentIds : [equipmentId],
+      reference_rule_id: Number(referenceId),
+      confirm: action === 'update',
+      action: action || null,
+    }),
+    onSuccess: (result) => {
+      if (result?.needs_confirmation) {
+        setReferenceReview(result)
+        setReferenceError('')
+        return
+      }
+      setReferenceReview(null)
+      setReferenceError('')
       setPicking(false)
       setChosenId('')
       refresh()
     },
-    onError: (error) => window.alert(error.message || 'Application impossible'),
+    onError: (error) => setReferenceError(error.message || 'Application impossible'),
   })
 
   const matchType = equipmentType || suggestedType
@@ -147,10 +250,20 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
 
   function openCreate() {
     setForm(EMPTY)
+    setPlanReview(null)
+    setPlanError('')
     setEditing({})
   }
 
-  function openEdit(plan) {
+  function changeForm(patch) {
+    setPlanReview(null)
+    setPlanError('')
+    setForm((current) => ({ ...current, ...patch }))
+  }
+
+  function openEdit(plan, planIds = null) {
+    setPlanReview(null)
+    setPlanError('')
     setForm({
       control_type: plan.control_type || 'Étalonnage',
       periodicity_months: plan.periodicity_months ?? '',
@@ -160,11 +273,33 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
       intermediate_check: Boolean(plan.intermediate_check),
       intermediate_description: plan.intermediate_description || '',
     })
-    setEditing(plan)
+    setEditing(planIds ? { ...plan, planIds } : plan)
   }
 
   function historyCount(planId) {
     return history.filter((row) => Number(row.metrology_plan_id) === Number(planId)).length
+  }
+
+  function removalFor(planIds) {
+    const targets = (planIds || []).map((planId) => Number(planId))
+    const rows = (dependencyQuery.data?.plans || []).filter((row) => targets.includes(Number(row.plan_id)))
+    const ready = dependencyQuery.isSuccess && rows.length === targets.length
+    if (ready) {
+      return {
+        ready: true,
+        ...planRemovalChoice({
+          operations: rows.reduce((sum, row) => sum + Number(row.operations || 0), 0),
+          sessions: rows.reduce((sum, row) => sum + Number(row.sessions || 0), 0),
+          openSessions: rows.reduce((sum, row) => sum + Number(row.open_sessions || 0), 0),
+          planCount: targets.length,
+        }),
+      }
+    }
+    const operations = targets.reduce((sum, planId) => sum + historyCount(planId), 0)
+    return {
+      ready: dependencyQuery.isError || !targets.length,
+      ...planRemovalChoice({ operations, sessions: 0, planCount: targets.length }),
+    }
   }
 
   function payloadFromForm() {
@@ -180,17 +315,17 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
     }
   }
 
-  function askRemove(plan) {
-    const linked = historyCount(plan.uid)
-    if (linked > 0) {
-      const ok = window.confirm(
-        `Cette règle a ${linked} opération(s) dans l'historique. L'historique est conservé. Désactiver la règle ?`,
-      )
-      if (ok) deactivateMut.mutate(plan.uid)
+  function askRemove(plan, planIds = null) {
+    const targets = planIds?.length ? planIds : [plan.uid]
+    const choice = removalFor(targets)
+    if (!choice.ready || removalMut.isPending) return
+    if (choice.action === 'deactivate') {
+      const ok = window.confirm(choice.confirm)
+      if (ok) removalMut.mutate({ planIds: targets, action: 'deactivate' })
       return
     }
     const ok = window.confirm(`Supprimer la règle « ${plan.control_type} » ? L'historique n'est pas concerné.`)
-    if (ok) deleteMut.mutate(plan.uid)
+    if (ok) removalMut.mutate({ planIds: targets, action: 'delete' })
   }
 
   return (
@@ -198,13 +333,46 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
       <div className="flex items-center justify-between gap-2 mb-2">
         <h3 className="text-[11px] font-bold uppercase tracking-wide text-text-muted">Plan métrologique</h3>
         <div className="flex gap-2">
-          <Button size="sm" onClick={() => { setChosenId(''); setPicking(true) }}>
+          <Button size="sm" onClick={() => { setChosenId(''); setReferenceReview(null); setReferenceError(''); setPicking(true) }}>
             {preferred.length > 0 ? `Référentiel (${preferred.length})` : 'Ajouter depuis le référentiel'}
           </Button>
           <Button size="sm" onClick={openCreate}>Ajouter une règle</Button>
         </div>
       </div>
-      {activePlans.length === 0 ? (
+      {multiple ? (
+        selectionPlanCards.length === 0 ? (
+          <p className="text-xs text-text-muted">Aucune règle active.</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {selectionPlanCards.filter((card) => card.same && card.plan).map((card) => (
+              <div key={card.control_type} className="rounded border border-border px-3 py-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold">{card.plan.control_type}</div>
+                    <div className="text-xs text-text-muted mt-0.5">
+                      {card.plan.frequency_text || (card.plan.periodicity_months ? `${card.plan.periodicity_months} mois` : 'Périodicité non définie')}
+                      {card.plan.mode ? ` · ${card.plan.mode}` : ''}
+                    </div>
+                    <div className="text-xs mt-1">{card.plan.default_provider || 'Prestataire non indiqué'}</div>
+                    <div className="text-xs text-text-muted">{card.plan.reference || card.plan.metrology_reference || card.plan.procedure_reference || 'Référence non indiquée'}</div>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    {/vérification|contrôle interne/i.test(card.plan.control_type) ? (
+                      <button type="button" className="text-[11px] text-text-muted cursor-not-allowed" disabled>Réaliser la vérification</button>
+                    ) : null}
+                    {card.plan.frequency_mode === 'staged_calendar' ? (
+                      <button type="button" className="text-[11px] text-text-muted cursor-not-allowed" disabled>Modifier la phase de périodicité</button>
+                    ) : null}
+                    <button type="button" className="text-[11px] text-nge hover:underline" onClick={() => openEdit(card.plan, card.planIds)}>Modifier</button>
+                    <PlanRemovalButton plan={card.plan} planIds={card.planIds} choice={removalFor(card.planIds)} pending={removalMut.isPending} onRemove={askRemove} />
+                  </div>
+                </div>
+                <PlanDates trace={card.trace} />
+              </div>
+            ))}
+          </div>
+        )
+      ) : activePlans.length === 0 ? (
         <p className="text-xs text-text-muted">Aucune règle active.</p>
       ) : (
         <div className="flex flex-col gap-2">
@@ -263,24 +431,21 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
                     </button>
                   ) : null}
                   <button type="button" className="text-[11px] text-nge hover:underline" onClick={() => openEdit(plan)}>Modifier</button>
-                  {historyCount(plan.uid) > 0 ? (
-                    <button type="button" className="text-[11px] text-text-muted hover:underline" onClick={() => askRemove(plan)}>Désactiver</button>
-                  ) : (
-                    <button type="button" className="text-[11px] text-danger hover:underline" onClick={() => askRemove(plan)}>Supprimer</button>
-                  )}
+                  <PlanRemovalButton plan={plan} choice={removalFor([plan.uid])} pending={removalMut.isPending} onRemove={askRemove} />
                 </div>
               </div>
+              <PlanDates plans={[plan]} />
             </div>
           ))}
         </div>
       )}
-      {inactivePlans.length > 0 && (
+      {!multiple && inactivePlans.length > 0 && (
         <div className="mt-3">
           <div className="text-[10px] uppercase tracking-wide text-text-muted mb-1">Règles inactives</div>
           {inactivePlans.map((plan) => (
             <div key={plan.uid} className="text-xs text-text-muted py-1 flex justify-between gap-2">
               <span>{plan.control_type} · {plan.periodicity_months ? `${plan.periodicity_months} mois` : 'sans périodicité'}</span>
-              <button type="button" className="text-nge hover:underline" onClick={() => qualiteApi.metrologyPlans.update(plan.uid, { active: true }).then(refresh)}>
+              <button type="button" className="text-nge hover:underline" onClick={() => qualiteApi.metrologyPlans.update(plan.uid, { active: true }).then(refresh).catch((error) => window.alert(error.message || 'Réactivation impossible'))}>
                 Réactiver
               </button>
             </div>
@@ -291,52 +456,73 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
       <Modal open={!!editing} onClose={() => setEditing(null)} title={editing?.uid ? 'Modifier la règle' : 'Nouvelle règle'} size="lg">
         <div className="grid grid-cols-2 gap-3">
           <Field label="Type de contrôle">
-            <Select value={form.control_type} onChange={(event) => setForm({ ...form, control_type: event.target.value })} className="w-full">
+            <Select value={form.control_type} onChange={(event) => changeForm({ control_type: event.target.value })} className="w-full">
               {CONTROL_TYPES.map((type) => <option key={type}>{type}</option>)}
             </Select>
           </Field>
           <Field label="Périodicité (mois)">
-            <Input type="number" min="1" value={form.periodicity_months} onChange={(event) => setForm({ ...form, periodicity_months: event.target.value })} />
+            <Input type="number" min="1" value={form.periodicity_months} onChange={(event) => changeForm({ periodicity_months: event.target.value })} />
           </Field>
           <Field label="Mode">
-            <Select value={form.mode} onChange={(event) => setForm({ ...form, mode: event.target.value })} className="w-full">
+            <Select value={form.mode} onChange={(event) => changeForm({ mode: event.target.value })} className="w-full">
               <option value="">—</option>
               {MODES.map((mode) => <option key={mode}>{mode}</option>)}
             </Select>
           </Field>
           <Field label="Prestataire habituel">
-            <Input value={form.default_provider} onChange={(event) => setForm({ ...form, default_provider: event.target.value })} />
+            <Input value={form.default_provider} onChange={(event) => changeForm({ default_provider: event.target.value })} />
           </Field>
           <div className="col-span-2">
             <Field label="Référence / procédure">
-              <Input value={form.reference} onChange={(event) => setForm({ ...form, reference: event.target.value })} />
+              <Input value={form.reference} onChange={(event) => changeForm({ reference: event.target.value })} />
             </Field>
           </div>
           <label className="col-span-2 flex items-center gap-2 text-sm">
             <input
               type="checkbox"
               checked={Boolean(form.intermediate_check)}
-              onChange={(event) => setForm({ ...form, intermediate_check: event.target.checked })}
+              onChange={(event) => changeForm({ intermediate_check: event.target.checked })}
             />
             Vérification intermédiaire
           </label>
           {form.intermediate_check && (
             <div className="col-span-2">
               <Field label="Description de la vérification intermédiaire">
-                <Textarea value={form.intermediate_description} onChange={(event) => setForm({ ...form, intermediate_description: event.target.value })} />
+                <Textarea value={form.intermediate_description} onChange={(event) => changeForm({ intermediate_description: event.target.value })} />
               </Field>
             </div>
           )}
         </div>
+        <PlanReview review={planReview} />
+        {planError ? <p className="text-xs text-danger mt-3">{planError}</p> : null}
         <div className="flex justify-end gap-2 pt-4">
-          <Button onClick={() => setEditing(null)}>Annuler</Button>
-          <Button variant="primary" disabled={!form.control_type || saveMut.isPending} onClick={() => saveMut.mutate(payloadFromForm())}>
-            {saveMut.isPending ? '…' : 'Enregistrer'}
-          </Button>
+          <Button onClick={() => { setPlanReview(null); setPlanError(''); setEditing(null) }}>Annuler</Button>
+          {planReview?.changes?.length && !planReview?.alternatives?.length ? (
+            <Button variant="primary" disabled={saveMut.isPending} onClick={() => saveMut.mutate({ payload: payloadFromForm(), action: 'update' })}>
+              {saveMut.isPending ? '…' : 'Modifier la règle existante'}
+            </Button>
+          ) : null}
+          {planReview?.changes?.length || planReview?.alternatives?.length ? (
+            <Button variant="primary" disabled={saveMut.isPending} onClick={() => saveMut.mutate({ payload: payloadFromForm(), action: 'add' })}>
+              {saveMut.isPending ? '…' : 'Ajouter une nouvelle règle'}
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              disabled={!form.control_type || saveMut.isPending}
+              onClick={() => saveMut.mutate({
+                payload: payloadFromForm(),
+                action: planReview ? 'update' : null,
+                planIds: editing?.planIds?.length ? editing.planIds : (editing?.uid ? [editing.uid] : []),
+              })}
+            >
+              {saveMut.isPending ? '…' : planReview ? 'Confirmer' : 'Enregistrer'}
+            </Button>
+          )}
         </div>
       </Modal>
 
-      {openSessions.length > 0 ? (
+      {!multiple && openSessions.length > 0 ? (
         <div className="mb-3 rounded border border-border px-3 py-2">
           <div className="text-[10px] uppercase tracking-wide text-text-muted mb-1">Vérifications en cours</div>
           {openSessions.map((item) => (
@@ -385,12 +571,12 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
         sessionId={resumeId}
       />
 
-      <Modal open={picking} onClose={() => setPicking(false)} title="Ajouter depuis le référentiel" size="lg">
+      <Modal open={picking} onClose={() => { setReferenceReview(null); setReferenceError(''); setPicking(false) }} title="Ajouter depuis le référentiel" size="lg">
         <p className="text-xs text-text-muted mb-3">
           La règle choisie est copiée dans le plan de cet équipement. Une modification ultérieure du référentiel ne change pas ce plan.
         </p>
         <Field label="Règle">
-          <Select value={chosenId} onChange={(event) => setChosenId(event.target.value)} className="w-full">
+          <Select value={chosenId} onChange={(event) => { setReferenceReview(null); setReferenceError(''); setChosenId(event.target.value) }} className="w-full">
             <option value="">Choisir…</option>
             {preferred.length > 0 && (
               <optgroup label={equipmentType || `Suggestion : ${suggestedType}`}>
@@ -418,11 +604,24 @@ export default function MetrologyPlan({ equipmentId, equipmentType = '', suggest
             <dt className="text-text-muted">Consignes</dt><dd>{chosen.usage_instructions || '—'}</dd>
           </dl>
         ) : null}
+        <PlanReview review={referenceReview} />
+        {referenceError ? <p className="text-xs text-danger mt-3">{referenceError}</p> : null}
         <div className="flex justify-end gap-2 pt-4">
-          <Button onClick={() => setPicking(false)}>Annuler</Button>
-          <Button variant="primary" disabled={!chosen || applyMut.isPending} onClick={() => applyMut.mutate(chosen.uid)}>
-            Appliquer
-          </Button>
+          <Button onClick={() => { setReferenceReview(null); setReferenceError(''); setPicking(false) }}>Annuler</Button>
+          {referenceReview?.changes?.length && !referenceReview?.alternatives?.length ? (
+            <Button variant="primary" disabled={applyMut.isPending} onClick={() => applyMut.mutate({ referenceId: chosen.uid, action: 'update' })}>
+              {applyMut.isPending ? '…' : 'Modifier la règle existante'}
+            </Button>
+          ) : null}
+          {referenceReview?.changes?.length || referenceReview?.alternatives?.length ? (
+            <Button variant="primary" disabled={applyMut.isPending} onClick={() => applyMut.mutate({ referenceId: chosen.uid, action: 'add' })}>
+              {applyMut.isPending ? '…' : 'Ajouter une nouvelle règle'}
+            </Button>
+          ) : (
+            <Button variant="primary" disabled={!chosen || applyMut.isPending} onClick={() => applyMut.mutate({ referenceId: chosen.uid, action: referenceReview ? 'update' : null })}>
+              {applyMut.isPending ? '…' : referenceReview ? 'Confirmer' : 'Appliquer'}
+            </Button>
+          )}
         </div>
       </Modal>
     </section>

@@ -187,10 +187,11 @@ function procedureLabel(state) {
   return 'À créer'
 }
 
-const NORMES_RETURN = '/qualite?tab=standards'
+const NORMES_RETURN = '/qualite/normes?tab=standards'
 const TERRAIN_BLANK_PATHS = {
   PL: '/modeles/pl',
   PLD: '/modeles/pld',
+  WES: '/modeles/wes',
   DF: '/modeles/df',
   DE: '/modeles/de/new',
   PMT: '/modeles/pmt?vierge=1',

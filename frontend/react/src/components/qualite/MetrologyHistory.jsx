@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueries, useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
 import { Select } from '@/components/ui/Input'
 import { fetchAuthorizedStorageBlobUrl, qualiteApi } from '@/services/api'
@@ -81,38 +81,163 @@ function OperationDocuments({ operationId }) {
   )
 }
 
-export default function MetrologyHistory({ equipmentId, equipment = null, operations = [] }) {
+function SharedOperationDocuments({ shared }) {
+  const qc = useQueryClient()
+  const [kind, setKind] = useState('certificat')
+  const uploadMut = useMutation({
+    mutationFn: (file) => {
+      const form = new FormData()
+      form.append('file', file)
+      form.append('ids', shared.equipmentIds.join(','))
+      form.append('operation_ids', shared.operationIds.join(','))
+      form.append('mode', 'attach')
+      form.append('control_type', shared.controlType)
+      form.append('document_kind', kind)
+      return qualiteApi.equipment.shareDocument(form)
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['qualite-shared-documents'] })
+      qc.invalidateQueries({ queryKey: ['qualite-metro-docs'] })
+    },
+  })
+  const removeMut = useMutation({
+    mutationFn: (shareToken) => qualiteApi.equipment.removeSharedDocument({
+      ids: shared.equipmentIds,
+      share_token: shareToken,
+    }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['qualite-shared-documents'] })
+      qc.invalidateQueries({ queryKey: ['qualite-metro-docs'] })
+    },
+  })
+  const canAttach = Boolean(shared.controlType && shared.operationIds?.length)
+  return (
+    <div className="mt-2 flex flex-col gap-1">
+      {(shared.documents || []).map((document) => (
+        <div key={document.share_token} className="flex items-center gap-2 text-[11px]">
+          <span className="truncate flex-1">{document.file_name || 'Document'}</span>
+          <button type="button" className="text-nge hover:underline" onClick={() => openStoredFile(document.stored_path)}>Voir</button>
+          <button type="button" className="text-nge hover:underline" onClick={() => openStoredFile(document.stored_path, document.file_name || 'document')}>Télécharger</button>
+          <button
+            type="button"
+            className="text-danger hover:underline"
+            disabled={removeMut.isPending}
+            onClick={() => {
+              if (window.confirm(`Retirer « ${document.file_name || 'ce document'} » des matériels sélectionnés ? Les opérations et les autres copies restent.`)) {
+                removeMut.mutate(document.share_token)
+              }
+            }}
+          >
+            Supprimer
+          </button>
+        </div>
+      ))}
+      <div className="flex items-center gap-2 mt-1">
+        <Select value={kind} onChange={(event) => setKind(event.target.value)} className="text-xs py-1" disabled={!canAttach}>
+          {DOCUMENT_KINDS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </Select>
+        <label className={`text-[11px] ${canAttach ? 'text-nge cursor-pointer hover:underline' : 'text-text-muted cursor-not-allowed'}`}>
+          {uploadMut.isPending ? 'Envoi…' : '+ Ajouter un certificat'}
+          <input
+            type="file"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+            className="hidden"
+            disabled={!canAttach || uploadMut.isPending}
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (file) uploadMut.mutate(file)
+            }}
+          />
+        </label>
+        {uploadMut.isError ? <span className="text-[11px] text-danger">{uploadMut.error.message}</span> : null}
+        {removeMut.isError ? <span className="text-[11px] text-danger">{removeMut.error.message}</span> : null}
+      </div>
+    </div>
+  )
+}
+
+function collectiveHistoryRows(documents, equipmentIds) {
+  const groups = new Map()
+  for (const document of documents || []) {
+    const operationIds = (document.operation_ids || []).map((id) => Number(id)).filter((id) => id > 0)
+    const key = operationIds.slice().sort((left, right) => left - right).join(',')
+    if (!groups.has(key)) {
+      groups.set(key, {
+        uid: key || document.share_token,
+        control_type: document.control_type || '',
+        performed_on: document.performed_on || '',
+        status: document.status || '',
+        valid_until: document.valid_until || '',
+        reference: document.reference || '',
+        provider: document.provider || '',
+        notes: document.notes || '',
+        shared: {
+          equipmentIds,
+          operationIds,
+          controlType: document.control_type || '',
+          documents: [],
+        },
+      })
+    }
+    groups.get(key).shared.documents.push(document)
+  }
+  return [...groups.values()]
+}
+
+export default function MetrologyHistory({ equipmentId, equipment = null, operations = [], entries = null, sharedDocuments = null, equipmentIds = null }) {
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [constatSession, setConstatSession] = useState(null)
   const [editing, setEditing] = useState(null)
   const [editError, setEditError] = useState('')
   const [filter, setFilter] = useState('Tous')
+  const collective = Array.isArray(sharedDocuments)
+  const listed = collective
+    ? collectiveHistoryRows(sharedDocuments, equipmentIds || [])
+    : Array.isArray(entries)
+    ? entries.map((entry) => ({
+      ...entry.operation,
+      equipmentCode: entry.code,
+      sourceEquipmentId: entry.equipmentId,
+      sourceStatus: entry.status || '',
+    }))
+    : operations
   const { data: sessions = [] } = useQuery({
     queryKey: ['metrology-checks', equipmentId],
     queryFn: () => qualiteApi.metrologyChecks.list(equipmentId),
-    enabled: open && !!equipmentId,
+    enabled: open && !!equipmentId && !Array.isArray(entries),
   })
-  const sessionByOperation = new Map(
-    sessions.filter((item) => item.operation_id).map((item) => [Number(item.operation_id), item]),
-  )
-  const visible = filter === 'Tous' ? operations : operations.filter((row) => row.control_type === filter)
+  const selectionSessionQueries = useQueries({
+    queries: (Array.isArray(entries) ? [...new Set(entries.map((entry) => entry.equipmentId).filter(Boolean))] : []).map((id) => ({
+      queryKey: ['metrology-checks', id],
+      queryFn: () => qualiteApi.metrologyChecks.list(id),
+      enabled: open,
+    })),
+  })
+  const sessionByOperation = new Map()
+  for (const item of [...sessions, ...selectionSessionQueries.flatMap((query) => query.data || [])]) {
+    if (item.operation_id) sessionByOperation.set(Number(item.operation_id), item)
+  }
+  const visible = filter === 'Tous' ? listed : listed.filter((row) => row.control_type === filter)
+  const targetEquipmentId = editing?.sourceEquipmentId || equipmentId
+  const targetStatus = editing?.sourceStatus || equipment?.status
   const updateMut = useMutation({
     mutationFn: async (payload) => {
       const nextStatus = payload.equipment_status
       const operation = { ...payload }
       delete operation.equipment_status
-      if (nextStatus && nextStatus !== equipment?.status) {
+      if (nextStatus && nextStatus !== targetStatus) {
         const now = new Date()
         const onDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-        await qualiteApi.equipment.changeState(equipmentId, { on_date: onDate, status: nextStatus })
+        await qualiteApi.equipment.changeState(targetEquipmentId, { on_date: onDate, status: nextStatus })
       }
       return qualiteApi.metrology.update(editing.uid, operation)
     },
     onSuccess: () => {
       setEditing(null)
       setEditError('')
-      qc.invalidateQueries({ queryKey: ['qualite-metro-eq', equipmentId] })
+      qc.invalidateQueries({ queryKey: ['qualite-metro-eq', targetEquipmentId] })
       qc.invalidateQueries({ queryKey: ['qualite-metrology-status'] })
       qc.invalidateQueries({ queryKey: ['qualite-equipment'] })
       qc.invalidateQueries({ queryKey: ['qualite-stats'] })
@@ -122,7 +247,7 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
   const deleteMut = useMutation({
     mutationFn: (operationId) => qualiteApi.metrology.delete(operationId),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['qualite-metro-eq', equipmentId] })
+      qc.invalidateQueries({ queryKey: ['qualite-metro-eq'] })
       qc.invalidateQueries({ queryKey: ['qualite-metrology-status'] })
       qc.invalidateQueries({ queryKey: ['qualite-equipment'] })
     },
@@ -133,12 +258,12 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
       <div className="flex items-center justify-between gap-2 mb-2">
         <h3 className="text-[11px] font-bold uppercase tracking-wide text-text-muted">Historique métrologique</h3>
         <button type="button" className="text-[11px] text-nge hover:underline" onClick={() => setOpen((value) => !value)}>
-          {open ? 'Replier' : `Consulter (${operations.length})`}
+          {open ? 'Replier' : `Consulter (${listed.length})`}
         </button>
       </div>
       {!open ? (
         <p className="text-xs text-text-muted">
-          {operations.length ? `${operations.length} opération(s). Le détail reste disponible.` : 'Aucune opération enregistrée.'}
+          {listed.length ? `${listed.length} opération(s). Le détail reste disponible.` : 'Aucune opération enregistrée.'}
         </p>
       ) : null}
       {open ? (<>
@@ -162,7 +287,7 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
             <article key={row.uid} className="rounded border border-border px-3 py-2">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="text-sm font-medium">{formatDate(row.performed_on)} · {row.control_type}</div>
+                  <div className="text-sm font-medium">{row.equipmentCode ? `${row.equipmentCode} · ` : ''}{formatDate(row.performed_on)} · {row.control_type}</div>
                   <div className="text-[11px] text-text-muted mt-0.5">
                     Échéance {formatDue(row.valid_until)}
                     {row.due_origin === 'source' || row.import_batch ? ' · échéance source' : row.due_date_overridden ? ' · échéance forcée' : ''}
@@ -184,7 +309,7 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
                   {[row.source_file, row.source_sheet, row.source_row ? `ligne ${row.source_row}` : '', row.import_batch].filter(Boolean).join(' · ')}
                 </div>
               ) : null}
-              <OperationDocuments operationId={row.uid} />
+              {row.shared ? <SharedOperationDocuments shared={row.shared} /> : <OperationDocuments operationId={row.uid} />}
               {sessionByOperation.get(Number(row.uid)) ? (
                 <div className="mt-1 flex gap-3">
                   <button
@@ -201,8 +326,8 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
                       onClick={async () => {
                         const done = await qualiteApi.metrologyChecks.validate(sessionByOperation.get(Number(row.uid)).uid)
                         setConstatSession(done)
-                        qc.invalidateQueries({ queryKey: ['metrology-checks', equipmentId] })
-                        qc.invalidateQueries({ queryKey: ['qualite-metro-eq', equipmentId] })
+                        qc.invalidateQueries({ queryKey: ['metrology-checks', row.sourceEquipmentId || equipmentId] })
+                        qc.invalidateQueries({ queryKey: ['qualite-metro-eq', targetEquipmentId] })
                         qc.invalidateQueries({ queryKey: ['qualite-metrology-status'] })
                       }}
                     >
@@ -215,8 +340,8 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
                       className="text-[11px] text-nge hover:underline"
                       onClick={async () => {
                         await qualiteApi.metrologyChecks.newConstatVersion(sessionByOperation.get(Number(row.uid)).uid)
-                        qc.invalidateQueries({ queryKey: ['metrology-checks', equipmentId] })
-                        qc.invalidateQueries({ queryKey: ['qualite-metro-eq', equipmentId] })
+                        qc.invalidateQueries({ queryKey: ['metrology-checks', row.sourceEquipmentId || equipmentId] })
+                        qc.invalidateQueries({ queryKey: ['qualite-metro-eq', targetEquipmentId] })
                       }}
                     >
                       Nouvelle version du PDF
@@ -228,8 +353,10 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
                 {row.control_type === 'Étalonnage' ? (
                   <button
                     type="button"
-                    className="text-[11px] text-nge hover:underline"
+                    className={`text-[11px] ${row.shared ? 'text-text-muted cursor-not-allowed' : 'text-nge hover:underline'}`}
+                    disabled={Boolean(row.shared)}
                     onClick={() => {
+                      if (row.shared) return
                       setEditError('')
                       setEditing(row)
                     }}
@@ -239,8 +366,10 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
                 ) : null}
                 <button
                   type="button"
-                  className="text-[11px] text-danger hover:underline"
+                  className={`text-[11px] ${row.shared ? 'text-text-muted cursor-not-allowed' : 'text-danger hover:underline'}`}
+                  disabled={Boolean(row.shared)}
                   onClick={() => {
+                    if (row.shared) return
                     if (window.confirm('Supprimer cette ligne d\'historique ? Cette action retire aussi ses certificats. Les autres opérations restent.')) {
                       deleteMut.mutate(row.uid)
                     }
@@ -257,7 +386,7 @@ export default function MetrologyHistory({ equipmentId, equipment = null, operat
       <MetrologyOperationModal
         open={!!editing}
         operation={editing}
-        equipmentStatus={equipment?.status || ''}
+        equipmentStatus={editing?.sourceStatus || equipment?.status || ''}
         pending={updateMut.isPending}
         error={editError}
         onClose={() => { setEditing(null); setEditError('') }}
