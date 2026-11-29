@@ -5,8 +5,55 @@
  *   nge #003170 | nge-dark #00224f | nge-deep #002C77 | nge-yellow #ffcc00
  *   border #dbe1ea | text #172033 | text-muted #69758a
  */
+import { useLayoutEffect, useRef } from 'react'
 import { cn, formatDate } from '@/lib/utils'
 import LabName from '@/components/laboratoire/LabName'
+
+const STICKY_HEADER_HEIGHT = '--fiche-sticky-header'
+
+function useStickyHeaderHeight() {
+  const ref = useRef(null)
+  useLayoutEffect(() => {
+    const element = ref.current
+    const parent = element?.parentElement
+    if (!element || !parent) return undefined
+    const apply = () => parent.style.setProperty(STICKY_HEADER_HEIGHT, `${element.offsetHeight}px`)
+    apply()
+    const observer = new ResizeObserver(apply)
+    observer.observe(element)
+    return () => {
+      observer.disconnect()
+      parent.style.removeProperty(STICKY_HEADER_HEIGHT)
+    }
+  }, [])
+  return ref
+}
+
+export function FeuilleHeaderIdentity({ identity, tone = 'default' }) {
+  if (!identity) return null
+  const refs = [
+    identity.affaireRst ? `Affaire RST ${identity.affaireRst}` : '',
+    identity.demande ? `Demande ${identity.demande}` : '',
+    identity.affaireNge ? `N° affaire NGE ${identity.affaireNge}` : '',
+    identity.numeroEtude ? `N° étude ${identity.numeroEtude}` : '',
+  ].filter(Boolean)
+  if (!identity.chantier && refs.length === 0) return null
+  const inverse = tone === 'inverse'
+  return (
+    <div className="min-w-0 flex-1 self-center overflow-hidden leading-tight">
+      {identity.chantier ? (
+        <div className={inverse ? 'truncate text-[12px] font-semibold text-white' : 'truncate text-[12px] font-semibold text-[#243044]'}>
+          {identity.chantier}
+        </div>
+      ) : null}
+      {refs.length ? (
+        <div className={inverse ? 'truncate text-[10px] text-white/75' : 'truncate text-[10px] text-[#8a95a8]'}>
+          {refs.join(' · ')}
+        </div>
+      ) : null}
+    </div>
+  )
+}
 
 export const PAGE_BG = 'radial-gradient(circle at top right, rgba(255,204,0,0.18), transparent 32%), linear-gradient(180deg, #f8fafc 0%, #f3f6fb 42%, #eef3fa 100%)'
 
@@ -142,10 +189,12 @@ export function SectionCard({ title, subtitle, chip, actions, children, technica
   )
 }
 
-export function FicheTopbar({ backLabel, onBack, eyebrow, title, subtitle, children }) {
+export function FicheTopbar({ backLabel, onBack, eyebrow, title, subtitle, identity, children }) {
+  const ref = useStickyHeaderHeight()
   return (
     <div
-      className="sticky top-0 z-10 shrink-0 border-b border-[#dbe1ea]"
+      ref={ref}
+      className="sticky top-0 z-20 shrink-0 border-b border-[#dbe1ea]"
       style={{ background: 'rgba(255,255,255,0.96)', boxShadow: '0 6px 24px rgba(0,49,112,0.08)', backdropFilter: 'blur(12px)' }}
     >
       <div style={{ height: '1px', background: 'linear-gradient(90deg, #003170 0%, #003170 70%, #ffcc00 70%, #ffcc00 100%)' }} />
@@ -159,11 +208,12 @@ export function FicheTopbar({ backLabel, onBack, eyebrow, title, subtitle, child
             {backLabel}
           </button>
         ) : null}
-        <div className="flex-1 min-w-[220px] leading-tight">
+        <div className={identity ? 'min-w-0 shrink leading-tight' : 'flex-1 min-w-[220px] leading-tight'}>
           <div className="text-[#8a95a8] text-[9px] font-bold tracking-[.12em] uppercase truncate">{eyebrow}</div>
           <div className="text-[13px] font-black truncate">{title}</div>
           {subtitle ? <div className="text-[11px] font-bold text-[#69758a] truncate">{subtitle}</div> : null}
         </div>
+        <FeuilleHeaderIdentity identity={identity} />
         {children}
       </div>
     </div>
@@ -304,36 +354,29 @@ export function WorksheetPageShell({ children, className }) {
   )
 }
 
-/** Barre sticky NGE pour feuilles de travail (sous chrome AppLayout). */
-export function WorksheetTopbar({ backLabel = '← Retour', onBack, eyebrow, title, subtitle, children, className }) {
+/** Même barre que les fiches Affaire, Demande et Passation. */
+export function WorksheetTopbar({ backLabel = '← Retour', onBack, eyebrow, title, subtitle, identity, children }) {
   return (
-    <div className={cn('sticky top-0 z-10 shrink-0 border-b border-[#dbe1ea] bg-white/95 backdrop-blur', className)}>
-      <div className="h-[3px]" style={{ background: 'linear-gradient(90deg, #003170 0%, #003170 72%, #ffcc00 72%, #ffcc00 100%)' }} />
-      <div className="flex flex-wrap items-center gap-2 px-6 py-3">
-        {onBack ? (
-          <button
-            type="button"
-            onClick={onBack}
-            className="shrink-0 rounded-xl px-3 py-2 text-[13px] font-bold text-text-muted transition-colors hover:bg-bg hover:text-text"
-          >
-            {backLabel}
-          </button>
-        ) : null}
-        <div className="min-w-[220px] flex-1">
-          {eyebrow ? <div className="text-[10px] font-black uppercase tracking-[.12em] text-text-muted">{eyebrow}</div> : null}
-          {title ? <div className="text-[15px] font-black text-nge">{title}</div> : null}
-          {subtitle ? <div className="text-[12px] text-text-muted">{subtitle}</div> : null}
-        </div>
-        {children}
-      </div>
-    </div>
+    <FicheTopbar
+      backLabel={backLabel}
+      onBack={onBack}
+      eyebrow={eyebrow}
+      title={title}
+      subtitle={subtitle}
+      identity={identity}
+    >
+      {children}
+    </FicheTopbar>
   )
 }
 
 /** Rangée secondaire sous WorksheetTopbar (sélecteurs, contexte). */
 export function WorksheetSubbar({ children, className }) {
   return (
-    <div className={cn('shrink-0 flex flex-wrap items-center gap-2 border-b border-border bg-white/90 px-6 py-2.5', className)}>
+    <div
+      className={cn('sticky z-10 shrink-0 flex flex-wrap items-center gap-2 border-b border-border bg-white/90 px-6 py-2.5', className)}
+      style={{ top: `var(${STICKY_HEADER_HEIGHT}, 0px)` }}
+    >
       {children}
     </div>
   )

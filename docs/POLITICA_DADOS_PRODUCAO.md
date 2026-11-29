@@ -19,6 +19,8 @@ As 79 relações históricas sem pai permanecem na Beta. A sua preservação nes
 
 Os estudos ALIZÉ e as referências Excel importadas ficam por confirmar antes de qualquer destino de produção. Não foram classificados como dados reais aprovados. A futura produção não os transporta automaticamente.
 
+Exceção já designada, sem mecanismo de cópia nesta fase: a affaire `2026-RA-076` e o grafo ligado a ela na Beta. O inventário e as regras de cópia seletiva estão em `docs/PREPARACAO_DEPLOYMENT_OVHCLOUD.md`, secção 4. Esta exceção não abre os outros estudos ALIZÉ.
+
 As missões G3 existentes também ficam por confirmar. Não foram classificadas como estudos reais aprovados e não serão transportadas automaticamente para a produção.
 
 Os relatórios, as notas técnicas e os livrables gerados a partir destes ensaios e estudos ficam na mesma classificação. A futura produção não os herda automaticamente.

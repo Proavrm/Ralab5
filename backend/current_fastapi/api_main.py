@@ -30,8 +30,6 @@ from api.import_audit_post_import import router as audit_post_import_router
 from api.import_historique_labo import router as import_historique_labo_router
 from api.import_essais_de import router as import_essais_de_router
 from api.import_essais_sc import router as import_essais_sc_router
-from api.import_essais_pmt import router as import_essais_pmt_router
-from api.pmt_essais import router as pmt_essais_router
 from api.photos import router as photos_router
 from api.import_regularisation_affaires import router as regularisation_affaires_router
 from api.interventions import router as interventions_router
@@ -46,6 +44,7 @@ from api.avis_technique import router as avis_technique_router
 from api.plans_implantation import router as plans_implantation_router
 from api.nivellements import router as nivellements_router
 from api.feuilles_terrain import router as feuilles_terrain_router
+from api.consultation import router as consultation_router
 from api.qualite import router as qualite_router
 from api.work_inbox import router as work_inbox_router
 from app.core.database import ensure_ralab5_schema
@@ -177,13 +176,12 @@ app.include_router(essais_router, prefix="/api/essais", tags=["Essais"], depende
 app.include_router(plans_implantation_router, prefix="/api/plans-implantation", tags=["Plans implantation"], dependencies=_LABO)
 app.include_router(nivellements_router, prefix="/api/nivellements", tags=["Nivellements"], dependencies=_LABO)
 app.include_router(feuilles_terrain_router, prefix="/api/feuilles-terrain", tags=["Feuilles terrain"], dependencies=_LABO)
+app.include_router(consultation_router, prefix="/api/consultation", tags=["Consultation"], dependencies=_LABO)
 app.include_router(qualite_router, prefix="/api/qualite", tags=["Qualité"], dependencies=_module("qualite"))
 app.include_router(work_inbox_router, prefix="/api/work/inbox", tags=["Work Inbox"], dependencies=_module_view("pilotage"))
 app.include_router(import_historique_labo_router, prefix="/api/import-historique-labo", tags=["Import Historique Labo"], dependencies=[ToolsUser])
 app.include_router(import_essais_de_router, prefix="/api/import-essais-de", tags=["Import Essais DE"], dependencies=[ToolsUser])
 app.include_router(import_essais_sc_router, dependencies=[ToolsUser])
-app.include_router(import_essais_pmt_router, dependencies=[ToolsUser])
-app.include_router(pmt_essais_router, prefix="/api/pmt-essais", dependencies=_LABO)
 app.include_router(photos_router, dependencies=_module("laboratoire", "g3_calculs", "affaires_rst"))
 app.include_router(audit_post_import_router, prefix="/api/audit-post-import", tags=["Audit Post-Import"], dependencies=[ToolsUser])
 app.include_router(regularisation_affaires_router, prefix="/api/regularisation-affaires", tags=["Regularisation Affaires"], dependencies=[ToolsUser])

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import Card, { CardBody, CardHeader, CardTitle } from '@/components/ui/Card'
 import { cn, formatDate } from '@/lib/utils'
+import { formatInterventionCreneau } from '@/lib/interventionCreneau'
 import { demandesApi, echantillonsApi, essaisApi, interventionsApi, planningApi } from '@/services/api'
 import {
   AlertTriangle,
@@ -148,7 +149,7 @@ function statusTone(value) {
   const normalized = normalizeText(value)
   if (['en cours'].includes(normalized)) return 'amber'
   if (['termine', 'fini', 'realisee'].includes(normalized)) return 'green'
-  if (['planifiee', 'programme', 'importee', 'importe'].includes(normalized)) return 'sky'
+  if (['planifiee', 'programme'].includes(normalized)) return 'sky'
   if (['annulee', 'archivee'].includes(normalized)) return 'slate'
   return 'slate'
 }
@@ -196,6 +197,7 @@ function normalizeIntervention(row, index) {
     chantier: row.chantier || row.site || '',
     status: row.statut || row.status || '',
     date: row.date_intervention || row.date || row.created_at || '',
+    dateLabel: formatInterventionCreneau(row) || formatDate(row.date_intervention || row.date || row.created_at),
     alertLevel: row.niveau_alerte || '',
     technicien: row.technicien || row.geotechnicien || '',
   }
@@ -423,7 +425,7 @@ function buildInterventionEntry(row, options = {}) {
     title: row.reference,
     subtitle: buildMeta([row.chantier || 'Sans contexte', row.technicien || 'Technicien non renseigne']),
     meta: buildMeta([
-      row.date ? formatDate(row.date) : '',
+      row.dateLabel || (row.date ? formatDate(row.date) : ''),
       row.demandeReference || row.laboCode || '',
       options.extraMeta,
     ]),

@@ -11,11 +11,14 @@ import Button from '@/components/ui/Button'
 import { RefreshCw, Search, FlaskConical, Package, Truck, TestTube2, X } from 'lucide-react'
 import { buildLocationTarget, navigateWithReturnTo } from '@/lib/detailNavigation'
 import { getPrelevementReferenceDate, normalizePrelevement, prelevementHasArrival, prelevementIsReadyForLab, prelevementIsUnexpectedArrival, prelevementNeedsReceptionCompletion } from '@/lib/prelevements'
-import { interventionsApi, echantillonsApi, essaisApi, prelevementsApi } from '@/services/api'
+import { interventionsApi, echantillonsApi, consultationApi, prelevementsApi } from '@/services/api'
+import { formatInterventionCreneau } from '@/lib/interventionCreneau'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
 import { labCodesFromCatalog, labDisplayLine } from '@/lib/laboratoireCatalog'
 import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
-import { buildEssaiOpenPath } from '@/lib/essaiFeuilleRoutes'
+import { buildEssaiOpenPath, buildFicheRapportPath } from '@/lib/essaiFeuilleRoutes'
+import { buildTerrainFeuilleOpenPath } from '@/lib/terrainFeuilleFromIntervention'
+import { consultationStatus, isEssaiActive } from '@/lib/essaiConsultation'
 
 const TABS = [
     { key: 'interventions', label: 'Interventions', icon: Truck },
@@ -32,6 +35,15 @@ const DEFAULT_SORT = {
 }
 
 const LABO_ESSAI_ACTIVE_STATUS = '__active__'
+
+function readSort(params) {
+    const next = { ...DEFAULT_SORT }
+    Object.keys(DEFAULT_SORT).forEach((tab) => {
+        const [key, dir] = String(params.get(`sort_${tab}`) || '').split(':')
+        if (key && (dir === 'asc' || dir === 'desc')) next[tab] = { key, dir }
+    })
+    return next
+}
 
 function normalizeFilterText(value) {
     return String(value || '')
@@ -224,6 +236,7 @@ function LaboDetailPanel({
     onCreateEssai,
     onOpenPreparationPreview,
     onOpenInterventionPreview,
+    onOpenRapport,
 }) {
     if (!item) return null
 
@@ -356,6 +369,9 @@ function LaboDetailPanel({
                     {tab !== 'echantillons' && (
                         <ActionFooterButton label={tab === 'prelevements' ? '📦 Fiche prélèvement' : '📄 Fiche'} onClick={onOpenFiche} tone="primary" />
                     )}
+                    {tab === 'essais' && onOpenRapport ? (
+                        <ActionFooterButton label="Rapport" onClick={onOpenRapport} tone="secondary" />
+                    ) : null}
                     {tab === 'echantillons' && (
                         <ActionFooterButton label="🧪 Fiche échantillon" onClick={onOpenEchantillonFiche} tone="primary" />
                     )}
@@ -622,22 +638,23 @@ function EssaisView({ rows, sortKey, sortDir, onSort, selectedUid, onSelect, onO
             sortDir={sortDir}
             onSort={onSort}
             renderRow={(row) => {
-                const isSelected = row.uid === selectedUid
+                const rowKey = row.identity || row.uid
+                const isSelected = rowKey === selectedUid
                 return (
                     <tr
-                        key={row.uid}
+                        key={rowKey}
                         className={`border-b border-border cursor-pointer transition-colors ${
                             isSelected ? 'bg-[#eef5ff]' : 'hover:bg-[#f8f8fc]'
                         }`}
-                        onClick={() => onSelect(row.uid)}
-                        onDoubleClick={() => onOpen(row.uid)}
+                        onClick={() => onSelect(rowKey)}
+                        onDoubleClick={() => onOpen(row)}
                     >
                         <td className="px-3.5 py-2.5 text-xs font-semibold text-nge">
                             <button
                                 type="button"
                                 onClick={(event) => {
                                     event.stopPropagation()
-                                    onOpen(row.uid)
+                                    onOpen(row)
                                 }}
                                 className="hover:underline"
                             >
@@ -665,7 +682,7 @@ function normalizeInterventions(rows) {
         return {
             uid: row.uid ?? row.id ?? row.intervention_id ?? `intervention-${index}`,
             reference: row.reference ?? row.numero ?? row.code ?? row.libelle ?? '—',
-            date: rawDate,
+            date: formatInterventionCreneau(row) || rawDate,
             demande_id: row.demande_id ?? null,
             affaire_rst_id: row.affaire_rst_id ?? null,
             demande_reference: row.demande_reference ?? row.demande_ref ?? row.reference_demande ?? '—',
@@ -765,7 +782,7 @@ function normalizePrelevements(rows) {
 
 function normalizeEssais(rows) {
     return (Array.isArray(rows) ? rows : []).map((row, index) => {
-        const rawDate = row.date ?? row.date_essai ?? row.date_debut ?? row.date_realisation ?? row.created_at ?? ''
+        const rawDate = row.date_essai ?? row.date ?? row.date_debut ?? row.date_realisation ?? row.created_at ?? ''
         const displayCode =
             row.essai_code
             ?? row.code_essai
@@ -773,17 +790,27 @@ function normalizeEssais(rows) {
             ?? row.code
             ?? ''
         const displayLabel =
-            row.essai_label
+            row.designation
+            ?? row.essai_label
             ?? row.libelle
-            ?? row.designation
             ?? row.intitule
             ?? row.type_essai
             ?? row.type
             ?? ''
-        const uid = row.uid ?? row.id ?? row.essai_id ?? `essai-${index}`
+        const subjectKind = row.subject_kind || 'essai'
+        const uid = row.uid ?? row.id ?? row.essai_id ?? index
+        const identity = row.identity || `${subjectKind}:${uid}`
+        const chrono = row.chrono || ''
+        const reference = chrono || row.reference || (
+            subjectKind === 'essai' && Number.isInteger(Number(uid))
+                ? `ESSAI-${String(uid).padStart(4, '0')}`
+                : ''
+        )
         return {
             uid,
-            reference: row.reference ?? row.numero ?? (typeof uid === 'number' ? `ESSAI-${String(uid).padStart(4, '0')}` : ''),
+            identity,
+            subject_kind: subjectKind,
+            reference,
             display_code: displayCode,
             display_label: displayLabel,
             type_essai: row.type_essai ?? row.type ?? '',
@@ -836,12 +863,12 @@ export default function LaboPage() {
     const queryTab = TABS.some((tab) => tab.key === searchParams.get('tab')) ? searchParams.get('tab') : 'interventions'
     const queryStatus = searchParams.get('status') || ''
     const [activeTab, setActiveTab] = useState(queryTab)
-    const [search, setSearch] = useState('')
-    const [year, setYear] = useState('')
+    const [search, setSearch] = useState(() => searchParams.get('q') || '')
+    const [year, setYear] = useState(() => searchParams.get('annee') || '')
     const [labo, setLabo] = useState(queryLabo)
     const [status, setStatus] = useState(queryStatus)
 
-    const [sortByTab, setSortByTab] = useState(DEFAULT_SORT)
+    const [sortByTab, setSortByTab] = useState(() => readSort(searchParams))
 
     const [interventions, setInterventions] = useState([])
     const [prelevements, setPrelevements] = useState([])
@@ -911,6 +938,16 @@ export default function LaboPage() {
         })
     }
 
+    function updateSearch(value) {
+        setSearch(value)
+        updateRouteFilters({ q: value })
+    }
+
+    function updateYear(value) {
+        setYear(value)
+        updateRouteFilters({ annee: value })
+    }
+
     async function loadInterventions() {
         try {
             setLoadingInterventions(true)
@@ -972,7 +1009,7 @@ export default function LaboPage() {
         try {
             setLoadingEssais(true)
             setEssaisError('')
-            const data = await essaisApi.list({
+            const data = await consultationApi.listFiches({
                 ...(year ? { annee: year } : {}),
                 ...(labo ? { labo_code: labo } : {}),
                 ...(status && status !== LABO_ESSAI_ACTIVE_STATUS ? { statut: status } : {}),
@@ -1004,18 +1041,15 @@ export default function LaboPage() {
     }, [year, labo, status])
 
     function handleSort(tabKey, columnKey) {
-        setSortByTab((prev) => {
-            const current = prev[tabKey] ?? { key: columnKey, dir: 'asc' }
-            const nextDir =
-                current.key === columnKey
-                    ? (current.dir === 'asc' ? 'desc' : 'asc')
-                    : 'asc'
-
-            return {
-                ...prev,
-                [tabKey]: { key: columnKey, dir: nextDir },
-            }
-        })
+        const current = sortByTab[tabKey] ?? { key: columnKey, dir: 'asc' }
+        const nextDir = current.key === columnKey
+            ? (current.dir === 'asc' ? 'desc' : 'asc')
+            : 'asc'
+        setSortByTab((prev) => ({
+            ...prev,
+            [tabKey]: { key: columnKey, dir: nextDir },
+        }))
+        updateRouteFilters({ [`sort_${tabKey}`]: `${columnKey}:${nextDir}` })
     }
 
     const currentRows = useMemo(() => {
@@ -1054,7 +1088,7 @@ export default function LaboPage() {
             }
 
             if (activeTab === 'essais' && status === LABO_ESSAI_ACTIVE_STATUS) {
-                return matchesSearch && ['programme', 'planifie', 'en cours'].includes(normalizeFilterText(row.statut))
+                return matchesSearch && isEssaiActive(row.statut)
             }
 
             const matchesStatus = !status || String(row.statut || '') === String(status)
@@ -1068,23 +1102,27 @@ export default function LaboPage() {
     const availableStatuses = useMemo(() => {
         if (activeTab === 'interventions') return []
         return [...new Set(currentRows.map((row) => String(row.statut || '').trim()).filter(Boolean))]
+            .filter((value) => consultationStatus(value) !== 'importe')
             .sort((left, right) => compareValues(left, right, 'asc'))
     }, [activeTab, currentRows])
 
     useEffect(() => {
         setSelectedByTab((prev) => {
             const currentSelectedUid = prev[activeTab]
-            const exists = filteredRows.some((row) => row.uid === currentSelectedUid)
+            const rowKey = (row) => (activeTab === 'essais' ? (row.identity || row.uid) : row.uid)
+            const exists = filteredRows.some((row) => rowKey(row) === currentSelectedUid)
             return {
                 ...prev,
-                [activeTab]: exists ? currentSelectedUid : (filteredRows[0]?.uid ?? null),
+                [activeTab]: exists ? currentSelectedUid : (filteredRows[0] ? rowKey(filteredRows[0]) : null),
             }
         })
     }, [activeTab, filteredRows])
 
     const selectedItem = useMemo(() => {
         const selectedUid = selectedByTab[activeTab]
-        return filteredRows.find((row) => row.uid === selectedUid) || null
+        return filteredRows.find((row) => (
+            activeTab === 'essais' ? (row.identity || row.uid) === selectedUid : row.uid === selectedUid
+        )) || null
     }, [activeTab, filteredRows, selectedByTab])
 
     const stats = {
@@ -1109,8 +1147,27 @@ export default function LaboPage() {
             return
         }
         if (activeTab === 'essais') {
-            navigate(buildEssaiOpenPath(selectedItem) || `/essais/${selectedItem.uid}`)
+            openConsultationFiche(selectedItem)
         }
+    }
+
+    function openConsultationFiche(item) {
+        if (!item) return
+        if (item.subject_kind === 'feuille') {
+            navigateWithReturnTo(
+                navigate,
+                buildTerrainFeuilleOpenPath(item.uid, item.essai_code || item.display_code),
+                detailReturnTo,
+            )
+            return
+        }
+        navigateWithReturnTo(navigate, buildEssaiOpenPath(item) || `/essais/${item.uid}`, detailReturnTo)
+    }
+
+    function openSelectedRapport() {
+        if (!selectedItem) return
+        const path = buildFicheRapportPath(selectedItem)
+        if (path) navigateWithReturnTo(navigate, path, detailReturnTo)
     }
 
     function openSelectedDemande() {
@@ -1261,10 +1318,7 @@ export default function LaboPage() {
                 sortDir={activeSort.dir}
                 onSort={(key) => handleSort('essais', key)}
                 selectedUid={selectedByTab.essais}
-                onOpen={(selectedUid) => {
-                    const item = filteredRows.find((row) => String(row.uid) === String(selectedUid)) || { uid: selectedUid }
-                    navigate(buildEssaiOpenPath(item) || `/essais/${selectedUid}`)
-                }}
+                onOpen={(item) => openConsultationFiche(item)}
                 onSelect={(uid) => {
                     setSelectedByTab((prev) => ({ ...prev, essais: uid }))
                     setDetailOpenByTab((prev) => ({ ...prev, essais: true }))
@@ -1336,13 +1390,13 @@ export default function LaboPage() {
                     <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
                     <Input
                         value={search}
-                        onChange={(e) => setSearch(e.target.value)}
+                        onChange={(e) => updateSearch(e.target.value)}
                         placeholder="Référence, demande, affaire, chantier…"
                         className="pl-9 text-xs py-1.5"
                     />
                 </div>
 
-                <Select value={year} onChange={(e) => setYear(e.target.value)} className="text-xs py-1.5 min-w-[120px]">
+                <Select value={year} onChange={(e) => updateYear(e.target.value)} className="text-xs py-1.5 min-w-[120px]">
                     <option value="">Toutes années</option>
                     <option value="2025">2025</option>
                     <option value="2026">2026</option>
@@ -1373,7 +1427,7 @@ export default function LaboPage() {
                             setYear('')
                             setLabo('')
                             setStatus('')
-                            updateRouteFilters({ labo: '', status: '' })
+                            updateRouteFilters({ q: '', annee: '', labo: '', status: '' })
                         }}
                         className="text-xs text-text-muted hover:text-danger transition-colors"
                     >
@@ -1403,6 +1457,7 @@ export default function LaboPage() {
                             onCreateEssai={createEssaiFromContext}
                             onOpenPreparationPreview={openPreparationPreview}
                             onOpenInterventionPreview={openInterventionPreview}
+                            onOpenRapport={activeTab === 'essais' && buildFicheRapportPath(selectedItem) ? openSelectedRapport : null}
                         />
                     )}
             </div>

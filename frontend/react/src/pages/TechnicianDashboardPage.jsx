@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import Card, { CardBody, CardHeader, CardTitle } from '@/components/ui/Card'
 import { cn, formatDate } from '@/lib/utils'
+import { formatInterventionCreneau } from '@/lib/interventionCreneau'
 import { echantillonsApi, essaisApi, interventionsApi, planningApi } from '@/services/api'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
 import { orgRegionLabel } from '@/lib/laboratoireOrgCatalog'
@@ -141,6 +142,7 @@ function normalizeIntervention(row, index) {
     uid: row.uid ?? row.id ?? `intervention-${index}`,
     reference: row.reference || `Intervention #${row.uid ?? index}`,
     date: row.date_intervention || row.date || row.created_at || '',
+    dateLabel: formatInterventionCreneau(row) || formatDate(row.date_intervention || row.date || row.created_at),
     type: row.type_intervention || 'Intervention',
     subject: row.sujet || '',
     status: row.statut || 'Planifiee',
@@ -451,7 +453,7 @@ function buildInterventionEntry(row, options = {}) {
     title: row.reference,
     subtitle: buildMeta([row.type, row.subject || row.chantier || 'Sans contexte']),
     meta: buildMeta([
-      row.date ? formatDate(row.date) : '',
+      row.dateLabel || (row.date ? formatDate(row.date) : ''),
       row.demandeReference || row.laboCode || '',
       options.extraMeta,
     ]),
@@ -697,7 +699,7 @@ export default function TechnicianDashboardPage() {
 
   const labSampleQueue = useMemo(() => {
     const rows = labScopeEchantillons
-      .filter((row) => !row.essaiCode || ['importe', 'recu', 'en cours'].includes(normalizeText(row.status)))
+      .filter((row) => !row.essaiCode || ['recu', 'en cours'].includes(normalizeText(row.status)))
       .sort((left, right) => compareDesc(left.receptionDate || left.samplingDate, right.receptionDate || right.samplingDate))
 
     return rows.slice(0, 6)

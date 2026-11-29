@@ -41,6 +41,7 @@ const LaboWorkbenchPage = lazy(() => import('@/pages/LaboPage'))
 const QualitePage = lazy(() => import('@/pages/QualitePage'))
 const QsseAnalysisPage = lazy(() => import('@/pages/QsseAnalysisPage'))
 const QssePlanningPage = lazy(() => import('@/pages/QssePlanningPage'))
+const QsseRexPage = lazy(() => import('@/pages/qsse/QsseRexPage'))
 const QsseDocumentPreviewPage = lazy(() => import('@/pages/QsseDocumentPreviewPage'))
 const InterventionPage = lazy(() => import('@/pages/InterventionPage'))
 const InterventionsPage = lazy(() => import('@/pages/InterventionsPage'))
@@ -77,10 +78,12 @@ const TerrainEssaiPage = lazy(() => import('@/pages/modeles/TerrainEssaiPage'))
 const TerrainEssaiRapportPage = lazy(() => import('@/pages/rapports/TerrainEssaiRapportPage'))
 const FeuillePldPage = lazy(() => import('@/pages/modeles/FeuillePldPage'))
 const FeuillePlPage = lazy(() => import('@/pages/modeles/FeuillePlPage'))
+const FeuilleWesPage = lazy(() => import('@/pages/modeles/FeuilleWesPage'))
 const FeuilleDfPage = lazy(() => import('@/pages/modeles/FeuilleDfPage'))
 const FeuilleFwdPage = lazy(() => import('@/pages/modeles/FeuilleFwdPage'))
 const RapportPldPage = lazy(() => import('@/pages/rapports/RapportPldPage'))
 const RapportPlPage = lazy(() => import('@/pages/rapports/RapportPlPage'))
+const RapportWesPage = lazy(() => import('@/pages/rapports/RapportWesPage'))
 const RapportDfPage = lazy(() => import('@/pages/rapports/RapportDfPage'))
 const RapportFwdPage = lazy(() => import('@/pages/rapports/RapportFwdPage'))
 const FeuilleMvaPage = lazy(() => import('@/pages/modeles/FeuilleMvaPage'))
@@ -192,6 +195,21 @@ function RedirectLegacyNtRedaction() {
   return <Navigate to={`/g3/notes-techniques/nouveau?${createParams.toString()}`} replace />
 }
 
+function QualiteLegacyRedirect() {
+  const [searchParams] = useSearchParams()
+  const tab = searchParams.get('tab')
+  const next = new URLSearchParams(searchParams)
+  let path = '/qualite/materiel'
+  if (tab === 'qsse') {
+    path = '/qualite/qsse'
+    next.delete('tab')
+  } else if (tab === 'standards' || tab === 'procedures') {
+    path = '/qualite/normes'
+  }
+  const query = next.toString()
+  return <Navigate to={query ? `${path}?${query}` : path} replace />
+}
+
 export default function App() {
     return (
         <Routes>
@@ -223,9 +241,15 @@ export default function App() {
                 <Route path="prelevements" element={<P><PrelevementsPage /></P>} />
                 <Route path="prelevements/etiquettes" element={<P><PrelevementLabelsPage /></P>} />
                 <Route path="prelevements/:uid" element={<P><PrelevementPage /></P>} />
-                <Route path="qualite" element={<P><QualitePage /></P>} />
+                <Route path="qualite" element={<QualiteLegacyRedirect />} />
+                <Route path="qualite/materiel" element={<P><QualitePage space="materiel" /></P>} />
+                <Route path="qualite/normes" element={<P><QualitePage space="normes" /></P>} />
+                <Route path="qualite/qsse" element={<P><QualitePage space="qsse" /></P>} />
+                <Route path="qualite/qsse-fnc" element={<Navigate to="/qualite/qsse" replace />} />
+                <Route path="dashboard/qsse-fnc" element={<Navigate to="/qualite/qsse" replace />} />
                 <Route path="qualite/qsse/analyse" element={<P><QsseAnalysisPage /></P>} />
                 <Route path="qualite/qsse/planning" element={<P><QssePlanningPage /></P>} />
+                <Route path="qualite/qsse/rex" element={<P><QsseRexPage /></P>} />
                 <Route path="qualite/qsse/documents/view" element={<P><QsseDocumentPreviewPage /></P>} />
                 <Route path="ftp" element={<P><FtpReferentielPage /></P>} />
                 <Route path="ftp/produits/:id" element={<P><FtpProduitPage /></P>} />
@@ -243,6 +267,8 @@ export default function App() {
                 <Route path="feuilles-terrain/vc/:uid" element={<P><ModeleVisiteChantierPage /></P>} />
                 <Route path="feuilles-terrain/de/:uid/runtime" element={<RedirectDeRuntimeLegacy />} />
                 <Route path="modeles/de/:uid" element={<P><ModeleDEPage /></P>} />
+                <Route path="modeles/wes/:uid" element={<P><FeuilleWesPage /></P>} />
+                <Route path="modeles/wes" element={<P><FeuilleWesPage /></P>} />
                 <Route path="modeles/pld/:uid" element={<P><FeuillePldPage /></P>} />
                 <Route path="modeles/pld" element={<P><FeuillePldPage /></P>} />
                 <Route path="modeles/pl/:uid" element={<P><FeuillePlPage /></P>} />
@@ -254,6 +280,7 @@ export default function App() {
                 <Route path="feuilles-terrain/:uid" element={<P><FeuilleTerrainPage /></P>} />
                 <Route path="modelos-base/:code" element={<Navigate to="/tools" replace />} />
                 <Route path="work/de" element={<Navigate to="/tools" replace />} />
+                <Route path="modeles/pmt/:uid" element={<P><ModelePMTPage /></P>} />
                 <Route path="modeles/pmt" element={<P><ModelePMTPage /></P>} />
                 <Route path="modeles/sc" element={<P><ModeleSCPage /></P>} />
                 <Route path="modeles/nt" element={<RedirectLegacyModeleNt />} />
@@ -329,6 +356,8 @@ export default function App() {
                 <Route path="/rapports/de/:essaiId" element={<RapportDEPage />} />
                 <Route path="/rapports/fwd/view" element={<P><RapportFwdPage /></P>} />
                 <Route path="/rapports/fwd/:essaiId" element={<P><RapportFwdPage /></P>} />
+                <Route path="/rapports/wes/view" element={<P><RapportWesPage /></P>} />
+                <Route path="/rapports/wes/:essaiId" element={<P><RapportWesPage /></P>} />
                 <Route path="/rapports/pld/view" element={<P><RapportPldPage /></P>} />
                 <Route path="/rapports/pld/:essaiId" element={<P><RapportPldPage /></P>} />
                 <Route path="/rapports/pl/view" element={<P><RapportPlPage /></P>} />

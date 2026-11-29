@@ -65,6 +65,7 @@ O serviço usa `proxy` e `RALAB_REQUIRE_PROXY_IDENTITY=1`. Em produção a ident
 - Confirmar o commit que será o primeiro release.
 - Decidir o nome público e a lista de emails da Cloudflare Access.
 - Escolher a pasta de `RALAB_BACKUP_OFFSITE`, se a cópia tiver de sair do disco do VPS.
+- Depois da base `ralab5` vazia, transferir só o grafo da affaire `2026-RA-076` descrito em `docs/PREPARACAO_DEPLOYMENT_OVHCLOUD.md`, secção 4. Sem script nesta fase, sem contactar o VPS agora, sem substituir dados já presentes em produção.
 
 ## O que só o VPS pode validar
 

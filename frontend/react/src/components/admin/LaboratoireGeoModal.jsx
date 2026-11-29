@@ -780,7 +780,7 @@ export default function LaboratoireGeoModal({ open, onClose, lab, onOpenUser }) 
 
                   <Link
 
-                    to={`/qualite?tab=equipment&labo=${encodeURIComponent(originalCode)}`}
+                    to={`/qualite/materiel?tab=equipment&labo=${encodeURIComponent(originalCode)}`}
 
                     className="inline-block mt-2 text-[11px] text-nge hover:underline"
 

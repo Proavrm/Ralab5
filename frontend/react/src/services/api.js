@@ -28,6 +28,15 @@ export function clearAuthSessionLocal() {
   clearAuthSession()
 }
 
+function apiFailure(error, status) {
+  const failure = new Error(formatApiErrorDetail(error?.detail) || `Erreur ${status}`)
+  failure.status = status
+  if (error?.detail && typeof error.detail === 'object' && !Array.isArray(error.detail)) {
+    failure.ecarts = Array.isArray(error.detail.ecarts) ? error.detail.ecarts : []
+  }
+  return failure
+}
+
 function formatApiErrorDetail(detail) {
   if (!detail) return ''
   if (typeof detail === 'string') return detail
@@ -221,7 +230,7 @@ async function request(method, path, body = null, extraHeaders = null) {
 
   if (!res.ok) {
     const error = await parseResponse(res).catch((parseError) => ({ detail: parseError.message || res.statusText }))
-    throw new Error(formatApiErrorDetail(error.detail) || `Erreur ${res.status}`)
+    throw apiFailure(error, res.status)
   }
 
   return parseResponse(res)
@@ -247,7 +256,7 @@ async function publicGet(path) {
 
   if (!res.ok) {
     const error = await parseResponse(res).catch((parseError) => ({ detail: parseError.message || res.statusText }))
-    throw new Error(formatApiErrorDetail(error.detail) || `Erreur ${res.status}`)
+    throw apiFailure(error, res.status)
   }
 
   return parseResponse(res)
@@ -283,7 +292,7 @@ export const api = {
 
     if (!res.ok) {
       const error = await parseResponse(res).catch((parseError) => ({ detail: parseError.message || res.statusText }))
-      throw new Error(formatApiErrorDetail(error.detail) || `Erreur ${res.status}`)
+      throw apiFailure(error, res.status)
     }
 
     return parseResponse(res)
@@ -323,6 +332,14 @@ export const affairesApi = {
   deleteContact: (uid, contactId) => api.delete(`/affaires/${uid}/contacts/${contactId}`),
   touchContact: (uid, contactId) => api.post(`/affaires/${uid}/contacts/${contactId}/touch`, {}),
   listPlanImages: (uid)   => api.get(`/affaires/${uid}/plan-images`),
+  listDocuments: (uid, params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, value]) => value != null && String(value).trim() !== ''),
+    )
+    const suffix = query.toString()
+    return api.get(`/affaires/${uid}/documents${suffix ? `?${suffix}` : ''}`)
+  },
+  registerDocument: (uid, data) => api.post(`/affaires/${uid}/documents/register`, data),
   uploadDocument: (uid, file, options = {}) => {
     const form = new FormData()
     form.append('file', file)
@@ -450,10 +467,6 @@ export const importEssaisApi = {
     api.postForm('/import-sc/preview', buildImportFormData(file, fields)),
   scMaterialize: (file, fields = {}) =>
     api.postForm('/import-sc/materialize', buildImportFormData(file, fields)),
-  pmtPreviewUpload: (file) =>
-    api.postForm('/import-essais-pmt/preview-upload', buildImportFormData(file)),
-  pmtImportUpload: (file, fields = {}) =>
-    api.postForm('/import-essais-pmt/import-upload', buildImportFormData(file, fields)),
 }
 
 // ── Outils admin (ToolsPage) ──────────────────────────────────────────────────
@@ -729,11 +742,18 @@ export const prelevementsApi = {
 }
 
 // ── Essais ────────────────────────────────────────────────────────────────────
+export const consultationApi = {
+  listFiches: (params = {}) => api.get('/consultation/fiches?' + new URLSearchParams(
+    Object.entries(params).filter(([, value]) => value != null && value !== '').map(([key, value]) => [key, String(value)]),
+  )),
+}
+
 export const essaisApi = {
   list:   (params = {}) => api.get('/essais?' + new URLSearchParams(params)),
   get:    (uid)         => api.get(`/essais/${uid}`),
   create: (data)        => api.post('/essais', data),
   update: (uid, data)   => api.patch(`/essais/${uid}`, data),
+  updatePreparation: (uid, data) => api.put(`/essais/${uid}/preparation`, data),
   delete: (uid)         => api.delete(`/essais/${uid}`),
   syncInterventionEssais: (interventionId) => api.post(`/essais/interventions/${interventionId}/sync`, {}),
 }
@@ -784,6 +804,7 @@ export const qualiteApi = {
     createRexCase: (data) => api.post('/qualite/qsse/rex/cases', data),
     updateRexCase: (caseId, data) => api.patch(`/qualite/qsse/rex/cases/${Number(caseId)}`, data),
     addRexMembers: (caseId, recordIds) => api.post(`/qualite/qsse/rex/cases/${Number(caseId)}/members`, { record_ids: recordIds }),
+    deleteRexCase: (caseId) => api.delete(`/qualite/qsse/rex/cases/${Number(caseId)}`),
     removeRexMember: (caseId, identityId) => api.delete(`/qualite/qsse/rex/cases/${Number(caseId)}/members/${Number(identityId)}`),
     rexStatus: (caseId, action) => api.post(`/qualite/qsse/rex/cases/${Number(caseId)}/status`, { action }),
     rexSources: (params = {}) => api.get('/qualite/qsse/rex/sources?' + new URLSearchParams(params)),
@@ -796,10 +817,14 @@ export const qualiteApi = {
     },
     deleteDocument: (documentId) => api.delete(`/qualite/qsse/documents/${Number(documentId)}`),
       syncCapability: () => api.get('/qualite/qsse/sync/capability'),
-      syncPreview: (file, year) => {
+      syncPreview: (file, year, scope = 'fnc_register') => {
           const form = new FormData()
           form.append('file', file)
-          return api.postForm(`/qualite/qsse/sync/preview?year=${encodeURIComponent(year)}`, form)
+          const params = new URLSearchParams({
+              year: String(year),
+              scope: String(scope || 'fnc_register'),
+          })
+          return api.postForm(`/qualite/qsse/sync/preview?${params}`, form)
       },
       syncDecisions: (batchId, decisions) => api.post(`/qualite/qsse/sync/batches/${Number(batchId)}/decisions`, { decisions }),
       syncApply: (batchId) => api.post(`/qualite/qsse/sync/batches/${Number(batchId)}/apply`, {}),
@@ -869,12 +894,25 @@ export const qualiteApi = {
           const echantillonId = typeof context === 'object' && context ? context.echantillonId : null
           const interventionId = typeof context === 'object' && context ? context.interventionId : null
           const demandeId = typeof context === 'object' && context ? context.demandeId : null
+          const evaluationScope = typeof context === 'object' && context ? context.evaluationScope : ''
           if (onDate) params.set('on_date', onDate)
+          if (evaluationScope) params.set('evaluation_scope', evaluationScope)
           if (essaiUid) params.set('essai_uid', String(essaiUid))
           if (echantillonId) params.set('echantillon_id', String(echantillonId))
           if (interventionId) params.set('intervention_id', String(interventionId))
           if (demandeId) params.set('demande_id', String(demandeId))
           return api.get(`/qualite/equipment-candidates?${params.toString()}`)
+      },
+  },
+  competencySituation: {
+      get: ({ method, onDate = '', evaluationScope = '', emails = [] } = {}) => {
+          const params = new URLSearchParams({ method: String(method || '') })
+          if (onDate) params.set('on_date', onDate)
+          if (evaluationScope) params.set('evaluation_scope', evaluationScope)
+          ;(Array.isArray(emails) ? emails : []).forEach((email) => {
+              if (email) params.append('email', email)
+          })
+          return api.get(`/qualite/competency-situation?${params.toString()}`)
       },
   },
   equipmentOptions: {
@@ -1112,15 +1150,6 @@ export const adminApi = {
   },
 }
 
-/** Essais PMT (source unique en base : pmt_essais / pmt_essais_points). */
-export const pmtEssaisApi = {
-  list: (params = {}) => api.get('/pmt-essais?' + new URLSearchParams(params)),
-  get: (pmtId) => api.get(`/pmt-essais/${Number(pmtId)}`),
-  getByReference: (reference) =>
-    api.get(`/pmt-essais/by-reference?${new URLSearchParams({ reference: String(reference || '').trim() })}`),
-  putRuntimeValues: (pmtId, body) => api.put(`/pmt-essais/${Number(pmtId)}/runtime-values`, body),
-}
-
 export const rapportsValidationApi = {
   list: (params = {}) => api.get('/rapports/validation?' + new URLSearchParams(params)),
   updateStatus: (reportId, body) =>
@@ -1148,6 +1177,7 @@ export const feuillesTerrainApi = {
   get:          (uid) => api.get(`/feuilles-terrain/${uid}`),
   create:       (data) => api.post('/feuilles-terrain', data),
   update:       (uid, data) => api.put(`/feuilles-terrain/${uid}`, data),
+  updatePreparation: (uid, data) => api.put(`/feuilles-terrain/${uid}/preparation`, data),
   delete:       (uid) => api.delete(`/feuilles-terrain/${uid}`),
   createPoint:  (uid, data) => api.post(`/feuilles-terrain/${uid}/points`, data),
   updatePoint:  (uid, pointUid, data) => api.put(`/feuilles-terrain/${uid}/points/${pointUid}`, data),

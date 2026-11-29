@@ -4,6 +4,7 @@ api/qualite.py — Endpoints Qualité complets
 from __future__ import annotations
 from collections import Counter
 from datetime import datetime
+from zoneinfo import ZoneInfo
 import io
 import json
 import secrets
@@ -11,7 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 from typing import Optional, Any
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, Header, HTTPException, Query, Depends, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from app.models.qualite import (
@@ -97,8 +98,28 @@ from app.services.norme_excel_import import plan_norme_workbook
 from app.services.norme_excel_preview import store_norme_address_file, store_norme_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
+from app.services.qsse_identity_service import (
+    casse_sheet_sql,
+    display_expr,
+    effective_view_ready,
+    event_from_clause,
+    exercise_year_expr,
+    fact_year_expr,
+    identity_year_join,
+    legacy_replace_blocked,
+    record_identity_id,
+    statistical_year_ready,
+    write_field_override,
+)
+from app.services.qsse_statistical_year_service import attach_statistical_year
 from app.services.qsse_import_service import QsseImportService, WorkbookSource
+from app.services.qsse_legacy_correction_service import (
+    inspect_legacy_corrections,
+    protect_confirmed_corrections,
+)
+from app.services.qsse_sync_service import QsseSyncService, _SCOPES
 from app.services.qsse_rex_draft_service import QsseRexDraftService
+from app.services import qsse_rex_case_service as rex_cases
 
 router = APIRouter()
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -147,6 +168,7 @@ _std   = StandardRepository()
 _normes = NormeReferentielRepository()
 _nc    = NcRepository()
 _qsse_rex = QsseRexDraftService()
+_qsse_sync = QsseSyncService()
 
 def _resp_eq(r)   -> EquipmentResponseSchema:   return EquipmentResponseSchema(**r.__dict__ if hasattr(r,'__dict__') else {f: getattr(r,f) for f in r.__dataclass_fields__})
 def _resp_m(r)    -> MetrologyResponseSchema:   return MetrologyResponseSchema(**{f: getattr(r,f) for f in r.__dataclass_fields__})
@@ -159,11 +181,13 @@ def _to_dict(record):
 
 
 def _qsse_record_row(conn, record_id: int):
+    ready = effective_view_ready(conn)
+    title = display_expr(ready, "title")
     return conn.execute(
-        """
-        SELECT id, register_code, record_kind, title
-        FROM qsse_records
-        WHERE id = ?
+        f"""
+        SELECT r.id, r.register_code, r.record_kind, {title} AS title
+        FROM {event_from_clause(ready)}
+        WHERE r.id = ?
         """,
         (int(record_id),),
     ).fetchone()
@@ -443,6 +467,27 @@ class QsseRecordCellUpdateSchema(BaseModel):
     field: str
     value: Any = None
     aliases: list[str] = []
+
+
+class QsseSyncDecisionSchema(BaseModel):
+    item_id: int
+    resolution: str
+    identity_id: Optional[int] = None
+    field_choices: dict[str, str] = {}
+    manual_values: dict[str, str] = {}
+
+
+class QsseSyncDecisionsSchema(BaseModel):
+    decisions: list[QsseSyncDecisionSchema]
+
+
+class QsseLegacyCorrectionSchema(BaseModel):
+    record_id: int
+    field: str
+
+
+class QsseLegacyCorrectionsSchema(BaseModel):
+    confirmations: list[QsseLegacyCorrectionSchema]
 
 
 class QsseMeetingCreateSchema(BaseModel):
@@ -780,6 +825,142 @@ def apply_equipment_type_suggestions(data: EquipmentSuggestionApplySchema):
     return EquipmentBulkResultSchema(updated=updated, skipped=skipped)
 
 
+class EquipmentBulkUpdateSchema(BaseModel):
+    ids: list[int] = Field(..., min_length=1)
+    fields: dict[str, Any]
+
+
+@router.post("/equipment/bulk-update")
+def bulk_update_equipment(data: EquipmentBulkUpdateSchema):
+    from app.services.equipment_bulk import EquipmentBulkError, apply_bulk_update
+
+    try:
+        return apply_bulk_update(data.ids, data.fields)
+    except EquipmentBulkError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+
+
+@router.get("/equipment/documents")
+def list_shared_equipment_documents(ids: str = Query("")):
+    from app.services.equipment_bulk import common_documents
+
+    parsed = []
+    for part in str(ids or "").replace(";", ",").split(","):
+        text = part.strip()
+        if not text:
+            continue
+        if not text.isdigit():
+            raise HTTPException(400, "Identifiant matériel invalide.")
+        parsed.append(int(text))
+    return {"documents": common_documents(parsed)}
+
+
+@router.post("/equipment/documents")
+async def share_equipment_document(
+    file: UploadFile = File(...),
+    ids: str = Form(...),
+    mode: str = Form(...),
+    control_type: str = Form(...),
+    document_kind: str = Form("certificat"),
+    status: str = Form(""),
+    performed_on: str = Form(""),
+    reference: str = Form(""),
+    provider: str = Form(""),
+    notes: str = Form(""),
+    operation_ids: str = Form(""),
+    plan_signature: str = Form(""),
+    valid_until: str = Form(""),
+    override_reason: str = Form(""),
+):
+    from app.services.equipment_bulk import EquipmentBulkError, share_document
+
+    def _parse_ids(raw):
+        parsed_ids = []
+        for part in str(raw or "").replace(";", ",").split(","):
+            text = part.strip()
+            if not text:
+                continue
+            if not text.isdigit():
+                raise HTTPException(400, "Identifiant matériel invalide.")
+            parsed_ids.append(int(text))
+        return parsed_ids
+
+    parsed = _parse_ids(ids)
+    pinned = _parse_ids(operation_ids)
+    content = await file.read()
+    try:
+        return share_document(
+            parsed,
+            mode=mode,
+            content=content,
+            file_name=file.filename or "document",
+            content_type=file.content_type or "",
+            document_kind=document_kind,
+            control_type=control_type,
+            storage_root=PROJECT_ROOT / "storage" / "qualite" / "metrology",
+            status=status,
+            performed_on=performed_on,
+            reference=reference,
+            provider=provider,
+            notes=notes,
+            operation_ids=pinned,
+            plan_signature=plan_signature,
+            valid_until=valid_until,
+            override_reason=override_reason,
+        )
+    except EquipmentBulkError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+
+
+class CollectivePlanApplySchema(BaseModel):
+    equipment_ids: list[int] = Field(..., min_length=1)
+    confirm: bool = False
+    action: Optional[str] = None
+    plan_ids: list[int] = Field(default_factory=list)
+    reference_rule_id: Optional[int] = None
+    plan: Optional[MetrologyPlanCreateSchema] = None
+
+
+@router.post("/equipment/metrology-plans")
+def apply_collective_metrology_plans(data: CollectivePlanApplySchema):
+    from app.services.equipment_bulk import EquipmentBulkError, apply_collective_plans
+
+    if data.reference_rule_id is not None and data.plan is not None:
+        raise HTTPException(400, "Choisir une règle du formulaire ou une règle du référentiel.")
+    if data.plan is not None:
+        _validate_metrology_plan(data.plan.mode, data.plan.periodicity_months, mode_sent=True)
+    try:
+        return apply_collective_plans(
+            data.equipment_ids,
+            plan=data.plan.model_dump() if data.plan is not None else None,
+            reference_rule_id=data.reference_rule_id,
+            confirm=data.confirm,
+            action=data.action,
+            plan_ids=data.plan_ids,
+        )
+    except EquipmentBulkError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+
+
+class SharedDocumentRemovalSchema(BaseModel):
+    ids: list[int] = Field(..., min_length=1)
+    share_token: str
+
+
+@router.post("/equipment/documents/removal")
+def remove_shared_equipment_document(data: SharedDocumentRemovalSchema):
+    from app.services.equipment_bulk import EquipmentBulkError, remove_shared_copies
+
+    try:
+        return remove_shared_copies(
+            data.ids,
+            data.share_token,
+            storage_root=PROJECT_ROOT / "storage" / "qualite" / "metrology",
+        )
+    except EquipmentBulkError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+
+
 class InventoryDecisionSchema(BaseModel):
     equipment_id: int
     field: str
@@ -877,6 +1058,7 @@ def apply_equipment_type_qualification(
 def equipment_candidates(
     role: str = Query(...),
     on_date: Optional[str] = Query(None),
+    evaluation_scope: Optional[str] = Query(None),
     essai_uid: Optional[int] = Query(None),
     echantillon_id: Optional[int] = Query(None),
     intervention_id: Optional[int] = Query(None),
@@ -911,9 +1093,50 @@ def equipment_candidates(
         )
         if not labo_code:
             raise HTTPException(400, "Laboratoire de l'essai introuvable.")
-        return list_candidates(conn, role, on_date=parsed, labo_code=labo_code)
+        return list_candidates(
+            conn,
+            role,
+            on_date=parsed,
+            labo_code=labo_code,
+            evaluation_scope=evaluation_scope,
+        )
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/competency-situation")
+def competency_situation_route(
+    method: str = Query(...),
+    on_date: Optional[str] = Query(None),
+    evaluation_scope: Optional[str] = Query(None),
+    email: list[str] = Query(default=[]),
+):
+    """Lecture datée du catalogue existant. Aucune compétence n'est choisie si le code est ambigu."""
+    from datetime import date as date_cls
+
+    from app.services.competency_situation import competency_situation
+
+    parsed = None
+    if on_date:
+        try:
+            parsed = date_cls.fromisoformat(on_date[:10])
+        except ValueError as exc:
+            raise HTTPException(400, "Date d'évaluation invalide.") from exc
+    from app.core.database import connect_domain
+
+    conn = connect_domain("security")
+    try:
+        return competency_situation(
+            conn,
+            method,
+            parsed,
+            email,
+            evaluation_scope or "",
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     finally:
@@ -956,16 +1179,28 @@ def get_equipment(uid: int):
 
 
 @router.post("/equipment", response_model=EquipmentResponseSchema, status_code=201)
-def create_equipment(data: EquipmentCreateSchema):
-    return EquipmentResponseSchema(**_to_dict(_eq.create(data)))
-
-
-@router.put("/equipment/{uid}", response_model=EquipmentResponseSchema)
-def update_equipment(uid: int, data: EquipmentUpdateSchema):
+def create_equipment(data: EquipmentCreateSchema, authorization: Optional[str] = Header(None)):
     from app.services.equipment_life import EquipmentLifeError
 
     try:
-        r = _eq.update(uid, data)
+        created = _eq.create(data, actor=_life_actor(authorization))
+    except EquipmentLifeError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+    return EquipmentResponseSchema(**_to_dict(created))
+
+
+@router.put("/equipment/{uid}", response_model=EquipmentResponseSchema)
+def update_equipment(uid: int, data: EquipmentUpdateSchema, authorization: Optional[str] = Header(None)):
+    from api.auth import _decode_token, authorizations_for_user
+    from app.services.equipment_life import EquipmentLifeError, EquipmentLifeService
+
+    authorizations = None
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        if token:
+            authorizations = authorizations_for_user(_decode_token(token))
+    try:
+        r = EquipmentLifeService().save_form(uid, data, _life_actor(authorization), authorizations)
     except EquipmentLifeError as exc:
         raise HTTPException(exc.status_code, exc.message) from exc
     if not r: raise HTTPException(404, "Équipement non trouvé")
@@ -1289,6 +1524,31 @@ def metrology_status(
     ]
 
 
+@router.get("/metrology/situation", response_model=list[MetrologyStatusSchema])
+def metrology_performed_situation(equipment_id: int = Query(...)):
+    from app.services.metrology_status import fetch_performed_situation
+
+    return [MetrologyStatusSchema(**row) for row in fetch_performed_situation(equipment_id)]
+
+
+def _applied_plan_id(result: dict) -> int:
+    for key in ("created", "unchanged", "changes"):
+        for item in result.get(key) or []:
+            if item.get("plan_id"):
+                return int(item["plan_id"])
+    raise HTTPException(409, "Règle non enregistrée.")
+
+
+def _confirmation_message(result: dict) -> str:
+    changes = result.get("changes") or []
+    if changes:
+        detail = " ".join(item.get("summary") or "" for item in changes if item.get("summary"))
+        return "Cette règle existe déjà. Confirmez la modification de la règle existante." + (f" {detail}" if detail else "")
+    if result.get("inapplicable"):
+        return "Cette règle du référentiel ne s'applique pas à ce matériel."
+    return "Confirmation requise avant de modifier la règle existante."
+
+
 def _validate_metrology_plan(mode: Optional[str], periodicity_months: Optional[int], *, mode_sent: bool) -> None:
     if mode_sent and mode not in (None, "") and mode not in METROLOGY_MODES:
         raise HTTPException(400, "Mode invalide. Valeurs attendues : Interne, Externe, Mixte.")
@@ -1304,22 +1564,35 @@ def list_metrology_plans(uid: int):
 
 
 @router.post("/equipment/{uid}/metrology-plans", response_model=MetrologyPlanResponseSchema, status_code=201)
-def create_metrology_plan(uid: int, data: MetrologyPlanCreateSchema):
+def create_metrology_plan(uid: int, data: MetrologyPlanCreateSchema, confirm: bool = Query(False)):
+    from app.services.equipment_bulk import EquipmentBulkError, apply_collective_plans
+
     if not _eq.get(uid):
         raise HTTPException(404, "Équipement non trouvé")
     _validate_metrology_plan(data.mode, data.periodicity_months, mode_sent=True)
-    return MetrologyPlanResponseSchema(**_to_dict(_plans.create(uid, data)))
+    try:
+        result = apply_collective_plans([uid], plan=data.model_dump(), confirm=confirm)
+    except EquipmentBulkError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+    if not result.get("applied"):
+        raise HTTPException(409, _confirmation_message(result))
+    return MetrologyPlanResponseSchema(**_to_dict(_plans.get(_applied_plan_id(result))))
 
 
 @router.put("/metrology-plans/{uid}", response_model=MetrologyPlanResponseSchema)
 def update_metrology_plan(uid: int, data: MetrologyPlanUpdateSchema):
+    from app.repositories.qualite_repository import IdenticalPlanExists
+
     sent = data.model_fields_set
     _validate_metrology_plan(
         data.mode,
         data.periodicity_months,
         mode_sent="mode" in sent,
     )
-    row = _plans.update(uid, data)
+    try:
+        row = _plans.update(uid, data)
+    except IdenticalPlanExists:
+        raise HTTPException(409, "Une règle identique existe déjà. Aucune règle n'a été modifiée.")
     if not row:
         raise HTTPException(404, "Règle métrologique non trouvée")
     return MetrologyPlanResponseSchema(**_to_dict(row))
@@ -1349,14 +1622,59 @@ def change_metrology_plan_phase(
     return MetrologyPlanResponseSchema(**_to_dict(row))
 
 
+class MetrologyPlanRemovalSchema(BaseModel):
+    plan_ids: list[int] = Field(..., min_length=1)
+    action: str = Field(..., min_length=1)
+
+
+@router.get("/metrology-plans/dependencies")
+def list_metrology_plan_dependencies(ids: str = Query("")):
+    from app.services.equipment_retention import MetrologyPlanRemovalError, dependency_map
+
+    parsed = []
+    for part in str(ids or "").replace(";", ",").split(","):
+        text = part.strip()
+        if not text:
+            continue
+        if not text.isdigit():
+            raise HTTPException(400, "Identifiant de règle invalide.")
+        parsed.append(int(text))
+    if not parsed:
+        return {"plans": []}
+    try:
+        return {"plans": dependency_map(parsed)}
+    except MetrologyPlanRemovalError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+
+
+@router.post("/metrology-plans/removal")
+def remove_selected_metrology_plans(data: MetrologyPlanRemovalSchema):
+    from app.services.equipment_retention import MetrologyPlanRemovalError, remove_metrology_plans
+
+    try:
+        return remove_metrology_plans(data.plan_ids, data.action)
+    except MetrologyPlanInUseError as exc:
+        raise HTTPException(409, exc.message) from exc
+    except MetrologyPlanRemovalError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+
+
 @router.delete("/metrology-plans/{uid}", status_code=204)
 def delete_metrology_plan(uid: int):
+    from app.core.domain_connection import DatabaseIntegrityError
+
     if not _plans.get(uid):
         raise HTTPException(404, "Règle métrologique non trouvée")
     try:
         _plans.delete(uid)
     except MetrologyPlanInUseError as exc:
         raise HTTPException(409, exc.message) from exc
+    except DatabaseIntegrityError as exc:
+        raise HTTPException(
+            409,
+            "Suppression impossible : cette règle est encore liée à une donnée. "
+            "Désactivez-la. Aucune session n'est supprimée.",
+        ) from exc
 
 
 def _reference_response(record) -> MetrologyReferenceResponseSchema:
@@ -1414,16 +1732,18 @@ def deactivate_metrology_reference(uid: int):
 
 
 @router.post("/equipment/{uid}/metrology-plans/from-reference", response_model=MetrologyPlanResponseSchema, status_code=201)
-def apply_metrology_reference(uid: int, data: ApplyReferenceSchema):
+def apply_metrology_reference(uid: int, data: ApplyReferenceSchema, confirm: bool = Query(False)):
+    from app.services.equipment_bulk import EquipmentBulkError, apply_collective_plans
+
     if not _eq.get(uid):
         raise HTTPException(404, "Équipement non trouvé")
-    source = _references.get_row(data.reference_rule_id)
-    if source is None:
-        raise HTTPException(404, "Règle de référentiel non trouvée")
-    if not source["active"]:
-        raise HTTPException(409, "Cette règle de référentiel est inactive.")
-    plan = _plans.create_from_reference(uid, source, _references.links_for(data.reference_rule_id))
-    return MetrologyPlanResponseSchema(**_to_dict(plan))
+    try:
+        result = apply_collective_plans([uid], reference_rule_id=data.reference_rule_id, confirm=confirm)
+    except EquipmentBulkError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+    if not result.get("applied"):
+        raise HTTPException(409, _confirmation_message(result))
+    return MetrologyPlanResponseSchema(**_to_dict(_plans.get(_applied_plan_id(result))))
 
 
 @router.post("/metrology/reference-import/preview")
@@ -1740,14 +2060,7 @@ def get_metrology(uid: int):
 
 @router.post("/equipment/{eq_uid}/metrology", response_model=MetrologyResponseSchema, status_code=201)
 def create_metrology(eq_uid: int, data: MetrologyCreateSchema):
-    data.equipment_id = eq_uid
-    try:
-        created = _metro.create(data)
-    except AmbiguousMetrologyPlanError as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except MetrologyPlanLinkError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    return MetrologyResponseSchema(**_to_dict(created))
+    raise HTTPException(400, "Le document justificatif est obligatoire pour une nouvelle opération.")
 
 
 @router.put("/metrology/{uid}", response_model=MetrologyResponseSchema)
@@ -2217,6 +2530,55 @@ def delete_nc(uid: int):
     _nc.delete(uid)
 
 
+def _naive_import_stamp(value: Any) -> datetime | None:
+    """Horodatage naïf déjà exprimé en heure locale du laboratoire."""
+    if isinstance(value, datetime):
+        stamp = value
+    else:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if stamp.tzinfo is not None:
+        stamp = stamp.astimezone(ZoneInfo("Europe/Paris")).replace(tzinfo=None)
+    return stamp.replace(microsecond=0)
+
+
+def _last_applied_fnc_import(conn) -> str | None:
+    """Dernière importation Excel appliquée. Une prévisualisation n'est pas retenue."""
+    run_row = conn.execute(
+        """
+        SELECT updated_at
+        FROM qsse_import_runs
+        WHERE status = 'done' AND updated_at <> ''
+        ORDER BY updated_at DESC
+        LIMIT 1
+        """
+    ).fetchone()
+    batch_row = conn.execute(
+        """
+        SELECT applied_at
+        FROM qsse_import_batch
+        WHERE status = 'applied' AND applied_at IS NOT NULL
+        ORDER BY applied_at DESC
+        LIMIT 1
+        """
+    ).fetchone()
+    stamps = []
+    if run_row and run_row["updated_at"]:
+        parsed = _naive_import_stamp(run_row["updated_at"])
+        if parsed is not None:
+            stamps.append(parsed)
+    if batch_row and batch_row["applied_at"]:
+        parsed = _naive_import_stamp(batch_row["applied_at"])
+        if parsed is not None:
+            stamps.append(parsed)
+    if not stamps:
+        return None
+    latest = max(stamps)
+    return f"Dernière importation FNC : {latest:%d/%m/%Y} à {latest:%H}h{latest:%M}"
+
+
 # ── QSSE / FNC ───────────────────────────────────────────────────────────────
 @router.get("/qsse/overview")
 def qsse_overview(year: Optional[int] = Query(None)):
@@ -2283,6 +2645,8 @@ def qsse_overview(year: Optional[int] = Query(None)):
             """
         ).fetchone()
 
+        last_applied_fnc_import = _last_applied_fnc_import(conn)
+
     return {
         "filters": {"year": year},
         "totals": {
@@ -2296,6 +2660,7 @@ def qsse_overview(year: Optional[int] = Query(None)):
         "years": [{"source_year": int(row["source_year"]), "row_count": int(row["row_count"] or 0)} for row in years],
         "latest_live_run": dict(latest_live_run) if latest_live_run else None,
         "latest_run": dict(latest_run) if latest_run else None,
+        "last_applied_fnc_import": last_applied_fnc_import,
     }
 
 
@@ -2311,70 +2676,94 @@ def qsse_records(
     params: list[Any] = []
 
     if year is not None:
-        where_clauses.append("source_year = ?")
+        where_clauses.append("r.source_year = ?")
         params.append(int(year))
 
     normalized_register = (register_code or "").strip().upper()
     if normalized_register and normalized_register != "ALL":
-        where_clauses.append("register_code = ?")
+        where_clauses.append("r.register_code = ?")
         params.append(normalized_register)
 
-    normalized_search = (search or "").strip().lower()
-    if normalized_search:
-        where_clauses.append(
-            "LOWER(COALESCE(title, '') || ' ' || COALESCE(description, '') || ' ' || COALESCE(site, '') || ' ' || COALESCE(agency, '')) LIKE ?"
-        )
-        params.append(f"%{normalized_search}%")
-
-    where_sql = " AND ".join(where_clauses)
-
     with connect_qsse_db() as conn:
+        ready = effective_view_ready(conn)
+        source = event_from_clause(ready)
+        title = display_expr(ready, "title")
+        site = display_expr(ready, "site")
+        agency = display_expr(ready, "agency")
+        normalized_search = (search or "").strip().lower()
+        if normalized_search:
+            where_clauses.append(
+                f"LOWER(COALESCE({title}, '') || ' ' || COALESCE(r.description, '') || ' ' || COALESCE({site}, '') || ' ' || COALESCE({agency}, '')) LIKE ?"
+            )
+            params.append(f"%{normalized_search}%")
+        where_sql = " AND ".join(where_clauses)
+        stat_ready = ready and statistical_year_ready(conn)
+        stat_select = "i.statistical_year AS statistical_year" if stat_ready else "NULL::integer AS statistical_year"
+        stat_join = f" {identity_year_join()}" if stat_ready else ""
+        shown = {
+            "agency": agency,
+            "person": display_expr(ready, "person"),
+            "site": site,
+            "theme": display_expr(ready, "theme"),
+            "title": title,
+            "cause": display_expr(ready, "cause"),
+            "treatment": display_expr(ready, "treatment"),
+            "pilot": display_expr(ready, "pilot"),
+            "status": display_expr(ready, "status"),
+            "severity": display_expr(ready, "severity"),
+            "date_event": display_expr(ready, "date_event"),
+            "date_closed": display_expr(ready, "date_closed"),
+            "date_saisie": display_expr(ready, "date_saisie"),
+            "amount_value": display_expr(ready, "amount_value"),
+            "document_reference": display_expr(ready, "document_reference"),
+        }
         total = conn.execute(
-            f"SELECT COUNT(*) AS n FROM qsse_records WHERE {where_sql}",
+            f"SELECT COUNT(*) AS n FROM {source} WHERE {where_sql}",
             params,
         ).fetchone()["n"]
 
         rows = conn.execute(
             f"""
             SELECT
-                id,
-                source_file,
-                source_year,
-                source_mode,
-                sheet_name,
-                sheet_kind,
-                row_index,
-                register_code,
-                record_kind,
-                agency,
-                entity,
-                person,
-                site,
-                theme,
-                title,
-                description,
-                cause,
-                treatment,
-                corrective_action,
-                action_label,
-                pilot,
-                status,
-                severity,
-                date_event,
-                date_closed,
-                date_saisie,
-                amount_value,
-                document_reference,
+                r.id,
+                r.source_file,
+                r.source_year,
+                r.source_mode,
+                r.sheet_name,
+                r.sheet_kind,
+                r.row_index,
+                r.register_code,
+                r.record_kind,
+                {shown["agency"]} AS agency,
+                r.entity,
+                {shown["person"]} AS person,
+                {shown["site"]} AS site,
+                {shown["theme"]} AS theme,
+                {shown["title"]} AS title,
+                r.description,
+                {shown["cause"]} AS cause,
+                {shown["treatment"]} AS treatment,
+                r.corrective_action,
+                r.action_label,
+                {shown["pilot"]} AS pilot,
+                {shown["status"]} AS status,
+                {shown["severity"]} AS severity,
+                {shown["date_event"]} AS date_event,
+                {shown["date_closed"]} AS date_closed,
+                {shown["date_saisie"]} AS date_saisie,
+                {shown["amount_value"]} AS amount_value,
+                {shown["document_reference"]} AS document_reference,
+                {stat_select},
                 (
                     SELECT COUNT(*)
                     FROM qsse_documents doc
-                    WHERE doc.qsse_record_id = qsse_records.id
+                    WHERE doc.qsse_record_id = r.id
                 ) AS attachment_count,
-                metrics_json,
-                updated_at
-            FROM qsse_records
+                r.metrics_json,
+                r.updated_at
+            FROM {source}{stat_join}
             WHERE {where_sql}
-            ORDER BY source_year DESC, COALESCE(date_event, '') DESC, id DESC
+            ORDER BY r.source_year DESC, COALESCE({shown["date_event"]}, '') DESC, r.id DESC
             LIMIT ?
             """,
             [*params, int(limit)],
@@ -2385,6 +2774,33 @@ def qsse_records(
         "limit": int(limit),
         "items": [dict(row) for row in rows],
     }
+
+
+class StatisticalAttachmentSchema(BaseModel):
+    record_ids: list[int]
+    statistical_year: int
+    justification: str
+
+
+@router.post("/qsse/statistical-attachments")
+def create_statistical_attachments(
+    data: StatisticalAttachmentSchema,
+    authorization: Optional[str] = Header(None),
+):
+    author = _optional_validator(authorization)
+    if not author:
+        raise HTTPException(status_code=400, detail="L'auteur est absent.")
+    try:
+        with connect_qsse_db() as conn:
+            return attach_statistical_year(
+                conn,
+                data.record_ids,
+                data.statistical_year,
+                author=author,
+                justification=data.justification,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/qsse/records/{record_id}/documents")
@@ -2407,6 +2823,59 @@ def qsse_record_documents(record_id: int):
     return {
         "record_id": int(record_id),
         "documents": [_serialize_qsse_document(record_id, row) for row in rows],
+    }
+
+
+@router.get("/qsse/records/{record_id}/corrections")
+def qsse_record_corrections(record_id: int):
+    """Lecture seule des corrections locales. N'écrit rien et ne lance pas de synchronisation."""
+    with connect_qsse_db() as conn:
+        record = _qsse_record_row(conn, record_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Enregistrement QSSE introuvable.")
+        table = conn.execute("SELECT to_regclass('qsse.qsse_field_override')").fetchone()
+        if not table or not table[0]:
+            return {
+                "record_id": int(record_id),
+                "identity_ready": False,
+                "stable_key": "",
+                "corrections": [],
+            }
+        identity_id = record_identity_id(conn, int(record_id))
+        if identity_id is None:
+            return {
+                "record_id": int(record_id),
+                "identity_ready": True,
+                "stable_key": "",
+                "corrections": [],
+            }
+        identity = conn.execute(
+            "SELECT stable_key FROM qsse_fnc_identity WHERE id = ?",
+            (identity_id,),
+        ).fetchone()
+        rows = conn.execute(
+            """
+            SELECT field_name, value_text, excel_value_at_edit, pending_excel_value, has_excel_conflict
+            FROM qsse_field_override
+            WHERE identity_id = ?
+            ORDER BY field_name
+            """,
+            (identity_id,),
+        ).fetchall()
+    return {
+        "record_id": int(record_id),
+        "identity_ready": True,
+        "stable_key": "" if identity is None or identity["stable_key"] is None else str(identity["stable_key"]),
+        "corrections": [
+            {
+                "field": row["field_name"],
+                "local_value": "" if row["value_text"] is None else str(row["value_text"]),
+                "excel_value_at_edit": "" if row["excel_value_at_edit"] is None else str(row["excel_value_at_edit"]),
+                "excel_value": "" if row["pending_excel_value"] is None else str(row["pending_excel_value"]),
+                "conflict": bool(row["has_excel_conflict"]),
+            }
+            for row in rows
+        ],
     }
 
 
@@ -2436,19 +2905,22 @@ def update_qsse_record_cell(record_id: int, data: QsseRecordCellUpdateSchema):
             if field == "amount_value":
                 numeric_value = _qsse_number_value(data.value)
                 amount_text = "" if numeric_value is None else str(numeric_value)
-                conn.execute(
-                    """
-                    UPDATE qsse_records
-                    SET amount_value = ?, amount_text = ?, updated_at = datetime('now')
-                    WHERE id = ?
-                    """,
-                    (numeric_value, amount_text, int(record_id)),
-                )
+                if not write_field_override(conn, int(record_id), field, amount_text):
+                    conn.execute(
+                        """
+                        UPDATE qsse_records
+                        SET amount_value = ?, amount_text = ?, updated_at = datetime('now')
+                        WHERE id = ?
+                        """,
+                        (numeric_value, amount_text, int(record_id)),
+                    )
             else:
-                conn.execute(
-                    f"UPDATE qsse_records SET {field} = ?, updated_at = datetime('now') WHERE id = ?",
-                    (_qsse_text_value(data.value), int(record_id)),
-                )
+                text_value = _qsse_text_value(data.value)
+                if not write_field_override(conn, int(record_id), field, text_value):
+                    conn.execute(
+                        f"UPDATE qsse_records SET {field} = ?, updated_at = datetime('now') WHERE id = ?",
+                        (text_value, int(record_id)),
+                    )
 
         elif mode == "metric":
             metric_key = field.lower()
@@ -2720,6 +3192,47 @@ def delete_qsse_fnc_analysis_presentation(document_id: int):
     }
 
 
+def _fnc_presentation_rows(conn, year: Optional[int]):
+    ready = effective_view_ready(conn)
+    source = event_from_clause(ready)
+    title = display_expr(ready, "title")
+    agency = display_expr(ready, "agency")
+    status = display_expr(ready, "status")
+    severity = display_expr(ready, "severity")
+    amount = display_expr(ready, "amount_value")
+    closed = display_expr(ready, "date_closed")
+    event = display_expr(ready, "date_event")
+    stat_ready = ready and statistical_year_ready(conn)
+    if year is None:
+        clause, params = "", ()
+    elif stat_ready:
+        clause, params = f"AND {exercise_year_expr(event)} = ?", (str(int(year)),)
+    elif ready:
+        clause, params = f"AND {fact_year_expr(event)} = ?", (str(int(year)),)
+    else:
+        clause, params = "AND r.source_year = ?", (int(year),)
+    if stat_ready:
+        source = f"{source} {identity_year_join()}"
+        scope = f"r.register_code = 'FNC' AND r.record_kind = 'event' AND NOT ({casse_sheet_sql()})"
+    else:
+        scope = "r.register_code = 'FNC' AND r.record_kind = 'event'"
+    return conn.execute(
+        f"""
+        SELECT r.id,
+               {title} AS title,
+               {agency} AS agency,
+               {status} AS status,
+               {severity} AS severity,
+               {amount} AS amount_value,
+               {closed} AS date_closed
+        FROM {source}
+        WHERE {scope} {clause}
+        ORDER BY COALESCE({event}, '') DESC, r.id DESC
+        """,
+        params,
+    ).fetchall()
+
+
 @router.post("/qsse/fnc-analysis/presentations/generate")
 def generate_qsse_fnc_analysis_presentation(
     year: Optional[int] = Query(None),
@@ -2731,25 +3244,7 @@ def generate_qsse_fnc_analysis_presentation(
         raise HTTPException(status_code=400, detail="Mode de template invalide. Utilisez codir ou exploitation.")
 
     with connect_qsse_db() as conn:
-        if year is None:
-            rows = conn.execute(
-                """
-                SELECT id, title, agency, status, severity, amount_value, date_closed
-                FROM qsse_records
-                WHERE register_code = 'FNC' AND record_kind = 'event'
-                ORDER BY COALESCE(date_event, '') DESC, id DESC
-                """
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT id, title, agency, status, severity, amount_value, date_closed
-                FROM qsse_records
-                WHERE register_code = 'FNC' AND record_kind = 'event' AND source_year = ?
-                ORDER BY COALESCE(date_event, '') DESC, id DESC
-                """,
-                (source_year,),
-            ).fetchall()
+        rows = _fnc_presentation_rows(conn, year)
 
     if not rows:
         raise HTTPException(status_code=400, detail="Aucune FNC disponible pour générer la présentation.")
@@ -2882,24 +3377,62 @@ def qsse_analysis_stats(
         backlog_year_scope: Optional[int],
     ) -> dict:
         """Récupère toutes les données QSSE pour une année donnée"""
-        yc = "AND source_year = ?" if target_year else ""
-        ya: list[Any] = [target_year] if target_year else []
         reference_year = int(target_year or backlog_year_scope or datetime.now().year)
+        ready = effective_view_ready(conn)
+        source = event_from_clause(ready)
+        date_event = display_expr(ready, "date_event")
+        date_closed = display_expr(ready, "date_closed")
+        agency = display_expr(ready, "agency")
+        amount = display_expr(ready, "amount_value")
+        stat_ready = ready and statistical_year_ready(conn)
+        if target_year is None:
+            yc = ""
+            ya = []
+        elif ready:
+            yc = f"AND {fact_year_expr(date_event)} = ?"
+            ya = [str(int(target_year))]
+        else:
+            yc = "AND r.source_year = ?"
+            ya = [int(target_year)]
+        if target_year is None:
+            fnc_yc, fnc_ya = "", []
+        elif stat_ready:
+            fnc_yc = f"AND {exercise_year_expr(date_event)} = ?"
+            fnc_ya = [str(int(target_year))]
+        else:
+            fnc_yc, fnc_ya = yc, ya
+        fnc_source = f"{source} {identity_year_join()}" if stat_ready else source
+        fnc_scope = (
+            f"r.register_code = 'FNC' AND r.record_kind = 'event' AND NOT ({casse_sheet_sql()})"
+            if stat_ready
+            else "r.register_code = 'FNC' AND r.record_kind = 'event'"
+        )
+        stat_select = "i.statistical_year AS statistical_year" if stat_ready else "NULL::integer AS statistical_year"
 
         def is_backlog_record(row: Any) -> bool:
             if str(row["register_code"] or "").strip().upper() != "FNC":
                 return False
+            closed_year = get_date_year(row["date_closed"])
+            if ready:
+                return get_date_year(row["date_event"]) == reference_year and closed_year == reference_year - 1
             try:
                 source_year = int(row["source_year"] or 0)
             except (TypeError, ValueError):
                 return False
-            closed_year = get_date_year(row["date_closed"])
             return source_year == reference_year and closed_year == reference_year - 1
 
         # FNC with date_event for quarters
         fnc_rows = conn.execute(
-            f"SELECT id, agency, source_year, register_code, date_closed, amount_value, amount_text, date_event FROM qsse_records WHERE register_code='FNC' AND record_kind='event' {yc} ORDER BY id DESC",
-            ya,
+            f"""
+            SELECT r.id, {agency} AS agency, r.source_year, r.register_code,
+                   {date_closed} AS date_closed, {amount} AS amount_value,
+                   r.amount_text, {date_event} AS date_event,
+                   {stat_select}
+            FROM {fnc_source}
+            WHERE {fnc_scope} {fnc_yc}
+            ORDER BY r.id DESC
+            """,
+            fnc_ya,
         ).fetchall()
         if not include_backlog_scope:
             fnc_rows = [row for row in fnc_rows if not is_backlog_record(row)]
@@ -2909,7 +3442,7 @@ def qsse_analysis_stats(
         fnc_with_cost_analysis = sum(
             1
             for r in fnc_rows
-            if r["amount_value"] is not None or str(r["amount_text"] or "").strip()
+            if r["amount_value"] is not None or (not ready and str(r["amount_text"] or "").strip())
         )
         fnc_without_cost_analysis = max(0, fnc_total - fnc_with_cost_analysis)
         fnc_by_ag: dict[str, dict] = {}
@@ -2924,7 +3457,11 @@ def qsse_analysis_stats(
             else:
                 d["open"] += 1
             d["cost"] += float(r["amount_value"] or 0.0)
-            # Quarterly breakdown
+            retained = r["statistical_year"]
+            fact_year = get_date_year(r["date_event"])
+            if retained is not None and fact_year != int(retained):
+                fnc_by_quarter["undetermined"] += 1
+                continue
             de = str(r["date_event"] or "").strip()
             q = get_quarter_from_date(de)
             if q:
@@ -2933,10 +3470,22 @@ def qsse_analysis_stats(
         fnc_by_agency = sorted(fnc_by_ag.values(), key=lambda x: -x["total"])
         for item in fnc_by_agency:
             item["cost"] = int(round(item["cost"]))
+        casse_total = 0
+        if stat_ready:
+            casse_rows = conn.execute(
+                f"""
+                SELECT COUNT(*) AS n
+                FROM {source}
+                WHERE r.register_code = 'FNC' AND r.record_kind = 'event'
+                  AND {casse_sheet_sql()} {yc}
+                """,
+                ya,
+            ).fetchone()
+            casse_total = int(casse_rows["n"] or 0)
 
         # PASD
         pasd_rows = conn.execute(
-            f"SELECT agency, date_event FROM qsse_records WHERE register_code='PASD' AND record_kind='event' {yc}",
+            f"SELECT {agency} AS agency, {date_event} AS date_event FROM {source} WHERE r.register_code='PASD' AND r.record_kind='event' {yc}",
             ya,
         ).fetchall()
         pasd_ag: Counter[str] = Counter()
@@ -2954,7 +3503,7 @@ def qsse_analysis_stats(
 
         # AT
         at_rows = conn.execute(
-            f"SELECT agency, date_event FROM qsse_records WHERE register_code='AT' AND record_kind='event' {yc}",
+            f"SELECT {agency} AS agency, {date_event} AS date_event FROM {source} WHERE r.register_code='AT' AND r.record_kind='event' {yc}",
             ya,
         ).fetchall()
         at_ag: Counter[str] = Counter()
@@ -2969,7 +3518,7 @@ def qsse_analysis_stats(
 
         # BP
         bp_rows = conn.execute(
-            f"SELECT agency, date_event FROM qsse_records WHERE register_code='BP' AND record_kind='event' {yc}",
+            f"SELECT {agency} AS agency, {date_event} AS date_event FROM {source} WHERE r.register_code='BP' AND r.record_kind='event' {yc}",
             ya,
         ).fetchall()
         bp_ag: Counter[str] = Counter()
@@ -2984,7 +3533,7 @@ def qsse_analysis_stats(
 
         # FAE
         fae_rows = conn.execute(
-            f"SELECT agency, date_event FROM qsse_records WHERE register_code='FAE' AND record_kind='event' {yc}",
+            f"SELECT {agency} AS agency, {date_event} AS date_event FROM {source} WHERE r.register_code='FAE' AND r.record_kind='event' {yc}",
             ya,
         ).fetchall()
         fae_ag: Counter[str] = Counter()
@@ -3026,7 +3575,9 @@ def qsse_analysis_stats(
                 "without_cost_analysis": int(fnc_without_cost_analysis),
                 "by_agency": fnc_by_agency,
                 "by_quarter": [{"quarter": k, "total": v} for k, v in sorted(fnc_by_quarter.items())],
+                "undetermined_quarter": int(fnc_by_quarter.get("undetermined", 0)),
             },
+            "casses": {"total": int(casse_total)},
             "pasd": {
                 "total": len(pasd_rows),
                 "by_agency": [{"agency": k, "total": v} for k, v in pasd_ag.most_common()],
@@ -3112,6 +3663,154 @@ def generate_qsse_record_rex_draft(record_id: int):
     }
 
 
+class RexCaseCreateSchema(BaseModel):
+    record_ids: list[int]
+    title: str = ""
+    family: str = ""
+    subfamily: str = ""
+    nature: str = ""
+
+
+class RexCaseMemberSchema(BaseModel):
+    record_ids: list[int]
+
+
+class RexCaseUpdateSchema(BaseModel):
+    title: Optional[str] = None
+    family: Optional[str] = None
+    subfamily: Optional[str] = None
+    nature: Optional[str] = None
+    problem_description: Optional[str] = None
+    common_cause: Optional[str] = None
+    recurrence_notes: Optional[str] = None
+    technical_consequences: Optional[str] = None
+    financial_consequences: Optional[str] = None
+    lessons: Optional[str] = None
+    preventive_action: Optional[str] = None
+
+
+class RexCaseStatusSchema(BaseModel):
+    action: str
+
+
+def _rex_author(authorization: Optional[str]) -> str:
+    author = _optional_validator(authorization)
+    if not author:
+        raise HTTPException(status_code=400, detail="L'auteur du REX est absent.")
+    return author
+
+
+def _rex_call(action):
+    try:
+        with connect_qsse_db() as conn:
+            return action(conn)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/qsse/rex/cases")
+def list_rex_cases(
+    library: bool = Query(False),
+    status: str = Query(""),
+    family: str = Query(""),
+    search: str = Query(""),
+):
+    with connect_qsse_db() as conn:
+        return rex_cases.list_cases(conn, library=library, status=status, family=family, search=search)
+
+
+@router.get("/qsse/rex/sources")
+def search_rex_sources(
+    search: str = Query(""),
+    limit: int = Query(30, ge=1, le=50),
+    offset: int = Query(0, ge=0),
+    ids: bool = Query(False),
+):
+    with connect_qsse_db() as conn:
+        return rex_cases.search_sources(conn, search, limit, offset, ids_only=ids)
+
+
+@router.get("/qsse/rex/recurrences")
+def rex_recurrence_proposals():
+    with connect_qsse_db() as conn:
+        return rex_cases.recurrence_proposals(conn)
+
+
+@router.get("/qsse/rex/cases/{case_id}")
+def get_rex_case(case_id: int):
+    return _rex_call(lambda conn: rex_cases.get_case(conn, case_id))
+
+
+@router.post("/qsse/rex/cases")
+def create_rex_case(
+    data: RexCaseCreateSchema,
+    authorization: Optional[str] = Header(None),
+):
+    author = _rex_author(authorization)
+    return _rex_call(
+        lambda conn: rex_cases.create_case(
+            conn,
+            data.record_ids,
+            title=data.title,
+            family=data.family,
+            subfamily=data.subfamily,
+            nature=data.nature,
+            author=author,
+        )
+    )
+
+
+@router.patch("/qsse/rex/cases/{case_id}")
+def update_rex_case(
+    case_id: int,
+    data: RexCaseUpdateSchema,
+    authorization: Optional[str] = Header(None),
+):
+    author = _rex_author(authorization)
+    return _rex_call(lambda conn: rex_cases.update_case(conn, case_id, data.model_dump(exclude_unset=True), author=author))
+
+
+@router.post("/qsse/rex/cases/{case_id}/members")
+def add_rex_case_members(
+    case_id: int,
+    data: RexCaseMemberSchema,
+    authorization: Optional[str] = Header(None),
+):
+    author = _rex_author(authorization)
+    return _rex_call(lambda conn: rex_cases.add_members(conn, case_id, data.record_ids, author=author))
+
+
+@router.delete("/qsse/rex/cases/{case_id}")
+def delete_rex_case(
+    case_id: int,
+    authorization: Optional[str] = Header(None),
+):
+    author = _rex_author(authorization)
+    return _rex_call(lambda conn: rex_cases.delete_case(conn, case_id, author=author))
+
+
+@router.delete("/qsse/rex/cases/{case_id}/members/{identity_id}")
+def remove_rex_case_member(
+    case_id: int,
+    identity_id: int,
+    authorization: Optional[str] = Header(None),
+):
+    author = _rex_author(authorization)
+    return _rex_call(lambda conn: rex_cases.remove_member(conn, case_id, identity_id, author=author))
+
+
+@router.post("/qsse/rex/cases/{case_id}/status")
+def change_rex_case_status(
+    case_id: int,
+    data: RexCaseStatusSchema,
+    authorization: Optional[str] = Header(None),
+):
+    author = _rex_author(authorization)
+    return _rex_call(lambda conn: rex_cases.change_status(conn, case_id, data.action, author=author))
+
+
 def _safe_qsse_workbook_name(original_name: str) -> str:
     raw_name = Path(original_name or "").name.replace("\\", "_").replace("/", "_").strip()
     cleaned = []
@@ -3128,6 +3827,91 @@ def _safe_qsse_workbook_name(original_name: str) -> str:
     return name
 
 
+def _qsse_sync_error(exc: Exception) -> HTTPException:
+    message = str(exc)
+    status_code = 409 if isinstance(exc, ValueError) else 400
+    return HTTPException(status_code=status_code, detail=message)
+
+
+@router.get("/qsse/sync/capability")
+def qsse_sync_capability():
+    return _qsse_sync.capability()
+
+
+@router.post("/qsse/sync/preview")
+async def qsse_sync_preview(
+    file: UploadFile = File(...),
+    year: int = Query(...),
+    scope: str = Query("fnc_register"),
+):
+    source_year = int(year)
+    if scope not in _SCOPES:
+        raise HTTPException(status_code=400, detail="Périmètre de synchronisation inconnu.")
+    safe_name = _safe_qsse_workbook_name(file.filename or "")
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Fichier vide.")
+    if len(content) > QSSE_LIVE_WORKBOOK_SIZE_LIMIT:
+        raise HTTPException(status_code=400, detail="Fichier trop volumineux (max 40 Mo).")
+    target = Path(tempfile.gettempdir()) / "ralab5-qsse-sync-upload" / safe_name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
+    try:
+        return _qsse_sync.preview(target, source_year, scope=scope)
+    except ValueError as exc:
+        raise _qsse_sync_error(exc) from exc
+    finally:
+        if target.exists():
+            target.unlink(missing_ok=True)
+
+
+@router.get("/qsse/sync/batches/{batch_id}")
+def qsse_sync_batch(batch_id: int):
+    try:
+        return _qsse_sync.get_batch(batch_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/qsse/sync/batches/{batch_id}/decisions")
+def qsse_sync_decisions(batch_id: int, data: QsseSyncDecisionsSchema):
+    try:
+        return _qsse_sync.decide(batch_id, [item.model_dump() for item in data.decisions])
+    except ValueError as exc:
+        raise _qsse_sync_error(exc) from exc
+
+
+@router.get("/qsse/sync/legacy-corrections")
+def qsse_legacy_corrections():
+    with connect_qsse_db() as conn:
+        return inspect_legacy_corrections(conn)
+
+
+@router.post("/qsse/sync/legacy-corrections")
+def qsse_protect_legacy_corrections(data: QsseLegacyCorrectionsSchema):
+    try:
+        with connect_qsse_db() as conn:
+            return protect_confirmed_corrections(
+                conn,
+                [item.model_dump() for item in data.confirmations],
+            )
+    except ValueError as exc:
+        raise _qsse_sync_error(exc) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/qsse/sync/batches/{batch_id}/apply")
+def qsse_sync_apply(batch_id: int):
+    try:
+        report = _qsse_sync.apply(batch_id)
+    except ValueError as exc:
+        raise _qsse_sync_error(exc) from exc
+    if report.get("status") != "applied" or int(report.get("ambiguous") or 0):
+        raise HTTPException(status_code=409, detail="La synchronisation n'est pas terminée.")
+    return report
+
+
 @router.post("/qsse/refresh-live")
 async def qsse_refresh_live(
     file: UploadFile = File(...),
@@ -3137,6 +3921,13 @@ async def qsse_refresh_live(
     source_year = int(year)
     if source_year < 2000 or source_year > 2100:
         raise HTTPException(status_code=400, detail="Année invalide.")
+
+    with connect_qsse_db() as conn:
+        if legacy_replace_blocked(conn):
+            raise HTTPException(
+                status_code=409,
+                detail="Le réimport Excel est bloqué tant que le rapprochement sécurisé n'est pas en service.",
+            )
 
     safe_name = _safe_qsse_workbook_name(file.filename or "")
     content = await file.read()

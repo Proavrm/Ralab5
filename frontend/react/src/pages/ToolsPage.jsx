@@ -14,6 +14,7 @@ import { RefreshCw } from 'lucide-react'
 import { RESPONSIBLE_LAB_PROFILES, getResponsibleLaboHomeRoute, isResponsibleLaboUser } from '@/lib/responsibleLaboProfiles'
 import { listTechnicianDashboardEntries, getTechnicianHomeRoute } from '@/lib/technicianProfiles'
 import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
+import { buildLocationTarget, navigateWithReturnTo } from '@/lib/detailNavigation'
 import { buildDedicatedEssaiFeuillePath, buildEssaiOpenPath, isDedicatedEssaiFeuilleCode } from '@/lib/essaiFeuilleRoutes'
 import { buildTerrainFeuilleOpenPath } from '@/lib/terrainFeuilleFromIntervention'
 
@@ -87,8 +88,9 @@ const ESSAI_MODEL_TYPES = [
   { essai_code: 'MVA', type_essai: 'Masse volumique des enrobés',              label: 'MVA — Masse volumique enrobés',        family: 'labo' },
   { essai_code: 'EL',  type_essai: 'Extraction de liant',                      label: 'EL — Extraction de liant',             family: 'labo' },
   { essai_code: 'PMT', type_essai: 'Macrotexture PMT',                         label: 'PMT — Macrotexture',                   family: 'terrain' },
-  { essai_code: 'PLD', type_essai: 'Portances des plates-formes Dynaplaque',   label: 'PLD — Portance Dynaplaque',            family: 'terrain' },
-  { essai_code: 'PL',  type_essai: 'Portances à la plaque',                    label: 'PL — Portance à la plaque',             family: 'terrain' },
+  { essai_code: 'PLD', type_essai: 'Essai à la Dynaplaque',                    label: 'PLD — Module Dynaplaque',              family: 'terrain' },
+  { essai_code: 'PL',  type_essai: 'Essai à la plaque statique',               label: 'PL — Plaque statique EV2',              family: 'terrain' },
+  { essai_code: 'WES', type_essai: 'Essai Westergaard',                        label: 'WES — Coefficient Kw',                 family: 'terrain' },
   { essai_code: 'DF',  type_essai: 'Déflexion',                                label: 'DF — Déflexion',                       family: 'terrain' },
   { essai_code: 'FWD', type_essai: 'FWD / déflexions lourdes',                 label: 'FWD — Déflexions lourdes',             family: 'terrain' },
   { essai_code: 'SC',  type_essai: 'Sondage carotté',                          label: 'SC — Sondage carotté',                 family: 'terrain' },
@@ -217,8 +219,7 @@ export default function ToolsPage() {
         openPath: `/feuilles-terrain/${item.uid}`,
       }
     }
-    const essaiCode = String(item.essai_code || '').trim().toUpperCase()
-    const openPath = buildEssaiOpenPath(item) || (essaiCode === 'PMT' ? '/modeles/pmt' : `/essais/${item.uid}`)
+    const openPath = buildEssaiOpenPath(item) || `/essais/${item.uid}`
     return {
       key: `essai-${item.uid}`,
       family: 'essai',
@@ -259,7 +260,7 @@ export default function ToolsPage() {
       }
 
       if (matches.length === 1) {
-        navigate(matches[0].openPath)
+        navigateWithReturnTo(navigate, matches[0].openPath, buildLocationTarget(location))
         return
       }
 
@@ -443,7 +444,6 @@ export default function ToolsPage() {
   function guessEssaiTypeFromFile(fileName) {
     const name = String(fileName || '').toLowerCase()
     if (name.includes('carotte') || name.includes('carott') || name.includes('sondage')) return 'SC'
-    if (name.includes('pmt') || name.includes('macrotexture')) return 'PMT'
     if (name.includes('densit') || name.includes('gamma')) return 'DE'
     return importEssaiType
   }
@@ -702,78 +702,11 @@ export default function ToolsPage() {
   }
 
   async function previewPMTImportUpload() {
-    if (!pmtUploadFile) {
-      setPmtResult({ type: 'err', msg: 'Glisse ou choisis un fichier Excel PMT avant le preview.' })
-      return
-    }
-    setPmtLoading(true)
-    setPmtResult(null)
-    setPmtPreview(null)
-    setPmtLastImport(null)
-    try {
-      const result = await importEssaisApi.pmtPreviewUpload(pmtUploadFile)
-      setPmtPreview(result)
-      setPmtResult({
-        type: 'ok',
-        msg: [
-          '✓ Preview PMT terminé',
-          `Fichier: ${result?.file_name || pmtUploadFile.name}`,
-          `Feuilles lues: ${result?.sheet_count ?? 0}`,
-        ].join('\n'),
-      })
-    } catch (e) {
-      setPmtResult(feedbackErr(e, 'Erreur preview PMT: '))
-    } finally {
-      setPmtLoading(false)
-    }
+    setPmtResult({ type: 'err', msg: 'L’import historique PMT a été retiré. Les feuilles PMT restent dans le circuit commun.' })
   }
 
-  async function importOnePMTSheet(sheetName) {
-    if (!sheetName || !pmtUploadFile) return
-    setPmtImportingSheet(sheetName)
-    setPmtResult(null)
-    try {
-      const result = await importEssaisApi.pmtImportUpload(pmtUploadFile, { sheet_name: sheetName })
-      const importedRow = Array.isArray(result?.imported) ? result.imported[0] : null
-      setPmtLastImport(result)
-      setPmtPreview((prev) => {
-        if (!prev?.sheets) return prev
-        const updatedSheets = prev.sheets.map((sheet) => {
-          if (sheet.import_source_sheet !== sheetName) return sheet
-          return {
-            ...sheet,
-            already_imported: true,
-            existing_pmt_id: importedRow?.pmt_id ?? sheet.existing_pmt_id,
-            existing_demande_id: importedRow?.demande_id ?? sheet.existing_demande_id,
-            existing_campagne_id: importedRow?.campagne_id ?? sheet.existing_campagne_id,
-            existing_intervention_id: importedRow?.intervention_id ?? sheet.existing_intervention_id,
-          }
-        })
-        return {
-          ...prev,
-          sheets: updatedSheets,
-          already_imported_count: updatedSheets.filter((sheet) => sheet.already_imported).length,
-        }
-      })
-      setPmtResult({
-        type: 'ok',
-        msg: [
-          `✓ PMT importée: ${sheetName}`,
-          importedRow ? `Affaire #${importedRow.affaire_id} · Demande #${importedRow.demande_id}` : '',
-          importedRow ? `Campagne #${importedRow.campagne_id} · Intervention #${importedRow.intervention_id}` : '',
-          importedRow ? `PMT #${importedRow.pmt_id} · Points ${importedRow.points_imported}` : '',
-          importedRow?.pmt_id ? `Feuille PMT (runtime): /pmt-essais/${importedRow.pmt_id}/runtime` : '',
-          result?.hierarchy_summary
-            ? `Hiérarchie (créé/existant) A ${result.hierarchy_summary.affaires_rst?.created ?? 0}/${result.hierarchy_summary.affaires_rst?.existing ?? 0} · D ${result.hierarchy_summary.demandes?.created ?? 0}/${result.hierarchy_summary.demandes?.existing ?? 0} · C ${result.hierarchy_summary.campagnes?.created ?? 0}/${result.hierarchy_summary.campagnes?.existing ?? 0} · I ${result.hierarchy_summary.interventions?.created ?? 0}/${result.hierarchy_summary.interventions?.existing ?? 0}`
-            : '',
-        ].filter(Boolean).join('\n'),
-      })
-      qc.invalidateQueries({ queryKey: ['demandes'] })
-    } catch (e) {
-      setPmtResult(feedbackErr(e, 'Erreur import PMT: '))
-    } finally {
-      setPmtImportingSheet('')
-    }
+  async function importOnePMTSheet() {
+    setPmtResult({ type: 'err', msg: 'L’import historique PMT a été retiré. Les feuilles PMT restent dans le circuit commun.' })
   }
 
   const demandes_actives   = demandes.filter(d => !['Terminée','Archivée','Envoyé - Perdu','Fini'].includes(d.statut)).length
@@ -910,7 +843,6 @@ export default function ToolsPage() {
     const uid = sourceUid != null ? String(sourceUid) : ''
     if (!uid) return '/tools'
     if (sourceFamily === 'terrain') return buildTerrainFeuilleOpenPath(uid, code)
-    if (sourceFamily === 'essai' && String(code || '').trim().toUpperCase() === 'PMT') return '/modeles/pmt'
     if (sourceFamily === 'essai' && isDedicatedEssaiFeuilleCode(code)) {
       return buildDedicatedEssaiFeuillePath({ code, uid: sourceUid }) || '/tools'
     }
@@ -1067,8 +999,9 @@ export default function ToolsPage() {
       }
     })
     const terrainFallbacks = [
-      ['PLD', 'Portance Dynaplaque', '/modeles/pld'],
-      ['PL', 'Portance à la plaque', '/modeles/pl'],
+      ['WES', 'Coefficient de Westergaard', '/modeles/wes'],
+      ['PLD', 'Module Dynaplaque', '/modeles/pld'],
+      ['PL', 'Plaque statique', '/modeles/pl'],
       ['DF', 'Déflexion', '/modeles/df'],
       ['FWD', 'Déflexions lourdes', '/modeles/fwd'],
     ]
@@ -1229,7 +1162,7 @@ export default function ToolsPage() {
                     <button
                       key={t.key}
                       type="button"
-                      onClick={() => navigate(t.openPath)}
+                      onClick={() => navigateWithReturnTo(navigate, t.openPath, buildLocationTarget(location))}
                       className={`flex items-center gap-2 px-3 py-2 rounded border text-left text-[11px] hover:border-nge hover:bg-bg transition-colors ${
                         t.family === 'terrain'
                           ? 'border-[#d5c9a8] bg-[#fdfaf2]'
@@ -1280,7 +1213,7 @@ export default function ToolsPage() {
                           <td className="px-2 py-1">{item.date || '—'}</td>
                           <td className="px-2 py-1">{item.intervention_reference || '—'}</td>
                           <td className="px-2 py-1">
-                            <Button size="sm" variant="secondary" onClick={() => navigate(item.openPath)}>
+                            <Button size="sm" variant="secondary" onClick={() => navigateWithReturnTo(navigate, item.openPath, buildLocationTarget(location))}>
                               Abrir
                             </Button>
                           </td>
@@ -1313,7 +1246,7 @@ export default function ToolsPage() {
           <ResultBox result={dstResult} />
         </Card>
 
-        <Card icon="🧪" title="Import terrain (DE/SC/PMT)" desc="Choisir le type terrain, glisser le fichier, puis preview/import.">
+        <Card icon="🧪" title="Import terrain (DE/SC)" desc="Choisir le type terrain, glisser le fichier, puis preview/import.">
           <div className="flex flex-col gap-1">
             <label className="text-xs text-text-muted">Type d'essai à importer</label>
             <select
@@ -1323,7 +1256,6 @@ export default function ToolsPage() {
             >
               <option value="DE">DE - Densités (gammadensimètre)</option>
               <option value="SC">SC - Sondage carotté</option>
-              <option value="PMT">PMT - Macrotexture (terrain)</option>
             </select>
           </div>
 

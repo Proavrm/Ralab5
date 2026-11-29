@@ -7,6 +7,7 @@ import {
     Archive,
     BookOpen,
     Briefcase,
+    ClipboardList,
     Building2,
     Calculator,
     Calendar,
@@ -26,7 +27,7 @@ import {
     MapPin,
     PanelLeft,
     PanelLeftClose,
-    Search,
+    Ruler,
     Settings,
     Wrench,
 } from 'lucide-react'
@@ -301,7 +302,9 @@ export default function AppLayout() {
         {
             section: 'Qualité',
             items: [
-                { to: '/qualite', icon: Search, label: 'Audits / Qualité' },
+                { to: '/qualite/materiel', icon: Ruler, label: 'Matériel & Métrologie' },
+                { to: '/qualite/normes', icon: BookOpen, label: 'Normes & Procédures' },
+                { to: '/qualite/qsse', icon: ClipboardList, label: 'QSSE / FNC' },
             ],
         },
         {

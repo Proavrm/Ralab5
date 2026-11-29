@@ -126,30 +126,7 @@ def _resolve_report_context(conn: sqlite3.Connection, report_id: str) -> dict[st
     raw_id = _clean(report_id)
     upper_id = raw_id.upper()
 
-    if upper_id.startswith("PMT:"):
-        maybe_id = _clean(raw_id.split(":", 1)[1])
-        if not maybe_id.isdigit():
-            return None
-        row = conn.execute(
-            """
-            SELECT
-                p.demande_id,
-                d.affaire_rst_id,
-                p.intervention_id,
-                p.reference AS report_reference,
-                d.reference AS demande_reference,
-                a.reference AS affaire_reference,
-                a.client AS affaire_client
-            FROM pmt_essais p
-            LEFT JOIN demandes d ON d.id = p.demande_id
-            LEFT JOIN affaires_rst a ON a.id = d.affaire_rst_id
-            WHERE p.id = ?
-            """,
-            (int(maybe_id),),
-        ).fetchone()
-        return dict(row) if row else None
-
-    if upper_id.startswith("SC:") or upper_id.startswith("SO:") or upper_id.startswith("DE:") or upper_id.startswith("VC:"):
+    if upper_id.startswith(("PMT:", "SC:", "SO:", "DE:", "VC:")):
         feuille_id = _clean(raw_id.split(":", 1)[1])
         if not feuille_id.isdigit():
             return None
@@ -468,33 +445,6 @@ def collect_dossier_emails(conn: sqlite3.Connection, report_id: str) -> dict[str
                 row[field_name],
                 label=label,
                 source=f"prelevement.{field_name}",
-            )
-
-    pmt_rows = conn.execute(
-        """
-        SELECT operateur, observations, conclusion_finale
-        FROM pmt_essais
-        WHERE demande_id = ?
-        """,
-        (int(demande_id),),
-    ).fetchall()
-    for row in pmt_rows:
-        _scan_person_field(
-            bucket,
-            row["operateur"],
-            label="Opérateur PMT",
-            source="pmt.operateur",
-            users_index=users_index,
-        )
-        for field_name, label in (
-            ("observations", "Observations PMT"),
-            ("conclusion_finale", "Conclusion PMT"),
-        ):
-            _scan_text_emails(
-                bucket,
-                row[field_name],
-                label=label,
-                source=f"pmt.{field_name}",
             )
 
     emails = sorted(bucket.values(), key=lambda item: item["email"])

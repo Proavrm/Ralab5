@@ -8,6 +8,8 @@ Index de la documentation du dépôt. Pour le contexte projet complet, voir [`..
 
 | Fichier | Usage |
 |---|---|
+| [`architecture/REFERENTIEL_FONCTIONNEL_RALAB5.md`](architecture/REFERENTIEL_FONCTIONNEL_RALAB5.md) | Référence officielle du cycle opérationnel (décisions D01 à D10). Le chapitre 21 est le plan général de mise en conformité. |
+| [`architecture/RALAB5_MOBILE_ROADMAP.md`](architecture/RALAB5_MOBILE_ROADMAP.md) | Feuille de route mobile MOB01 à MOB10. Planifié — non commencé. Support de présentation DSI. |
 | [`HANDOFF_RALAB5_OVERVIEW.md`](HANDOFF_RALAB5_OVERVIEW.md) | Vue d'ensemble produit et architecture |
 | [`DEPLOY_CLOUDFLARE_WINDOWS_README.md`](DEPLOY_CLOUDFLARE_WINDOWS_README.md) | Déploiement Windows + Cloudflare Tunnel |
 | [`HANDOFF_DEPLOY_CLOUDFLARE_WINDOWS.txt`](HANDOFF_DEPLOY_CLOUDFLARE_WINDOWS.txt) | Procédure deploy Cloudflare (handoff) |
@@ -39,7 +41,7 @@ Conservés pour historique — ne pas utiliser comme procédure courante.
 
 ## Autres fichiers
 
-- `RaLab_referentiel_metier_*.txt` — référentiel métier laboratoire (versions v2–v5)
+- `RaLab_referentiel_metier_*.txt` — référentiel métier antérieur (versions v2–v5). Le cycle opérationnel suit `architecture/REFERENTIEL_FONCTIONNEL_RALAB5.md`.
 - `commit_message*.txt`, `ralab4_*.txt` — artefacts RaLab4 (historique)
 
 ---

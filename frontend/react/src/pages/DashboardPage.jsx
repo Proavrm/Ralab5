@@ -21,6 +21,7 @@ import {
   adminApi,
 } from '@/services/api'
 import { cn, formatDate } from '@/lib/utils'
+import { formatInterventionCreneau } from '@/lib/interventionCreneau'
 import Card, { CardBody, CardHeader, CardTitle } from '@/components/ui/Card'
 import {
   ArrowRight,
@@ -1560,7 +1561,7 @@ export default function DashboardPage() {
   const labSampleQueue = [...echantillons]
     .filter((sample) => {
       const status = normalizeText(sample.statut)
-      return !String(sample.essai_code || '').trim() || ['recu', 'importe', 'en cours'].includes(status)
+      return !String(sample.essai_code || '').trim() || ['recu', 'en cours'].includes(status)
     })
     .sort((left, right) => {
       const leftWithoutEssai = !String(left.essai_code || '').trim() ? 0 : 1
@@ -1917,7 +1918,7 @@ export default function DashboardPage() {
       subtitle: metrologyAlertsQuery.isLoading ? 'Chargement...' : `${focusMetrologyAlerts.length} alertes visibles`,
       tone: metrologyDue > 0 ? 'amber' : 'sky',
       icon: CalendarClock,
-      onClick: () => navigate('/qualite?tab=metrology&days=60'),
+      onClick: () => navigate('/qualite/materiel?tab=metrology&days=60'),
       visible: true,
     },
   ].filter((metric) => metric.visible)
@@ -2284,7 +2285,7 @@ export default function DashboardPage() {
           title="Accès rapides"
           subtitle="Modules triés selon les signaux du moment et votre périmètre d'accès."
           actionItems={[
-            { label: '🧭 Registre QSSE', onClick: () => navigate('/qualite?tab=qsse') },
+            { label: '🧭 Registre QSSE', onClick: () => navigate('/qualite/qsse') },
             { label: '📈 Analyse QSSE', onClick: () => navigate('/qualite/qsse/analyse') },
           ]}
         >
@@ -2766,7 +2767,7 @@ export default function DashboardPage() {
                             intervention.sujet || intervention.chantier || intervention.client || '',
                           ].filter(Boolean).join(' - ')}
                           meta={[
-                            formatDate(intervention.date_intervention || intervention.created_at),
+                            formatInterventionCreneau(intervention) || formatDate(intervention.date_intervention || intervention.created_at),
                             intervention.demande_reference || intervention.affaire_reference || '',
                           ].filter(Boolean).join(' - ')}
                           trailing={
@@ -2866,7 +2867,7 @@ export default function DashboardPage() {
                               intervention.chantier || intervention.client || '',
                             ].filter(Boolean).join(' - ')}
                             meta={[
-                              formatDate(intervention.date_intervention || intervention.updated_at || intervention.created_at),
+                              formatInterventionCreneau(intervention) || formatDate(intervention.date_intervention || intervention.updated_at || intervention.created_at),
                               intervention.demande_reference || intervention.affaire_reference || '',
                             ].filter(Boolean).join(' - ')}
                             trailing={<TonePill tone="teal">Retour terrain</TonePill>}

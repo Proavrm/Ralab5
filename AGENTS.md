@@ -32,3 +32,6 @@ The update script already installs backend deps into a Python venv at `backend/c
 
 ### Environment note
 - `python3.12-venv` (apt) is unavailable and apt mirrors are unreachable in this environment, so the venv is created with `virtualenv` (installed via pip) rather than `python -m venv`.
+
+### Cycle opérationnel
+Avant un développement du cycle opérationnel, lire `docs/architecture/REFERENTIEL_FONCTIONNEL_RALAB5.md`. Les décisions D01 à D10 priment sur le code existant. D10 est permanente : toute méthode, y compris le PMT et toute méthode future, utilise les mécanismes transversaux. Une architecture historique différente ne se conserve pas. Ne supprimer aucun champ, aucune action et aucune fonctionnalité existante sans demande explicite ou validation préalable du responsable du projet. La règle `.cursor/rules/referentiel-fonctionnel.mdc` en détaille l'application. Les fichiers `docs/RaLab_referentiel_metier_*.txt` sont antérieurs et ne remplacent pas ce référentiel.

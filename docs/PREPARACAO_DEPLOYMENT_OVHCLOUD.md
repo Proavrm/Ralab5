@@ -165,6 +165,48 @@ Ficam de fora enquanto não houver uma confirmação explícita:
 
 A transferência futura lê a Beta, escreve na base nova e não apaga a origem. Antes dela, `tools/audit_document_paths.py` classifica os caminhos em leitura. Caminhos absolutos do Windows têm de ser reescritos para `/var/lib/ralab5/storage` no momento da cópia; até lá continuam válidos só neste computador.
 
+### Operação do próximo deployment — affaire 2026-RA-076
+
+Esta operação fica para o deployment seguinte. Nesta fase não há script de migração e o VPS não é contactado. Os cálculos RANDAN continuam na Beta.
+
+Origem: PostgreSQL local `ralab5_beta`, em `127.0.0.1:54329`, schema `core`. Destino: base de produção `ralab5` no VPS, só depois de a base vazia e a semente de instalação existirem. A origem não é apagada. A produção não é substituída por um `pg_dump` da Beta.
+
+No momento da cópia, reler o grafo vivo da referência `2026-RA-076`. Os identificadores abaixo são o estado de 25 de novembro de 2026. Linhas criadas depois na mesma affaire, na mesma demande ou nos mesmos cálculos entram com esse grafo. O resto da Beta fica de fora, incluindo o catálogo `core.alize_material_properties`.
+
+| Registo | Tabela | Identificadores locais | Chave de negócio |
+| --- | --- | --- | --- |
+| Affaire | `core.affaires_rst` | 187 | `2026-RA-076` |
+| Demande | `core.demandes` | 437, `affaire_rst_id` 187 | `2026-SP-D0067` |
+| Prestation | `core.demande_prestations` | 10, `demande_id` 437 | `ETUDE_TECHNIQUE` |
+| Calculs | `core.calculations` | 107 a 123, `affaire_rst_id` 187, `demande_id` 437 | `2026-CALC-AL-0106` a `2026-CALC-AL-0122` |
+| Projetos Alizé | `core.alize_projects` | `calculation_id` 107 a 123 | o cálculo pai |
+| Camadas | `core.alize_layers` | 1730, 1731, 1735, 1736, 1740, 1741, 1745, 1746, 1750, 1751 | `calculation_id` + ordem |
+| Critérios | `core.alize_criteria` | 1468–1471, 1478–1481, 1488–1491, 1498–1501, 1508–1511 | `calculation_id` + critério |
+
+As hipóteses de materiais estão nas colunas e no `meta_json` das camadas (`module` = Eθ, `e10`, `e_theta`, `eps6`, `b`, `sn`, `kc`, `poisson`). Não estão no catálogo permanente. O tráfego, a plataforma, os parâmetros e os resultados mecânicos estão no JSON de `core.alize_projects`. Os cálculos 107 a 119 continuam sem resultado de gel.
+
+Os cálculos 120 a 123 são a verificação ao gel-dégel. O gel viaja com `gel_json` e com `results_json` do mesmo projeto. O varrimento das espessuras intermédias está em `results_json.gel_balayage`.
+
+| Cálculo | Referência | Objeto | Camadas |
+| --- | --- | --- | --- |
+| 120 | `2026-CALC-AL-0119` | PL-DCE, camada de forma 60 cm | 1797, 1798 |
+| 121 | `2026-CALC-AL-0120` | PL-VAR, camada de forma 60 cm | 1802, 1803 |
+| 122 | `2026-CALC-AL-0121` | VL-DCE, camada de forma 60 cm | 1807, 1808 |
+| 123 | `2026-CALC-AL-0122` | VL-VAR, camada de forma 47 cm | 1812, 1813 |
+
+As folhas PDF e HTML não estão na base. Estão em `C:\Users\marco\AppData\Local\RaLab5-Beta\fiches\2026-RA-076\`: `2026-RA-076-DCE.pdf`, `2026-RA-076-VAR01.pdf` a `VAR04.pdf`, `2026-RA-076-DURON-A65.pdf`, `A75.pdf`, `B75.pdf`, `B85.pdf`, `C60.pdf`, `D60.pdf`, `D70.pdf`, `2026-RA-076-VARIANTE-RETENUE.pdf`, e as folhas de gel `2026-RA-076-GEL-PL-DCE`, `GEL-PL-VAR`, `GEL-VL-DCE`, `GEL-VL-VAR`, em PDF e em HTML. O `dossier_path` da affaire está vazio: o modo de dossier local continua `pending`.
+
+Os cálculos 112 a 118 são as variantes do varrimento GB4 0/14 DURON SEC. O cálculo 119, referência `2026-CALC-AL-0118`, é a estrutura retida: 6 cm BBSG3 0/10 + 8 cm GB4 0/14 DURON SEC / PF2 50 MPa, camadas locais 1790 e 1791. E15 = Eθ = 14 024 MPa, E10 = 18 231,2 MPa, ε6 = 111 µdéf, fora do catálogo. A espessura de GB4 fica fixada em 8 cm. Estes registos permanecem no grafo da affaire 187, com os cálculos 107 a 111. Os resultados mecânicos do cálculo 119 não foram recalculados.
+
+Regras da cópia, quando ela for executada:
+
+- Copiar só este grafo e os documentos que estes registos apontam.
+- Conservar as relações ao atribuir novos identificadores de produção: affaire, depois demande e prestation, depois cálculos, depois projetos, camadas e critérios.
+- Recusar a cópia de uma chave de negócio que já exista em produção. Não atualizar nem apagar a linha de produção.
+- Não reutilizar os identificadores locais como identificadores de produção e não repor as sequências da produção a partir da Beta.
+- Não copiar `core.alize_material_properties`.
+- Reescrever um caminho Windows de documento para `/var/lib/ralab5/storage` só no destino.
+
 ## 5. Armazenamento documental
 
 Medição atual da árvore Beta, sem abrir nem copiar ficheiros:

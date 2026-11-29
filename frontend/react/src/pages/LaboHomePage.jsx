@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import Card, { CardBody, CardHeader, CardTitle } from '@/components/ui/Card'
@@ -14,8 +14,12 @@ import { findResponsibleLaboProfileByUser } from '@/lib/responsibleLaboProfiles'
 import { findTechnicianProfileByUser, matchesTechnicianProfile } from '@/lib/technicianProfiles'
 import { getPrelevementReferenceDate, normalizePrelevement, prelevementHasArrival, prelevementIsReadyForLab, prelevementIsUnexpectedArrival, prelevementNeedsReceptionCompletion } from '@/lib/prelevements'
 import { cn, formatDate } from '@/lib/utils'
-import { essaisApi, interventionsApi, planningApi, prelevementsApi } from '@/services/api'
+import { formatInterventionCreneau } from '@/lib/interventionCreneau'
+import { describeEssaiDelay } from '@/lib/essaiSchedule'
+import { isEssaiClosedForConsultation, isEssaiInProgress, isEssaiToLaunch, isEssaiToReview, isEssaiToValidate } from '@/lib/essaiConsultation'
+import { consultationApi, interventionsApi, planningApi, prelevementsApi } from '@/services/api'
 import { buildEssaiOpenPath } from '@/lib/essaiFeuilleRoutes'
+import { buildTerrainFeuilleOpenPath } from '@/lib/terrainFeuilleFromIntervention'
 import {
   ArrowRight,
   CalendarClock,
@@ -33,9 +37,9 @@ import {
 import { DashboardHero, FicheMain, FichePageShell } from '@/components/layout/FicheLayout'
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const SEARCH_PAGE_SIZE = 20
 
 const CLOSED_INTERVENTION_STATUSES = new Set(['realisee', 'annulee'])
-const FINISHED_ESSAI_STATUSES = new Set(['fini', 'termine'])
 
 const TONES = {
   sky: 'border-[#cfe4f6] bg-[#eef6fd] text-[#185fa5]',
@@ -155,6 +159,7 @@ function normalizeIntervention(row, index) {
     uid: row.uid ?? row.id ?? `intervention-${index}`,
     reference: row.reference || `Intervention #${row.uid ?? index}`,
     date: row.date_intervention || row.date || row.created_at || '',
+    dateLabel: formatInterventionCreneau(row) || formatDate(row.date_intervention || row.date || row.created_at),
     type: row.type_intervention || 'Intervention terrain',
     subject: row.sujet || '',
     status: row.statut || row.status || 'Planifiee',
@@ -168,20 +173,26 @@ function normalizeIntervention(row, index) {
 }
 
 function normalizeEssai(row, index) {
+  const subjectKind = row.subject_kind || 'essai'
+  const uid = row.uid ?? row.id ?? index
   return {
-    uid: row.uid ?? row.id ?? `essai-${index}`,
-    reference: row.reference || `Essai #${row.uid ?? index}`,
-    code: row.essai_code || row.code_essai || row.type_essai || '',
-    label: row.resultat_label || row.type_essai || row.designation || '',
-    operator: row.operateur || '',
-    status: row.statut || row.status || 'Programme',
-    dateStart: row.date_debut || row.date || row.created_at || '',
+    uid,
+    identity: row.identity || `${subjectKind}:${uid}`,
+    subject_kind: subjectKind,
+    reference: row.chrono || row.reference || (subjectKind === 'essai' ? `Essai #${uid}` : ''),
+    code: row.essai_code || row.code_essai || row.code || '',
+    label: row.designation || row.type_essai || row.resultat_label || '',
+    operator: row.technicien || row.operateur || '',
+    status: row.statut || row.status || '',
+    lifecycleStatus: row.lifecycle_status || '',
+    dateStart: row.date_essai || row.date_debut || row.date || '',
+    datePrevue: row.date_prevue || row.echeance || row.date_echeance || '',
     dateEnd: row.date_fin || '',
     laboCode: row.labo_code || row.labo || '',
     echantillonReference: row.echantillon_reference || row.echantillon_ref || '',
     demandeReference: row.demande_reference || row.demande_ref || '',
     chantier: row.chantier || row.site || '',
-    resultLabel: row.resultat_label || '',
+    resultLabel: row.synthese || row.resultat_label || '',
   }
 }
 
@@ -202,10 +213,6 @@ function isInterventionClosed(row) {
   return CLOSED_INTERVENTION_STATUSES.has(normalizeText(row.status))
 }
 
-function isEssaiFinished(row) {
-  return !!row.dateEnd || FINISHED_ESSAI_STATUSES.has(normalizeText(row.status))
-}
-
 function planningTone(urgency) {
   if (urgency === 'late') return 'red'
   if (urgency === 'soon') return 'amber'
@@ -217,7 +224,7 @@ function statusTone(status) {
   const normalized = normalizeText(status)
   if (normalized === 'en cours') return 'amber'
   if (['fini', 'termine', 'realisee'].includes(normalized)) return 'green'
-  if (['planifiee', 'programme', 'recu', 'importe', 'importee'].includes(normalized)) return 'sky'
+  if (['planifiee', 'programme', 'recu'].includes(normalized)) return 'sky'
   if (['annulee', 'archivee'].includes(normalized)) return 'slate'
   return 'slate'
 }
@@ -248,7 +255,7 @@ function buildInterventionEntry(row, options = {}) {
     title: row.reference,
     subtitle: buildMeta([row.type, row.chantier || row.subject || 'Sans contexte']),
     meta: buildMeta([
-      row.date ? `${formatDate(row.date)} - ${describeSchedule(row.date)}` : 'Date a confirmer',
+      row.dateLabel ? `${row.dateLabel} - ${describeSchedule(row.date)}` : 'Date a confirmer',
       row.demandeReference || row.laboCode || '',
       options.extraMeta,
     ]),
@@ -288,19 +295,22 @@ function buildPrelevementEntry(row, options = {}) {
 }
 
 function buildEssaiEntry(row, options = {}) {
+  const destination = row.subject_kind === 'feuille'
+    ? buildTerrainFeuilleOpenPath(row.uid, row.code)
+    : (buildEssaiOpenPath({ ...row, essai_code: row.code }) || `/essais/${row.uid}`)
   return {
-    key: `essai-${row.uid}`,
-    title: row.code || row.reference,
-    subtitle: buildMeta([row.echantillonReference || 'Echantillon non renseigne', row.chantier || row.demandeReference || row.label]),
+    key: row.identity || `essai-${row.uid}`,
+    title: row.reference || row.code || 'Fiche',
+    subtitle: buildMeta([row.label, row.echantillonReference, row.chantier || row.demandeReference]),
     meta: buildMeta([
-      row.dateStart ? `${formatDate(row.dateStart)} - ${describeOpenAge(row.dateStart)}` : 'Sans date',
-      row.operator ? `Operateur ${row.operator}` : 'Operateur a confirmer',
+      row.dateStart ? `${formatDate(row.dateStart)} - ${describeOpenAge(row.dateStart)}` : '',
+      row.operator ? `Operateur ${row.operator}` : '',
       options.extraMeta,
     ]),
     tone: options.tone || statusTone(row.status),
     badge: options.badge || row.status,
     badgeTone: options.badgeTone || options.tone || statusTone(row.status),
-    to: buildEssaiOpenPath({ ...row, essai_code: row.code }) || `/essais/${row.uid}`,
+    to: destination,
   }
 }
 
@@ -477,7 +487,9 @@ export default function LaboHomePage() {
   const { user } = useAuth()
   const { catalog } = useLaboratoireCatalog()
   const catalogLabCodes = useMemo(() => labCodesFromCatalog(catalog), [catalog])
-  const [search, setSearch] = useState('')
+  const search = searchParams.get('q') || ''
+  const requestedPage = Number.parseInt(searchParams.get('page') || '0', 10)
+  const searchPage = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 0
   const detailReturnTo = buildLocationTarget(location)
 
   const requestedLaboCode = normalizeCode(searchParams.get('labo') || '')
@@ -506,8 +518,8 @@ export default function LaboHomePage() {
   })
 
   const essaisQuery = useQuery({
-    queryKey: ['labo-home', 'essais'],
-    queryFn: () => essaisApi.list(),
+    queryKey: ['labo-home', 'fiches'],
+    queryFn: () => consultationApi.listFiches(),
   })
 
   const planningQuery = useQuery({
@@ -554,11 +566,7 @@ export default function LaboHomePage() {
 
   function openRowDestination(row) {
     if (!row?.to) return
-    if (/^\/(interventions|prelevements|echantillons|essais)\//.test(row.to)) {
-      navigateWithReturnTo(navigate, row.to, detailReturnTo)
-      return
-    }
-    navigate(row.to)
+    navigateWithReturnTo(navigate, row.to, detailReturnTo)
   }
 
   function withinScope(row, values = []) {
@@ -612,24 +620,29 @@ export default function LaboHomePage() {
   )
 
   const openEssais = useMemo(
-    () => scopedEssais.filter((row) => !isEssaiFinished(row)),
+    () => scopedEssais.filter((row) => !isEssaiClosedForConsultation(row)),
     [scopedEssais]
   )
 
   const essaisToLaunch = useMemo(
     () => openEssais
-      .filter((row) => normalizeText(row.status) !== 'en cours' && row.dateStart && (dayDiffFromToday(row.dateStart) ?? 999) <= 0)
+      .filter((row) => isEssaiToLaunch(row.status))
       .sort((a, b) => toDateMs(a.dateStart) - toDateMs(b.dateStart)),
     [openEssais]
   )
 
   const essaisInProgress = useMemo(
-    () => openEssais.filter((row) => normalizeText(row.status) === 'en cours').sort((a, b) => toDateMs(a.dateStart) - toDateMs(b.dateStart)),
+    () => openEssais.filter((row) => isEssaiInProgress(row.status)).sort((a, b) => toDateMs(a.dateStart) - toDateMs(b.dateStart)),
     [openEssais]
   )
 
   const essaisToReview = useMemo(
-    () => openEssais.filter((row) => !!row.resultLabel && normalizeText(row.status) !== 'en cours').sort((a, b) => toDateMs(b.dateStart) - toDateMs(a.dateStart)),
+    () => openEssais.filter((row) => isEssaiToReview(row)).sort((a, b) => toDateMs(b.dateStart) - toDateMs(a.dateStart)),
+    [openEssais]
+  )
+
+  const essaisToValidate = useMemo(
+    () => openEssais.filter((row) => isEssaiToValidate(row.status, row.lifecycleStatus)),
     [openEssais]
   )
 
@@ -786,21 +799,32 @@ export default function LaboHomePage() {
     return [...essaiRows, ...interventionRows].slice(0, 6)
   }, [openInterventions, personTechnicianProfile, technicianScopedEssais, user])
 
-  const searchResults = useMemo(() => {
+  const searchMatches = useMemo(() => {
     const normalizedSearch = normalizeText(search)
-    const source = normalizedSearch
-      ? scopedEssais.filter((row) => [row.reference, row.code, row.label, row.echantillonReference, row.demandeReference, row.chantier]
-        .filter(Boolean)
-        .some((value) => normalizeText(value).includes(normalizedSearch)))
-      : essaisToLaunch
-
-    return source.slice(0, 6).map((row) => buildEssaiEntry(row, {
-      tone: normalizeText(row.status) === 'en cours' ? 'teal' : 'green',
-      badge: normalizeText(row.status) === 'en cours' ? 'En cours' : row.dateStart ? describeSchedule(row.dateStart) : row.status,
-      badgeTone: normalizeText(row.status) === 'en cours' ? 'teal' : 'green',
-      extraMeta: row.echantillonReference ? `Echantillon ${row.echantillonReference}` : '',
-    }))
+    if (!normalizedSearch) return essaisToLaunch
+    return scopedEssais.filter((row) => [row.reference, row.code, row.label, row.echantillonReference, row.demandeReference, row.chantier]
+      .filter(Boolean)
+      .some((value) => normalizeText(value).includes(normalizedSearch)))
   }, [essaisToLaunch, scopedEssais, search])
+
+  const searchPageCount = Math.max(1, Math.ceil(searchMatches.length / SEARCH_PAGE_SIZE))
+  const safeSearchPage = Math.min(searchPage, searchPageCount - 1)
+  const searchPageStart = safeSearchPage * SEARCH_PAGE_SIZE
+  const searchResults = useMemo(() => {
+    const pageRows = search
+      ? searchMatches.slice(searchPageStart, searchPageStart + SEARCH_PAGE_SIZE)
+      : searchMatches.slice(0, 6)
+    return pageRows.map((row) => {
+      const delay = describeEssaiDelay(row, dayDiffFromToday)
+      const running = normalizeText(row.status) === 'en cours'
+      return buildEssaiEntry(row, {
+        tone: delay ? 'red' : running ? 'teal' : 'green',
+        badge: running ? 'En cours' : delay || row.status || 'Sans échéance',
+        badgeTone: delay ? 'red' : running ? 'teal' : 'green',
+        extraMeta: row.echantillonReference ? `Echantillon ${row.echantillonReference}` : '',
+      })
+    })
+  }, [search, searchMatches, searchPageStart])
 
   const metrics = [
     {
@@ -834,14 +858,18 @@ export default function LaboHomePage() {
     {
       label: 'Essais a lancer',
       value: essaisToLaunch.length,
-      hint: 'Date d essai posee au calendrier',
+      hint: 'Planifiés ou programmés, avec ou sans échéance',
       tone: essaisToLaunch.length > 0 ? 'amber' : 'slate',
       icon: TestTube2,
     },
     {
       label: 'Essais en cours',
       value: essaisInProgress.length,
-      hint: essaisToReview.length > 0 ? `${essaisToReview.length} a relire` : 'Production active',
+      hint: [
+        essaisInProgress.length > 0 ? 'Production active' : '',
+        essaisToReview.length > 0 ? `${essaisToReview.length} a relire` : '',
+        essaisToValidate.length > 0 ? `${essaisToValidate.length} a valider` : '',
+      ].filter(Boolean).join(' · ') || 'Production active',
       tone: essaisInProgress.length > 0 ? 'teal' : essaisToReview.length > 0 ? 'red' : 'slate',
       icon: FlaskConical,
     },
@@ -863,11 +891,17 @@ export default function LaboHomePage() {
       ? `Laboratoire ${effectiveLaboCode}`
       : 'Laboratoire'
 
-  function updateAdminLabo(value) {
+  function updatePortalQuery(updates) {
     const next = new URLSearchParams(searchParams)
-    if (value) next.set('labo', value)
-    else next.delete('labo')
+    Object.entries(updates).forEach(([key, value]) => {
+      if (value === undefined || value === null || value === '') next.delete(key)
+      else next.set(key, String(value))
+    })
     setSearchParams(next, { replace: true })
+  }
+
+  function updateAdminLabo(value) {
+    updatePortalQuery({ labo: value })
   }
 
   async function refreshAll() {
@@ -950,7 +984,7 @@ export default function LaboHomePage() {
                 <CardTitle>Recherche directe essai</CardTitle>
                 <p className="mt-1 text-xs text-text-muted">Acces direct a un essai sans passer par la demande. Recherche par reference, code, echantillon, chantier ou libelle.</p>
               </div>
-              <Badge text={search ? `${searchResults.length} resultat(s)` : 'Acces direct'} tone="green" />
+              <Badge text={search ? `${searchMatches.length} résultat(s)` : 'Accès direct'} tone="green" />
             </div>
           </CardHeader>
           <CardBody className="flex flex-col gap-3">
@@ -958,12 +992,23 @@ export default function LaboHomePage() {
               <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
               <Input
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => updatePortalQuery({ q: event.target.value, page: '' })}
                 placeholder="Reference essai, code, echantillon, chantier..."
                 className="pl-9"
               />
             </div>
 
+            {search && searchMatches.length > SEARCH_PAGE_SIZE ? (
+              <div className="flex items-center justify-between gap-3 text-xs text-text-muted">
+                <span>
+                  Affichés {searchPageStart + 1}–{Math.min(searchPageStart + SEARCH_PAGE_SIZE, searchMatches.length)} sur {searchMatches.length}
+                </span>
+                <span className="flex gap-2">
+                  <Button variant="secondary" size="sm" disabled={safeSearchPage === 0} onClick={() => updatePortalQuery({ page: String(Math.max(0, safeSearchPage - 1)) })}>Précédent</Button>
+                  <Button variant="secondary" size="sm" disabled={safeSearchPage >= searchPageCount - 1} onClick={() => updatePortalQuery({ page: String(safeSearchPage + 1) })}>Suivant</Button>
+                </span>
+              </div>
+            ) : null}
             {searchResults.length === 0 ? (
               <EmptyBlock loading={essaisQuery.isLoading} label="Aucun essai ne correspond a la recherche ou aucun essai a lancer n est visible sur le scope actuel." />
             ) : (
@@ -1083,7 +1128,7 @@ export default function LaboHomePage() {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <WorkstreamCard
           title="Essais a lancer"
-          description="Essais planifies dans le calendrier et prets a etre demarres depuis la fiche essai."
+          description="Essais planifiés ou programmés, qu'une échéance soit posée ou non."
           countLabel={pluralize(essaisToLaunch.length, 'essai a lancer', 'essais a lancer')}
           tone="amber"
           icon={TestTube2}
