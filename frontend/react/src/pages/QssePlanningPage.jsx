@@ -6,7 +6,7 @@ export default function QssePlanningPage() {
       <div className="flex flex-1 overflow-hidden min-h-0">
         <TabQSSE
           forcedWorkspaceMode="planning"
-          registerHref="/qualite?tab=qsse"
+          registerHref="/qualite/qsse"
           analysisHref="/qualite/qsse/analyse"
         />
       </div>

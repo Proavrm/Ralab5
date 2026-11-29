@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from app.core.database import connect_qsse_db
+from app.services.qsse_identity_service import display_expr, effective_view_ready, event_from_clause
 
 QSSE_REX_ELIGIBLE_REGISTER_CODES = {"FNC", "PASD", "BP", "FAE"}
 QSSE_REX_PROVIDER = "assisted-template"
@@ -199,35 +200,36 @@ def _build_draft(payload: dict[str, Any], documents: list[dict[str, Any]]) -> tu
 
 class QsseRexDraftService:
     def _record_row(self, conn, record_id: int):
+        ready = effective_view_ready(conn)
         return conn.execute(
-            """
+            f"""
             SELECT
-                id,
-                register_code,
-                record_kind,
-                agency,
-                entity,
-                person,
-                site,
-                theme,
-                title,
-                description,
-                cause,
-                treatment,
-                corrective_action,
-                action_label,
-                pilot,
-                status,
-                severity,
-                date_event,
-                date_closed,
-                date_saisie,
-                document_reference,
-                metrics_json,
-                raw_json,
-                updated_at
-            FROM qsse_records
-            WHERE id = ?
+                r.id,
+                r.register_code,
+                r.record_kind,
+                {display_expr(ready, "agency")} AS agency,
+                r.entity,
+                {display_expr(ready, "person")} AS person,
+                {display_expr(ready, "site")} AS site,
+                {display_expr(ready, "theme")} AS theme,
+                {display_expr(ready, "title")} AS title,
+                r.description,
+                {display_expr(ready, "cause")} AS cause,
+                {display_expr(ready, "treatment")} AS treatment,
+                r.corrective_action,
+                r.action_label,
+                {display_expr(ready, "pilot")} AS pilot,
+                {display_expr(ready, "status")} AS status,
+                {display_expr(ready, "severity")} AS severity,
+                {display_expr(ready, "date_event")} AS date_event,
+                {display_expr(ready, "date_closed")} AS date_closed,
+                {display_expr(ready, "date_saisie")} AS date_saisie,
+                {display_expr(ready, "document_reference")} AS document_reference,
+                r.metrics_json,
+                r.raw_json,
+                r.updated_at
+            FROM {event_from_clause(ready)}
+            WHERE r.id = ?
             """,
             (int(record_id),),
         ).fetchone()

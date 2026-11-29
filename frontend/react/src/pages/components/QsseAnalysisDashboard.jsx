@@ -316,8 +316,9 @@ export default function QsseAnalysisDashboard({ year, includeBacklog = true, bac
     const atQ = (at.by_quarter || []).find(aq => aq.quarter === q.quarter)?.total ?? 0
     const bpQ = (bp.by_quarter || []).find(bq => bq.quarter === q.quarter)?.total ?? 0
     const faeQ = (fae.by_quarter || []).find(fq => fq.quarter === q.quarter)?.total ?? 0
+    const quarterName = q.quarter === 'undetermined' ? 'Non déterminé' : (String(q.quarter || '').split('-')[1] || q.quarter)
     return {
-      quarter: q.quarter.split('-')[1], // "Q1", "Q2", etc.
+      quarter: quarterName,
       FNC: q.total,
       PASD: pasdQ,
       AT: atQ,
@@ -514,6 +515,9 @@ export default function QsseAnalysisDashboard({ year, includeBacklog = true, bac
       <SectionHead title={`FNC — ${yearLabel}`} />
       <div className="qad-kpi-strip">
         <KpiCard label="Total FNC" value={fnc.total} />
+        {Number(safeData.casses?.total || 0) > 0 && (
+          <KpiCard label="Casses réseaux" value={safeData.casses.total} />
+        )}
         <KpiCard label="Clôturées" value={fnc.closed} sub={`${closureRate}%`} />
         <KpiCard label="En cours" value={fnc.open} />
         <KpiCard label="Coût déclaré" value={FMT_EURO(fnc.cost_total)} />
@@ -725,7 +729,12 @@ export default function QsseAnalysisDashboard({ year, includeBacklog = true, bac
       {/* ── Analyse trimestrielle ────────────────────────────── */}
       {visibleCharts.quarterly && quarterlyData.length > 0 && (
         <div className="qad-chart-card qad-wide">
-          <SectionHead title="Analyse trimestrielle" count="Tous les indicateurs" />
+          <SectionHead
+            title="Analyse trimestrielle"
+            count={Number(fnc.undetermined_quarter || 0) > 0
+              ? `Trimestre non déterminé : ${fnc.undetermined_quarter}`
+              : 'Tous les indicateurs'}
+          />
           <ChartFilterPanel
             items={['FNC', 'PASD', 'AT', 'BP', 'FAE']}
             visibleItems={quarterlyFilter.visibleItems}

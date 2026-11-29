@@ -121,6 +121,58 @@ class QsseImportService:
             "archive_record_count": int(archive_count or 0),
         }
 
+    def read_records(self, source: WorkbookSource, source_name: str | None = None) -> dict[str, Any]:
+        """Lit un classeur avec les mêmes feuilles que l'import historique, sans écrire."""
+        source_path = Path(source.path)
+        if not source_path.exists():
+            raise FileNotFoundError(f"Workbook not found: {source_path}")
+        file_hash = self._hash_file(source_path)
+        source_name = source_name or source_path.name
+        workbook = openpyxl.load_workbook(source_path, data_only=True, read_only=False)
+        records: list[dict[str, Any]] = []
+        recognized: list[str] = []
+        unrecognized: list[str] = []
+        try:
+            for ws in workbook.worksheets:
+                sheet_key = self._normalize_key(ws.title)
+                if sheet_key in IGNORE_SHEETS:
+                    continue
+                spec = self._match_sheet_spec(sheet_key)
+                if spec is None:
+                    unrecognized.append(ws.title)
+                    continue
+                recognized.append(ws.title)
+                header_row = spec.header_row
+                parsed_rows = list(self._iter_sheet_rows(ws, header_row))
+                for position, (row_index, row_map, raw_row) in enumerate(parsed_rows):
+                    previous_raw = parsed_rows[position - 1][2] if position else None
+                    next_raw = parsed_rows[position + 1][2] if position + 1 < len(parsed_rows) else None
+                    record = self._build_record(
+                        source=source,
+                        source_name=source_name,
+                        sheet_name=ws.title,
+                        sheet_key=sheet_key,
+                        row_index=row_index,
+                        row_map=row_map,
+                        raw_row=raw_row,
+                        previous_raw=previous_raw,
+                        next_raw=next_raw,
+                        spec=spec,
+                        file_hash=file_hash,
+                    )
+                    if record is not None:
+                        records.append(record)
+        finally:
+            workbook.close()
+        return {
+            "source_file": source_name,
+            "source_year": int(source.source_year),
+            "file_hash": file_hash,
+            "recognized_sheets": recognized,
+            "unrecognized_sheets": unrecognized,
+            "records": records,
+        }
+
     def preview_sources(self, sources: Iterable[WorkbookSource]) -> dict[str, Any]:
         preview: list[dict[str, Any]] = []
         for source in sources:
@@ -172,6 +224,14 @@ class QsseImportService:
         source_path = Path(source.path)
         if not source_path.exists():
             raise FileNotFoundError(f"Workbook not found: {source_path}")
+
+        if replace_existing:
+            from app.services.qsse_identity_service import legacy_replace_blocked
+
+            if legacy_replace_blocked(conn):
+                raise RuntimeError(
+                    "Réimport par suppression bloqué : la structure d'identité 0005 est présente."
+                )
 
         file_hash = self._hash_file(source_path)
         source_name = source_path.name
@@ -822,6 +882,9 @@ class QsseImportService:
             "row_hash": self._hash_payload(raw_row),
         }
 
+        if spec and spec.sheet_kind == "pasd_event" and not data["person"]:
+            data["person"] = self._pasd_named_person(normalized_row)
+
         # Post-normalisation tweaks for a few known formats.
         if record_kind == "indicator":
             if not data["title"]:
@@ -1032,6 +1095,19 @@ class QsseImportService:
         if "visite" in key or "quart" in key:
             return "QUART_HEURE"
         return "QSE"
+
+    def _pasd_named_person(self, row_map: dict[str, Any]) -> str:
+        """Lit le nom PASD dont l'en-tête Excel est réduit à « s ».
+
+        La correspondance est exacte : une colonne qui contient seulement la lettre
+        ne doit pas être prise pour un nom sur une autre feuille.
+        """
+        text = self._clean(row_map.get("s"))
+        if len(text) < 3 or not any(character.isalpha() for character in text):
+            return ""
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", text):
+            return ""
+        return text
 
     def _pick(self, row_map: dict[str, Any], *aliases: str) -> str:
         alias_keys = [self._normalize_key(alias) for alias in aliases]

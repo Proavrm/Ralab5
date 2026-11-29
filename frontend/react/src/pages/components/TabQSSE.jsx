@@ -1,12 +1,13 @@
 ﻿import { Children, isValidElement, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { qualiteApi } from '@/services/api'
 import './TabQSSE.css'
 import QsseAnalysisDashboard from './QsseAnalysisDashboard'
 import QsseMeetingsPanel from './QsseMeetingsPanel'
-
-const WORKFLOW_STEPS = ['Remontée info', 'Qualification', 'FNC / FAE / BP', 'Action', 'Validation', 'REX']
+import QsseSyncDialog from './QsseSyncDialog'
+import QsseSpaceNav from './qsse/QsseSpaceNav'
+import QsseFncSheet from './qsse/QsseFncSheet'
 
 const SHEET_TAB_ORDER = [
   'Registe AT',
@@ -37,7 +38,7 @@ const SHEET_LABELS = {
   'Registre BP': 'BP',
   'Registre FAE': 'FAE',
   'Casses réseaux': 'Casses réseaux',
-  FNC: 'FNC',
+  FNC: 'Indicateurs mensuels FNC',
   'Registre FNC': 'Registre FNC',
   "Plan d'actions": "Plan d'actions",
   'Tests Alcool et Stup': 'Tests',
@@ -58,6 +59,8 @@ const SHEET_GROUPS = [
   { id: 'indicators', label: 'Indicateurs' },
   { id: 'other', label: 'Autres' },
 ]
+
+const ALL_FNC_SOURCES = '__all_fnc__'
 
 const MONTH_COLUMNS = [
   ['janvier', 'Jan'],
@@ -236,7 +239,7 @@ function sheetDescription(mode) {
     case 'at':
       return 'Registre détaillé des accidents de travail et de trajet.'
     case 'fnc-register':
-      return 'Registre détaillé des non-conformités, avec causes, traitement et clôture.'
+      return 'Registre des fiches FNC. La date du fait et la date de saisie sont deux dates distinctes.'
     case 'fae-register':
       return 'Registre détaillé des faits environnementaux avec thème, cause, traitement et clôture.'
     case 'bp-register':
@@ -292,10 +295,8 @@ function formatDateShort(value) {
 
   if (/^\d{2}\/\d{2}\/\d{4}$/.test(raw)) return raw
 
-  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
-    const d = new Date(raw)
-    if (!Number.isNaN(d.getTime())) return d.toLocaleDateString('fr-FR')
-  }
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`
 
   const d = new Date(raw)
   if (!Number.isNaN(d.getTime())) return d.toLocaleDateString('fr-FR')
@@ -402,14 +403,22 @@ function deriveSubjectFromDocumentReference(value) {
   return ''
 }
 
+function looksLikeBareDate(value) {
+  const text = String(value || '').trim()
+  return /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?)?$/.test(text)
+    || /^\d{2}\/\d{2}\/\d{2,4}$/.test(text)
+}
+
 function resolveShortSubject(raw) {
   const explicitTitle = String(raw.title || '').trim()
   const description = String(raw.description || '').trim()
   const documentSubject = deriveSubjectFromDocumentReference(raw.document_reference)
-  const titleLooksNarrative = !explicitTitle || explicitTitle === description || explicitTitle.includes('\n') || explicitTitle.length > 140
+  const usableTitle = explicitTitle && !looksLikeBareDate(explicitTitle) ? explicitTitle : ''
+  const usableDescription = description && !looksLikeBareDate(description) ? description : ''
+  const titleLooksNarrative = !usableTitle || usableTitle === usableDescription || usableTitle.includes('\n') || usableTitle.length > 140
 
   if (documentSubject && titleLooksNarrative) return documentSubject
-  return explicitTitle || description || 'Événement QSSE'
+  return usableTitle || usableDescription || ''
 }
 
 function badgeClass(value, kind) {
@@ -451,17 +460,16 @@ function toRow(raw, backlogReferenceYear) {
   const recordKind = raw.record_kind || 'event'
   const sourceSheet = normalizeSheetName(raw.sheet_name)
   const metrics = parseJsonObject(raw.metrics_json)
-  const status = raw.status?.trim() || (recordKind === 'event' ? 'À analyser' : '')
-  const sourceYear = Number(raw.source_year || 2026)
+  const status = raw.status?.trim() || ''
+  const sourceYear = Number(raw.source_year || 0)
   const referenceYear = Number(backlogReferenceYear || new Date().getFullYear())
   const closedYear = extractDateYear(raw.date_closed)
   const backlogYear = type === 'FNC' && sourceYear === referenceYear && closedYear === referenceYear - 1 ? closedYear : null
   const isBacklog = backlogYear !== null
-  const narrative = raw.description?.trim() || raw.title?.trim() || 'Événement QSSE'
+  const narrative = raw.description?.trim() || raw.title?.trim() || ''
+  const storedTitle = String(raw.title || '').trim()
   const title = resolveShortSubject(raw)
-  const severity = raw.severity?.trim() || (recordKind === 'event'
-    ? (type === 'FNC' ? 'Majeure' : type === 'FAE' ? 'Significative' : type === 'BP' ? 'Positive' : 'Signal faible')
-    : '')
+  const severity = raw.severity?.trim() || ''
   const person = raw.person?.trim() || ''
   const pilot = raw.pilot?.trim() || ''
 
@@ -474,14 +482,15 @@ function toRow(raw, backlogReferenceYear) {
     site: raw.site?.trim() || '',
     chantier: raw.site?.trim() || raw.agency?.trim() || '—',
     title,
-    family: raw.sheet_kind?.replaceAll('_', ' ') || 'Remontée d\'info / prévention',
+    stored_title: storedTitle,
+    family: raw.sheet_kind?.replaceAll('_', ' ') || '',
     severity,
     status,
     event_date: raw.date_event || '',
     saisie_date: raw.date_saisie || '',
     closed_date: raw.date_closed || '',
     registered_date: raw.updated_at || '',
-    owner: pilot || person || raw.agency?.trim() || 'Qualité RA',
+    owner: pilot || person || raw.agency?.trim() || '',
     source_year: sourceYear,
     registered_year: sourceYear,
     agency: raw.agency?.trim() || '',
@@ -495,6 +504,7 @@ function toRow(raw, backlogReferenceYear) {
     document_reference: raw.document_reference?.trim() || '',
     metrics,
     cost: Number(raw.amount_value || 0),
+    statistical_year: raw.statistical_year == null || raw.statistical_year === '' ? null : Number(raw.statistical_year),
     backlog_year: backlogYear,
     is_backlog: isBacklog,
     is_late: Boolean(isBacklog && type === 'FNC'),
@@ -502,8 +512,30 @@ function toRow(raw, backlogReferenceYear) {
     cause: raw.cause?.trim() || '',
     action_immediate: raw.treatment?.trim() || '',
     corrective_action: raw.corrective_action?.trim() || raw.action_label?.trim() || '',
-    rex: type === 'BP' ? 'Bonne pratique diffusable en 1/4h qualité.' : '',
+    rex: '',
   }
+}
+
+function exerciseYear(row) {
+  const retained = Number(row?.statistical_year)
+  if (row?.statistical_year != null && row.statistical_year !== '' && Number.isFinite(retained)) return retained
+  return extractDateYear(row?.event_date)
+}
+
+function rowMatchesChosenYear(row, yearValue, mode) {
+  if (!yearValue || yearValue === 'ALL') return true
+  const year = Number(yearValue)
+  if (!Number.isFinite(year)) return true
+  if (String(mode || '').startsWith('indicator')) return Number(row.source_year) === year
+  return exerciseYear(row) === year
+}
+
+function isCasseSheet(row) {
+  return normalizeLooseText(row?.sheet_name).includes('casses reseaux')
+}
+
+function isStatisticalFnc(row) {
+  return row?.type === 'FNC' && row?.record_kind !== 'indicator' && !isCasseSheet(row)
 }
 
 function matchesSearch(row, query) {
@@ -1100,13 +1132,15 @@ function buildTableConfig(mode) {
         columns: [
           { label: 'Référence', render: makeRefCell },
           editableColumn({ label: 'Document', render: makeDocumentCell, className: 'col-document' }, columnEdit('document_reference')),
-          { label: 'PJ', render: makeAttachmentCell, className: 'col-attachments' },
+          { label: 'Documents', render: makeAttachmentCell, className: 'col-attachments' },
           editableColumn({ label: 'Agence', render: (row) => row.agency || '—' }, columnEdit('agency')),
           editableColumn({ label: 'Chantier', render: (row) => row.chantier || '—' }, columnEdit('site', { getValue: (row) => row.site || '' })),
-          editableColumn({ label: 'Date saisie', render: (row) => formatDateShort(row.saisie_date) }, columnEdit('date_saisie', { input: 'date', getValue: (row) => row.saisie_date })),
-          editableColumn({ label: 'Clôture', render: (row) => formatDateShort(row.closed_date) }, columnEdit('date_closed', { input: 'date', getValue: (row) => row.closed_date })),
+          editableColumn({ label: 'Date du fait', render: (row) => formatDateShort(row.event_date) }, columnEdit('date_event', { input: 'date', getValue: (row) => row.event_date })),
+          editableColumn({ label: 'Date de saisie', render: (row) => formatDateShort(row.saisie_date) }, columnEdit('date_saisie', { input: 'date', getValue: (row) => row.saisie_date })),
+          editableColumn({ label: 'Date de clôture', render: (row) => formatDateShort(row.closed_date) }, columnEdit('date_closed', { input: 'date', getValue: (row) => row.closed_date })),
+          { label: 'Statut', render: (row) => row.status || '—' },
           editableColumn({ label: 'Type NC', render: (row) => metricDisplay(metricValue(row.metrics, TYPE_NC_KEYS)) }, metricEdit('type de nc', { aliases: TYPE_NC_KEYS })),
-          editableColumn({ label: 'Sujet', render: (row) => makeTextCell(row.title), className: 'col-subject' }, columnEdit('title')),
+          editableColumn({ label: 'Sujet', render: (row) => makeTextCell(row.title || 'Sujet non renseigné'), className: 'col-subject' }, columnEdit('title', { getValue: (row) => row.stored_title ?? '' })),
           editableColumn({ label: 'Interne / externe', render: (row) => metricDisplay(metricValue(row.metrics, INTERNAL_EXTERNAL_KEYS)) }, metricEdit('interne externe', { aliases: INTERNAL_EXTERNAL_KEYS })),
           editableColumn({ label: 'Rédacteur', render: (row) => row.person || '—' }, columnEdit('person')),
           editableColumn({ label: 'Coût', render: (row) => formatMoney(row.cost), className: 'num-right' }, columnEdit('amount_value', { input: 'number', getValue: (row) => row.cost })),
@@ -1311,9 +1345,10 @@ function buildTableConfig(mode) {
 export default function TabQSSE({
   forcedWorkspaceMode = '',
   analysisHref = '/qualite/qsse/analyse',
-  registerHref = '/qualite?tab=qsse',
+  registerHref = '/qualite/qsse',
 }) {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const rootRef = useRef(null)
   const attachmentInputRef = useRef(null)
   const analysisPptInputRef = useRef(null)
@@ -1321,13 +1356,18 @@ export default function TabQSSE({
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
   const [yearFilter, setYearFilter] = useState(String(new Date().getFullYear()))
+  const [factYear, setFactYear] = useState(String(new Date().getFullYear()))
+  const [excelYear, setExcelYear] = useState(String(new Date().getFullYear()))
+  const [agencyFilter, setAgencyFilter] = useState('ALL')
+  const [registerStatus, setRegisterStatus] = useState('ALL')
   const [sheetFilter, setSheetFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
+  const [ficheFocus, setFicheFocus] = useState('')
   const [workspaceMode, setWorkspaceMode] = useState(forcedWorkspaceMode || 'register')
   const [view, setView] = useState('table')
   const [hideBacklog, setHideBacklog] = useState(false)
   const [selectedUid, setSelectedUid] = useState('')
-  const [detailOpen, setDetailOpen] = useState(true)
+  const [detailOpen, setDetailOpen] = useState(false)
   const [detailWidth, setDetailWidth] = useState(500)
   const [sortState, setSortState] = useState(null)
   const [analysisTypeFilter, setAnalysisTypeFilter] = useState('ALL')
@@ -1335,6 +1375,11 @@ export default function TabQSSE({
   const [attachmentError, setAttachmentError] = useState('')
   const [rexDraftError, setRexDraftError] = useState('')
   const [refreshLiveNotice, setRefreshLiveNotice] = useState(null)
+  const [syncFile, setSyncFile] = useState(null)
+  const syncCapability = useQuery({
+    queryKey: ['qsse-sync-capability'],
+    queryFn: () => qualiteApi.qsse.syncCapability(),
+  })
   const [analysisPptDrag, setAnalysisPptDrag] = useState(false)
   const [analysisPptError, setAnalysisPptError] = useState('')
   const [editingCell, setEditingCell] = useState(null)
@@ -1344,6 +1389,7 @@ export default function TabQSSE({
   const resizerRef = useRef(null)
   const detailRef = useRef(null)
   const effectiveWorkspaceMode = forcedWorkspaceMode || workspaceMode
+  const registerMode = effectiveWorkspaceMode === 'register'
   const includeHistoricalBacklog = !hideBacklog
 
   const { data: qsseYearOverview = {} } = useQuery({
@@ -1362,8 +1408,9 @@ export default function TabQSSE({
   }, [qsseYearOverview.years])
 
   const { data: recordsResp = {} } = useQuery({
-    queryKey: ['qsse-records', yearFilter, search],
+    queryKey: registerMode ? ['qsse-records', 'register-all'] : ['qsse-records', yearFilter, search],
     queryFn: () => {
+      if (registerMode) return qualiteApi.qsse.records({ limit: 5000 })
       const params = { limit: 5000 }
       if (yearFilter !== 'ALL') params.year = Number(yearFilter)
       if (search.trim()) params.search = search.trim()
@@ -1403,7 +1450,9 @@ export default function TabQSSE({
     })
     return sortSheetNames([...names])
   }, [records])
-  const activeSheet = availableSheets.includes(sheetFilter) ? sheetFilter : availableSheets[0] || ''
+  const activeSheet = sheetFilter && sheetFilter !== ALL_FNC_SOURCES && availableSheets.includes(sheetFilter)
+    ? sheetFilter
+    : ALL_FNC_SOURCES
   const availableGroups = useMemo(() => {
     return SHEET_GROUPS.filter((group) => availableSheets.some((sheet) => (sheetMeta[sheet]?.group || 'other') === group.id))
   }, [availableSheets, sheetMeta])
@@ -1412,7 +1461,10 @@ export default function TabQSSE({
   const visibleSheets = useMemo(() => {
     return availableSheets.filter((sheet) => (sheetMeta[sheet]?.group || 'other') === activeSheetGroup)
   }, [availableSheets, activeSheetGroup, sheetMeta])
-  const activeMode = useMemo(() => sheetMeta[activeSheet]?.mode || sheetMode(activeSheet), [activeSheet, sheetMeta])
+  const activeMode = useMemo(
+    () => (activeSheet === ALL_FNC_SOURCES ? 'fnc-register' : (sheetMeta[activeSheet]?.mode || sheetMode(activeSheet))),
+    [activeSheet, sheetMeta],
+  )
   const tableConfig = useMemo(() => buildTableConfig(activeMode), [activeMode])
   const tableOnlyMode = activeMode.startsWith('indicator')
   const sheetCounts = useMemo(() => {
@@ -1463,16 +1515,56 @@ export default function TabQSSE({
 
   const searchTerm = search.trim()
 
-  const rows = useMemo(() => {
+  const sheetRows = useMemo(() => {
     return records.filter((row) => {
-      if (activeSheet && normalizeSheetName(row.sheet_name) !== activeSheet) return false
-      if (hideBacklog && row.is_backlog) return false
-
-      if (!matchesStatusFilter(row, statusFilter)) return false
-
+      if (activeSheet === ALL_FNC_SOURCES) {
+        if (!isStatisticalFnc(row)) return false
+      } else if (activeSheet && normalizeSheetName(row.sheet_name) !== activeSheet) {
+        return false
+      }
+      if (!rowMatchesChosenYear(row, factYear, activeMode)) return false
       return matchesSearch(row, searchTerm)
     })
-  }, [records, yearFilter, activeSheet, hideBacklog, statusFilter, searchTerm])
+  }, [records, activeSheet, factYear, activeMode, searchTerm])
+
+  const agencyOptions = useMemo(() => {
+    return [...new Set(sheetRows.map((row) => row.agency).filter(Boolean))]
+      .sort((left, right) => left.localeCompare(right, 'fr', { sensitivity: 'base' }))
+  }, [sheetRows])
+
+  const registerStatusOptions = useMemo(() => {
+    return [...new Set(sheetRows.map((row) => row.status).filter(Boolean))]
+      .sort((left, right) => left.localeCompare(right, 'fr', { sensitivity: 'base' }))
+  }, [sheetRows])
+
+  const factYearOptions = useMemo(() => {
+    const years = new Set([new Date().getFullYear()])
+    records.forEach((row) => {
+      const fact = extractDateYear(row.event_date)
+      const retained = Number(row.statistical_year)
+      if (fact >= 2000 && fact <= 2100) years.add(fact)
+      if (Number.isFinite(retained) && retained >= 2000 && retained <= 2100) years.add(retained)
+      if (row.source_year >= 2000 && row.source_year <= 2100) years.add(row.source_year)
+    })
+    return [...years].sort((left, right) => right - left)
+  }, [records])
+
+  const rows = useMemo(() => {
+    if (!registerMode) {
+      return records.filter((row) => {
+        if (activeSheet && activeSheet !== ALL_FNC_SOURCES && normalizeSheetName(row.sheet_name) !== activeSheet) return false
+        if (hideBacklog && row.is_backlog) return false
+        if (!matchesStatusFilter(row, statusFilter)) return false
+        return matchesSearch(row, searchTerm)
+      })
+    }
+    return sheetRows.filter((row) => {
+      if (agencyFilter !== 'ALL' && (row.agency || '') !== (agencyFilter === '__empty__' ? '' : agencyFilter)) return false
+      if (registerStatus === '__empty__') return !row.status
+      if (registerStatus !== 'ALL') return row.status === registerStatus
+      return true
+    })
+  }, [registerMode, records, activeSheet, hideBacklog, statusFilter, searchTerm, sheetRows, agencyFilter, registerStatus])
 
   const analysisRows = useMemo(() => {
     return records.filter((row) => {
@@ -1496,13 +1588,10 @@ export default function TabQSSE({
   }, [rows, sortState, tableConfig])
 
   useEffect(() => {
-    if (!displayRows.length) {
+    if (!selectedUid) return
+    if (!displayRows.some((row) => row.uid === selectedUid)) {
       setSelectedUid('')
-      return
-    }
-    if (!selectedUid || !displayRows.some((r) => r.uid === selectedUid)) {
-      setSelectedUid(displayRows[0].uid)
-      setDetailOpen(true)
+      setDetailOpen(false)
     }
   }, [displayRows, selectedUid])
 
@@ -1522,6 +1611,11 @@ export default function TabQSSE({
     queryKey: ['qsse-rex-draft', selectedRecordId],
     enabled: Boolean(selectedSupportsRexDraft && selectedRecordId),
     queryFn: () => qualiteApi.qsse.rexDraft(selectedRecordId),
+  })
+  const correctionsQuery = useQuery({
+    queryKey: ['qsse-record-corrections', selectedRecordId],
+    enabled: Boolean(registerMode && activeMode === 'fnc-register' && selectedRecordId),
+    queryFn: () => qualiteApi.qsse.corrections(selectedRecordId),
   })
   const fncAnalysisPresentationQuery = useQuery({
     queryKey: ['qsse-fnc-analysis-presentations', analysisYear ?? 'ALL'],
@@ -1616,6 +1710,7 @@ export default function TabQSSE({
       setTableEditError('')
       queryClient.invalidateQueries({ queryKey: ['qsse-records'] })
       queryClient.invalidateQueries({ queryKey: ['qsse-rex-draft', variables.recordId] })
+      queryClient.invalidateQueries({ queryKey: ['qsse-record-corrections', variables.recordId] })
     },
     onError: (error) => {
       setTableEditError(error.message || 'Mise a jour de la cellule impossible.')
@@ -1644,8 +1739,10 @@ export default function TabQSSE({
     },
   })
 
+  const sourceYear = registerMode ? excelYear : yearFilter
+
   const openSourcePicker = () => {
-    if (yearFilter === 'ALL') {
+    if (sourceYear === 'ALL') {
       setRefreshLiveNotice({
         type: 'error',
         text: 'Choisissez une année avant d\'actualiser la source.',
@@ -1658,7 +1755,7 @@ export default function TabQSSE({
 
   const handleSourceFile = (file) => {
     if (!file) return
-    if (yearFilter === 'ALL') {
+    if (sourceYear === 'ALL') {
       setRefreshLiveNotice({
         type: 'error',
         text: 'Choisissez une année avant d\'actualiser la source.',
@@ -1673,7 +1770,43 @@ export default function TabQSSE({
       return
     }
     setRefreshLiveNotice(null)
-    refreshLiveMutation.mutate({ file, year: Number(yearFilter) })
+    if (syncCapability.data?.ready) {
+      setSyncFile(file)
+      return
+    }
+    refreshLiveMutation.mutate({ file, year: Number(sourceYear) })
+  }
+
+  const openRexSpace = () => {
+    navigate('/qualite/qsse/rex')
+  }
+
+  const commitFncField = (field, draft, current, mode = 'column') => {
+    if (String(draft ?? '') === String(current ?? '')) return
+    let value = draft
+    if (mode === 'column' && field === 'amount_value') {
+      const raw = String(draft ?? '').trim()
+      if (!raw) value = null
+      else {
+        const numeric = Number(raw.replace(',', '.'))
+        if (!Number.isFinite(numeric)) {
+          setTableEditError('Valeur numérique invalide.')
+          return
+        }
+        value = numeric
+      }
+    }
+    updateCellMutation.mutate({
+      recordId: selectedRecordId,
+      payload: mode === 'metric'
+        ? {
+          mode: 'metric',
+          field,
+          aliases: field === 'type de nc' ? TYPE_NC_KEYS : INTERNAL_EXTERNAL_KEYS,
+          value: String(draft ?? '').trim(),
+        }
+        : { mode: 'column', field, aliases: [], value },
+    })
   }
 
   const handleAttachmentFile = (file) => {
@@ -1855,22 +1988,59 @@ export default function TabQSSE({
     }
   }, [detailOpen, view])
 
+  useEffect(() => {
+    if (searchParams.get('qsseFocus') !== 'rex' || !registerMode) return
+    setDetailOpen(true)
+    setFicheFocus('rex')
+  }, [searchParams, registerMode])
+
+  const tableColumns = useMemo(() => {
+    if (!registerMode || tableOnlyMode) return tableConfig.columns
+    return [
+      ...tableConfig.columns,
+      {
+        label: 'Fiche',
+        className: 'col-fiche',
+        render: (row) => (
+          <button
+            type="button"
+            className="btn qsse-open-fiche"
+            onClick={(event) => {
+              event.stopPropagation()
+              setSelectedUid(row.uid)
+              setDetailOpen(true)
+              setFicheFocus('general')
+            }}
+          >
+            Ouvrir
+          </button>
+        ),
+      },
+    ]
+  }, [registerMode, tableOnlyMode, tableConfig])
+
+  const openFiche = (row) => {
+    setSelectedUid(row.uid)
+    setDetailOpen(true)
+    setFicheFocus('general')
+  }
+
   if (effectiveWorkspaceMode === 'planning') {
     return (
       <div ref={rootRef} className="qsse-page">
         <section className="qsse-left" style={{ width: '100%', maxWidth: 'none' }}>
+          <QsseSpaceNav
+            current="planning"
+            registerHref={registerHref}
+            analysisHref={analysisHref}
+            onOpenRex={openRexSpace}
+          />
           <div className="qsse-toolbar">
-            <button type="button" className="btn" onClick={() => navigate(registerHref)}>
-              Retour registre QSSE
-            </button>
-            <button type="button" className="btn" onClick={() => navigate(analysisHref)}>
-              Analyse QSSE
-            </button>
             <button type="button" className="btn" onClick={() => navigate('/planning')}>
               Planning général
             </button>
             <div className="toolbar-right">
-              <span className="toolbar-count">Planning réunions FNC / exploitation</span>
+              <span className="toolbar-count">Réunions FNC et exploitation</span>
             </div>
           </div>
           <QsseMeetingsPanel />
@@ -1882,159 +2052,174 @@ export default function TabQSSE({
   return (
     <div ref={rootRef} className="qsse-page">
       <section className="qsse-left">
-        <div className="qsse-toolbar">
-          <input
-            className="field search"
-            placeholder="Référence, chantier, titre, responsable..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-
-          <select className="select" value={yearFilter} onChange={(e) => setYearFilter(e.target.value)}>
-            <option value="ALL">Toutes années</option>
-            {yearOptions.map((year) => (
-              <option key={year} value={String(year)}>{year}</option>
-            ))}
-          </select>
-
-          <select className="select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="ALL">Tous statuts</option>
-            <option value="OPEN">Ouverts / en cours</option>
-            <option value="BACKLOG">Backlog</option>
-            <option value="REX">A valoriser REX</option>
-            <option value="LATE">En retard</option>
-          </select>
-
-          {!forcedWorkspaceMode && (
-            <div className="segmented">
-              <button className={effectiveWorkspaceMode === 'register' ? 'active' : ''} onClick={() => setWorkspaceMode('register')}>Registre</button>
-              <button className={effectiveWorkspaceMode === 'analysis' ? 'active' : ''} onClick={() => setWorkspaceMode('analysis')}>Analyse QSSE</button>
-              <button className={effectiveWorkspaceMode === 'planning' ? 'active' : ''} onClick={() => setWorkspaceMode('planning')}>Planning QSSE</button>
-            </div>
-          )}
-
-          {effectiveWorkspaceMode === 'register' && (
-            <div className="segmented">
-            <button className={view === 'table' ? 'active' : ''} onClick={() => setView('table')}>Registre</button>
-            <button className={view === 'actions' ? 'active' : ''} onClick={() => setView('actions')} disabled={tableOnlyMode}>Actions</button>
-            <button className={view === 'rex' ? 'active' : ''} onClick={() => setView('rex')} disabled={tableOnlyMode}>REX</button>
-            </div>
-          )}
-
-          <button
-            className={`btn ${includeHistoricalBacklog ? 'amber' : 'green'}`}
-            onClick={() => setHideBacklog((v) => !v)}
-          >
-            {includeHistoricalBacklog ? 'Masquer backlog historique' : 'Afficher backlog historique'}
-          </button>
-
-          {effectiveWorkspaceMode === 'analysis' && (
-            <select className="select" value={analysisTypeFilter} onChange={(e) => setAnalysisTypeFilter(e.target.value)}>
+        <QsseSpaceNav
+          current={effectiveWorkspaceMode === 'analysis' ? 'analysis' : 'register'}
+          registerHref={registerHref}
+          analysisHref={analysisHref}
+          onOpenRex={openRexSpace}
+        />
+        {registerMode ? (
+          <div className="qsse-filters">
+            <label>
+              Recherche
+              <input
+                className="field search"
+                placeholder="Référence, chantier, sujet..."
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </label>
+            <label>
+              Registre
+              <select className="select" value={activeSheet} onChange={(event) => setSheetFilter(event.target.value)}>
+                <option value={ALL_FNC_SOURCES}>Toutes les sources FNC</option>
+                {availableGroups.map((group) => (
+                  <optgroup key={group.id} label={group.label}>
+                    {availableSheets
+                      .filter((sheet) => (sheetMeta[sheet]?.group || 'other') === group.id)
+                      .map((sheet) => (
+                        <option key={sheet} value={sheet}>{sheetLabel(sheet)}</option>
+                      ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            <label>
+              {String(activeMode).startsWith('indicator') ? 'Année du classeur' : 'Exercice statistique'}
+              <select className="select" value={factYear} onChange={(event) => setFactYear(event.target.value)}>
+                <option value="ALL">Toutes</option>
+                {factYearOptions.map((year) => (
+                  <option key={year} value={String(year)}>{year}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Agence
+              <select className="select" value={agencyFilter} onChange={(event) => setAgencyFilter(event.target.value)}>
+                <option value="ALL">Toutes</option>
+                {agencyOptions.map((agency) => (
+                  <option key={agency} value={agency}>{agency}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Statut
+              <select className="select" value={registerStatus} onChange={(event) => setRegisterStatus(event.target.value)}>
+                <option value="ALL">Tous</option>
+                <option value="__empty__">Sans statut</option>
+                {registerStatusOptions.map((status) => (
+                  <option key={status} value={status}>{status}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Année Excel
+              <select className="select" value={excelYear} onChange={(event) => setExcelYear(event.target.value)}>
+                {yearOptions.map((year) => (
+                  <option key={year} value={String(year)}>{year}</option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="btn"
+              onClick={openSourcePicker}
+              disabled={refreshLiveMutation.isPending}
+            >
+              {refreshLiveMutation.isPending ? 'Actualisation…' : 'Actualiser Excel'}
+            </button>
+            <span className="toolbar-count">{`${rows.length} ligne${rows.length > 1 ? 's' : ''}`}</span>
+          </div>
+        ) : (
+          <div className="qsse-toolbar">
+            <select className="select" value={yearFilter} onChange={(event) => setYearFilter(event.target.value)}>
+              <option value="ALL">Toutes années</option>
+              {yearOptions.map((year) => (
+                <option key={year} value={String(year)}>{year}</option>
+              ))}
+            </select>
+            <select className="select" value={analysisTypeFilter} onChange={(event) => setAnalysisTypeFilter(event.target.value)}>
               <option value="ALL">Tous types</option>
               {analysisTypes.map((type) => (
                 <option key={type} value={type}>{type}</option>
               ))}
             </select>
-          )}
-
-          {forcedWorkspaceMode === 'register' && (
-            <button type="button" className="btn" onClick={() => navigate(analysisHref)}>
-              Ouvrir analyse QSSE
+            <button
+              className={`btn ${includeHistoricalBacklog ? 'amber' : 'green'}`}
+              onClick={() => setHideBacklog((value) => !value)}
+            >
+              {includeHistoricalBacklog ? 'Masquer backlog historique' : 'Afficher backlog historique'}
             </button>
-          )}
-
-          {forcedWorkspaceMode === 'analysis' && (
-            <button type="button" className="btn" onClick={() => navigate(registerHref)}>
-              Retour registre QSSE
+            <button
+              type="button"
+              className="btn"
+              onClick={openSourcePicker}
+              disabled={refreshLiveMutation.isPending}
+            >
+              {refreshLiveMutation.isPending ? 'Actualisation…' : 'Actualiser Excel'}
             </button>
-          )}
-
-          <button
-            type="button"
-            className="btn"
-            onClick={openSourcePicker}
-            disabled={refreshLiveMutation.isPending}
-          >
-            {refreshLiveMutation.isPending ? 'Actualisation…' : 'Actualiser source'}
-          </button>
-          <input
-            ref={sourceInputRef}
-            hidden
-            type="file"
-            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            onChange={(event) => {
-              const file = event.target.files?.[0] || null
-              handleSourceFile(file)
-              event.target.value = ''
-            }}
-          />
-
-          <div className="toolbar-right">
-            <span className="toolbar-count">
-              {effectiveWorkspaceMode === 'analysis'
-                ? `${analysisRows.length} ligne${analysisRows.length > 1 ? 's' : ''} analysée${analysisRows.length > 1 ? 's' : ''}`
-                : `${rows.length} événement${rows.length > 1 ? 's' : ''}`}
-            </span>
-            {effectiveWorkspaceMode === 'register' && <button className="btn primary">+ Nouvelle remontée</button>}
           </div>
-        </div>
+        )}
+        <input
+          ref={sourceInputRef}
+          hidden
+          type="file"
+          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          onChange={(event) => {
+            const file = event.target.files?.[0] || null
+            handleSourceFile(file)
+            event.target.value = ''
+          }}
+        />
 
         {refreshLiveNotice && (
           <div className={`qsse-refresh-notice ${refreshLiveNotice.type === 'error' ? 'error' : 'success'}`}>
             {refreshLiveNotice.text}
           </div>
         )}
+        {syncFile && (
+          <QsseSyncDialog
+            file={syncFile}
+            year={Number(sourceYear)}
+            onClose={() => setSyncFile(null)}
+            onApplied={(payload) => {
+              setRefreshLiveNotice({
+                type: 'success',
+                text: `Synchronisation ${payload.source_year} appliquée : ${payload.matched} retrouvée(s), ${payload.new} nouvelle(s), ${payload.missing} absente(s).`,
+              })
+              queryClient.invalidateQueries({ queryKey: ['qsse-records'] })
+              queryClient.invalidateQueries({ queryKey: ['qsse-analysis-stats'] })
+              queryClient.invalidateQueries({ queryKey: ['qsse-overview-years'] })
+            }}
+          />
+        )}
 
         {effectiveWorkspaceMode === 'register' ? (
           <>
-        <div className="sheet-groups" role="tablist" aria-label="Familles QSSE">
-          {availableGroups.map((group) => (
-            <button
-              key={group.id}
-              role="tab"
-              className={`sheet-group ${group.id === activeSheetGroup ? 'active' : ''}`}
-              aria-selected={group.id === activeSheetGroup}
-              onClick={() => {
-                const nextSheet = availableSheets.find((sheet) => (sheetMeta[sheet]?.group || 'other') === group.id)
-                if (nextSheet) setSheetFilter(nextSheet)
-              }}
-            >
-              <span>{group.label}</span>
-              <span className="sheet-group-count">{groupCounts[group.id] || 0}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="sheet-tabs" role="tablist" aria-label={`Feuilles ${activeGroupLabel || 'QSSE'}`}>
-          {visibleSheets.map((sheet) => (
-            <button
-              key={sheet}
-              role="tab"
-              className={`sheet-tab ${sheet === activeSheet ? 'active' : ''}`}
-              aria-selected={sheet === activeSheet}
-              onClick={() => setSheetFilter(sheet)}
-            >
-              <span>{sheetLabel(sheet)}</span>
-              <span className="sheet-tab-count">{sheetCounts[sheet] || 0}</span>
-            </button>
-          ))}
-        </div>
-
         <div className="sheet-note">
           <div className="sheet-note-text">
-            <strong>{sheetLabel(activeSheet) || 'Feuille QSSE'}</strong>
-            <span>{activeGroupLabel ? `${activeGroupLabel} - ${sheetDescription(activeMode)}` : sheetDescription(activeMode)}</span>
+            <strong>{activeSheet === ALL_FNC_SOURCES ? 'Registre FNC' : (sheetLabel(activeSheet) || 'Feuille QSSE')}</strong>
+            <span>
+              {activeSheet === ALL_FNC_SOURCES
+                ? "Toutes les FNC de l'exercice, quelle que soit la feuille ou le classeur d'origine."
+                : normalizeLooseText(activeSheet) === 'fnc'
+                ? 'Indicateurs mensuels FNC. Cette feuille compte les événements ; elle ne contient pas les fiches du Registre FNC.'
+                : (activeGroupLabel ? `${activeGroupLabel} — ${sheetDescription(activeMode)}` : sheetDescription(activeMode))}
+            </span>
             {!tableOnlyMode && view === 'table' && <span>Double-cliquer une cellule pour corriger une valeur.</span>}
+            {activeMode === 'fnc-register' && qsseYearOverview.last_applied_fnc_import ? (
+              <span>{qsseYearOverview.last_applied_fnc_import}</span>
+            ) : null}
           </div>
         </div>
 
         {tableEditError && <div className="fnc-upload-error table-edit-error">{tableEditError}</div>}
 
         <div className={`table-wrap ${view !== 'table' ? 'hidden' : ''}`}>
-          <table>
+          <table className="qsse-register-table">
             <thead>
               <tr>
-                {tableConfig.columns.map((column) => (
+                {tableColumns.map((column) => (
                   <th key={column.label} className={column.className || ''}>
                     <button
                       type="button"
@@ -2065,19 +2250,20 @@ export default function TabQSSE({
             <tbody>
               {!displayRows.length && (
                 <tr>
-                  <td colSpan={tableConfig.columns.length} className="empty">Aucune ligne exploitable pour cette feuille</td>
+                  <td colSpan={tableColumns.length} className="empty">
+                  {activeSheet === ALL_FNC_SOURCES
+                    ? 'Aucune FNC pour cet exercice'
+                    : 'Aucune ligne exploitable pour cette feuille'}
+                </td>
                 </tr>
               )}
               {displayRows.map((row) => (
                 <tr
                   key={row.uid}
-                  onClick={() => {
-                    setSelectedUid(row.uid)
-                    setDetailOpen(true)
-                  }}
+                  onClick={() => openFiche(row)}
                   className={`${row.uid === selectedUid ? 'selected' : ''} ${row.is_late ? 'late' : ''}`}
                 >
-                  {tableConfig.columns.map((column) => {
+                  {tableColumns.map((column) => {
                     const isEditable = Boolean(column.edit)
                     const isEditing = editingCell?.uid === row.uid && editingCell?.column === column.label
 
@@ -2120,44 +2306,6 @@ export default function TabQSSE({
           </table>
         </div>
 
-        <div className={`cards-view ${view === 'actions' && !tableOnlyMode ? '' : 'hidden'}`}>
-          <div className="cards-grid">
-            {rows.slice(0, 8).map((row) => (
-              <article className="action-card" key={`act-${row.uid}`}>
-                <div className="card-head">
-                  <div>
-                    <h3>{row.title}</h3>
-                    <div className="card-muted">{row.reference} • {row.chantier}</div>
-                  </div>
-                  <span className={`badge ${badgeClass(row.type, 'register')}`}>{row.type}</span>
-                </div>
-                <div className="mini-grid">
-                  <div className="mini-box"><span>Pilote</span>{row.owner}</div>
-                  <div className="mini-box"><span>Statut</span>{row.status}</div>
-                  <div className="mini-box"><span>Coût</span>{formatMoney(row.cost)}</div>
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
-
-        <div className={`cards-view ${view === 'rex' && !tableOnlyMode ? '' : 'hidden'}`}>
-          <div className="cards-grid">
-            {rows.filter((r) => r.rex).slice(0, 8).map((row) => (
-              <article className="rex-card" key={`rex-${row.uid}`}>
-                <div className="card-head">
-                  <div>
-                    <h3>{row.reference}</h3>
-                    <div className="card-muted">{row.title}</div>
-                  </div>
-                  <span className={`badge ${badgeClass(row.type, 'register')}`}>{row.type}</span>
-                </div>
-                <div className="rex-body">{row.rex}</div>
-              </article>
-            ))}
-            {!rows.some((r) => r.rex) && <div className="empty">Aucun REX dans la sélection.</div>}
-          </div>
-        </div>
           </>
         ) : (
           <div className="analysis-scroll">
@@ -2260,13 +2408,56 @@ export default function TabQSSE({
 
       <aside ref={detailRef} className={`detail ${effectiveWorkspaceMode === 'register' && view === 'table' && detailOpen ? '' : 'hidden'}`}>
         <div className="detail-head">
-          <span>Détail QSSE<small>glisser la barre à gauche pour élargir</small></span>
+          <span>{activeMode === 'fnc-register' ? 'Fiche FNC' : 'Fiche'}<small>Fermer pour retrouver le tableau</small></span>
           <button title="Fermer" onClick={() => setDetailOpen(false)}>×</button>
         </div>
 
-        {!selected && <div className="detail-body"><div className="empty">Aucun événement sélectionné.</div></div>}
+        {!selected && (
+          <div className="detail-body">
+            <div className="empty">
+              {ficheFocus === 'rex'
+                ? 'Sélectionnez une fiche pour consulter son brouillon REX.'
+                : 'Sélectionnez une ligne pour ouvrir sa fiche.'}
+            </div>
+          </div>
+        )}
 
-        {selected && (
+        {selected && activeMode === 'fnc-register' && (
+          <div className="detail-body">
+            <QsseFncSheet
+              row={selected}
+              corrections={correctionsQuery.data?.corrections || []}
+              identityReady={Boolean(correctionsQuery.data?.identity_ready)}
+              stableKey={correctionsQuery.data?.stable_key || ''}
+              typeNc={metricValue(selected.metrics, TYPE_NC_KEYS)}
+              internalExternal={metricValue(selected.metrics, INTERNAL_EXTERNAL_KEYS)}
+              documents={attachmentDocs}
+              documentsLoading={attachmentQuery.isLoading}
+              attachmentError={attachmentError}
+              attachmentDrag={attachmentDrag}
+              uploadPending={uploadAttachmentMutation.isPending}
+              deletePending={deleteAttachmentMutation.isPending}
+              attachmentInputRef={attachmentInputRef}
+              onAttachmentFile={handleAttachmentFile}
+              onDeleteDocument={(documentId) => deleteAttachmentMutation.mutate({ documentId, recordId: selectedRecordId })}
+              onDragChange={setAttachmentDrag}
+              rexEntry={rexDraftEntry}
+              rexData={rexDraftData}
+              rexLoading={rexDraftQuery.isLoading}
+              rexError={rexDraftError}
+              rexPending={generateRexDraftMutation.isPending}
+              onGenerateRex={() => generateRexDraftMutation.mutate({ recordId: selectedRecordId })}
+              onCommit={commitFncField}
+              onStatisticalYearSaved={() => {
+                queryClient.invalidateQueries({ queryKey: ['qsse-records'] })
+                queryClient.invalidateQueries({ queryKey: ['qsse-analysis-stats'] })
+              }}
+              focus={ficheFocus}
+            />
+          </div>
+        )}
+
+        {selected && activeMode !== 'fnc-register' && (
           <div className="detail-body">
             <div className="detail-summary-card">
               <div className="detail-title">
@@ -2459,19 +2650,6 @@ export default function TabQSSE({
               </section>
             )}
 
-            {selected.rex && !rexDraftEntry && <DetailTextSection label="REX potentiel" value={selected.rex} />}
-
-            {selectedDetail?.showConvert && (
-              <section className="detail-card">
-                <div className="detail-card-title">Conversion / qualification</div>
-                <div className="convert-grid">
-                  <button className="btn">FNC</button>
-                  <button className="btn">FAE</button>
-                  <button className="btn">BP</button>
-                  <button className="btn">INFO</button>
-                </div>
-              </section>
-            )}
           </div>
         )}
       </aside>

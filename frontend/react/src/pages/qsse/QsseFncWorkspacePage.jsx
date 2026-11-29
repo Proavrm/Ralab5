@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
 import Input from '@/components/ui/Input'
+import TablePrintPreview from '@/components/print/TablePrintPreview'
 import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
-import { qualiteApi } from '@/services/api'
+import { getApiErrorMessage, qualiteApi } from '@/services/api'
 import { formatDate } from '@/lib/utils'
 
 const REGISTER_BADGE_CLASS = {
@@ -40,6 +41,30 @@ function extractYearCount(yearRows, targetYear) {
   return yearRows.find((row) => Number(row.source_year) === targetYear)?.row_count || 0
 }
 
+const PRINT_LIMIT = 5000
+
+function printText(value) {
+  const raw = String(value ?? '').trim()
+  return raw || '—'
+}
+
+function printTitle(row) {
+  const title = printText(row.title)
+  const sheet = String(row.sheet_name || '').trim()
+  return sheet ? `${title} — ${sheet}` : title
+}
+
+const PRINT_COLUMNS = [
+  { id: 'year', label: 'Année', value: (row) => printText(row.source_year) },
+  { id: 'register', label: 'Registre', value: (row) => printText(row.register_code) },
+  { id: 'date', label: 'Date', value: (row) => formatDate(row.date_event) },
+  { id: 'title', label: 'Titre', value: printTitle },
+  { id: 'site', label: 'Chantier / Site', value: (row) => printText(row.site || row.agency) },
+  { id: 'status', label: 'Statut', value: (row) => printText(row.status) },
+  { id: 'cost', label: 'Coût', value: (row) => formatCurrency(row.amount_value) },
+  { id: 'source', label: 'Source', value: (row) => printText(row.source_mode) },
+]
+
 export default function QsseFncWorkspacePage({ context = 'qualite' }) {
   const qc = useQueryClient()
   const sourceInputRef = useRef(null)
@@ -47,6 +72,10 @@ export default function QsseFncWorkspacePage({ context = 'qualite' }) {
   const [register, setRegister] = useState('ALL')
   const [search, setSearch] = useState('')
   const [notice, setNotice] = useState(null)
+  const [printLoading, setPrintLoading] = useState(false)
+  const [printError, setPrintError] = useState('')
+  const [printModel, setPrintModel] = useState(null)
+  const printLock = useRef(false)
 
   const overviewQuery = useQuery({
     queryKey: ['qualite-qsse-overview', year],
@@ -88,6 +117,50 @@ export default function QsseFncWorkspacePage({ context = 'qualite' }) {
       })
     },
   })
+
+  async function openPrint() {
+    if (printLock.current) return
+    printLock.current = true
+    setPrintLoading(true)
+    setPrintError('')
+    try {
+      const payload = await qualiteApi.qsse.records(buildQuery({
+        year: year === 'ALL' ? '' : year,
+        register_code: register === 'ALL' ? '' : register,
+        search,
+        limit: PRINT_LIMIT,
+      }))
+      const items = Array.isArray(payload?.items) ? payload.items : []
+      const reportedTotal = Number(payload?.total)
+      const totalCount = Number.isFinite(reportedTotal) ? reportedTotal : null
+      const filters = []
+      if (year !== 'ALL') filters.push({ label: 'Année', value: String(year) })
+      if (register !== 'ALL') filters.push({ label: 'Registre', value: register })
+      if (search.trim()) filters.push({ label: 'Recherche', value: search.trim() })
+      setPrintModel({
+        title: 'Liste des FNC',
+        rows: items,
+        columns: PRINT_COLUMNS,
+        activeFilters: filters,
+        defaultOrientation: 'portrait',
+        formatCount: (count) => `${count} ligne${count !== 1 ? 's' : ''}`,
+        loadedCount: items.length,
+        totalCount,
+        notice: totalCount != null && totalCount > PRINT_LIMIT
+          ? `Limite de l'API : ${PRINT_LIMIT.toLocaleString('fr-FR')} lignes. Les lignes au-delà ne sont pas incluses dans ce document.`
+          : '',
+      })
+    } catch (error) {
+      setPrintModel(null)
+      setPrintError(getApiErrorMessage(
+        error,
+        "Impossible de charger la liste complète. L'impression n'a pas été ouverte.",
+      ))
+    } finally {
+      printLock.current = false
+      setPrintLoading(false)
+    }
+  }
 
   const openSourcePicker = () => {
     if (year === 'ALL') {
@@ -279,8 +352,16 @@ export default function QsseFncWorkspacePage({ context = 'qualite' }) {
       <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 className="text-sm font-semibold text-text">Registos QSSE / FNC</h2>
-          <span className="text-xs text-text-muted">{totalRows} linhas filtradas</span>
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={openPrint} disabled={printLoading}>
+              {printLoading ? 'Chargement…' : 'Imprimer'}
+            </Button>
+            <span className="text-xs text-text-muted">{totalRows} linhas filtradas</span>
+          </div>
         </div>
+        {printError ? (
+          <p className="border-b border-border px-4 py-2 text-xs text-danger">{printError}</p>
+        ) : null}
 
         <div className="h-full overflow-auto">
           <table className="min-w-full text-left text-sm">
@@ -335,6 +416,7 @@ export default function QsseFncWorkspacePage({ context = 'qualite' }) {
         </div>
       </div>
       </FicheMain>
+      {printModel ? <TablePrintPreview model={printModel} onClose={() => setPrintModel(null)} /> : null}
     </FichePageShell>
   )
 }
