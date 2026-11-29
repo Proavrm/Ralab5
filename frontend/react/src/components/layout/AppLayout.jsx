@@ -22,8 +22,10 @@ import {
     Handshake,
     LayoutDashboard,
     LayoutGrid,
+    Layers,
     Library,
     LogOut,
+    Map,
     MapPin,
     PanelLeft,
     PanelLeftClose,
@@ -45,6 +47,7 @@ const SECTION_MODULE = {
     'Affaires NGE & études': 'referentiels',
     G3: 'g3_calculs',
     Calculs: 'g3_calculs',
+    Implantation: 'laboratoire',
     Laboratoire: 'laboratoire',
     'Qualité': 'qualite',
     'Référentiels techniques': 'referentiel_ftp',
@@ -142,8 +145,23 @@ function SidebarSection({ label, first = false, open, onToggle }) {
     )
 }
 
+function implantationDestination(target, search) {
+    const value = String(target || '')
+    if (!value.startsWith('/implantation')) return target
+    const affaire = new URLSearchParams(search).get('affaire')
+    if (!affaire) return value.split('?')[0]
+    const [path, query = ''] = value.split('?')
+    const params = new URLSearchParams(query)
+    params.set('affaire', affaire)
+    return `${path}?${params}`
+}
+
 function SidebarNavItem({ item }) {
+    const location = useLocation()
     const Icon = item.icon
+    const destination = implantationDestination(item.to, location.search)
+    const pathActive = String(item.to || '').startsWith('/implantation')
+        && location.pathname === String(item.to).split('?')[0]
 
     if (item.disabled) {
         return (
@@ -156,27 +174,31 @@ function SidebarNavItem({ item }) {
 
     return (
         <NavLink
-            to={item.to}
+            to={destination}
             end={item.end}
-            className={({ isActive }) =>
-                `mx-2 flex items-center gap-2.5 rounded-lg border-l-[3px] px-3 py-2 text-[13px] transition-colors ${
-                    isActive
+            className={({ isActive }) => {
+                const active = pathActive || isActive
+                return `mx-2 flex items-center gap-2.5 rounded-lg border-l-[3px] px-3 py-2 text-[13px] transition-colors ${
+                    active
                         ? 'border-[#ffcc00] bg-white/12 font-semibold !text-white'
                         : 'border-transparent font-medium hover:bg-white/[0.06]'
                 }`
-            }
+            }}
         >
-            {({ isActive }) => (
+            {({ isActive }) => {
+                const active = pathActive || isActive
+                return (
                 <>
                     <Icon
                         size={16}
                         strokeWidth={2}
                         aria-hidden
-                        className={`shrink-0 ${isActive ? 'text-[#ffcc00]' : 'text-[#ffcc00]/80'}`}
+                        className={`shrink-0 ${active ? 'text-[#ffcc00]' : 'text-[#ffcc00]/80'}`}
                     />
                     <span className="min-w-0 flex-1 truncate leading-snug">{item.label}</span>
                 </>
-            )}
+                )
+            }}
         </NavLink>
     )
 }
@@ -291,6 +313,14 @@ export default function AppLayout() {
             items: [
                 { to: '/calculs', icon: Calculator, label: 'Hub Calculs', end: true },
                 { to: '/calculs?type=alize', icon: Calculator, label: 'Alizé' },
+            ],
+        },
+        {
+            section: 'Implantation',
+            items: [
+                { to: '/implantation/plans', icon: Map, label: 'Plans & Calage' },
+                { to: '/implantation/registre', icon: Layers, label: 'Implantations' },
+                { to: '/implantation/outils', icon: Compass, label: 'Outils d’implantation' },
             ],
         },
         {

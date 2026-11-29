@@ -24,6 +24,7 @@ const MODULE_PREFIXES = [
   ['/instructions-preview', 'laboratoire'],
   ['/essais-workbench', 'laboratoire'],
   ['/feuilles-terrain', 'laboratoire'],
+  ['/implantation', 'laboratoire'],
   ['/plans-implantation', 'laboratoire'],
   ['/nivellements', 'laboratoire'],
   ['/echantillons', 'laboratoire'],

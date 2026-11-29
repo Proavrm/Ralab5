@@ -1,0 +1,48 @@
+const MIN_SCALE = 0.05
+const MAX_SCALE = 8
+
+export function clampScale(scale) {
+  const number = Number(scale)
+  if (!Number.isFinite(number)) return 1
+  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, number))
+}
+
+export function nextZoom(scale, direction) {
+  const factor = direction > 0 ? 1.15 : 1 / 1.15
+  return clampScale(Number(scale) * factor)
+}
+
+export function zoomAtPoint({ scale, x, y, pointerX, pointerY, nextScale }) {
+  const current = Number(scale) || 1
+  const target = clampScale(nextScale)
+  const ratio = target / current
+  return {
+    scale: target,
+    x: pointerX - (pointerX - x) * ratio,
+    y: pointerY - (pointerY - y) * ratio,
+  }
+}
+
+export function fitScale({ containerWidth, containerHeight, contentWidth, contentHeight, padding = 24 }) {
+  if (!containerWidth || !containerHeight || !contentWidth || !contentHeight) return 1
+  const availableWidth = Math.max(1, containerWidth - padding)
+  const availableHeight = Math.max(1, containerHeight - padding)
+  return clampScale(Math.min(availableWidth / contentWidth, availableHeight / contentHeight))
+}
+
+export function centerTranslation({ containerWidth, containerHeight, contentWidth, contentHeight, scale }) {
+  return {
+    x: (containerWidth - contentWidth * scale) / 2,
+    y: (containerHeight - contentHeight * scale) / 2,
+  }
+}
+
+export function zoomPercent(scale) {
+  return Math.round(clampScale(scale) * 100)
+}
+
+/** Le zoom d’affichage ne modifie pas les coordonnées de l’assemblage. */
+export function screenDeltaToAssembly(dx, dy, viewScale) {
+  const scale = Number(viewScale) || 1
+  return { x: dx / scale, y: dy / scale }
+}

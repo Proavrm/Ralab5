@@ -1,0 +1,529 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import GraphicViewport from '@/components/implantation/GraphicViewport'
+import ImplantationWorkspace from '@/components/implantation/ImplantationWorkspace'
+import { AffaireSelectControl, useImplantationAffaire } from '@/components/implantation/ImplantationFrame'
+import {
+  addLayer,
+  addLayersToGroup,
+  assemblyBounds,
+  createAssembly,
+  createGroup,
+  cssMatrix,
+  dissolveGroup,
+  groupById,
+  moveFromPointer,
+  moveLayerOrder,
+  noteContentSize,
+  removeLayer,
+  removeLayersFromGroup,
+  resetLayerTransform,
+  selectGroup,
+  selectLayer,
+  setGroupCenter,
+  setLayerCenter,
+  updateGroup,
+  updateGroupTransform,
+  updateLayer,
+  updateLayerTransform,
+  visibleLayers,
+  worldMatrix,
+} from '@/lib/implantation/assemblyModel'
+import { familyLabel, mergeGraphicSources } from '@/lib/implantation/graphicSources'
+import { screenDeltaToAssembly } from '@/lib/implantation/graphicView'
+import { buildStorageImageUrl, normalizePlanImagePath } from '@/lib/planImagePaths'
+import { affairesApi, plansImplantationApi } from '@/services/api'
+
+function BarButton({ children, pressed = false, disabled = false, title, onClick }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-pressed={pressed}
+      title={title}
+      onClick={onClick}
+      className={`rounded-md px-2.5 py-1 text-[12px] font-medium ${
+        disabled
+          ? 'cursor-not-allowed text-text-muted/50'
+          : pressed
+            ? 'bg-nge text-white'
+            : 'text-text hover:bg-[#eef3fa]'
+      }`}
+    >
+      {children}
+    </button>
+  )
+}
+
+function PanelTitle({ children, onCollapse, collapseLabel }) {
+  return (
+    <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">{children}</h2>
+      {onCollapse ? (
+        <button type="button" className="text-[11px] font-semibold text-nge" onClick={onCollapse}>
+          {collapseLabel}
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+function Field({ label, value, onChange, step = 0.1, min, max }) {
+  return (
+    <label className="flex items-center justify-between gap-2 text-[12px]">
+      <span className="text-text-muted">{label}</span>
+      <input
+        type="number"
+        step={step}
+        min={min}
+        max={max}
+        value={Number.isFinite(value) ? value : 0}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="w-24 rounded border border-border px-1.5 py-0.5 text-right text-text"
+      />
+    </label>
+  )
+}
+
+function roleLabel(role) {
+  return role === 'reperage' ? 'Repérage' : 'Technique'
+}
+
+function reading(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return 0
+  return Math.round(number * 100) / 100
+}
+
+export default function PlansCalagePage() {
+  const affaireState = useImplantationAffaire()
+  const { selected } = affaireState
+  const affaireUid = selected?.uid
+  const [assembly, setAssembly] = useState(() => createAssembly())
+  const [tool, setTool] = useState('select')
+  const [pageDrafts, setPageDrafts] = useState({})
+  const [viewState, setViewState] = useState({ zoomPercent: 100, scale: 1 })
+  const [leftWidth, setLeftWidth] = useState(300)
+  const [rightWidth, setRightWidth] = useState(320)
+  const [leftOpen, setLeftOpen] = useState(true)
+  const [rightOpen, setRightOpen] = useState(true)
+  const [rightTab, setRightTab] = useState('proprietes')
+  const viewportRef = useRef(null)
+  const workspaceRef = useRef(null)
+  const assemblyRef = useRef(assembly)
+  const viewScaleRef = useRef(1)
+  const fittedRef = useRef(false)
+  assemblyRef.current = assembly
+  viewScaleRef.current = viewState.scale || 1
+
+  const documentsQuery = useQuery({
+    queryKey: ['implantation-documents', affaireUid],
+    queryFn: () => affairesApi.listDocuments(affaireUid),
+    enabled: Boolean(affaireUid),
+  })
+  const imagesQuery = useQuery({
+    queryKey: ['implantation-plan-images', affaireUid],
+    queryFn: () => affairesApi.listPlanImages(affaireUid),
+    enabled: Boolean(affaireUid),
+  })
+  const plansQuery = useQuery({
+    queryKey: ['implantation-plans', affaireUid],
+    queryFn: () => plansImplantationApi.list({ affaire_id: Number(affaireUid) }),
+    enabled: Boolean(affaireUid),
+  })
+
+  const rows = useMemo(() => mergeGraphicSources({
+    documents: documentsQuery.data?.documents || [],
+    planFiles: imagesQuery.data?.files || [],
+  }), [documentsQuery.data, imagesQuery.data])
+  const plans = Array.isArray(plansQuery.data) ? plansQuery.data : []
+  const bounds = assemblyBounds(assembly)
+  const shown = visibleLayers(assembly)
+  const selectedLayers = assembly.selection.kind === 'layer'
+    ? assembly.layers.filter((layer) => assembly.selection.ids.includes(layer.id))
+    : []
+  const selectedGroup = assembly.selection.kind === 'group'
+    ? assembly.groups.find((group) => group.id === assembly.selection.ids[0]) || null
+    : null
+  const activeLayer = selectedLayers.length === 1 ? selectedLayers[0] : null
+  const activeRow = activeLayer ? rows.find((row) => row.key === activeLayer.documentKey) || null : null
+  const orderedLayers = [...assembly.layers].sort((a, b) => b.order - a.order)
+
+  useEffect(() => {
+    setAssembly(createAssembly())
+  }, [affaireUid])
+
+  useEffect(() => {
+    if (!assemblyBounds(assembly)) {
+      fittedRef.current = false
+      return
+    }
+    if (fittedRef.current) return
+    fittedRef.current = true
+    viewportRef.current?.fit()
+  }, [assembly])
+
+  function addDocument(row) {
+    if (row.kind !== 'image' && row.kind !== 'pdf') return
+    const pageNumber = row.kind === 'pdf' ? Math.max(1, Number(pageDrafts[row.key]) || 1) : null
+    setAssembly((current) => addLayer(current, {
+      documentKey: row.key,
+      name: pageNumber ? `${row.name} · p. ${pageNumber}` : row.name,
+      sourceName: row.name,
+      sourcePath: row.path,
+      pageNumber,
+      kind: row.kind,
+      family: row.family,
+      src: buildStorageImageUrl(normalizePlanImagePath(row.path)),
+    }))
+  }
+
+  function onLayerPointerDown(layerId, event) {
+    if (event.button !== 0) return
+    const current = assemblyRef.current
+    const layer = current.layers.find((item) => item.id === layerId)
+    const groupSelected = current.selection.kind === 'group' && layer?.groupId && current.selection.ids.includes(layer.groupId)
+    if (!(tool === 'move' && groupSelected)) {
+      const keep = tool === 'move' && current.selection.kind === 'layer' && current.selection.ids.includes(layerId) && !event.shiftKey
+      const next = keep ? current : selectLayer(current, layerId, { additive: event.shiftKey })
+      assemblyRef.current = next
+      setAssembly(next)
+    }
+    if (tool !== 'move') return
+    const start = { x: event.clientX, y: event.clientY }
+    function move(nextEvent) {
+      const delta = screenDeltaToAssembly(nextEvent.clientX - start.x, nextEvent.clientY - start.y, viewScaleRef.current)
+      start.x = nextEvent.clientX
+      start.y = nextEvent.clientY
+      if (!delta.x && !delta.y) return
+      const moved = moveFromPointer(assemblyRef.current, layerId, delta.x, delta.y)
+      assemblyRef.current = moved
+      setAssembly(moved)
+    }
+    function up() {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
+  function patchTransforms(patch) {
+    setAssembly((current) => {
+      const ids = current.selection.ids
+      if (current.selection.kind === 'group') {
+        return ids.reduce((next, id) => updateGroupTransform(next, id, patch), current)
+      }
+      if (current.selection.kind !== 'layer') return current
+      return ids.reduce((next, id) => updateLayerTransform(next, id, patch), current)
+    })
+  }
+
+  function patchCenters(cx, cy) {
+    setAssembly((current) => {
+      if (current.selection.kind === 'group') {
+        return current.selection.ids.reduce((next, id) => setGroupCenter(next, id, cx, cy), current)
+      }
+      return current.selection.ids.reduce((next, id) => setLayerCenter(next, id, cx, cy), current)
+    })
+  }
+
+  function resetSelection() {
+    setAssembly((current) => {
+      if (current.selection.kind === 'group') {
+        return current.selection.ids.reduce((next, id) => updateGroupTransform(next, id, { tx: 0, ty: 0, rotation: 0, scale: 1 }), current)
+      }
+      return current.selection.ids.reduce((next, id) => resetLayerTransform(next, id), current)
+    })
+  }
+
+  const transform = selectedGroup?.transform || activeLayer?.transform || (selectedLayers[0]?.transform ?? null)
+  const selectionLabel = selectedGroup
+    ? selectedGroup.name
+    : selectedLayers.length > 1
+      ? `${selectedLayers.length} calques`
+      : activeLayer?.name || 'Aucune sélection'
+
+  const viewportLayers = shown.map((layer) => ({
+    id: layer.id,
+    kind: layer.kind,
+    src: layer.src,
+    pageNumber: layer.pageNumber,
+    opacity: layer.opacity,
+    order: layer.order,
+    cssTransform: cssMatrix(worldMatrix(layer, groupById(assembly, layer.groupId))),
+    selected: selectedLayers.some((item) => item.id === layer.id) || (selectedGroup && layer.groupId === selectedGroup.id),
+  }))
+
+  return (
+    <ImplantationWorkspace
+      workspaceRef={workspaceRef}
+      title="Plans & Calage"
+      leftWidth={leftWidth}
+      rightWidth={rightWidth}
+      setLeftWidth={setLeftWidth}
+      setRightWidth={setRightWidth}
+      leftOpen={leftOpen}
+      rightOpen={rightOpen}
+      setLeftOpen={setLeftOpen}
+      setRightOpen={setRightOpen}
+      affaire={<AffaireSelectControl {...affaireState} tone="light" />}
+      toolbar={(
+        <>
+          <BarButton pressed={tool === 'select'} title="Sélectionner un calque" onClick={() => setTool('select')}>Sélection</BarButton>
+          <BarButton pressed={tool === 'move'} title="Déplacer le calque ou le groupe sélectionné" onClick={() => setTool('move')}>Déplacer</BarButton>
+          <BarButton pressed={tool === 'pan'} title="Déplacer la vue, sans modifier l’assemblage" onClick={() => setTool('pan')}>Vue</BarButton>
+          <span className="mx-1 h-4 w-px bg-border" />
+          <BarButton title="Zoom avant" onClick={() => viewportRef.current?.zoomIn()}>Zoom +</BarButton>
+          <BarButton title="Zoom arrière" onClick={() => viewportRef.current?.zoomOut()}>Zoom −</BarButton>
+          <BarButton title="Ajuster l’assemblage à la fenêtre" onClick={() => viewportRef.current?.fit()}>Ajuster</BarButton>
+          <BarButton pressed={viewState.overview} title="Vue d’ensemble" onClick={() => viewportRef.current?.toggleOverview()}>Vue d’ensemble</BarButton>
+          <BarButton title="Plein écran" onClick={() => viewportRef.current?.toggleFullscreen()}>Plein écran</BarButton>
+        </>
+      )}
+      left={(
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <section className="flex min-h-0 flex-1 flex-col">
+            <PanelTitle onCollapse={() => setLeftOpen(false)} collapseLabel="Replier">Documents</PanelTitle>
+            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 py-2">
+              {!selected ? <p className="px-1 text-sm text-text-muted">Choisissez une affaire.</p> : null}
+              {documentsQuery.isError || imagesQuery.isError ? <p className="px-1 text-sm text-red-700">La lecture des documents a échoué.</p> : null}
+              {selected && rows.length === 0 && !documentsQuery.isLoading ? <p className="px-1 text-sm text-text-muted">Aucun document graphique.</p> : null}
+              <ul className="flex flex-col gap-1">
+                {rows.map((row) => (
+                  <li key={row.key} className="flex min-w-0 items-center gap-1 rounded-md px-1 py-1 hover:bg-[#f4f7fb]">
+                    <div className="min-w-0 flex-1" title={row.name}>
+                      <span className="block truncate text-[13px] font-medium text-text">{row.name}</span>
+                      <span className="block truncate text-[11px] text-text-muted">{familyLabel(row.family)} · {row.kind === 'pdf' ? 'PDF' : row.kind === 'image' ? 'Image' : 'Fichier'}</span>
+                    </div>
+                    {row.kind === 'pdf' ? (
+                      <input
+                        type="number"
+                        min={1}
+                        value={pageDrafts[row.key] || 1}
+                        aria-label={`Page à ajouter pour ${row.name}`}
+                        onChange={(event) => setPageDrafts((current) => ({ ...current, [row.key]: Math.max(1, Number(event.target.value) || 1) }))}
+                        className="w-12 rounded border border-border px-1 py-0.5 text-[12px]"
+                      />
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={row.kind === 'fichier'}
+                      title={row.kind === 'fichier' ? 'Ce fichier ne s’affiche pas comme calque' : 'Ajouter un calque. Le fichier original n’est pas modifié.'}
+                      onClick={() => addDocument(row)}
+                      className="shrink-0 rounded-md px-1.5 py-1 text-[11px] font-semibold text-nge disabled:text-text-muted/50"
+                    >
+                      Ajouter
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+          <section className="flex min-h-0 flex-1 flex-col border-t border-border">
+            <h2 className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Calques</h2>
+            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-2">
+              {assembly.layers.length === 0 ? <p className="px-1 text-[12px] text-text-muted">Aucun calque constitué.</p> : null}
+              <ul className="flex flex-col gap-1">
+                {orderedLayers.map((layer) => {
+                  const selected = assembly.selection.kind === 'layer' && assembly.selection.ids.includes(layer.id)
+                  return (
+                    <li key={layer.id} className={`flex min-w-0 items-center gap-1 rounded-md px-1 py-1 ${selected ? 'bg-[#e7eef8]' : 'hover:bg-[#f4f7fb]'}`}>
+                      <button type="button" className="w-6 shrink-0 text-[11px] font-semibold text-nge" title={layer.visible ? 'Masquer' : 'Afficher'} onClick={() => setAssembly((current) => updateLayer(current, layer.id, { visible: !layer.visible }))}>
+                        {layer.visible ? 'Vu' : 'Off'}
+                      </button>
+                      <button type="button" className="min-w-0 flex-1 text-left" onClick={(event) => setAssembly((current) => selectLayer(current, layer.id, { additive: event.shiftKey }))}>
+                        <span className="block truncate text-[13px] font-medium text-text">{layer.name}</span>
+                        <span className="block truncate text-[11px] text-text-muted">{roleLabel(layer.role)}{layer.groupId ? ` · ${groupById(assembly, layer.groupId)?.name || 'Groupe'}` : ''}</span>
+                      </button>
+                      <button type="button" className="text-[11px] text-nge" title="Mettre devant" onClick={() => setAssembly((current) => moveLayerOrder(current, layer.id, 1))}>+</button>
+                      <button type="button" className="text-[11px] text-nge" title="Mettre derrière" onClick={() => setAssembly((current) => moveLayerOrder(current, layer.id, -1))}>−</button>
+                      <button type="button" className="text-[11px] text-text-muted" title="Retirer le calque. Le document source est conservé." onClick={() => setAssembly((current) => removeLayer(current, layer.id))}>×</button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          </section>
+          <section className="flex max-h-[34%] min-h-[108px] flex-col border-t border-border">
+            <div className="flex items-center justify-between px-3 py-2">
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Groupes</h2>
+              <button
+                type="button"
+                disabled={assembly.selection.kind !== 'layer' || assembly.selection.ids.length === 0}
+                title="Grouper les calques sélectionnés sans les déplacer"
+                onClick={() => setAssembly((current) => createGroup(current, 'Groupe'))}
+                className="text-[11px] font-semibold text-nge disabled:text-text-muted/50"
+              >
+                Grouper
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+              {assembly.groups.length === 0 ? <p className="px-1 text-[12px] text-text-muted">Aucun groupe constitué.</p> : null}
+              <ul className="flex flex-col gap-1">
+                {assembly.groups.map((group) => (
+                  <li key={group.id} className={`flex items-center gap-1 rounded-md px-1 py-1 ${selectedGroup?.id === group.id ? 'bg-[#e7eef8]' : 'hover:bg-[#f4f7fb]'}`}>
+                    <button type="button" className="w-6 text-[11px] font-semibold text-nge" title={group.visible ? 'Masquer le groupe' : 'Afficher le groupe'} onClick={() => setAssembly((current) => updateGroup(current, group.id, { visible: !group.visible }))}>
+                      {group.visible ? 'Vu' : 'Off'}
+                    </button>
+                    <button type="button" className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-text" onClick={() => setAssembly((current) => selectGroup(current, group.id))}>
+                      {group.name}
+                    </button>
+                    <button type="button" className="text-[11px] text-text-muted" title="Dissocier les calques sans les déplacer" onClick={() => setAssembly((current) => dissolveGroup(current, group.id))}>Dissocier</button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+        </div>
+      )}
+      center={(
+        <GraphicViewport
+          ref={viewportRef}
+          layers={selected ? viewportLayers : null}
+          contentBounds={bounds}
+          label={selected ? 'Ajoutez un document de l’affaire pour constituer un calque.' : 'Sélectionnez une affaire.'}
+          tool={tool === 'move' ? 'move' : tool}
+          fullscreenTarget={workspaceRef}
+          onState={setViewState}
+          onLayerPointerDown={onLayerPointerDown}
+          onLayerContentSize={(id, width, height) => setAssembly((current) => noteContentSize(current, id, width, height))}
+        />
+      )}
+      right={(
+        <div className="flex min-h-0 flex-1 flex-col">
+          <PanelTitle onCollapse={() => setRightOpen(false)} collapseLabel="Replier">
+            {rightTab === 'proprietes' ? 'Propriétés' : 'Informations'}
+          </PanelTitle>
+          <div className="flex gap-1 border-b border-border px-2 py-1">
+            <BarButton pressed={rightTab === 'proprietes'} onClick={() => setRightTab('proprietes')}>Propriétés</BarButton>
+            <BarButton pressed={rightTab === 'informations'} onClick={() => setRightTab('informations')}>Informations</BarButton>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-3 text-sm">
+            {rightTab === 'informations' ? (
+              <div className="flex flex-col gap-3">
+                <section>
+                  <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Références de plans</h3>
+                  <ul className="mt-2 flex flex-col gap-2">
+                    {plans.length === 0 ? <li className="text-[12px] text-text-muted">Aucune fiche de plan pour cette affaire.</li> : null}
+                    {plans.map((plan) => (
+                      <li key={plan.uid} className="rounded-md border border-border px-2 py-1.5 text-[12px]">
+                        <span className="font-medium text-text">{plan.reference || 'Plan sans référence'}</span>
+                        <span className="mt-0.5 block text-text-muted">{plan.titre || 'Sans titre'}</span>
+                        {plan.demande_reference ? <span className="block text-text-muted">Demande {plan.demande_reference}</span> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+                {activeLayer ? (
+                  <details className="rounded-md border border-border px-2 py-1.5 text-[12px]">
+                    <summary className="cursor-pointer font-medium text-text">Détails techniques</summary>
+                    <p className="mt-2 break-all text-text-muted">{activeLayer.sourcePath}</p>
+                  </details>
+                ) : null}
+              </div>
+            ) : transform ? (
+              <div className="flex flex-col gap-3">
+                {activeRow ? (
+                  <section>
+                    <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Document</h3>
+                    <p className="mt-1 break-words text-[13px] font-medium text-text">{activeRow.name}</p>
+                    <p className="text-[12px] text-text-muted">{familyLabel(activeRow.family)}</p>
+                  </section>
+                ) : null}
+                {selectedGroup ? (
+                  <label className="flex flex-col gap-1 text-[12px]">
+                    <span className="text-text-muted">Groupe</span>
+                    <input
+                      value={selectedGroup.name}
+                      onChange={(event) => setAssembly((current) => updateGroup(current, selectedGroup.id, { name: event.target.value }))}
+                      className="rounded border border-border px-2 py-1 text-text"
+                    />
+                  </label>
+                ) : null}
+                {activeLayer ? (
+                  <>
+                    <label className="flex flex-col gap-1 text-[12px]">
+                      <span className="text-text-muted">Calque</span>
+                      <input
+                        value={activeLayer.name}
+                        onChange={(event) => setAssembly((current) => updateLayer(current, activeLayer.id, { name: event.target.value }))}
+                        className="rounded border border-border px-2 py-1 text-text"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="text-text-muted">Rôle</span>
+                      <select
+                        value={activeLayer.role}
+                        onChange={(event) => setAssembly((current) => updateLayer(current, activeLayer.id, { role: event.target.value }))}
+                        className="rounded border border-border px-1.5 py-0.5 text-text"
+                      >
+                        <option value="technique">Technique</option>
+                        <option value="reperage">Repérage</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="text-text-muted">Groupe</span>
+                      <select
+                        value={activeLayer.groupId || ''}
+                        onChange={(event) => {
+                          const groupId = event.target.value
+                          setAssembly((current) => (
+                            groupId
+                              ? addLayersToGroup(current, groupId, [activeLayer.id])
+                              : removeLayersFromGroup(current, [activeLayer.id])
+                          ))
+                        }}
+                        className="max-w-[150px] rounded border border-border px-1.5 py-0.5 text-text"
+                      >
+                        <option value="">Aucun</option>
+                        {assembly.groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+                      </select>
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="text-text-muted">Opacité</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={Math.round(activeLayer.opacity * 100)}
+                        onChange={(event) => setAssembly((current) => updateLayer(current, activeLayer.id, { opacity: Math.min(1, Math.max(0, Number(event.target.value) / 100)) }))}
+                        className="w-24 rounded border border-border px-1.5 py-0.5 text-right text-text"
+                      />
+                    </label>
+                  </>
+                ) : null}
+                {selectedLayers.length > 1 ? <p className="text-[12px] text-text-muted">{selectedLayers.length} calques sélectionnés. La saisie s’applique à chacun.</p> : null}
+                <section className="flex flex-col gap-1.5">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Translation · px de travail</h3>
+                  <Field label="X" value={reading(transform.tx)} onChange={(value) => patchTransforms({ tx: value })} />
+                  <Field label="Y" value={reading(transform.ty)} onChange={(value) => patchTransforms({ ty: value })} />
+                  <p className="text-[11px] text-text-muted">Le référentiel n’est pas calibré : ces valeurs ne sont pas des mètres.</p>
+                </section>
+                <section className="flex flex-col gap-1.5">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Rotation et échelle</h3>
+                  <Field label="Rotation °" value={reading(transform.rotation)} onChange={(value) => patchTransforms({ rotation: value })} />
+                  <Field label="Échelle" value={reading(transform.scale)} min={0.01} step={0.01} onChange={(value) => patchTransforms({ scale: value > 0 ? value : 1 })} />
+                  <Field label="Centre X" value={reading(transform.cx)} onChange={(value) => patchCenters(value, transform.cy)} />
+                  <Field label="Centre Y" value={reading(transform.cy)} onChange={(value) => patchCenters(transform.cx, value)} />
+                  <p className="text-[11px] text-text-muted">L’échelle du calque est distincte du zoom d’affichage.</p>
+                  <button type="button" className="self-start text-[12px] font-semibold text-nge" onClick={resetSelection}>Réinitialiser</button>
+                </section>
+              </div>
+            ) : (
+              <p className="text-[13px] text-text-muted">Sélectionnez un calque ou un groupe.</p>
+            )}
+          </div>
+        </div>
+      )}
+      status={(
+        <>
+          <span className="min-w-0 truncate">Référentiel de travail · non calibré · px</span>
+          <span className="min-w-0 truncate">{selectionLabel}</span>
+          <span>Zoom {viewState.zoomPercent ?? 100} %</span>
+          <span>Assemblage en mémoire · non publié</span>
+        </>
+      )}
+    />
+  )
+}
