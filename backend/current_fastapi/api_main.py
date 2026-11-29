@@ -55,6 +55,7 @@ from api.reference_sources import router as reference_sources_router
 from api.reference_affaires import router as reference_affaires_router
 from api.reference_etudes import router as reference_etudes_router
 from api.rapports_validation import router as rapports_validation_router
+from api.referentiel_ftp import router as referentiel_ftp_router
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 STORAGE_DIR = PROJECT_ROOT / "storage"
@@ -195,6 +196,7 @@ app.include_router(
     tags=["Rapports Validation"],
     dependencies=_module("laboratoire", "affaires_rst", "admin"),
 )
+app.include_router(referentiel_ftp_router, prefix="/api/referentiel-ftp", tags=["Référentiel FTP"])
 
 class PhotoSafeStaticFiles(StaticFiles):
     """Serve documents and plans, never the immutable photo archive."""
@@ -202,6 +204,9 @@ class PhotoSafeStaticFiles(StaticFiles):
     async def get_response(self, path: str, scope):
         from app.services.photo_archive import resolved_path_is_blocked_photo
 
+        normalized = str(path or "").replace("\\", "/").lstrip("/")
+        if normalized == "referentiel/ftp" or normalized.startswith("referentiel/ftp/"):
+            return PlainTextResponse("Not found", status_code=404)
         if resolved_path_is_blocked_photo(Path(self.directory), path):
             return PlainTextResponse("Not found", status_code=404)
         return await super().get_response(path, scope)
