@@ -1665,7 +1665,7 @@ class HistoricalLabImportService:
                 observations,
                 created_at,
                 updated_at
-            ) VALUES (?, ?, ?, ?, 'Importé', ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+            ) VALUES (?, ?, ?, ?, 'Terminé', ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
             """,
             (
                 echantillon_id,
@@ -1735,7 +1735,7 @@ class HistoricalLabImportService:
                     observations,
                     created_at,
                     updated_at
-                ) VALUES (?, ?, ?, ?, 'Importé', ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                ) VALUES (?, ?, ?, ?, 'Terminé', ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
                 """,
                 (
                     echantillon_id,
@@ -1808,7 +1808,7 @@ class HistoricalLabImportService:
                     observations,
                     created_at,
                     updated_at
-                ) VALUES (?, ?, ?, ?, 'Importé', ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                ) VALUES (?, ?, ?, ?, 'Terminé', ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
                 """,
                 (
                     echantillon_id,

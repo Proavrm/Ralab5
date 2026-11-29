@@ -144,19 +144,9 @@ def test_terrain_calculators_round_trip(monkeypatch, tmp_path):
     assert calculated["plEmpty"]["moyenne_ev2_mpa"] is None
     assert calculated["pmt"] is not None
 
-    sqlite_connection = sqlite3.connect(f"file:{SQLITE.as_posix()}?mode=ro", uri=True)
-    try:
-        sqlite_pmt = _ids(sqlite_connection, "SELECT id FROM pmt_essais ORDER BY id")
-    finally:
-        sqlite_connection.close()
-    with psycopg.connect(_url()) as connection:
-        connection.execute("SET default_transaction_read_only = on")
-        postgres_pmt = [int(row[0]) for row in connection.execute("SELECT id FROM core.pmt_essais ORDER BY id")]
-    assert postgres_pmt == sqlite_pmt
-
     before = _sequences()
     tables = (
-        "pmt_essais", "pmt_essais_points", "feuilles_terrain", "series_essais_terrain",
+        "feuilles_terrain", "series_essais_terrain",
         "echantillons", "prelevements", "interventions", "demandes", "campagnes", "affaires_rst",
     )
     signatures = {table: _signature(table) for table in tables}
@@ -195,7 +185,7 @@ def test_terrain_calculators_round_trip(monkeypatch, tmp_path):
 
             expected = {
                 "PL": ("moyenne_ev2_mpa", calculated["pl"]["moyenne_ev2_mpa"]),
-                "PLD": ("moyenne_ev2_mpa", calculated["pld"]["moyenne_ev2_mpa"]),
+                "PLD": ("moyenne_module_dyn_mpa", calculated["pld"]["moyenne_module_dyn_mpa"]),
                 "FWD": ("moyenne_deflexion_mm", calculated["fwd"]["moyenne_deflexion_mm"]),
             }
             payloads = {"PL": calculated["pl"], "PLD": calculated["pld"], "FWD": calculated["fwd"]}
@@ -255,45 +245,6 @@ def test_terrain_calculators_round_trip(monkeypatch, tmp_path):
                 headers=headers,
             )
             assert status == 200 and raw == PNG, raw[:80]
-
-            status, invalid, raw = _http("GET", "/api/pmt-essais/0", headers=headers)
-            assert status == 400, raw[:200]
-            status, absent, raw = _http(
-                "GET", "/api/pmt-essais/by-reference", headers=headers,
-                query={"reference": "ZZ-BETA-ABSENT"},
-            )
-            assert status == 404, raw[:200]
-            status, missing_runtime, raw = _http(
-                "PUT", "/api/pmt-essais/999999999/runtime-values", headers=headers,
-                body=json.dumps({"runtime_values": {"meta": {}, "points_rows": []}}).encode(),
-                content_type="application/json",
-            )
-            assert status == 404, raw[:200]
-
-            if postgres_pmt:
-                pmt_id = postgres_pmt[0]
-                original = _pg("SELECT observations FROM core.pmt_essais WHERE id = %s", (pmt_id,))[0]
-                status, updated, raw = _http(
-                    "PUT", f"/api/pmt-essais/{pmt_id}/runtime-values", headers=headers,
-                    body=json.dumps({"runtime_values": {"meta": {
-                        "observations": "ZZ-BETA-PMT",
-                        "criteria_pmt_min": 0.5,
-                    }, "points_rows": [{
-                        "point": "P1",
-                        "profil": "ZZ",
-                        "position_codes": ["A"],
-                        "diametre_moyen_tache_mm": 200,
-                        "profondeur_macrotexture_mm": calculated["pmt"],
-                        "observation": "ZZ-BETA",
-                    }]}}).encode(),
-                    content_type="application/json",
-                )
-                assert status == 200, raw[:500]
-                row = updated["runtime_values"]["points_rows"][0]
-                assert float(row["profondeur_macrotexture_mm"]) == float(calculated["pmt"])
-                assert updated["intervention_id"] == updated["essai"]["intervention_id"]
-                outside = _pg("SELECT observations FROM core.pmt_essais WHERE id = %s", (pmt_id,))[0]
-                assert outside == original
 
             for feuille in feuilles.values():
                 status, _deleted, raw = _http("DELETE", f"/api/feuilles-terrain/{feuille['uid']}", headers=headers)

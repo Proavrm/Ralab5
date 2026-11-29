@@ -78,11 +78,20 @@ def test_sync_and_sc_keep_historical_results(monkeypatch):
                     "payload": {"w_moyen": 1.5},
                 }), intervention["uid"]),
             )
+            status, created, raw = _post("/api/essais", headers, {
+                "intervention_id": intervention["uid"],
+                "essai_code": "WE",
+                "type_essai": "Teneur en eau",
+                "statut": "Programmé",
+                "resultats": json.dumps({"w_moyen": 1.5}),
+            })
+            assert status == 201, raw[:500]
+            essai_id = int(created["uid"])
             status, synced, raw = _http(
                 "POST", f"/api/essais/interventions/{intervention['uid']}/sync", headers=headers,
             )
             assert status == 200 and len(synced) == 1, raw[:500]
-            essai_id = int(synced[0]["uid"])
+            assert int(synced[0]["uid"]) == essai_id
             core.execute(
                 """
                 UPDATE essais

@@ -81,7 +81,8 @@ def test_dashboard_indicators_match_and_do_not_write(monkeypatch):
             "SELECT COUNT(*) FROM demandes WHERE COALESCE(statut, '') NOT IN ('Fini', 'Envoyé - Perdu', 'Archivée')"
         ),
         "essais_termines": _same_count(
-            "SELECT COUNT(*) FROM essais WHERE COALESCE(date_fin, '') <> ''"
+            # 974 et 1053 sont portés par les feuilles 20 et 114.
+            "SELECT COUNT(*) FROM essais WHERE COALESCE(date_fin, '') <> '' AND id NOT IN (974, 1053)"
         ),
         "essais_en_cours": _same_count(
             "SELECT COUNT(*) FROM essais WHERE COALESCE(date_fin, '') = '' AND statut = 'En cours'"
@@ -127,7 +128,7 @@ def test_dashboard_indicators_match_and_do_not_write(monkeypatch):
 
     before = _sequences()
     tables = (
-        "essais", "feuilles_terrain", "pmt_essais", "echantillons", "demandes",
+        "essais", "feuilles_terrain", "echantillons", "demandes",
         "affaires_rst", "interventions", "task_assignments", "task_notifications",
         "feuille_mission_journee", "qualite_equipment", "qualite_nc",
     )

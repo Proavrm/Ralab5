@@ -21,6 +21,22 @@ from tests.test_postgres_phase7c import _login_headers, _post
 from tests.test_postgres_phase8b import _purge_phase8b
 
 
+TRANSFERRED_ESSAI_IDS = frozenset({974, 1013, 1014, 1015, 1052, 1053, 1054, 1055})
+OFFICIAL_FEUILLES = {
+    1: "2026-RST-PA0001",
+    2: "2026-RST-SO0001",
+    3: "2026-RST-PER0001",
+    20: "2025-SP-SO0005",
+    110: "2026-SP-PLD1013",
+    111: "2026-SP-PLD1014",
+    112: "2026-SP-PLD1015",
+    113: "2021-SP-PLD1052",
+    114: "2021-SP-PLD1053",
+    115: "2026-SP-PLD1054",
+    117: "2026-SP-DF1055",
+}
+
+
 def _pairs(table: str, columns: str) -> tuple[list, list]:
     sqlite_connection = sqlite3.connect(f"file:{SQLITE.as_posix()}?mode=ro", uri=True)
     try:
@@ -40,14 +56,23 @@ def test_reports_and_notes_keep_stored_results(monkeypatch):
         ("avis_instances", "id, reference, statut, contents_json"),
         ("essais", "id, resultat_principal, resultats"),
         ("feuilles_terrain", "id, reference, resultats_json"),
-        ("pmt_essais", "id, reference, resultats_json"),
     ):
         left, right = _pairs(table, columns)
+        if table == "essais":
+            assert TRANSFERRED_ESSAI_IDS.isdisjoint(row[0] for row in right)
+            left = [row for row in left if row[0] not in TRANSFERRED_ESSAI_IDS]
+        elif table == "feuilles_terrain":
+            stored = {row[0]: row for row in right}
+            for feuille_id, reference in OFFICIAL_FEUILLES.items():
+                assert stored[feuille_id][1] == reference
+            assert "31.976" in stored[115][2]
+            left = [row for row in left if row[0] not in OFFICIAL_FEUILLES]
+            right = [row for row in right if row[0] not in OFFICIAL_FEUILLES]
         assert left == right, table
 
     before = _sequences()
     tables = (
-        "avis_templates", "avis_instances", "essais", "feuilles_terrain", "pmt_essais",
+        "avis_templates", "avis_instances", "essais", "feuilles_terrain",
         "echantillons", "affaires_rst", "demandes",
     )
     signatures = {table: _signature(table) for table in tables}

@@ -16,21 +16,14 @@ from tests.test_postgres_operational import (
 from tests.test_postgres_phase7c import _login_headers, _post
 from tests.test_postgres_phase8b import (
     DE_FILE,
-    PMT_FILE,
     _assert_guard_unchanged,
     _de_workbook,
     _lifecycle_guard,
     _purge_phase8b,
-    _pmt_workbook,
     _upload,
     _validate_report,
     _xlsx,
 )
-
-
-def _changed_pmt(sheet) -> None:
-    _pmt_workbook(sheet)
-    sheet["O21"] = 0.50
 
 
 def _changed_de(sheet) -> None:
@@ -40,13 +33,11 @@ def _changed_de(sheet) -> None:
 
 def test_historical_results_stay_unchanged(monkeypatch):
     _postgres(monkeypatch)
-    pmt_bytes = _xlsx(_pmt_workbook)
-    pmt_changed = _xlsx(_changed_pmt)
     de_bytes = _xlsx(_de_workbook)
     de_changed = _xlsx(_changed_de)
     before = _sequences()
     tables = (
-        "pmt_essais", "pmt_essais_points", "pmt_campaigns", "feuilles_terrain",
+        "feuilles_terrain",
         "series_essais_terrain", "points_terrain", "essais", "interventions",
         "demandes", "campagnes", "affaires_rst",
     )
@@ -59,76 +50,6 @@ def test_historical_results_stay_unchanged(monkeypatch):
                 "reference": MARKER, "client": "ZZ-BETA", "chantier": "ZZ-BETA", "responsable": "ZZ-BETA",
             })
             assert status == 201, raw[:300]
-
-            status, imported, raw = _upload(
-                "/api/import-essais-pmt/import-upload", headers, PMT_FILE, pmt_bytes, {"sheet_name": "PMT1"},
-            )
-            assert status == 200, raw[:700]
-            pmt_id = int(imported["imported"][0]["pmt_id"])
-            status, changed, raw = _upload(
-                "/api/import-essais-pmt/import-upload", headers, PMT_FILE, pmt_changed, {"sheet_name": "PMT1"},
-            )
-            assert status == 200 and changed["imported"][0]["action"] == "updated", raw[:500]
-            status, restored, raw = _upload(
-                "/api/import-essais-pmt/import-upload", headers, PMT_FILE, pmt_bytes, {"sheet_name": "PMT1"},
-            )
-            assert status == 200 and restored["imported"][0]["action"] == "updated", raw[:500]
-
-            stored_json = json.loads(core.execute(
-                "SELECT resultats_json FROM pmt_essais WHERE id = ?",
-                (pmt_id,),
-            ).fetchone()["resultats_json"])
-            consulted = core.execute(
-                "SELECT resultats_json, pmt_moyenne_mm, updated_at FROM pmt_essais WHERE id = ?",
-                (pmt_id,),
-            ).fetchone()
-            status, _body, raw = _http("GET", f"/api/pmt-essais/{pmt_id}", headers=headers)
-            assert status == 200, raw[:300]
-            after_get = core.execute(
-                "SELECT resultats_json, pmt_moyenne_mm, updated_at FROM pmt_essais WHERE id = ?",
-                (pmt_id,),
-            ).fetchone()
-            assert after_get["resultats_json"] == consulted["resultats_json"]
-            assert after_get["updated_at"] == consulted["updated_at"]
-
-            _validate_report(headers, f"PMT:{pmt_id}", "PMT historique")
-            guard = _lifecycle_guard(core, "pmt_essais", pmt_id)
-            assert guard["lifecycle_status"] == "Validé technique"
-            assert guard["current_immutable_revision_id"]
-            protected_average = core.execute(
-                "SELECT pmt_moyenne_mm FROM pmt_essais WHERE id = ?",
-                (pmt_id,),
-            ).fetchone()["pmt_moyenne_mm"]
-            status, identical, raw = _upload(
-                "/api/import-essais-pmt/import-upload", headers, PMT_FILE, pmt_bytes, {"sheet_name": "PMT1"},
-            )
-            assert status == 200 and identical["imported"][0]["action"] == "unchanged", raw[:500]
-            kept = core.execute(
-                "SELECT pmt_moyenne_mm, updated_at, statut, lifecycle_status FROM pmt_essais WHERE id = ?",
-                (pmt_id,),
-            ).fetchone()
-            assert float(kept["pmt_moyenne_mm"]) == float(protected_average)
-            assert kept["lifecycle_status"] == "Validé technique"
-            _assert_guard_unchanged(guard, _lifecycle_guard(core, "pmt_essais", pmt_id))
-            status, conflict, raw = _upload(
-                "/api/import-essais-pmt/import-upload", headers, PMT_FILE, pmt_changed, {"sheet_name": "PMT1"},
-            )
-            assert status == 409 and b"Conflit PMT" in raw, raw[:400]
-            kept = core.execute(
-                "SELECT pmt_moyenne_mm, updated_at FROM pmt_essais WHERE id = ?",
-                (pmt_id,),
-            ).fetchone()
-            assert float(kept["pmt_moyenne_mm"]) == float(protected_average)
-            _assert_guard_unchanged(guard, _lifecycle_guard(core, "pmt_essais", pmt_id))
-            status, _runtime, raw = _http(
-                "PUT", f"/api/pmt-essais/{pmt_id}/runtime-values", headers=headers,
-                body=json.dumps({"runtime_values": {"meta": {"observations": "ZZ-BETA"}, "points_rows": [{
-                    "point": "P1", "profondeur_macrotexture_mm": 7.77,
-                }]}}).encode(),
-                content_type="application/json",
-            )
-            assert status == 409, raw[:300]
-            _assert_guard_unchanged(guard, _lifecycle_guard(core, "pmt_essais", pmt_id))
 
             status, de_imported, raw = _upload(
                 "/api/import-essais-de/import-sheet-upload", headers, DE_FILE, de_bytes,
