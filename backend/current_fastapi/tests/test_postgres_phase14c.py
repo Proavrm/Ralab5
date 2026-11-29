@@ -9,6 +9,7 @@ import sqlite3
 from pathlib import Path
 
 import psycopg
+import pytest
 from openpyxl import Workbook
 
 from app.core.domain_connection import open_domain, use_bound_connection
@@ -191,14 +192,18 @@ def test_permanent_updates_stay_on_postgres(monkeypatch, tmp_path):
     qsse = open_domain("qsse", rollback=True)
     try:
         with use_bound_connection(qsse):
+            with pytest.raises(RuntimeError, match="Réimport par suppression bloqué"):
+                QsseImportService().import_sources([
+                    WorkbookSource(path=qsse_file, source_year=2099, source_mode="live")
+                ], replace_existing=True)
             summary = QsseImportService().import_sources([
                 WorkbookSource(path=qsse_file, source_year=2099, source_mode="live")
-            ], replace_existing=True)
+            ], replace_existing=False)
             assert summary["inserted_count"] == 1
-            repeated = QsseImportService().import_sources([
-                WorkbookSource(path=qsse_file, source_year=2099, source_mode="live")
-            ], replace_existing=True)
-            assert repeated["inserted_count"] == 1
+            with pytest.raises(RuntimeError, match="Réimport par suppression bloqué"):
+                QsseImportService().import_sources([
+                    WorkbookSource(path=qsse_file, source_year=2099, source_mode="live")
+                ], replace_existing=True)
             stored = qsse.execute(
                 "SELECT COUNT(*) FROM qsse_records WHERE source_year = ? AND title = ?",
                 (2099, "Incident beta 14C"),

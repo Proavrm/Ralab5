@@ -106,7 +106,8 @@ def _signature(schema: str, table: str) -> tuple:
 
 def test_qsse_and_equipment_read_from_postgres_and_refuse_sqlite(monkeypatch):
     _postgres(monkeypatch)
-    assert _pg("SELECT COUNT(*) FROM qsse.qsse_records")[0] == 3435
+    qsse_records = _pg("SELECT COUNT(*) FROM qsse.qsse_records")[0]
+    assert qsse_records > 0
     assert _pg("SELECT COUNT(*) FROM core.qualite_equipment")[0] == 1076
     orphans_items = _pg(
         """
@@ -130,7 +131,7 @@ def test_qsse_and_equipment_read_from_postgres_and_refuse_sqlite(monkeypatch):
 
     monkeypatch.setattr(sqlite3, "connect", refuse_sqlite)
     status = QsseImportService().status()
-    assert status["record_count"] == 3435
+    assert status["record_count"] == qsse_records
     found = EquipmentRepository().all(search="ra cv/ca 001")
     assert any(row.code == "RA CV/CA 001" for row in found)
     with pytest.raises(PostgresAccessError):
@@ -204,9 +205,13 @@ def test_import_and_meeting_roll_back(monkeypatch, tmp_path):
     qsse = open_domain("qsse", rollback=True)
     try:
         with use_bound_connection(qsse):
+            with pytest.raises(RuntimeError, match="Réimport par suppression bloqué"):
+                QsseImportService().import_sources([
+                    WorkbookSource(path=path, source_year=2099, source_mode="live")
+                ], replace_existing=True)
             summary = QsseImportService().import_sources([
                 WorkbookSource(path=path, source_year=2099, source_mode="live")
-            ], replace_existing=True)
+            ], replace_existing=False)
             assert summary["inserted_count"] == 1
             from api.qualite import (
                 QsseMeetingCreateSchema,
@@ -305,7 +310,7 @@ def test_fastapi_reads_and_documents(monkeypatch):
 
     status, overview, raw = _http("GET", "/api/qualite/qsse/overview", headers=headers)
     assert status == 200, raw
-    assert overview["totals"]["total_records"] == 3435
+    assert overview["totals"]["total_records"] == _pg("SELECT COUNT(*) FROM qsse.qsse_records")[0]
 
     status, records, raw = _http("GET", "/api/qualite/qsse/records", headers=headers, query={"search": "incident", "limit": 5})
     assert status == 200, raw

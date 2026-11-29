@@ -303,27 +303,26 @@ def test_permanent_updates_commit_only_on_a_disposable_database(monkeypatch, tmp
         "/api/qualite/qsse/refresh-live", "fnc.xlsx", _qsse_bytes(), headers,
         {"year": 2099, "replace_existing": "true"},
     )
-    assert status == 200, raw[:400]
-    assert qsse_body["result"]["inserted_count"] == 1
-    assert "refreshed" in qsse_body["message"]
+    assert status == 409, raw[:400]
+    assert "bloqué" in str((qsse_body or {}).get("detail") if isinstance(qsse_body, dict) else raw)
     status, qsse_again, raw = _post_file(
         "/api/qualite/qsse/refresh-live", "fnc.xlsx", _qsse_bytes(), headers,
         {"year": 2099, "replace_existing": "true"},
     )
-    assert status == 200, raw[:300]
-    assert qsse_again["result"]["inserted_count"] == 1
+    assert status == 409, raw[:300]
     stored = _one(
         url,
         "SELECT COUNT(*) FROM qsse.qsse_records WHERE source_year = %s AND title = %s",
         (2099, "Incident beta 14D"),
     )[0]
-    assert stored == 1
+    assert stored == 0
     bad_qsse, bad_type = _multipart("notes.txt", b"texte", "text/plain")
-    status, _bad_qsse, raw = _http(
+    status, bad_body, raw = _http(
         "POST", "/api/qualite/qsse/refresh-live",
         headers=headers, body=bad_qsse, query={"year": 2099}, content_type=bad_type,
     )
-    assert status == 400, raw[:300]
+    assert status == 409, raw[:300]
+    assert "bloqué" in str((bad_body or {}).get("detail") if isinstance(bad_body, dict) else raw)
 
     status, _essai, raw = _http(
         "PUT", "/api/essais/959",
