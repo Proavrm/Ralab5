@@ -1,3 +1,5 @@
+import { storedPmtConstats } from '../constatVisuel.js'
+
 const ROWS_PER_PAGE = 22
 
 function text(value) {
@@ -14,6 +16,17 @@ export function formatStoredNumber(value) {
   return new Intl.NumberFormat('fr-FR', {
     maximumFractionDigits: Math.min(fraction, 6),
     minimumFractionDigits: 0,
+  }).format(parsed)
+}
+
+export function formatPmtReportNumber(value) {
+  const raw = text(value).replace(/\s/g, '').replace(',', '.')
+  if (!raw) return ''
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed)) return text(value)
+  return new Intl.NumberFormat('fr-FR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(parsed)
 }
 
@@ -41,24 +54,128 @@ export function pmtMeasurementRows(payload, feuille) {
   return []
 }
 
+function storedDiameter(row) {
+  return row?.diametre_moyen_utilise_mm
+    || row?.diametre_moyen_calcule_mm
+    || row?.diametre_moyen_saisi_mm
+    || row?.diametre_moyen_tache_mm
+    || row?.diameter
+    || ''
+}
+
+function storedVolume(row) {
+  const specific = text(row?.volume_specifique_mm3)
+  if (specific) return specific
+  return text(row?.volume_utilise_mm3)
+}
+
+function storedDepth(row) {
+  return row?.profondeur_macrotexture_mm ?? row?.pmt_mm ?? row?.textureDepth ?? ''
+}
+
+function rowHasResult(row) {
+  return [storedDepth(row), storedDiameter(row), storedVolume(row)].some((value) => text(value) !== '')
+}
+
+function operatorNames(meta, payload, feuille) {
+  const listed = Array.isArray(meta.operateurs) ? meta.operateurs.map((item) => text(item)).filter(Boolean) : []
+  if (listed.length) return listed.join(', ')
+  return text(meta.operateur) || text(payload?.operateur) || text(feuille?.operateur)
+}
+
+function activeCriteria(meta, resume) {
+  const source = meta?.criteres && typeof meta.criteres === 'object' ? meta.criteres : {}
+  const evaluation = resume?.evaluation && typeof resume.evaluation === 'object' ? resume.evaluation : {}
+  const definitions = [
+    ['individuel', 'Individuel', (item) => (text(item?.pmt_min_mm) ? `≥ ${text(item.pmt_min_mm)} mm` : '')],
+    ['moyenne', 'Moyenne', (item) => (text(item?.pmt_moyenne_min_mm) ? `≥ ${text(item.pmt_moyenne_min_mm)} mm` : '')],
+    ['statistique', 'Proportion', (item) => {
+      const threshold = text(item?.seuil_pmt_mm)
+      const proportion = text(item?.proportion_min_pct)
+      if (!threshold && !proportion) return ''
+      return [threshold ? `≥ ${threshold} mm` : '', proportion ? `${proportion} %` : ''].filter(Boolean).join(' · ')
+    }],
+  ]
+  return definitions.flatMap(([key, label, requirement]) => {
+    const item = source[key]
+    if (!item || item.actif !== true) return []
+    return [{
+      key,
+      label,
+      requirement: requirement(item),
+      source: text(item.source),
+      reference: text(item.reference),
+      state: text(evaluation[key]?.etat),
+    }]
+  })
+}
+
+function surfaceSummaries(resume, surfaces) {
+  const stored = Array.isArray(resume?.par_surface) ? resume.par_surface : []
+  const names = new Map((Array.isArray(surfaces) ? surfaces : []).map((surface) => [
+    text(surface?.id),
+    text(surface?.identification) || text(surface?.partie_ouvrage),
+  ]))
+  return stored
+    .filter((item) => item && Number(item.mesures) > 0)
+    .map((item) => ({
+      id: text(item.id),
+      libelle: names.get(text(item.id)) || '',
+      count: item.mesures ?? '',
+      meanMm: item.moyenne ?? '',
+      minMm: item.minimum ?? '',
+      maxMm: item.maximum ?? '',
+      stdevMm: item.ecart_type ?? '',
+      state: text(item.criteres?.etat),
+    }))
+}
+
+export function pmtConclusionLabel(resume) {
+  const state = text(resume?.conformite)
+  if (!state) return ''
+  if (state === 'provisoire') return 'Synthèse provisoire'
+  if (state === 'conforme') return 'Conforme'
+  if (state === 'non_conforme') return 'Non conforme'
+  if (state === 'non_evaluee') return 'Non évaluée'
+  if (state === 'non_applicable') return 'Non applicable'
+  return ''
+}
+
+function laboratoryCode(meta, feuille) {
+  const direct = text(feuille?.labo_code) || text(meta?.laboratoire)
+  if (direct) return direct.toUpperCase()
+  const match = text(feuille?.reference).match(/^\d{4}-([A-Za-z0-9]+)-/)
+  return match ? match[1].toUpperCase() : ''
+}
+
 export function presentPmtReport(payload, feuille) {
   const meta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {}
   const resume = payload?.resume && typeof payload.resume === 'object' ? payload.resume : {}
-  const rows = pmtMeasurementRows(payload, feuille).map((row) => ({
+  const rows = pmtMeasurementRows(payload, feuille).filter(rowHasResult).map((row) => ({
     point: row?.point ?? row?.essayNumber ?? '',
     profil: row?.profil ?? row?.profileNumber ?? '',
     positionCodes: Array.isArray(row?.position_codes) ? row.position_codes : [],
-    diameter: row?.diametre_moyen_tache_mm ?? row?.diameter ?? '',
-    depth: row?.profondeur_macrotexture_mm ?? row?.textureDepth ?? '',
+    surfaceId: text(row?.surface_id),
+    diameter: storedDiameter(row),
+    depth: storedDepth(row),
+    volume: storedVolume(row),
     observation: row?.observation || row?.observations || '',
   }))
+  const affaireNge = text(meta.affaire_nge_raw) || text(meta.affaire_nge) || text(feuille?.affaire_reference) || text(feuille?.affaire_ref)
+  const operators = operatorNames(meta, payload, feuille)
   return {
-    affaireNumber: text(meta.affaire_nge_raw) || text(meta.affaire_nge) || text(feuille?.affaire_reference) || text(feuille?.affaire_ref),
+    affaireNumber: affaireNge,
+    affaireNge: text(meta.affaire_nge_raw) || text(meta.affaire_nge) || text(feuille?.affaire_nge),
+    affaireRst: text(meta.affaire_rst) || text(feuille?.affaire_reference) || text(feuille?.affaire_ref),
+    demande: text(feuille?.demande_reference) || text(feuille?.demande_ref) || text(payload?.demande_reference) || text(payload?.preparation?.demande_reference),
     editionDate: text(payload?.date_redaction) || text(meta.date_redaction) || text(feuille?.date_redaction),
-    siteTitle: text(meta.section_controlee) || text(meta.reference_chantier) || text(payload?.section_controlee) || text(feuille?.affaire_chantier),
+    chantier: text(feuille?.chantier) || text(feuille?.affaire_chantier) || text(meta.reference_chantier),
+    siteTitle: text(feuille?.chantier) || text(feuille?.affaire_chantier) || text(meta.reference_chantier),
+    laboCode: laboratoryCode(meta, feuille),
     general: {
-      operator: text(meta.operateur) || text(payload?.operateur) || text(feuille?.operateur),
-      testDate: text(meta.date_essai) || text(payload?.date_essai) || text(feuille?.date_feuille),
+      operator: operators,
+      operators,
+      testDate: text(meta.date_essai),
       layer: text(meta.couche),
       implementationDate: text(meta.date_mise_en_oeuvre),
       controlledProduct: text(meta.produit_controle),
@@ -69,33 +186,52 @@ export function presentPmtReport(payload, feuille) {
       weatherConditions: text(meta.conditions_meteo),
       implementationWorkshop: text(meta.atelier_mise_en_oeuvre),
     },
+    constats: storedPmtConstats(payload).map((item) => ({
+      libelle: item.libelle,
+      description: item.constat.description || '',
+      etatApparent: item.constat.etat_apparent || '',
+      anomalies: item.constat.anomalies || '',
+    })),
     criteria: {
       source: text(meta.criteria_source),
       definition: text(meta.criteria_definition),
       minPmt: meta.criteria_pmt_min ?? '',
       standard: text(meta.norme),
+      active: activeCriteria(meta, resume),
     },
+    surfaceSummaries: surfaceSummaries(resume, payload?.preparation?.surfaces),
+    conclusionLabel: pmtConclusionLabel(resume),
+    complement: text(meta.conclusion_courte),
+    comments: text(meta.commentaires),
+    reference: text(feuille?.reference),
+    provisional: text(resume?.conformite) === 'provisoire' || text(resume?.portee) === 'provisoire',
     rows,
     volumeMm3: meta.volume_materiau_mm3 ?? '',
     historical: historicalStatistics(meta),
+    documentSignatures: payload?.document_signatures && typeof payload.document_signatures === 'object' ? payload.document_signatures : null,
     storedSummary: {
       count: resume.points ?? '',
       meanMm: resume.profondeur_macrotexture_generale_mm ?? '',
       conformityPercent: resume.pourcentage_valeurs_conformes ?? '',
       minMm: resume.min_pmt_mm ?? '',
       maxMm: resume.max_pmt_mm ?? '',
+      stdevMm: resume.ecart_type_mm ?? '',
     },
   }
 }
 
-export function pmtConclusion(payload, feuille) {
+export function pmtConclusion(payload) {
   const meta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {}
+  const resume = payload?.resume && typeof payload.resume === 'object' ? payload.resume : {}
+  const official = pmtConclusionLabel(resume)
   return {
-    controlLabel: 'Contrôle',
+    controlLabel: official || 'Contrôle',
     conformityLabel: text(meta.conclusion_courte),
-    name: text(meta.signataire_nom) || text(payload?.operateur) || text(feuille?.operateur),
+    complement: text(meta.conclusion_courte),
+    name: text(meta.signataire_nom),
     functionName: text(meta.signataire_fonction),
     comments: text(meta.commentaires),
+    provisional: text(resume.conformite) === 'provisoire' || text(resume.portee) === 'provisoire',
   }
 }
 

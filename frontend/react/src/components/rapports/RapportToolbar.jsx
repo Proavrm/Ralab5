@@ -11,6 +11,11 @@ export default function RapportToolbar({
     dossierPrint = false,
     printDisabled = false,
     distributionAllowed = false,
+    modelChoices = [],
+    model = "",
+    onModelChange = null,
+    modelLocked = false,
+    annexPreviewHref = "",
 }) {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -45,7 +50,8 @@ export default function RapportToolbar({
     function handleValidate() {
         const ref = String(reportReference || "").trim();
         if (ref) {
-            navigate(`/rapports/validation?report=${encodeURIComponent(ref)}`);
+            const modele = String(model || "").trim();
+            navigate(`/rapports/validation?report=${encodeURIComponent(ref)}${modele ? `&modele=${encodeURIComponent(modele)}` : ""}`);
             return;
         }
         if (window.confirm("Aller à la page de validation sans rapport pré-sélectionné ?")) {
@@ -55,6 +61,18 @@ export default function RapportToolbar({
 
     return (
         <div className="rapport-toolbar no-print">
+            {modelChoices.length > 1 ? (
+                <label>
+                    Modèle
+                    <select
+                        value={model || modelChoices[0].id}
+                        disabled={modelLocked || !onModelChange}
+                        onChange={(event) => onModelChange?.(event.target.value)}
+                    >
+                        {modelChoices.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                    </select>
+                </label>
+            ) : null}
             {origin ? (
                 <button type="button" onClick={handleReturn}>Retour</button>
             ) : null}
@@ -89,6 +107,9 @@ export default function RapportToolbar({
             </button>
             <button type="button" disabled title="Bientôt disponible">Envoyer en relecture</button>
             <button type="button" onClick={handleValidate} className="rapport-toolbar-btn-primary">Valider</button>
+            {annexPreviewHref ? (
+                <button type="button" onClick={() => navigate(annexPreviewHref)}>Prévisualiser le plan</button>
+            ) : null}
             <button type="button" disabled title="Bientôt disponible">Préparer mail</button>
         </div>
     );

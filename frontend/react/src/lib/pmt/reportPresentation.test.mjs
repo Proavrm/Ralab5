@@ -4,6 +4,7 @@ import {
   depthBelowStoredCriterion,
   formatStoredNumber,
   paginatePmtRows,
+  pmtConclusion,
   presentPmtReport,
 } from './reportPresentation.js'
 
@@ -98,4 +99,33 @@ test('an empty PMT sheet does not invent a depth from the diameter', () => {
   assert.equal(formatStoredNumber(ignored.rows[0].depth), '')
   assert.deepEqual(paginatePmtRows(report.rows), [{ rows: [], showStatistics: true }])
   assert.equal(paginatePmtRows(Array.from({ length: 25 }, (_, index) => index)).length, 2)
+  assert.deepEqual(report.constats, [])
+})
+
+test('visual findings stay with the controlled surface and out of the conclusion', () => {
+  const payload = {
+    meta: {
+      commentaires: 'Commentaire de conclusion',
+      conclusion_courte: 'Conforme',
+      conditions_meteo: 'Sec',
+    },
+    preparation: {
+      surfaces: [
+        { id: 's1', identification: 'A', constat_visuel: { description: 'Fermée', anomalies: 'Nids' } },
+        { id: 's2', identification: 'B', constat_visuel: { etat_apparent: 'Ouvert' } },
+      ],
+    },
+    points_rows: [{ point: 1, observations: 'Note de mesure', profondeur_macrotexture_mm: 0.7 }],
+  }
+  const report = presentPmtReport(payload, {})
+  assert.deepEqual(report.constats, [
+    { libelle: 'A', description: 'Fermée', etatApparent: '', anomalies: 'Nids' },
+    { libelle: 'B', description: '', etatApparent: 'Ouvert', anomalies: '' },
+  ])
+  assert.equal(report.rows[0].observation, 'Note de mesure')
+  assert.equal(report.general.weatherConditions, 'Sec')
+  const conclusion = pmtConclusion(payload, {})
+  assert.equal(conclusion.comments, 'Commentaire de conclusion')
+  assert.equal(conclusion.conformityLabel, 'Conforme')
+  assert.equal(conclusion.comments.includes('Fermée'), false)
 })

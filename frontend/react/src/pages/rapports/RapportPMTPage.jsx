@@ -1,7 +1,8 @@
 import RapportTerrainShell, { valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
+import RapportConcept03Pmt from '@/components/rapports/RapportConcept03Pmt'
+import { reportModelChoices } from '@/lib/reportModels'
 import { hasPositionCode } from '@/lib/positionCodes'
 import {
-  depthBelowStoredCriterion,
   formatStoredNumber,
   paginatePmtRows,
   pmtConclusion,
@@ -25,10 +26,26 @@ export default function RapportPMTPage() {
       resolveEditionDate={({ payload, feuille }) => presentPmtReport(payload, feuille).editionDate}
       resolveSiteTitle={({ payload, feuille }) => presentPmtReport(payload, feuille).siteTitle}
       conclusionFromPayload={pmtConclusion}
+      modelChoices={reportModelChoices('PMT')}
+      annexPreviewHref="/rapports/annexe-implantation?code=PMT"
       splitDocument={({ payload, feuille }) => paginatePmtRows(presentPmtReport(payload, feuille).rows)}
     >
-      {({ payload, feuille, page }) => {
+      {({ payload, feuille, page, presentationModel, signature, revisionNo, validatedAt, unvalidated }) => {
         const report = presentPmtReport(payload, feuille)
+        if (presentationModel === 'concept03') {
+          const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
+            ? String(Number(revisionNo)).padStart(2, '0')
+            : ''
+          return (
+            <RapportConcept03Pmt
+              report={report}
+              signature={signature}
+              revisionLabel={indice}
+              validatedAt={validatedAt}
+              unvalidated={unvalidated}
+            />
+          )
+        }
         const rows = page?.rows || []
         const showStatistics = page?.showStatistics !== false
         return (
@@ -37,7 +54,7 @@ export default function RapportPMTPage() {
               <h2>1/ <span>RENSEIGNEMENTS GENERAUX</span></h2>
               <div className="rapport-general-grid">
                 <div className="rapport-field-list">
-                  <div><span>Opérateur :</span><strong>{valueOrEmpty(report.general.operator)}</strong></div>
+                  <div><span>Opérateur :</span><strong>{valueOrEmpty(report.general.operators || report.general.operator)}</strong></div>
                   <div><span>Date de l'essai :</span><strong>{valueOrEmpty(report.general.testDate)}</strong></div>
                   <div><span>Couche :</span><strong>{valueOrEmpty(report.general.layer)}</strong></div>
                   <div><span>Date de mise en œuvre :</span><strong>{valueOrEmpty(report.general.implementationDate)}</strong></div>
@@ -54,6 +71,18 @@ export default function RapportPMTPage() {
                   <span>Atelier de mise en œuvre :</span>
                   <strong>{valueOrEmpty(report.general.implementationWorkshop)}</strong>
                 </div>
+                {(report.constats || []).map((item, index) => (
+                  <div className="rapport-field-full" key={`pmt-constat-${index}`}>
+                    <span>{item.libelle ? `Surface ${item.libelle} :` : 'Constat visuel :'}</span>
+                    <strong>
+                      {[
+                        item.description ? `Description ${item.description}` : '',
+                        item.etatApparent ? `État apparent ${item.etatApparent}` : '',
+                        item.anomalies ? `Anomalies ${item.anomalies}` : '',
+                      ].filter(Boolean).join(' — ')}
+                    </strong>
+                  </div>
+                ))}
               </div>
             </section>
 
@@ -72,6 +101,14 @@ export default function RapportPMTPage() {
                   <span>Référence normative renseignée :</span>
                   <strong>{valueOrEmpty(report.criteria.standard)}</strong>
                 </div>
+                {(report.criteria.active || []).map((item) => (
+                  <div key={item.key}>
+                    <span>{item.label} :</span>
+                    <strong>
+                      {[item.requirement, item.source, item.reference, item.state].filter(Boolean).join(' · ')}
+                    </strong>
+                  </div>
+                ))}
               </div>
             </section>
 
@@ -107,7 +144,6 @@ export default function RapportPMTPage() {
                 </thead>
                 <tbody>
                   {(rows.length ? rows : [{}]).map((row, index) => {
-                    const below = depthBelowStoredCriterion(row.depth, report.criteria.minPmt)
                     return (
                       <tr key={`pmt-row-${index}`} className={row.point == null && row.depth == null ? 'rapport-empty-row' : ''}>
                         <td>{valueOrEmpty(row.point)}</td>
@@ -116,12 +152,22 @@ export default function RapportPMTPage() {
                         <td>{hasPositionCode(row.positionCodes, 'A') ? 'X' : ''}</td>
                         <td>{hasPositionCode(row.positionCodes, 'D') ? 'X' : ''}</td>
                         <td>{formatStoredNumber(row.diameter)}</td>
-                        <td className={below ? 'rapport-cell-nonconforme' : ''}>{formatStoredNumber(row.depth)}</td>
+                        <td>{formatStoredNumber(row.depth)}</td>
                       </tr>
                     )
                   })}
                 </tbody>
               </table>
+              {rows.some((row) => row.volume != null && String(row.volume).trim() !== '') ? (
+                <div className="rapport-criteria-grid">
+                  {rows.filter((row) => row.volume != null && String(row.volume).trim() !== '').map((row, index) => (
+                    <div key={`volume-${row.point || index}`}>
+                      <span>{`Volume du point ${row.point || index + 1} :`}</span>
+                      <strong>{`${formatStoredNumber(row.volume)} mm³`}</strong>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               {showStatistics ? (
                 <>
                   {report.historical ? (
@@ -151,7 +197,23 @@ export default function RapportPMTPage() {
                       </div>
                     </div>
                   ) : null}
-                  {hasStoredSummary(report.storedSummary) ? (
+                  {(report.surfaceSummaries || []).map((item) => (
+                    <div className="rapport-criteria-grid" key={`surface-${item.id || item.libelle}`}>
+                      <div>
+                        <span>{item.libelle ? `Surface ${item.libelle} :` : 'Surface :'}</span>
+                        <strong>
+                          {[
+                            item.count !== '' && item.count != null ? `${formatStoredNumber(item.count)} mesures` : '',
+                            item.meanMm !== '' && item.meanMm != null ? `moyenne ${formatStoredNumber(item.meanMm)} mm` : '',
+                            item.minMm !== '' && item.minMm != null ? `mini ${formatStoredNumber(item.minMm)} mm` : '',
+                            item.maxMm !== '' && item.maxMm != null ? `maxi ${formatStoredNumber(item.maxMm)} mm` : '',
+                            item.stdevMm !== '' && item.stdevMm != null ? `écart-type ${formatStoredNumber(item.stdevMm)} mm` : '',
+                          ].filter(Boolean).join(' — ')}
+                        </strong>
+                      </div>
+                    </div>
+                  ))}
+                  {hasStoredSummary(report.storedSummary) && (report.surfaceSummaries || []).length <= 1 ? (
                     <div className="rapport-criteria-grid">
                       <div>
                         <span>Résultats enregistrés sur la feuille :</span>

@@ -10,6 +10,7 @@ import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
 import { feuillesTerrainApi } from '@/services/api'
 import { reportNavigationTargets } from '@/lib/detailNavigation'
 import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
+import { normalizeReportModel, reportModelStorageKey } from '@/lib/reportModels'
 import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
 import {
   buildValidationReportId,
@@ -55,10 +56,12 @@ export default function RapportTerrainShell({
   resolveEditionDate,
   resolveSiteTitle,
   splitDocument,
+  modelChoices = [],
+  annexPreviewHref = '',
   children,
 }) {
   const params = useParams()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const normalizedCode = String(code || '').trim().toUpperCase()
   const sourceFamily = String(searchParams.get('source_family') || searchParams.get('source_kind') || '').trim().toLowerCase()
   const isLabEssaiIdentifier = sourceFamily === 'essai'
@@ -185,13 +188,27 @@ export default function RapportTerrainShell({
   }
   const signature = officialReportSignature(approvalContext)
   const distributionAllowed = consultedReportIsApproved(approvalContext)
+  const storedModel = historicalState.revision?.context?.presentation_model
+    || historicalState.revision?.report?.template
+  const modelLocked = Boolean(historicalState.historical)
+  const requestedModel = searchParams.get('modele')
+    || (typeof window !== 'undefined' ? window.localStorage.getItem(reportModelStorageKey(reportId)) : '')
+  const presentationModel = normalizeReportModel(modelLocked ? storedModel : requestedModel, normalizedCode)
+  function changePresentationModel(next) {
+    if (modelLocked) return
+    const model = normalizeReportModel(next, normalizedCode)
+    const params = new URLSearchParams(searchParams)
+    params.set('modele', model)
+    setSearchParams(params, { replace: true })
+    window.localStorage.setItem(reportModelStorageKey(reportId), model)
+  }
   const unvalidated = !historicalState.historical && isUnvalidatedStatus(approvalContext.status)
   if (!loading && isMissingHistoricalRevision(historicalState)) {
     return (
       <RapportHistoricalUnavailable
         error={historicalState.error || error}
         revisionNo={historicalState.revisionNo}
-        reportReference={feuilleUid ? `${normalizedCode}-${feuilleUid}` : normalizedCode}
+        reportReference={reportId || normalizedCode}
         feuilleTarget={returnTo}
       />
     )
@@ -201,13 +218,40 @@ export default function RapportTerrainShell({
     <RapportPageShell
       toolbar={(
         <RapportToolbar
-          reportReference={feuilleUid ? `${normalizedCode}-${feuilleUid}` : normalizedCode}
+          reportReference={reportId || normalizedCode}
+          modelChoices={modelChoices}
+          model={presentationModel}
+          onModelChange={changePresentationModel}
+          modelLocked={modelLocked}
+          annexPreviewHref={annexPreviewHref}
           returnTarget={returnTarget}
           feuilleTarget={feuilleTarget}
           distributionAllowed={distributionAllowed}
         />
       )}
     >
+      {presentationModel === 'concept03' ? (
+        <div className="rapport-de-paper-stack">
+          {loading ? <div className="rapport-de-inline-alert">Chargement du rapport {normalizedCode}…</div> : null}
+          {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
+          {typeof children === 'function'
+            ? children({
+              feuille,
+              payload,
+              historical: historicalState.historical,
+              presentationModel,
+              signature,
+              revisionNo: historicalState.historical ? historicalState.revisionNo : feuille?.working_revision,
+              validatedAt: formatRevisionDateFr(historicalState.revision?.validated_at),
+              unvalidated,
+              page: null,
+              pageIndex: 0,
+              pageCount: 1,
+            })
+            : children}
+        </div>
+      ) : null}
+      {presentationModel === 'concept03' ? null : (
       <div className="rapport-de-paper-stack">
         {loading ? <div className="rapport-de-inline-alert">Chargement du rapport {normalizedCode}…</div> : null}
         {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
@@ -283,6 +327,7 @@ export default function RapportTerrainShell({
           )
         })}
       </div>
+      )}
     </RapportPageShell>
   )
 }
