@@ -14,6 +14,7 @@ import {
   familyLabel,
   statusLabel,
 } from '@/lib/ftp/demoData'
+import FtpAnalysePanel from '@/components/ftp/FtpAnalysePanel'
 import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
 import { useFtpDemo } from '@/lib/ftp/FtpDemoProvider'
 
@@ -40,6 +41,7 @@ export default function FtpReferentielPage() {
   const [siteId, setSiteId] = useState('')
   const [status, setStatus] = useState('')
   const [manualOpen, setManualOpen] = useState(false)
+  const [activeRevision, setActiveRevision] = useState(null)
   const [actorKind, setActorKind] = useState('manufacturer')
   const [actorNameDraft, setActorNameDraft] = useState('')
   const [manual, setManual] = useState({
@@ -96,8 +98,9 @@ export default function FtpReferentielPage() {
         <Button size="sm" variant="primary" disabled={!access.canCreate} onClick={() => setManualOpen(true)}>Ajouter</Button>
       </FicheTopbar>
       <FicheMain>
-        <p className="text-xs text-text-muted">Les produits de cette page restent un jeu d’illustration. Le dépôt PDF ci-dessous est le seul enregistrement PostgreSQL.</p>
-        <FtpDepotPanel />
+        <p className="text-xs text-text-muted">Les produits de cette page restent un jeu d’illustration. Le dépôt PDF et l’analyse ci-dessous sont les seuls accès PostgreSQL.</p>
+        <FtpDepotPanel onDeposited={setActiveRevision} />
+        <FtpAnalysePanel revision={activeRevision} />
         <div className="flex flex-wrap gap-2">
           {VIEWS.map((item) => (
             <button

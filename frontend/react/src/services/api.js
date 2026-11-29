@@ -1264,4 +1264,11 @@ export const ftpDocumentApi = {
   detail: (id) => api.get(`/referentiel-ftp/documents/${id}`),
   deposit: (file, fields = {}) => api.postForm('/referentiel-ftp/documents', buildImportFormData(file, fields)),
   fileUrl: (revisionId) => `/api/referentiel-ftp/revisions/${revisionId}/fichier`,
+  prompt: (revisionId, familleCode = '') => {
+    const query = familleCode ? `?famille_code=${encodeURIComponent(familleCode)}` : ''
+    return api.get(`/referentiel-ftp/revisions/${revisionId}/prompt${query}`)
+  },
+  checkExtraction: (revisionId, resultat) => api.post(`/referentiel-ftp/revisions/${revisionId}/extraction/controle`, { resultat }),
+  saveExtraction: (revisionId, resultat) => api.post(`/referentiel-ftp/revisions/${revisionId}/extraction`, { resultat }),
+  extractions: (revisionId) => api.get(`/referentiel-ftp/revisions/${revisionId}/extractions`),
 }
