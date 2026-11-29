@@ -197,6 +197,7 @@ function BrowseResultRow({ row, onToggle }) {
 
 export default function InterventionEssaisPrevusPicker({
   items = [],
+  ficheCounts = {},
   onChange,
   onCreateEssai,
   onBeforeRemove,
@@ -434,7 +435,7 @@ export default function InterventionEssaisPrevusPicker({
               Essais à réaliser
             </div>
             <p className="mt-1 text-[12px] text-[#69758a] leading-relaxed">
-              Plan des essais prévus pour cette intervention. La fiche essai n&apos;existe pas tant que vous ne l&apos;avez pas créée.
+              Une méthode occupe une seule ligne. Créer une fiche supplémentaire ne crée pas une autre ligne.
             </p>
           </div>
           {!isLoading && essaisCatalog?.count ? (
@@ -452,10 +453,10 @@ export default function InterventionEssaisPrevusPicker({
             Créer la fiche essai
           </div>
           <ol className="mt-2 list-decimal space-y-1 pl-4 text-[#334155]">
-            <li>Recherchez un essai ci-dessous et ajoutez-le au plan.</li>
+            <li>Recherchez un essai ci-dessous et ajoutez-le aux essais prévus.</li>
             <li>
-              Cliquez sur une ligne du plan ou sur <strong className="text-[#003170]">Créer la fiche</strong> pour
-              {' '}matérialiser la fiche essai (feuille terrain, essai labo, etc.).
+              Cliquez sur une ligne ou sur <strong className="text-[#003170]">Créer la fiche</strong> pour
+              {' '}créer la feuille d'essai.
             </li>
           </ol>
         </div>
@@ -463,23 +464,23 @@ export default function InterventionEssaisPrevusPicker({
 
       <div className="flex flex-col gap-2">
         <div className="text-[11px] font-bold uppercase tracking-wide text-[#69758a]">
-          Planifiés ({items.length})
+          Essais prévus ({items.length})
         </div>
 
         {items.length > 0 ? (
           <EssaisTableShell>
             <thead>
               <tr className="border-b border-[#dbe1ea] bg-[#f8fafc] text-left">
-                <th className={TH_CLASS}>Code RST</th>
+                <th className={`${TH_CLASS} w-[88px]`}>Code RST</th>
                 <th className={TH_CLASS}>Essai</th>
                 <th className={TH_CLASS}>Domaine / norme</th>
-                <th className={`${TH_CLASS} w-[132px]`}>Fiche essai</th>
-                <th className={`${TH_CLASS} w-[72px]`} />
+                <th className={`${TH_CLASS} w-[340px] whitespace-nowrap text-right`}>Fiche essai</th>
               </tr>
             </thead>
             <tbody>
               {items.map((item) => {
                 const row = getMissionItemDisplayParts(item, essaisGroups, rstCodeCatalog)
+                const ficheCount = Number(ficheCounts[String(item?.code || row.code || '').trim().toUpperCase()] || 0)
                 const canCreateFiche = Boolean(onCreateEssai) && !disabled
                 const detail = row.domaine
                   ? `${row.domaine}${row.reference !== '—' ? ` · ${row.reference}` : ''}`
@@ -496,30 +497,39 @@ export default function InterventionEssaisPrevusPicker({
                     <td className={`${TD_CLASS} font-black text-[#003170]`}>{row.code}</td>
                     <td className={`${TD_CLASS} text-[#172033]`}>{row.essai}</td>
                     <td className={`${TD_CLASS} text-[#69758a]`}>{detail}</td>
-                    <td className={TD_CLASS}>
-                      {canCreateFiche ? (
-                        <span className="inline-flex items-center rounded-full border border-[#003170]/25 bg-[#eef5ff] px-2.5 py-1 text-[11px] font-black text-[#003170]">
-                          Créer la fiche
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-[#69758a]">—</span>
-                      )}
-                    </td>
-                    <td className={TD_CLASS}>
-                      {!disabled ? (
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            removeItem(item)
-                          }}
-                          className="inline-flex items-center justify-center rounded-full p-1 text-[#69758a] hover:bg-white hover:text-[#003170]"
-                          aria-label={`Retirer ${row.essai}`}
-                          title="Retirer"
-                        >
-                          <X size={14} />
-                        </button>
-                      ) : null}
+                    <td className={`${TD_CLASS} align-middle`}>
+                      <div className="flex items-center justify-end gap-4 whitespace-nowrap">
+                        {canCreateFiche ? (
+                          <span className="inline-flex h-9 min-w-[168px] items-center justify-center rounded-full border border-[#003170]/25 bg-[#eef5ff] px-5 text-[12px] font-black text-[#003170]">
+                            Créer la fiche
+                          </span>
+                        ) : (
+                          <span className="text-[12px] text-[#69758a]">—</span>
+                        )}
+                        {ficheCount > 0 ? (
+                          <span className="min-w-[4.5rem] text-[12px] font-semibold text-[#334155]">
+                            {ficheCount} fiche{ficheCount > 1 ? 's' : ''}
+                          </span>
+                        ) : (
+                          <span className="min-w-[4.5rem]" />
+                        )}
+                        {!disabled ? (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              removeItem(item)
+                            }}
+                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#69758a] hover:bg-white hover:text-[#003170]"
+                            aria-label={`Retirer ${row.essai}`}
+                            title="Retirer"
+                          >
+                            <X size={16} />
+                          </button>
+                        ) : (
+                          <span className="h-9 w-9 shrink-0" />
+                        )}
+                      </div>
                     </td>
                   </tr>
                 )
@@ -529,7 +539,7 @@ export default function InterventionEssaisPrevusPicker({
         ) : (
           !isLoading ? (
             <div className="rounded-[14px] border border-dashed border-[#dbe1ea] bg-[#f8fafc] px-4 py-4 text-center text-[12px] text-[#69758a]">
-              Aucun essai planifié. Recherchez ci-dessous pour constituer le plan, puis créez la fiche en cliquant sur une ligne.
+              Aucun essai prévu. Recherchez ci-dessous pour l'ajouter, puis créez la fiche en cliquant sur une ligne.
             </div>
           ) : null
         )}
@@ -552,7 +562,7 @@ export default function InterventionEssaisPrevusPicker({
       {!disabled ? (
         <div className="flex flex-col rounded-[12px] border border-[#dbe1ea] bg-[#f8fafc] p-3">
           <div className="mb-2 text-[10px] font-bold uppercase tracking-[.08em] text-[#69758a]">
-            Ajouter au plan
+            Ajouter un essai prévu
           </div>
           <div className="relative">
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#69758a]" />

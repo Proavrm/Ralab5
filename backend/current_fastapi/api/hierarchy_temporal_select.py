@@ -149,22 +149,20 @@ def _demande_activity_bounds(conn: sqlite3.Connection, demande_id: int) -> tuple
         parsed = _parse_iso_date(row["date_intervention"])
         if parsed:
             dates.append(parsed)
-    try:
-        for row in conn.execute(
-            """
-            SELECT date_essai_debut
-            FROM pmt_essais
-            WHERE demande_id = ?
-              AND date_essai_debut IS NOT NULL
-              AND TRIM(date_essai_debut) != ''
-            """,
-            (demande_id,),
-        ).fetchall():
-            parsed = _parse_iso_date(row["date_essai_debut"])
-            if parsed:
-                dates.append(parsed)
-    except DatabaseOperationalError:
-        pass
+    for row in conn.execute(
+        """
+        SELECT date_feuille
+        FROM feuilles_terrain
+        WHERE demande_id = ?
+          AND UPPER(COALESCE(code_feuille, '')) = 'PMT'
+          AND date_feuille IS NOT NULL
+          AND TRIM(date_feuille) != ''
+        """,
+        (demande_id,),
+    ).fetchall():
+        parsed = _parse_iso_date(row["date_feuille"])
+        if parsed:
+            dates.append(parsed)
     if not dates:
         return None, None
     return min(dates), max(dates)

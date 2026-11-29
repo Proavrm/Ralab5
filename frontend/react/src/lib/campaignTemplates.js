@@ -7,5 +7,5 @@ export const BLANK_CAMPAIGN_TEMPLATE = {
 }
 
 export const PLANNED_ESSAI_CODE_OPTIONS = [
-  'FWD', 'PMT', 'DE', 'DF', 'SC', 'HAP', 'AMI', 'ADH', 'ACO', 'CFE', 'EXT', 'PLD', 'GPR',
+  'FWD', 'PMT', 'DE', 'DF', 'SC', 'HAP', 'AMI', 'ADH', 'ACO', 'CFE', 'EXT', 'PL', 'PLD', 'WES', 'GPR',
 ]

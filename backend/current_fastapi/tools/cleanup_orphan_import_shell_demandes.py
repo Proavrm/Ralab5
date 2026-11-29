@@ -40,7 +40,6 @@ def _candidate_sql() -> str:
 SELECT d.id, d.reference, d.nature, d.demandeur
 FROM demandes d
 WHERE TRIM(COALESCE(d.demandeur, '')) = 'Import Outils'
-  AND NOT EXISTS (SELECT 1 FROM pmt_essais p WHERE p.demande_id = d.id)
   AND NOT EXISTS (SELECT 1 FROM series_essais_terrain s WHERE s.demande_id = d.id)
   AND NOT EXISTS (SELECT 1 FROM feuilles_terrain f WHERE f.demande_id = d.id)
   AND NOT EXISTS (SELECT 1 FROM prelevements pr WHERE pr.demande_id = d.id)

@@ -1545,7 +1545,7 @@ def insert_cfe_child_essai(
             echantillon_id,
             type_essai,
             norme,
-            "Importé",
+            "Terminé",
             intervention_row["date_intervention"] or "",
             intervention_row["date_intervention"] or "",
             json.dumps(resultats, ensure_ascii=False),

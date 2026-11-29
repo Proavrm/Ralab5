@@ -147,7 +147,7 @@ def _normalize_canvas_point_family(point_code: str, point_type: str) -> str:
     code = _normalize_canvas_token(point_code)
     normalized_type = _normalize_canvas_token(point_type)
     for prefix in (
-        'PLD', 'FWD', 'SCB', 'ITSR', 'SC', 'SO', 'DE', 'HAP', 'AMI', 'DF', 'PMT', 'ADH', 'ACO',
+        'WES', 'PLD', 'FWD', 'SCB', 'ITSR', 'SC', 'SO', 'DE', 'HAP', 'AMI', 'DF', 'PMT', 'ADH', 'ACO',
         'PL', 'VC', 'GEN', 'PA', 'CFE', 'GPR', 'ORN', 'ARR', 'EXT', 'PCG', 'DS', 'QS', 'EAU', 'PER', 'INF', 'EE', 'EA',
     ):
         if code.startswith(prefix):
@@ -172,6 +172,8 @@ def _normalize_canvas_point_family(point_code: str, point_type: str) -> str:
         return 'ADH'
     if 'ACO' in normalized_type or 'ACOUST' in normalized_type:
         return 'ACO'
+    if 'WESTERGAARD' in normalized_type or normalized_type == 'WES':
+        return 'WES'
     if 'PLD' in normalized_type or 'DYNAPLAQUE' in normalized_type:
         return 'PLD'
     if 'PLAQUE' in normalized_type or normalized_type == 'PL':
@@ -780,16 +782,65 @@ def _ownership_origin_label(row: dict[str, Any]) -> str:
 
 # ── List endpoint ─────────────────────────────────────────────────────────────
 
+def _affaire_id_for_plan_filter(
+    conn: sqlite3.Connection,
+    demande_id: int | None,
+    campagne_id: int | None,
+    intervention_id: int | None,
+) -> int | None:
+    """Un plan d'implantation appartient à l'affaire, via la demande qui le porte."""
+    if intervention_id is not None:
+        row = conn.execute(
+            '''
+            SELECT d.affaire_rst_id
+            FROM interventions i
+            JOIN demandes d ON d.id = i.demande_id
+            WHERE i.id = ?
+            ''',
+            (int(intervention_id),),
+        ).fetchone()
+    elif campagne_id is not None:
+        row = conn.execute(
+            '''
+            SELECT d.affaire_rst_id
+            FROM campagnes c
+            JOIN demandes d ON d.id = c.demande_id
+            WHERE c.id = ?
+            ''',
+            (int(campagne_id),),
+        ).fetchone()
+    elif demande_id is not None:
+        row = conn.execute(
+            'SELECT affaire_rst_id FROM demandes WHERE id = ?',
+            (int(demande_id),),
+        ).fetchone()
+    else:
+        return None
+    if not row or row['affaire_rst_id'] is None:
+        return None
+    return int(row['affaire_rst_id'])
+
+
 @router.get('')
 def list_plans_implantation(
     demande_id: int | None = None,
     campagne_id: int | None = None,
     intervention_id: int | None = None,
+    affaire_id: int | None = None,
 ):
     with _connect() as conn:
         conditions: list[str] = []
         params: list[Any] = []
-        if intervention_id is not None:
+        resolved_affaire = affaire_id if affaire_id is not None else _affaire_id_for_plan_filter(
+            conn,
+            demande_id,
+            campagne_id,
+            intervention_id,
+        )
+        if resolved_affaire is not None:
+            conditions.append('d.affaire_rst_id = ?')
+            params.append(resolved_affaire)
+        elif intervention_id is not None:
             conditions.append('p.intervention_id = ?')
             params.append(intervention_id)
         elif campagne_id is not None:

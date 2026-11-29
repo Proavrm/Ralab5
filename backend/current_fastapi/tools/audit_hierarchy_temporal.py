@@ -66,7 +66,7 @@ def main() -> int:
 
     # --- PMT ---
     pmt_changes: list[str] = []
-    if _table_exists(conn, "pmt_essais") and _table_exists(conn, "demandes"):
+    if False and _table_exists(conn, "demandes"):
         pcols = _cols(conn, "pmt_essais")
         camp_col = "campaign_id" if "campaign_id" in pcols else ("campagne_id" if "campagne_id" in pcols else None)
         date_col = "date_essai_debut" if "date_essai_debut" in pcols else None
@@ -171,7 +171,7 @@ def main() -> int:
         FROM demandes d
         WHERE NOT EXISTS (SELECT 1 FROM campagnes c WHERE c.demande_id = d.id)
           AND NOT EXISTS (SELECT 1 FROM interventions i WHERE i.demande_id = d.id)
-          AND NOT EXISTS (SELECT 1 FROM pmt_essais p WHERE p.demande_id = d.id)
+          AND NOT EXISTS (SELECT 1 FROM feuilles_terrain f WHERE f.demande_id = d.id)
           AND NOT EXISTS (SELECT 1 FROM series_essais_terrain s WHERE s.demande_id = d.id)
           AND NOT EXISTS (SELECT 1 FROM prelevements pr WHERE pr.demande_id = d.id)
     """

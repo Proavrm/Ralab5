@@ -61,7 +61,10 @@ def _flags_for_demande(
     obs = (observations or "").lower()
 
     has_pmt = bool(
-        conn.execute("SELECT 1 FROM pmt_essais WHERE demande_id = ? LIMIT 1", (demande_id,)).fetchone()
+        conn.execute(
+            "SELECT 1 FROM feuilles_terrain WHERE demande_id = ? AND UPPER(COALESCE(code_feuille, '')) = 'PMT' LIMIT 1",
+            (demande_id,),
+        ).fetchone()
     )
     has_sc = bool(
         conn.execute(

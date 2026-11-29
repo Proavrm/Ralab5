@@ -15,7 +15,9 @@ import Input, { Select } from '@/components/ui/Input'
 import Modal from '@/components/ui/Modal'
 import { buildLocationTarget, buildPathWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
 import { buildEssaiOpenPath } from '@/lib/essaiFeuilleRoutes'
+import { buildTerrainFeuilleOpenPath } from '@/lib/terrainFeuilleFromIntervention'
 import { formatDate } from '@/lib/utils'
+import { formatInterventionCreneau } from '@/lib/interventionCreneau'
 import { useAuth } from '@/hooks/useAuth'
 import { hasRole } from '@/lib/permissions'
 import { MetricCard, FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/components/layout/FicheLayout'
@@ -44,7 +46,7 @@ function NoteTechniqueDemandeCard({ note, demandeUid, detailReturnTo, navigate }
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[12px] font-semibold text-[#003170]">{note.reference || 'Note technique'}</span>
-          <span className="text-[11px] text-text-muted">{formatDate(note.date_intervention) || 'Date à préciser'}</span>
+          <span className="text-[11px] text-text-muted">{formatInterventionCreneau(note) || formatDate(note.date_intervention) || 'Date à préciser'}</span>
           <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-bg text-[11px] font-medium text-text-muted">
             {note.statut || '—'}
           </span>
@@ -194,6 +196,7 @@ const CAMPAIGN_CODE_PREFILLS = {
   PL: { type_intervention: 'Contrôle de plateforme', finalite: 'Contrôle de plateforme / portance', materiau: 'Plateforme' },
   PDL: { type_intervention: 'Contrôle de plateforme', finalite: 'Contrôle de plateforme / portance', materiau: 'Plateforme' },
   PLD: { type_intervention: 'Contrôle de plateforme', finalite: 'Contrôle de plateforme / portance', materiau: 'Plateforme' },
+  WES: { type_intervention: 'Contrôle de plateforme', finalite: 'Contrôle de plateforme / portance', materiau: 'Plateforme' },
   DS: { type_intervention: 'Contrôle de compactage', finalite: 'Contrôle de compactage', materiau: 'Matériau de terrassement' },
   'EA-EAU': { type_intervention: 'Contrôle de réseaux / étanchéité', finalite: 'Étanchéité', materiau: 'Réseau / canalisation' },
   'EA-AIR': { type_intervention: 'Contrôle de réseaux / étanchéité', finalite: 'Étanchéité', materiau: 'Réseau / canalisation' },
@@ -416,7 +419,8 @@ function openRelatedObject(navigate, item, detailReturnTo) {
     return
   }
   if (item.kind === 'feuille_terrain') {
-    navigate(buildPathWithReturnTo(`/feuilles-terrain/${item.uid}`, detailReturnTo))
+    const path = buildTerrainFeuilleOpenPath(item.uid, item.code_feuille || item.code)
+    navigate(buildPathWithReturnTo(path, detailReturnTo))
     return
   }
   if (item.kind === 'prelevement') {
@@ -428,10 +432,6 @@ function openRelatedObject(navigate, item, detailReturnTo) {
     return
   }
   if (item.kind === 'essai') {
-    if (item.pmt_essai_id) {
-      navigate(buildPathWithReturnTo(`/modeles/pmt?essai_id=${item.pmt_essai_id}`, detailReturnTo))
-      return
-    }
     navigate(buildEssaiOpenPath(item, detailReturnTo) || buildPathWithReturnTo(`/essais/${item.uid}`, detailReturnTo))
   }
 }
@@ -711,7 +711,7 @@ function InterventionAccordion({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[12px] font-semibold text-nge">{intervention.reference || 'Intervention'}</span>
-              <span className="text-[11px] text-text-muted">{formatDate(intervention.date_intervention) || 'Date à préciser'}</span>
+              <span className="text-[11px] text-text-muted">{formatInterventionCreneau(intervention) || formatDate(intervention.date_intervention) || 'Date à préciser'}</span>
               <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-bg text-[11px] font-medium text-text-muted">
                 {intervention.statut || '—'}
               </span>

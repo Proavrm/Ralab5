@@ -16,7 +16,13 @@ import { useQuery } from '@tanstack/react-query'
 import { api, demandesApi, interventionsApi } from '@/services/api'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
-import { formatDate } from '@/lib/utils'
+import InterventionCreneauField from '@/components/interventions/InterventionCreneauField'
+import {
+    formatInterventionCreneau,
+    interventionCreneauFromRecord,
+    interventionCreneauPayload,
+    omitOperationalHours,
+} from '@/lib/interventionCreneau'
 
 function Card({ title, children, right }) {
     return (
@@ -114,7 +120,13 @@ const MATERIAL_OPTIONS = [
     'Autre',
 ]
 
-const STATUTS = ['Planifiée', 'En cours', 'Réalisée', 'Annulée', 'Importée']
+const OPERATIONAL_STATUTS = ['Planifiée', 'En cours', 'Réalisée', 'Annulée']
+
+function statutChoices(current) {
+    const value = String(current || '').trim()
+    if (value && !OPERATIONAL_STATUTS.includes(value)) return [value, ...OPERATIONAL_STATUTS]
+    return OPERATIONAL_STATUTS
+}
 
 const LINK_KIND_OPTIONS = [
     { value: 'sondage', label: 'Sondage' },
@@ -161,7 +173,7 @@ function parseObservations(raw) {
 
 function buildObservationsPayload(form, baseObservations = {}) {
     return JSON.stringify({
-        ...baseObservations,
+        ...omitOperationalHours(baseObservations),
         finalite_intervention: form.finalite_intervention || '',
         zone_intervention: form.zone_intervention || '',
         nature_materiau: form.nature_materiau || '',
@@ -178,7 +190,7 @@ function mergeFormFromIntervention(data) {
         demande_id: String(data?.demande_id || ''),
         type_intervention: data?.type_intervention || '',
         finalite_intervention: observations.finalite_intervention || '',
-        date_intervention: data?.date_intervention || '',
+        ...interventionCreneauFromRecord(data, observations),
         technicien: data?.technicien || '',
         zone_intervention: observations.zone_intervention || '',
         nature_materiau: observations.nature_materiau || '',
@@ -196,6 +208,10 @@ function prefillFromQuery(searchParams) {
         type_intervention: searchParams.get('type_intervention') || '',
         finalite_intervention: searchParams.get('finalite') || '',
         date_intervention: new Date().toISOString().slice(0, 10),
+        date_fin: '',
+        plusieurs_jours: false,
+        heure_debut: '',
+        heure_fin: '',
         technicien: '',
         zone_intervention: searchParams.get('zone') || '',
         nature_materiau: searchParams.get('materiau') || '',
@@ -218,6 +234,10 @@ export default function InterventionPageCard() {
         type_intervention: '',
         finalite_intervention: '',
         date_intervention: '',
+        date_fin: '',
+        plusieurs_jours: false,
+        heure_debut: '',
+        heure_fin: '',
         technicien: '',
         zone_intervention: '',
         nature_materiau: '',
@@ -293,8 +313,7 @@ export default function InterventionPageCard() {
                 demande_id: Number(demandeId),
                 type_intervention: form.type_intervention,
                 sujet: form.objectif_intervention || form.type_intervention || '',
-                date_intervention: form.date_intervention,
-                duree_heures: null,
+                ...interventionCreneauPayload(form),
                 geotechnicien: '',
                 technicien: form.technicien,
                 observations: buildObservationsPayload(form, originalObservations),
@@ -411,8 +430,11 @@ export default function InterventionPageCard() {
                             </Select>
                         </FG>
 
-                        <FG label="Date d’intervention">
-                            <Input type="date" value={form.date_intervention} onChange={(e) => setForm(f => ({ ...f, date_intervention: e.target.value }))} />
+                        <FG label="Date / créneau" full>
+                            <InterventionCreneauField
+                                value={form}
+                                onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                            />
                         </FG>
                         <FG label="Technicien / opérateur">
                             <Input value={form.technicien} onChange={(e) => setForm(f => ({ ...f, technicien: e.target.value }))} />
@@ -430,7 +452,7 @@ export default function InterventionPageCard() {
 
                         <FG label="Statut">
                             <Select value={form.statut} onChange={(e) => setForm(f => ({ ...f, statut: e.target.value }))}>
-                                {STATUTS.map(item => <option key={item} value={item}>{item}</option>)}
+                                {statutChoices(form.statut).map(item => <option key={item} value={item}>{item}</option>)}
                             </Select>
                         </FG>
 
@@ -458,7 +480,7 @@ export default function InterventionPageCard() {
                         <FR label="Affaire" value={demande?.affaire_ref || demande?.affaire_reference} />
                         <FR label="Type d’intervention" value={form.type_intervention} />
                         <FR label="Finalité" value={form.finalite_intervention} />
-                        <FR label="Date d’intervention" value={form.date_intervention ? formatDate(form.date_intervention) : ''} />
+                        <FR label="Date d’intervention" value={formatInterventionCreneau(form)} />
                         <FR label="Technicien / opérateur" value={form.technicien} />
                         <FR label="Zone / localisation" value={form.zone_intervention} />
                         <FR label="Matériau / objet concerné" value={form.nature_materiau} />

@@ -13,22 +13,34 @@ import InterventionEssaisPrevusPicker from '@/components/interventions/Intervent
 import InterventionTypeModal, { buildInterventionTypeOptions } from '@/components/interventions/InterventionTypeModal'
 import Input, { Select } from '@/components/ui/Input'
 import { api, demandesApi, echantillonsApi, essaisApi, feuillesTerrainApi, interventionRequalificationApi, interventionsApi } from '@/services/api'
+import InterventionCreneauField from '@/components/interventions/InterventionCreneauField'
+import {
+  formatInterventionCreneau,
+  interventionCreneauFromRecord,
+  interventionCreneauPayload,
+  omitOperationalHours,
+} from '@/lib/interventionCreneau'
 import InterventionPlansPanel from '@/components/plans/InterventionPlansPanel'
+import PortancePreparationPanel from '@/components/terrain/PortancePreparationPanel'
+import FeuilleCreationModal from '@/components/terrain/FeuilleCreationModal'
+import { emptyPortancePreparation, normalizePortancePreparation, portanceFromSheetPayloads } from '@/lib/portancePreparation'
+import { emptyPmtCreationForm, pmtCreationPayload, pmtFormFromPayload } from '@/lib/pmtCreation'
+import { commonFormFromPayload, commonPreparationPayload } from '@/lib/preparationForm'
 import InterventionNivellementPanel from '@/components/nivellement/InterventionNivellementPanel'
 import { buildLocationTarget, buildPathWithReturnTo, navigateBackWithFallback, navigateWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
 import {
-    buildGenericTerrainEssaiOpenPath,
     buildTerrainFeuilleOpenPath,
     createTerrainFeuilleForIntervention,
     findLinkedFeuilleTerrainByCode,
-    isFeuilleTerrainEssaiCode,
-    isGenericTerrainEssaiCode,
 } from '@/lib/terrainFeuilleFromIntervention'
 import {
     buildDedicatedEssaiFeuillePath,
     buildEssaiOpenPath,
+    buildFicheRapportPath,
     isDedicatedEssaiFeuilleCode,
 } from '@/lib/essaiFeuilleRoutes'
+import { countFichesByMethodCode, syncMissionPlanByMethodCode } from '@/lib/missionPlan'
+import { buildInterventionFicheList, formatFichePrevue, formatFicheRealisation, recordedStamp } from '@/lib/interventionFiches'
 import { buildInterventionPrefillFromCampaignQuery } from '@/lib/campaignStructuredFields'
 import { buildG3NotesTechniquesPath } from '@/lib/modeleNTContent'
 import { isNoteTechniqueIntervention } from '@/lib/noteTechniqueIntervention'
@@ -86,7 +98,13 @@ const MATERIAL_OPTIONS = [
     'Autre',
 ]
 
-const STATUTS = ['Planifiée', 'En cours', 'Réalisée', 'Annulée', 'Importée']
+const OPERATIONAL_STATUTS = ['Planifiée', 'En cours', 'Réalisée', 'Annulée']
+
+function statutChoices(current) {
+    const value = String(current || '').trim()
+    if (value && !OPERATIONAL_STATUTS.includes(value)) return [value, ...OPERATIONAL_STATUTS]
+    return OPERATIONAL_STATUTS
+}
 
 const HISTORICAL_CODE_LABELS = {
     CFE: 'Contrôle fabrication enrobés',
@@ -151,7 +169,7 @@ const INTERVENTION_TYPE_SUGGESTED_FINALITY = {
 }
 
 const DIRECT_ESSAIS_BY_INTERVENTION_TYPE = {
-    'Essai de plaque': ['PL', 'PLD'],
+    'Essai de plaque': ['PL', 'PLD', 'WES'],
     'Sondage': ['SO', 'SC', 'PA'],
     'Sondage carotté': ['SC'],
     'Sondage carotte': ['SC'],
@@ -185,7 +203,7 @@ function getInterventionEssaiMismatchWarning(interventionType, essaiCode) {
     const enrobeish = type.includes('enrob') || type.includes('chaussée') || type.includes('chaussee')
     const sondageish = type.includes('sondage') || type.includes('carottage') || type.includes('reconnaissance')
 
-    if (waterish && ['DE', 'DF', 'CFE', 'PLD', 'PL', 'PDL', 'SC', 'SO'].includes(code)) {
+    if (waterish && ['DE', 'DF', 'CFE', 'PLD', 'PL', 'WES', 'PDL', 'SC', 'SO'].includes(code)) {
         return `Cette intervention concerne l’eau ou l’infiltration. Un essai ${code} n’y est en principe pas attendu.`
     }
     if (enrobeish && ['EAU', 'INF', 'PER', 'PA'].includes(code)) {
@@ -217,6 +235,7 @@ function inferDirectEssaiCodes(source = {}) {
     }
 
     if (explicitLabel.includes('déflex') || explicitLabel.includes('deflex')) return ['DF']
+    if (explicitLabel.includes('westergaard')) return ['WES']
     if (explicitLabel.includes('dynaplaque')) return ['PLD']
     if (explicitLabel.includes('densité enrobés') || explicitLabel.includes('densite enrobes')) return ['DE']
 
@@ -233,7 +252,9 @@ function guessDirectEssaiCode(source = null) {
     const materiau = String(source?.nature_materiau || '').toLowerCase()
 
     if (typeIntervention.includes('enrob')) return 'DE'
-    if (typeIntervention.includes('plateforme') || finalite.includes('portance')) return 'PLD'
+    if (typeIntervention.includes('westergaard')) return 'WES'
+    if (typeIntervention.includes('dynaplaque')) return 'PLD'
+    if (typeIntervention.includes('plaque statique')) return 'PL'
     if (finalite.includes('compactage')) return 'QS'
     if (finalite.includes('percolation') || typeIntervention.includes('percolation')) return 'PER'
     if (typeIntervention.includes('infiltration') || finalite.includes('infiltration') || finalite.includes('perméabilité') || finalite.includes('permeabilite')) return 'INF'
@@ -309,35 +330,22 @@ function normalizeMissionEssaiCode(value) {
     return String(value || '').trim().toUpperCase()
 }
 
-/** Plan « Essais à réaliser » : incluir codes des feuilles/fiches déjà liées (invariant plan ⊃ matérialisé). */
+/** Plan « Essais à réaliser » : une ligne par code de méthode, même si plusieurs fiches existent. */
 function syncMissionPlanFromLinkedMaterial(planItems, feuilles = [], essais = []) {
     const current = normalizeEssaiFollowupList(planItems)
-    const knownKeys = new Set(current.map(buildEssaiFollowupKey))
-    const next = [...current]
-
-    const appendCode = (code, label = '', norme = '') => {
-        const normalized = normalizeMissionEssaiCode(code)
-        if (!normalized) return
-        const item = normalizeEssaiFollowupItem({ code: normalized, label, norme })
-        if (!item) return
-        const key = buildEssaiFollowupKey(item)
-        if (knownKeys.has(key)) return
-        knownKeys.add(key)
-        next.push(item)
-    }
-
-    feuilles.forEach((feuille) => {
-        const code = feuille?.code_feuille
-        const template = DIRECT_ESSAI_TEMPLATE_BY_CODE[normalizeMissionEssaiCode(code)]
-        appendCode(code, template?.label || feuille?.label || code, '')
+    const preparedFeuilles = feuilles.map((feuille) => {
+        const code = normalizeMissionEssaiCode(feuille?.code_feuille || feuille?.code)
+        const template = DIRECT_ESSAI_TEMPLATE_BY_CODE[code]
+        return {
+            code_feuille: code,
+            label: template?.label || feuille?.designation || feuille?.label || code,
+        }
     })
-
-    essais.forEach((essai) => {
-        const code = essai?.essai_code || essai?.code_essai || essai?.code
-        appendCode(code, essai?.type_essai || essai?.label || code, essai?.norme || '')
-    })
-
-    return next
+    const preparedEssais = essais.map((essai) => ({
+        essai_code: essai?.essai_code || essai?.code_essai || essai?.code,
+        type_essai: essai?.designation || essai?.type_essai || essai?.label || '',
+    }))
+    return syncMissionPlanByMethodCode(current, preparedFeuilles, preparedEssais)
 }
 
 function findRemovedMissionEssaiItems(previousItems, nextItems) {
@@ -356,7 +364,7 @@ function getMissionEssaiRemovalBlockMessage(item, feuilles = [], essais = []) {
         const label = feuille.reference
             || DIRECT_ESSAI_TEMPLATE_BY_CODE[code]?.label
             || code
-        return `Impossible de retirer ${code} du plan : la fiche ${label} existe déjà. Retirez-la d'abord dans « Fiches créées ».`
+        return `Impossible de retirer ${code} du plan : la fiche ${label} existe déjà. Retirez-la d'abord dans « Fiches de l'intervention ».`
     }
 
     const essai = essais.find(
@@ -364,7 +372,7 @@ function getMissionEssaiRemovalBlockMessage(item, feuilles = [], essais = []) {
     )
     if (essai) {
         const label = essai.reference || essai.type_essai || code
-        return `Impossible de retirer ${code} du plan : la fiche essai ${label} existe déjà. Retirez-la d'abord.`
+        return `Impossible de retirer ${code} du plan : la fiche ${label} existe déjà. Retirez-la d'abord dans « Fiches de l'intervention ».`
     }
 
     return null
@@ -1017,7 +1025,7 @@ function buildHistoricalSummaryItems(code, payload, observations, interventionIn
 
 function buildObservationsPayload(form, baseObservations = {}) {
     return JSON.stringify({
-        ...baseObservations,
+        ...omitOperationalHours(baseObservations),
         finalite_intervention: form.finalite_intervention || '',
         zone_intervention: form.zone_intervention || '',
         nature_materiau: form.nature_materiau || '',
@@ -1025,8 +1033,6 @@ function buildObservationsPayload(form, baseObservations = {}) {
         notes_terrain: form.notes_terrain || '',
         responsable_referent: form.responsable_referent || '',
         attribue_a: form.attribue_a || '',
-        heure_debut: form.heure_debut || '',
-        heure_fin: form.heure_fin || '',
         // Préparation
         prep_points_a_realiser:      form.prep_points_a_realiser || '',
         prep_essais_a_effectuer:     form.prep_essais_a_effectuer || '',
@@ -1081,6 +1087,7 @@ function buildObservationsPayload(form, baseObservations = {}) {
         campaign_planche: form.campaign_planche || '',
         campaign_longueur_ml: form.campaign_longueur_ml || '',
         campaign_zone_transition: form.campaign_zone_transition || '',
+        portance_preparation: normalizePortancePreparation(form.portance_preparation),
     })
 }
 
@@ -1091,9 +1098,7 @@ function mergeFormFromIntervention(data) {
         demande_id: String(data?.demande_id || ''),
         type_intervention: data?.type_intervention || '',
         finalite_intervention: observations.finalite_intervention || '',
-        date_intervention: data?.date_intervention || '',
-        heure_debut: observations.heure_debut || '',
-        heure_fin: observations.heure_fin || '',
+        ...interventionCreneauFromRecord(data, observations),
         technicien: data?.technicien || '',
         zone_intervention: observations.zone_intervention || '',
         nature_materiau: observations.nature_materiau || '',
@@ -1162,6 +1167,7 @@ function mergeFormFromIntervention(data) {
         campaign_planche: observations.campaign_planche || '',
         campaign_longueur_ml: observations.campaign_longueur_ml || '',
         campaign_zone_transition: observations.campaign_zone_transition || '',
+        portance_preparation: normalizePortancePreparation(observations.portance_preparation),
     }
 }
 
@@ -1172,6 +1178,8 @@ function prefillFromQuery(searchParams) {
         type_intervention: searchParams.get('type_intervention') || '',
         finalite_intervention: searchParams.get('finalite') || '',
         date_intervention: new Date().toISOString().slice(0, 10),
+        date_fin: '',
+        plusieurs_jours: false,
         heure_debut: '',
         heure_fin: '',
         technicien: '',
@@ -1194,6 +1202,7 @@ function prefillFromQuery(searchParams) {
         suite_essais_prevus: [],
         suite_essais_realises: [],
         mission_essais_prevus: [],
+        portance_preparation: emptyPortancePreparation(),
         mission_assignee: '',
         mission_date_prevue: '',
         campaign_zone_type: campaignPrefill.campaign_zone_type || '',
@@ -1260,6 +1269,8 @@ export default function InterventionPage() {
         type_intervention: '',
         finalite_intervention: '',
         date_intervention: '',
+        date_fin: '',
+        plusieurs_jours: false,
         heure_debut: '',
         heure_fin: '',
         technicien: '',
@@ -1294,6 +1305,7 @@ export default function InterventionPage() {
         suite_essais_prevus: [],
         suite_essais_realises: [],
         mission_essais_prevus: [],
+        portance_preparation: emptyPortancePreparation(),
         // Conditions réelles (terrain)
         cond_meteo: '',
         cond_etat_site: '',
@@ -1319,6 +1331,7 @@ export default function InterventionPage() {
     const [loading, setLoading] = useState(!isCreate)
     const [saving, setSaving] = useState(false)
     const [error, setError] = useState('')
+    const [dateConflict, setDateConflict] = useState(null)
     const [missionPlanError, setMissionPlanError] = useState('')
     const [success, setSuccess] = useState('')
     const [demandeInfo, setDemandeInfo] = useState(null)
@@ -1335,11 +1348,13 @@ export default function InterventionPage() {
     const [linkedFeuillesTerrain, setLinkedFeuillesTerrain] = useState([])
     const [linkedPointsTerrain, setLinkedPointsTerrain] = useState([])
     const [linkedCouchesTerrain, setLinkedCouchesTerrain] = useState([])
+    const [linkedCompteurs, setLinkedCompteurs] = useState(null)
     const [quickEchantillonForm, setQuickEchantillonForm] = useState(buildQuickEchantillonForm())
     const [quickEssaiForm, setQuickEssaiForm] = useState(buildQuickEssaiForm())
     const [creatingPrelevement, setCreatingPrelevement] = useState(false)
     const [creatingEchantillons, setCreatingEchantillons] = useState(false)
     const [creatingDirectFeuille, setCreatingDirectFeuille] = useState(false)
+    const [feuilleCreation, setFeuilleCreation] = useState(null)
     const [removingFeuilleUid, setRemovingFeuilleUid] = useState(null)
     const [typePickerOpen, setTypePickerOpen] = useState(false)
 
@@ -1379,11 +1394,12 @@ export default function InterventionPage() {
         [quickEssaiForm.essai_code]
     )
     const typeOptions = useMemo(() => buildInterventionTypeOptions(form.type_intervention), [form.type_intervention])
-    const missionWindow = useMemo(() => {
-        const hours = [form.heure_debut, form.heure_fin].filter(Boolean).join(' - ')
-        const dateLabel = form.date_intervention ? formatDate(form.date_intervention) : ''
-        return [dateLabel, hours].filter(Boolean).join(' · ')
-    }, [form.date_intervention, form.heure_debut, form.heure_fin])
+    const missionWindow = useMemo(() => formatInterventionCreneau(form), [
+        form.date_intervention,
+        form.date_fin,
+        form.heure_debut,
+        form.heure_fin,
+    ])
     const interventionSourceLabel = useMemo(() => {
         if (campaignInfo.source === 'preparation') return 'Issue de la préparation de la demande'
         if (campaignInfo.reference || campaignInfo.code || campaignInfo.label || campaignInfo.designation) return 'Issue d\'une campagne'
@@ -1511,6 +1527,21 @@ export default function InterventionPage() {
                     return
                 }
                 const mergedForm = mergeFormFromIntervention(data)
+                try {
+                    const chain = await api.get(`/interventions/${uid}/linked-chain`)
+                    const portanceItems = (Array.isArray(chain?.feuilles_terrain) ? chain.feuilles_terrain : [])
+                        .filter((item) => ['PL', 'PLD', 'WES'].includes(String(item?.code || '').toUpperCase()))
+                    if (portanceItems.length) {
+                        const sheets = []
+                        for (const item of portanceItems) {
+                            const feuille = await feuillesTerrainApi.get(item.uid)
+                            sheets.push({ code: item.code, payload: feuille?.payload })
+                        }
+                        mergedForm.portance_preparation = portanceFromSheetPayloads(mergedForm.portance_preparation, sheets)
+                    }
+                } catch {
+                    // La fiche d'intervention reste lisible si une feuille liée ne s'ouvre pas.
+                }
                 setInterventionInfo(data)
                 setForm(mergedForm)
                 setQuickEchantillonForm(buildQuickEchantillonForm(mergedForm))
@@ -1646,7 +1677,7 @@ export default function InterventionPage() {
         if (historicalSummaryItems.length > 0) return true
         return Object.keys(historicalPayload || {}).length > 0
     }, [historicalCode, isSondageComposite, historicalPoints.length, historicalRows.length, historicalSummaryItems.length, historicalPayload])
-    const linkedEssaiActionLabel = linkedEssais.length > 0 ? 'Rafraîchir les essais liés' : 'Générer les essais liés'
+    const linkedEssaiActionLabel = 'Actualiser les essais liés'
     const showLinkedEssaisSection = showHistoricalImportedResult || linkedEssaisLoading || Boolean(linkedEssaisError) || linkedEssais.length > 0
 
     useEffect(() => {
@@ -1666,6 +1697,7 @@ export default function InterventionPage() {
                 setLinkedFeuillesTerrain([])
                 setLinkedPointsTerrain([])
                 setLinkedCouchesTerrain([])
+                setLinkedCompteurs(null)
                 return
             }
 
@@ -1677,10 +1709,6 @@ export default function InterventionPage() {
                 setLinkedEssaisLoading(true)
                 setLinkedEssaisError('')
 
-                if (showHistoricalImportedResult) {
-                    await essaisApi.syncInterventionEssais(uid)
-                }
-
                 const chain = await api.get(`/interventions/${uid}/linked-chain`)
                 if (!active) return
 
@@ -1690,6 +1718,7 @@ export default function InterventionPage() {
                 setLinkedFeuillesTerrain(Array.isArray(chain?.feuilles_terrain) ? chain.feuilles_terrain : [])
                 setLinkedPointsTerrain(Array.isArray(chain?.points_terrain) ? chain.points_terrain : [])
                 setLinkedCouchesTerrain(Array.isArray(chain?.couches_terrain) ? chain.couches_terrain : [])
+                setLinkedCompteurs(chain?.compteurs || null)
             } catch (err) {
                 if (!active) return
                 const message = err.message || 'Impossible de charger les objets liés.'
@@ -1702,6 +1731,7 @@ export default function InterventionPage() {
                 setLinkedFeuillesTerrain([])
                 setLinkedPointsTerrain([])
                 setLinkedCouchesTerrain([])
+                setLinkedCompteurs(null)
             } finally {
                 if (active) {
                     setLinkedPrelevementsLoading(false)
@@ -1724,7 +1754,8 @@ export default function InterventionPage() {
                 linkedEssais,
             )
             const current = normalizeEssaiFollowupList(prev.mission_essais_prevus)
-            if (synced.length === current.length) return prev
+            const signature = (items) => items.map((item) => `${normalizeMissionEssaiCode(item?.code)}::${String(item?.label || '').trim()}`).join('|')
+            if (signature(synced) === signature(current)) return prev
             return {
                 ...prev,
                 mission_essais_prevus: synced,
@@ -1755,7 +1786,7 @@ export default function InterventionPage() {
         return [
             { label: 'Type d’intervention', value: form.type_intervention },
             { label: 'Finalité', value: form.finalite_intervention },
-            { label: 'Date d’intervention', value: form.date_intervention ? formatDate(form.date_intervention) : '' },
+            { label: 'Date d’intervention', value: formatInterventionCreneau(form) },
             { label: 'Technicien / opérateur', value: form.technicien },
             { label: 'Zone / localisation', value: form.zone_intervention },
             { label: 'Matériau / objet concerné', value: form.nature_materiau },
@@ -1824,6 +1855,23 @@ export default function InterventionPage() {
         () => normalizeEssaiFollowupList(form.mission_essais_prevus),
         [form.mission_essais_prevus],
     )
+    const ficheCountsByCode = useMemo(
+        () => countFichesByMethodCode(linkedFeuillesTerrain, linkedEssais),
+        [linkedFeuillesTerrain, linkedEssais],
+    )
+    const interventionFiches = useMemo(
+        () => buildInterventionFicheList(linkedFeuillesTerrain, linkedEssais),
+        [linkedFeuillesTerrain, linkedEssais],
+    )
+    const interventionCompteurs = linkedCompteurs || {
+        essais: interventionFiches.filter((item) => item.objet !== 'coupe').length,
+        coupes: interventionFiches.filter((item) => item.objet === 'coupe').length,
+        points_mesure: interventionFiches.reduce((sum, item) => sum + (Number.isInteger(item.mesures_count) ? item.mesures_count : 0), 0),
+        points_implantation: linkedPointsTerrain.length,
+        couches: linkedCouchesTerrain.length,
+        prelevements: linkedPrelevements.length,
+        echantillons: linkedEchantillons.length,
+    }
     const laboSelectOptions = useMemo(
         () => buildLaboSelectOptions(catalog, [demandeInfo?.labo_code, form.sortie_destination_labo].filter(Boolean)),
         [catalog, demandeInfo?.labo_code, form.sortie_destination_labo],
@@ -2084,8 +2132,7 @@ export default function InterventionPage() {
             campaign_id: campaignInfo.uid ? Number(campaignInfo.uid) : null,
             type_intervention: sourceForm.type_intervention,
             sujet: sourceForm.objectif_intervention || sourceForm.type_intervention || '',
-            date_intervention: sourceForm.date_intervention,
-            duree_heures: null,
+            ...interventionCreneauPayload(sourceForm),
             geotechnicien: '',
             technicien: sourceForm.technicien,
             observations: buildObservationsPayload(sourceForm, originalObservations),
@@ -2125,47 +2172,8 @@ export default function InterventionPage() {
         }
     }
 
-    function buildDirectEssaiDraftPath(interventionUid, options = {}) {
-        const selected = resolveDirectEssaiDraftSelection(options)
-        const template = DIRECT_ESSAI_TEMPLATE_BY_CODE[selected.essai_code] || DIRECT_ESSAI_TEMPLATE_BY_CODE.GEN
-        const params = new URLSearchParams({
-            intervention_id: String(interventionUid),
-            essai_code: template.code,
-            type_essai: selected.type_essai || template.typeEssai,
-        })
-
-        const norme = options.norme ?? selected.norme
-        if (norme) params.set('norme', norme)
-
-        const sourceLabel = options.sourceLabel ?? selected.source_label
-        if (sourceLabel) params.set('source_label', sourceLabel)
-
-        const reference = options.interventionReference || interventionInfo?.reference || ''
-        if (reference) params.set('intervention_ref', reference)
-
-        const demandeReference = options.demandeReference || demandeInfo?.reference || ''
-        if (demandeReference) params.set('demande_ref', demandeReference)
-
-        const interventionSubject = options.interventionSubject
-            || options.interventionType
-            || interventionInfo?.sujet
-            || form.objectif_intervention
-            || form.type_intervention
-            || ''
-        if (interventionSubject) params.set('intervention_subject', interventionSubject)
-
-        return `/essais/new?${params.toString()}`
-    }
-
-    function findLinkedEssaiByCode(code) {
-        const normalized = String(code || '').trim().toUpperCase()
-        return linkedEssais.find(
-            (item) => String(item?.essai_code || item?.code_essai || item?.code || '').trim().toUpperCase() === normalized,
-        ) || null
-    }
-
     async function openDirectEssaiDraft(options = {}) {
-        if (isCreate || !uid) return
+        if (isCreate || !uid || creatingDirectFeuille) return
 
         const selected = resolveDirectEssaiDraftSelection(options)
         const essaiCode = String(selected.essai_code || '').trim().toUpperCase()
@@ -2178,92 +2186,171 @@ export default function InterventionPage() {
             return
         }
 
-        if (isFeuilleTerrainEssaiCode(essaiCode)) {
-            const existingFeuille = findLinkedFeuilleTerrainByCode(linkedFeuillesTerrain, essaiCode)
-            if (existingFeuille?.uid) {
-                navigateWithReturnTo(
-                    navigate,
-                    buildTerrainFeuilleOpenPath(existingFeuille.uid, essaiCode),
-                    childReturnTo,
-                )
-                return
-            }
-        } else {
-            const existingEssai = findLinkedEssaiByCode(essaiCode)
-            if (existingEssai?.uid) {
-                navigateWithReturnTo(
-                    navigate,
-                    buildEssaiOpenPath(existingEssai) || `/essais/${existingEssai.uid}`,
-                    childReturnTo,
-                )
-                return
-            }
-        }
-
         const planReady = await ensureMissionEssaiPrevuBeforeMaterialize(
             essaiCode,
             selected.norme || template.norme || '',
         )
         if (!planReady) return
 
-        if (isFeuilleTerrainEssaiCode(essaiCode)) {
-            try {
-                setCreatingDirectFeuille(true)
-                setError('')
-                setSuccess('')
-                const { openPath } = await createTerrainFeuilleForIntervention({
-                    interventionId: Number(uid),
-                    code: essaiCode,
-                    label: selected.type_essai || template.typeEssai || template.label,
-                    dateFeuille: extractIsoDate(form.date_intervention || interventionInfo?.date_intervention),
-                    operateur: form.technicien || interventionInfo?.technicien || '',
+        if (essaiCode === 'PMT') {
+            setFeuilleCreation({
+                code: 'PMT',
+                label: selected.type_essai || template.typeEssai || template.label,
+                context: {
+                    chantier: interventionInfo?.chantier || interventionInfo?.site || demandeInfo?.chantier || '',
+                    affaire: demandeInfo?.affaire_ref || demandeInfo?.affaire_reference || interventionInfo?.affaire_reference || '',
+                    demande: interventionInfo?.demande_reference || interventionInfo?.demande_ref || demandeInfo?.reference || '',
+                    intervention: interventionInfo?.reference || '',
+                    interventionSlot: interventionSlot(),
+                },
+                form: emptyPmtCreationForm({
+                    date: form.date_intervention || interventionInfo?.date_intervention,
+                    technicien: form.technicien || interventionInfo?.technicien || '',
+                    zone: form.zone_intervention || '',
+                    materiau: form.nature_materiau || '',
+                }),
+            })
+            return
+        }
+
+        setCreatingDirectFeuille(true)
+        setError('')
+        setSuccess('')
+        try {
+            if (isDedicatedEssaiFeuilleCode(essaiCode)) {
+                const created = await essaisApi.create({
+                    intervention_id: Number(uid),
+                    essai_code: essaiCode,
+                    type_essai: selected.type_essai || template.typeEssai || template.label,
+                    norme: selected.norme || template.norme || '',
+                    statut: 'Programmé',
+                    resultats: '{}',
                 })
                 await refreshLinkedChain()
+                const openPath = buildDedicatedEssaiFeuillePath({
+                    code: essaiCode,
+                    uid: created?.uid,
+                    isNew: false,
+                }) || `/essais/${created?.uid}`
                 navigateWithReturnTo(navigate, openPath, childReturnTo)
-            } catch (err) {
-                setError(err.message || 'Impossible de créer la feuille terrain.')
-            } finally {
-                setCreatingDirectFeuille(false)
+                return
             }
-            return
-        }
 
-        if (isGenericTerrainEssaiCode(essaiCode)) {
-            navigateWithReturnTo(navigate, buildGenericTerrainEssaiOpenPath({
+            const { openPath } = await createTerrainFeuilleForIntervention({
                 interventionId: Number(uid),
                 code: essaiCode,
-                interventionRef: interventionInfo?.reference || '',
-                demandeRef: demandeInfo?.reference || '',
-                campagneRef: contextCampaignLabel || '',
-                site: demandeInfo?.chantier || demandeInfo?.site || '',
-                zone: form.zone_intervention || '',
-                operateur: form.technicien || interventionInfo?.technicien || '',
+                label: selected.type_essai || template.typeEssai || template.label,
                 dateFeuille: extractIsoDate(form.date_intervention || interventionInfo?.date_intervention),
-                returnTo: childReturnTo,
-            }), childReturnTo)
-            return
+                operateur: form.technicien || interventionInfo?.technicien || '',
+            })
+            await refreshLinkedChain()
+            navigateWithReturnTo(navigate, openPath, childReturnTo)
+        } catch (err) {
+            setError(err.message || 'Impossible de créer l’essai.')
+        } finally {
+            setCreatingDirectFeuille(false)
         }
+    }
 
-        if (isDedicatedEssaiFeuilleCode(essaiCode)) {
-            const selectedDraft = resolveDirectEssaiDraftSelection(options)
-            const template = DIRECT_ESSAI_TEMPLATE_BY_CODE[essaiCode] || DIRECT_ESSAI_TEMPLATE_BY_CODE.GEN
-            navigateWithReturnTo(navigate, buildDedicatedEssaiFeuillePath({
-                code: essaiCode,
-                isNew: true,
-                query: {
-                    intervention_id: uid,
-                    essai_code: template.code,
-                    type_essai: selectedDraft.type_essai || template.typeEssai,
-                    norme: options.norme || selectedDraft.norme || template.norme || '',
-                    source_label: options.sourceLabel || selectedDraft.source_label || '',
-                    intervention_ref: interventionInfo?.reference || '',
-                    demande_ref: demandeInfo?.reference || '',
+    function cancelFeuilleCreation() {
+        setFeuilleCreation(null)
+    }
+
+    function interventionSlot() {
+        return {
+            date_intervention: form.date_intervention,
+            date_fin: form.date_fin,
+            plusieurs_jours: form.plusieurs_jours,
+            heure_debut: form.heure_debut,
+            heure_fin: form.heure_fin,
+        }
+    }
+
+    function preparationPayloadOf(data, kind) {
+        if (kind === 'essai') {
+            const raw = data?.resultats
+            if (raw && typeof raw === 'object') return raw
+            try {
+                return JSON.parse(raw || '{}')
+            } catch {
+                return {}
+            }
+        }
+        return data?.payload && typeof data.payload === 'object' ? data.payload : {}
+    }
+
+    async function openFeuillePreparation(item) {
+        if (!item?.uid || creatingDirectFeuille) return
+        const kind = item.subject_kind === 'essai' ? 'essai' : 'feuille'
+        const code = String(item.code || '').trim().toUpperCase()
+        setError('')
+        try {
+            const data = kind === 'essai' ? await essaisApi.get(item.uid) : await feuillesTerrainApi.get(item.uid)
+            const payload = preparationPayloadOf(data, kind)
+            setFeuilleCreation({
+                mode: 'modification',
+                subjectKind: kind,
+                uid: item.uid,
+                code,
+                label: data?.label || data?.type_essai || item.designation || code,
+                subtitle: code === 'PMT' ? 'Profondeur de macrotexture · NF EN 13036-1' : (item.designation || ''),
+                locked: Boolean(data?.lifecycle_locked),
+                context: {
+                    chantier: interventionInfo?.chantier || interventionInfo?.site || demandeInfo?.chantier || '',
+                    affaire: demandeInfo?.affaire_ref || demandeInfo?.affaire_reference || interventionInfo?.affaire_reference || '',
+                    demande: interventionInfo?.demande_reference || interventionInfo?.demande_ref || demandeInfo?.reference || '',
+                    intervention: interventionInfo?.reference || '',
+                    interventionSlot: interventionSlot(),
                 },
-            }), childReturnTo)
-            return
+                form: code === 'PMT' ? pmtFormFromPayload(payload, {}, data) : commonFormFromPayload(payload, data),
+            })
+        } catch (err) {
+            setError(err.message || 'Impossible d’ouvrir la préparation.')
         }
+    }
 
-        navigateWithReturnTo(navigate, buildDirectEssaiDraftPath(uid, options), childReturnTo)
+    async function confirmFeuilleCreation() {
+        if (!feuilleCreation || creatingDirectFeuille || feuilleCreation.locked) return
+        const code = String(feuilleCreation.code || 'PMT').toUpperCase()
+        const creation = code === 'PMT' ? pmtCreationPayload(feuilleCreation.form) : commonPreparationPayload(feuilleCreation.form)
+        if (feuilleCreation.motif) creation.motif = feuilleCreation.motif
+        setCreatingDirectFeuille(true)
+        setError('')
+        setSuccess('')
+        setFeuilleCreation((current) => current ? { ...current, saveError: '' } : current)
+        try {
+            if (feuilleCreation.mode === 'modification') {
+                if (feuilleCreation.subjectKind === 'essai') await essaisApi.updatePreparation(feuilleCreation.uid, creation)
+                else await feuillesTerrainApi.updatePreparation(feuilleCreation.uid, creation)
+                const openPath = feuilleCreation.subjectKind === 'essai'
+                    ? (buildEssaiOpenPath({ uid: feuilleCreation.uid, essai_code: code, code_essai: code }) || `/essais/${feuilleCreation.uid}`)
+                    : buildTerrainFeuilleOpenPath(feuilleCreation.uid, code)
+                setFeuilleCreation(null)
+                navigateWithReturnTo(navigate, openPath, childReturnTo)
+                return
+            }
+            const { openPath } = await createTerrainFeuilleForIntervention({
+                interventionId: Number(uid),
+                code: 'PMT',
+                label: feuilleCreation.label,
+                dateFeuille: creation.date_prevue,
+                operateur: creation.technicien_prevu,
+                creation,
+            })
+            setFeuilleCreation(null)
+            await refreshLinkedChain()
+            navigateWithReturnTo(navigate, openPath, childReturnTo)
+        } catch (err) {
+            if (err?.status === 409 && Array.isArray(err.ecarts) && err.ecarts.length) {
+                setFeuilleCreation((current) => current ? { ...current, ecarts: err.ecarts } : current)
+                return
+            }
+            const message = err.message || (feuilleCreation.mode === 'modification' ? 'Impossible d’enregistrer la préparation.' : 'Impossible de créer la feuille PMT.')
+            setError(message)
+            setFeuilleCreation((current) => current ? { ...current, saveError: message } : current)
+        } finally {
+            setCreatingDirectFeuille(false)
+        }
     }
 
     async function handleCreatePrelevement() {
@@ -2333,8 +2420,23 @@ export default function InterventionPage() {
 
     function openLinkedFeuilleTerrain(item) {
         if (!item?.uid) return
-        const code = String(item?.code_feuille || '').trim().toUpperCase()
+        const code = String(item?.code_feuille || item?.code || '').trim().toUpperCase()
         navigateWithReturnTo(navigate, buildTerrainFeuilleOpenPath(item.uid, code), childReturnTo)
+    }
+
+    function openInterventionFiche(item) {
+        if (!item?.uid || !item?.subject_kind) return
+        if (item.subject_kind === 'feuille') {
+            openLinkedFeuilleTerrain(item)
+            return
+        }
+        if (item.subject_kind === 'essai') {
+            navigateWithReturnTo(
+                navigate,
+                buildEssaiOpenPath({ uid: item.uid, essai_code: item.code, code_essai: item.code }) || `/essais/${item.uid}`,
+                childReturnTo,
+            )
+        }
     }
 
     async function refreshLinkedChain() {
@@ -2346,6 +2448,7 @@ export default function InterventionPage() {
         setLinkedFeuillesTerrain(Array.isArray(chain?.feuilles_terrain) ? chain.feuilles_terrain : [])
         setLinkedPointsTerrain(Array.isArray(chain?.points_terrain) ? chain.points_terrain : [])
         setLinkedCouchesTerrain(Array.isArray(chain?.couches_terrain) ? chain.couches_terrain : [])
+        setLinkedCompteurs(chain?.compteurs || null)
     }
 
     async function handleRemoveLinkedFeuille(item) {
@@ -2415,9 +2518,6 @@ export default function InterventionPage() {
             setLinkedEssaisLoading(true)
             setLinkedEssaisError('')
             setError('')
-            if (showHistoricalImportedResult) {
-                await essaisApi.syncInterventionEssais(uid)
-            }
             const rows = await essaisApi.list({ intervention_id: uid })
             setLinkedEssais(Array.isArray(rows) ? rows : [])
         } catch (err) {
@@ -2428,7 +2528,40 @@ export default function InterventionPage() {
         }
     }
 
-    async function handleSave() {
+    async function writeOfficialPortance(preparation) {
+        const items = linkedFeuillesTerrain.filter((item) => ['PL', 'PLD', 'WES'].includes(String(item?.code || '').toUpperCase()))
+        const normalized = normalizePortancePreparation(preparation)
+        let official = false
+        for (const item of items) {
+            const code = String(item.code || '').toUpperCase()
+            const data = await feuillesTerrainApi.get(item.uid)
+            if (data?.lifecycle_locked) continue
+            const payload = data?.payload && typeof data.payload === 'object' ? data.payload : {}
+            const current = payload.preparation && typeof payload.preparation === 'object' ? payload.preparation : {}
+            const currentZones = Array.isArray(current.zones) ? current.zones : []
+            if (!currentZones.length) continue
+            official = true
+            const panelZones = normalized.zones.filter((zone) => String(zone.methode || '').toUpperCase() === code)
+            const criteria = normalized.criteres?.[code] || {}
+            const hasCriteria = Object.values(criteria).some((value) => String(value || '').trim())
+            const nextPreparation = {
+                ...current,
+                zones: panelZones.length ? panelZones : currentZones,
+                ...(hasCriteria ? { criteres: { ...(current.criteres && typeof current.criteres === 'object' ? current.criteres : {}), ...criteria } } : {}),
+                equipement_prevu: normalized.equipements_prevus?.[code] || current.equipement_prevu || null,
+            }
+            if (JSON.stringify(nextPreparation) === JSON.stringify(current)) continue
+            await feuillesTerrainApi.update(item.uid, {
+                payload: { ...payload, preparation: nextPreparation },
+                date_feuille: data?.date_feuille || '',
+                operateur: data?.operateur || '',
+            })
+        }
+        return official
+    }
+
+    async function handleSave(motif = '') {
+        const confirmedMotif = typeof motif === 'string' ? motif.trim() : ''
         if (!demandeId) {
             setError('Aucune demande liée à cette intervention.')
             return
@@ -2438,7 +2571,11 @@ export default function InterventionPage() {
             setSaving(true)
             setError('')
             setSuccess('')
-            const payload = buildSavePayload()
+            const sheetIsOfficial = await writeOfficialPortance(form.portance_preparation)
+            const sourceForm = sheetIsOfficial
+                ? { ...form, portance_preparation: originalObservations.portance_preparation || form.portance_preparation }
+                : form
+            const payload = { ...buildSavePayload(sourceForm), ...(confirmedMotif ? { motif: confirmedMotif } : {}) }
 
             if (isCreate) {
                 const saved = await interventionsApi.create(payload)
@@ -2466,14 +2603,20 @@ export default function InterventionPage() {
 
             const saved = await api.put(`/interventions/${uid}`, payload)
             const mergedSaved = mergeFormFromIntervention(saved)
+            if (sheetIsOfficial) mergedSaved.portance_preparation = normalizePortancePreparation(form.portance_preparation)
             setInterventionInfo(saved)
             setForm(mergedSaved)
             setQuickEchantillonForm(buildQuickEchantillonForm(mergedSaved))
             setQuickEssaiForm(buildQuickEssaiForm(mergedSaved))
             setOriginalObservations(parseObservations(saved?.observations || ''))
             setEditing(false)
+            setDateConflict(null)
             setSuccess('Intervention enregistrée.')
         } catch (err) {
+            if (err?.status === 409 && Array.isArray(err.ecarts) && err.ecarts.length) {
+                setDateConflict({ message: err.message, ecarts: err.ecarts, motif: '' })
+                return
+            }
             setError(err.message || "Impossible d'enregistrer l'intervention.")
         } finally {
             setSaving(false)
@@ -2629,11 +2772,6 @@ export default function InterventionPage() {
                             </div>
                             <div className="mt-4 text-white/65 text-[11px] font-black tracking-[.12em] uppercase">Créneau</div>
                             <div className="mt-1.5 text-[13px] font-black">{missionWindow || 'À planifier'}</div>
-                            {form.date_intervention ? (
-                                <div className="mt-2 text-[12px] font-black text-white/70">
-                                    {formatDate(form.date_intervention)}
-                                </div>
-                            ) : null}
                         </div>
                     </div>
 
@@ -2645,7 +2783,7 @@ export default function InterventionPage() {
                         />
                         <MetricCard
                             label="Essais liés"
-                            value={linkedEssais.length}
+                            value={interventionFiches.length}
                             detail="Fiches rattachées"
                         />
                         <MetricCard
@@ -2662,6 +2800,36 @@ export default function InterventionPage() {
                 </section>
 
                 <div className="flex flex-col gap-5">
+                {dateConflict ? (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-slate-700">
+                        <p>{dateConflict.message}</p>
+                        <ul className="mt-2 flex flex-col gap-1 text-[13px]">
+                            {dateConflict.ecarts.map((item) => (
+                                <li key={`${item.chrono}-${item.message}`}>{item.chrono} — prévue {item.prevue || '—'} — réalisée {item.realisee || '—'}</li>
+                            ))}
+                        </ul>
+                        <label className="mt-3 flex flex-col gap-1 text-[12px] text-slate-500">
+                            Motif
+                            <input
+                                className="rounded border border-slate-300 px-2 py-1 text-sm text-slate-800"
+                                value={dateConflict.motif}
+                                onChange={(event) => setDateConflict((current) => current ? { ...current, motif: event.target.value } : current)}
+                            />
+                        </label>
+                        <div className="mt-3 flex gap-2">
+                            <button type="button" className="text-[13px] text-slate-600" onClick={() => setDateConflict(null)}>Annuler</button>
+                            <button type="button" className="text-[13px] text-slate-600" onClick={() => setDateConflict(null)}>Corriger les dates</button>
+                            <button
+                                type="button"
+                                className="text-[13px] font-medium text-[#1d4e89] disabled:opacity-40"
+                                disabled={!String(dateConflict.motif || '').trim() || saving}
+                                onClick={() => handleSave(dateConflict.motif)}
+                            >
+                                Confirmer avec le motif
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
                 {error ? (
                     <div className="px-4 py-2 bg-[#fcebeb] border border-[#f0a0a0] rounded-[18px] text-xs text-danger">
                         {error}
@@ -2795,18 +2963,17 @@ export default function InterventionPage() {
 
                             <FG label="Statut">
                                 <Select value={form.statut} onChange={(e) => setField('statut', e.target.value)}>
-                                    {STATUTS.map((item) => (
+                                    {statutChoices(form.statut).map((item) => (
                                         <option key={item} value={item}>{item}</option>
                                     ))}
                                 </Select>
                             </FG>
 
                             <FG label="Date / créneau" full>
-                                <div className="grid gap-2 md:grid-cols-3">
-                                    <Input type="date" value={form.date_intervention} onChange={(e) => setField('date_intervention', e.target.value)} />
-                                    <Input type="time" value={form.heure_debut} onChange={(e) => setField('heure_debut', e.target.value)} />
-                                    <Input type="time" value={form.heure_fin} onChange={(e) => setField('heure_fin', e.target.value)} />
-                                </div>
+                                <InterventionCreneauField
+                                    value={form}
+                                    onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                />
                             </FG>
 
                             <FG label="Technicien / opérateur">
@@ -3051,77 +3218,122 @@ export default function InterventionPage() {
                 ) : null}
 
                 {!isCreate ? (
-                    <Card title={`Essais (${linkedEssais.length})`}>
+                    <Card title={`Essais (${interventionCompteurs.essais})`}>
                         <div className="mb-4 pb-4 border-b border-border flex flex-wrap gap-2">
                             <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
-                                {linkedFeuillesTerrain.length} coupe(s)
+                                {interventionCompteurs.essais} essai(s)
                             </span>
                             <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
-                                {linkedPointsTerrain.length} point(s)
+                                {interventionCompteurs.coupes} coupe(s)
                             </span>
                             <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
-                                {linkedCouchesTerrain.length} couche(s)
+                                {interventionCompteurs.points_mesure} point(s) de mesure
                             </span>
                             <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
-                                {linkedPrelevements.length} prélèvement(s)
+                                {interventionCompteurs.points_implantation} point(s) d&apos;implantation
                             </span>
                             <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
-                                {linkedEchantillons.length} échantillon(s)
+                                {interventionCompteurs.couches} couche(s)
                             </span>
                             <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
-                                {linkedEssais.length} essai(s)
+                                {interventionCompteurs.prelevements} prélèvement(s)
+                            </span>
+                            <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
+                                {interventionCompteurs.echantillons} échantillon(s)
                             </span>
                         </div>
 
-                        {linkedFeuillesTerrain.length > 0 ? (
-                            <div className="mb-4 pb-4 border-b border-border flex flex-col gap-2">
-                                <div>
-                                    <div className="text-[11px] font-bold uppercase tracking-wide text-text">Fiches créées</div>
-                                    <p className="mt-1 text-[12px] text-text-muted">
-                                        Feuilles de saisie déjà créées pour cette intervention — cliquez pour reprendre la saisie.
-                                    </p>
-                                </div>
-                                <div className="flex flex-col gap-2">
-                                    {linkedFeuillesTerrain.map((item) => (
-                                        <div
-                                            key={item.uid}
-                                            className="rounded-lg border border-border bg-bg px-3 py-3 flex items-start justify-between gap-3"
-                                        >
-                                            <button
-                                                type="button"
-                                                onClick={() => openLinkedFeuilleTerrain(item)}
-                                                className="min-w-0 flex-1 text-left transition hover:opacity-80"
-                                            >
-                                                <div className="text-[13px] font-semibold text-text">
-                                                    {DIRECT_ESSAI_TEMPLATE_BY_CODE[String(item.code_feuille || '').toUpperCase()]?.label
-                                                        || item.label
-                                                        || item.code_feuille
-                                                        || 'Feuille terrain'}
-                                                </div>
-                                                <div className="mt-1 text-[12px] text-text-muted">
-                                                    {[
-                                                        item.reference,
-                                                        item.code_feuille,
-                                                        item.date_feuille ? formatDate(item.date_feuille) : null,
-                                                    ].filter(Boolean).join(' · ') || 'Fiche de saisie'}
-                                                </div>
-                                                <div className="mt-1 text-[11px] text-text-muted">
-                                                    {item.points_count ?? 0} point(s)
-                                                </div>
-                                            </button>
-                                            <Button
-                                                size="sm"
-                                                variant="secondary"
-                                                onClick={() => handleRemoveLinkedFeuille(item)}
-                                                disabled={removingFeuilleUid === item.uid}
-                                            >
-                                                {removingFeuilleUid === item.uid ? '…' : 'Retirer'}
-                                            </Button>
-                                        </div>
-                                    ))}
-                                </div>
+                        <div className="mb-4 pb-4 border-b border-border flex flex-col gap-2">
+                            <div>
+                                <div className="text-[11px] font-bold uppercase tracking-wide text-text">Fiches de l&apos;intervention</div>
+                                <p className="mt-1 text-[12px] text-text-muted">
+                                    Chaque fiche s&apos;ouvre par son identité. Une même méthode peut avoir plusieurs fiches.
+                                </p>
                             </div>
-                        ) : null}
+                            {linkedEssaisLoading ? (
+                                <div className="text-[13px] text-text-muted">Chargement des fiches…</div>
+                            ) : linkedEssaisError ? (
+                                <div className="text-[13px] text-danger bg-[#fcebeb] border border-[#f2d1d1] rounded-lg px-3 py-2">
+                                    {linkedEssaisError}
+                                </div>
+                            ) : interventionFiches.length ? (
+                                <div className="overflow-x-auto">
+                                    <table className="w-full border-collapse text-left text-[12px]">
+                                        <thead>
+                                            <tr className="border-b border-border text-[10px] uppercase tracking-wide text-text-muted">
+                                                <th className="px-2 py-1.5 font-medium">Chrono</th>
+                                                <th className="px-2 py-1.5 font-medium">Méthode</th>
+                                                <th className="px-2 py-1.5 font-medium">Désignation</th>
+                                                <th className="px-2 py-1.5 font-medium">Dates</th>
+                                                <th className="px-2 py-1.5 font-medium">Prévu</th>
+                                                <th className="px-2 py-1.5 font-medium">Réalisé</th>
+                                                <th className="px-2 py-1.5 font-medium">Statut</th>
+                                                <th className="px-2 py-1.5 font-medium">Technicien</th>
+                                                <th className="px-2 py-1.5 font-medium">Synthèse</th>
+                                                <th className="px-2 py-1.5 font-medium">Suivi</th>
+                                                <th className="px-2 py-1.5 font-medium">Actions</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {interventionFiches.map((item) => {
+                                                const synthese = item.synthese && item.synthese !== item.designation && item.synthese !== item.chrono
+                                                    ? item.synthese
+                                                    : ''
+                                                const rapportPath = buildFicheRapportPath(item)
+                                                const prevue = formatFichePrevue(item)
+                                                const realisation = formatFicheRealisation(item.date_realisee, item.date_realisee_fin)
+                                                const created = recordedStamp(item.created_at)
+                                                const modified = recordedStamp(item.updated_at)
+                                                return (
+                                                    <tr key={item.identity} className="border-b border-border align-middle">
+                                                        <td className="px-2 py-1.5 whitespace-nowrap text-text">{item.chrono || '—'}</td>
+                                                        <td className="px-2 py-1.5 whitespace-nowrap text-text">{item.code || '—'}</td>
+                                                        <td className="px-2 py-1.5 text-text">{item.designation || '—'}</td>
+                                                        <td className="px-2 py-1.5 whitespace-nowrap leading-tight">
+                                                            <div className="text-[11px] text-text"><span className="text-text-muted">Prévue </span>{prevue || '—'}</div>
+                                                            <div className="text-[11px] text-text"><span className="text-text-muted">Réalisée </span>{realisation || '—'}</div>
+                                                        </td>
+                                                        <td className="px-2 py-1.5 whitespace-nowrap text-text">{item.prevu_count == null ? '—' : item.prevu_count}</td>
+                                                        <td className="px-2 py-1.5 whitespace-nowrap text-text">{item.mesures_count == null ? '—' : item.mesures_count}</td>
+                                                        <td className="px-2 py-1.5 whitespace-nowrap text-text">{item.statut || '—'}</td>
+                                                        <td className="px-2 py-1.5 whitespace-nowrap text-text">{item.technicien || '—'}</td>
+                                                        <td className="max-w-[14rem] truncate px-2 py-1.5 text-text-muted" title={synthese}>{synthese}</td>
+                                                        <td className="px-2 py-1.5 whitespace-nowrap leading-tight">
+                                                            <div className="text-[10px] text-text-muted" title={created.title || undefined}>Créé {created.label || '—'}</div>
+                                                            <div className="text-[10px] text-text-muted" title={modified.title || undefined}>Modifié {modified.label || '—'}</div>
+                                                        </td>
+                                                        <td className="px-2 py-1.5">
+                                                            <div className="flex flex-nowrap items-center gap-1">
+                                                                <Button size="sm" variant="secondary" onClick={() => openFeuillePreparation(item)}>Préparation</Button>
+                                                                <Button size="sm" variant="secondary" onClick={() => openInterventionFiche(item)}>Ouvrir</Button>
+                                                                {rapportPath ? (
+                                                                    <Button size="sm" variant="secondary" onClick={() => navigateWithReturnTo(navigate, rapportPath, childReturnTo)}>Rapport</Button>
+                                                                ) : null}
+                                                                {item.subject_kind === 'feuille' ? (
+                                                                    <Button
+                                                                        size="sm"
+                                                                        variant="secondary"
+                                                                        onClick={() => {
+                                                                            const source = linkedFeuillesTerrain.find((row) => String(row.uid) === String(item.uid))
+                                                                            if (source) handleRemoveLinkedFeuille(source)
+                                                                        }}
+                                                                        disabled={removingFeuilleUid === item.uid}
+                                                                    >
+                                                                        {removingFeuilleUid === item.uid ? '…' : 'Retirer'}
+                                                                    </Button>
+                                                                ) : null}
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                )
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            ) : (
+                                <div className="text-[13px] leading-6 text-text-muted">Aucune fiche pour cette intervention.</div>
+                            )}
+                        </div>
 
                         {(linkedPrelevements.length > 0 || linkedEchantillons.length > 0) ? (
                             <div className="mb-4 pb-4 border-b border-border grid gap-3 md:grid-cols-2">
@@ -3150,32 +3362,13 @@ export default function InterventionPage() {
 
                         <InterventionEssaisPrevusPicker
                             items={missionEssaisPrevus}
+                            ficheCounts={ficheCountsByCode}
                             onChange={updateMissionEssaisPrevus}
                             onCreateEssai={canCreateDirectEssai ? handleCreateMissionEssaiPrevu : undefined}
                             onBeforeRemove={getMissionEssaiRemoveBlockMessage}
                             planError={missionPlanError}
                             disabled={saving}
                         />
-
-                        {linkedEssaisLoading || linkedEssaisError || linkedEssais.length > 0 ? (
-                            <div className="flex flex-col gap-2">
-                                <div className="text-[11px] font-bold uppercase tracking-wide text-text-muted">
-                                    Fiches essai liées
-                                </div>
-                                <LinkedEssaisContent
-                                    items={linkedEssais}
-                                    loading={linkedEssaisLoading}
-                                    error={linkedEssaisError}
-                                    onOpen={(essaiUid) => {
-                                        const item = linkedEssais.find((row) => String(row.uid) === String(essaiUid)) || { uid: essaiUid }
-                                        navigateWithReturnTo(navigate, buildEssaiOpenPath(item) || `/essais/${essaiUid}`, childReturnTo)
-                                    }}
-                                    emptyMessage={showHistoricalImportedResult
-                                        ? 'Aucune fiche d’essai n’a encore été matérialisée pour cette intervention importée.'
-                                        : 'Aucune fiche essai liée'}
-                                />
-                            </div>
-                        ) : null}
                     </Card>
                 ) : null}
 
@@ -3187,8 +3380,8 @@ export default function InterventionPage() {
                                     {creatingPrelevement ? 'Création…' : 'Créer un prélèvement'}
                                 </Button>
                             ) : null}
-                            <Button variant="primary" onClick={handleOpenDirectEssaiDraft}>
-                                Créer un essai direct
+                            <Button variant="primary" onClick={handleOpenDirectEssaiDraft} disabled={creatingDirectFeuille}>
+                                {creatingDirectFeuille ? 'Création…' : 'Créer un essai direct'}
                             </Button>
                             {linkedPrelevements[0] ? (
                                 <Button variant="secondary" onClick={() => navigateWithReturnTo(navigate, `/prelevements/${linkedPrelevements[0].uid}`, childReturnTo)}>
@@ -3544,12 +3737,11 @@ export default function InterventionPage() {
                                 </Select>
                             </Field>
 
-                            <Field label="Date et créneau" full>
-                                <div className="grid gap-2 md:grid-cols-3">
-                                    <Input type="date" value={form.date_intervention} onChange={(e) => setField('date_intervention', e.target.value)} />
-                                    <Input type="time" value={form.heure_debut} onChange={(e) => setField('heure_debut', e.target.value)} />
-                                    <Input type="time" value={form.heure_fin} onChange={(e) => setField('heure_fin', e.target.value)} />
-                                </div>
+                            <Field label="Date / créneau" full>
+                                <InterventionCreneauField
+                                    value={form}
+                                    onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                />
                             </Field>
 
                             <Field label="Technicien / opÃ©rateur">
@@ -3558,7 +3750,7 @@ export default function InterventionPage() {
 
                             <Field label="Statut">
                                 <Select value={form.statut} onChange={(e) => setField('statut', e.target.value)}>
-                                    {STATUTS.map((item) => (
+                                    {statutChoices(form.statut).map((item) => (
                                         <option key={item} value={item}>{item}</option>
                                     ))}
                                 </Select>
@@ -3638,8 +3830,11 @@ export default function InterventionPage() {
                                 </Select>
                             </Field>
 
-                            <Field label="Date d’intervention">
-                                <Input type="date" value={form.date_intervention} onChange={(e) => setField('date_intervention', e.target.value)} />
+                            <Field label="Date / créneau" full>
+                                <InterventionCreneauField
+                                    value={form}
+                                    onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                />
                             </Field>
 
                             <Field label="Technicien / opérateur">
@@ -3661,7 +3856,7 @@ export default function InterventionPage() {
 
                             <Field label="Statut">
                                 <Select value={form.statut} onChange={(e) => setField('statut', e.target.value)}>
-                                    {STATUTS.map((item) => (
+                                    {statutChoices(form.statut).map((item) => (
                                         <option key={item} value={item}>{item}</option>
                                     ))}
                                 </Select>
@@ -3765,6 +3960,14 @@ export default function InterventionPage() {
                                     <Textarea value={form.prep_point_bloquant_desc} onChange={v => setField('prep_point_bloquant_desc', v)} rows={2} />
                                 </Field>
                             )}
+                            <PortancePreparationPanel
+                                value={form.portance_preparation}
+                                editing
+                                interventionId={uid}
+                                technicien={form.technicien}
+                                validateur={form.responsable_referent}
+                                onChange={(next) => setField('portance_preparation', next)}
+                            />
                         </div>
                     ) : (
                         <div className="grid gap-x-8 md:grid-cols-2">
@@ -3779,6 +3982,13 @@ export default function InterventionPage() {
                                 <InfoLine label="Préparation complète" value={form.prep_preparation_complete} />
                                 <InfoLine label="Point bloquant" value={form.prep_point_bloquant + (form.prep_point_bloquant_desc ? ' — ' + form.prep_point_bloquant_desc : '')} />
                             </div>
+                            <PortancePreparationPanel
+                                value={form.portance_preparation}
+                                editing={false}
+                                interventionId={uid}
+                                technicien={form.technicien}
+                                validateur={form.responsable_referent}
+                            />
                         </div>
                     )}
                 </Section>
@@ -4027,8 +4237,8 @@ export default function InterventionPage() {
                                 <Button variant="secondary" onClick={handleCreatePrelevement} disabled={creatingPrelevement || saving}>
                                     {creatingPrelevement ? 'Création…' : 'Créer un prélèvement'}
                                 </Button>
-                                <Button variant="primary" onClick={handleOpenDirectEssaiDraft}>
-                                    Créer un essai direct
+                                <Button variant="primary" onClick={handleOpenDirectEssaiDraft} disabled={creatingDirectFeuille}>
+                                    {creatingDirectFeuille ? 'Création…' : 'Créer un essai direct'}
                                 </Button>
                                 {linkedPrelevements[0] ? (
                                     <Button variant="secondary" onClick={() => navigateWithReturnTo(navigate, `/prelevements/${linkedPrelevements[0].uid}`, childReturnTo)}>
@@ -4158,6 +4368,28 @@ export default function InterventionPage() {
 
                 </>) : null}
 
+                <FeuilleCreationModal
+                    open={Boolean(feuilleCreation)}
+                    mode={feuilleCreation?.mode === 'modification' ? 'modification' : 'creation'}
+                    locked={Boolean(feuilleCreation?.locked)}
+                    code={feuilleCreation?.code || 'PMT'}
+                    title={feuilleCreation?.locked ? `Consultation · ${feuilleCreation?.code || 'essai'}` : (feuilleCreation?.mode === 'modification' ? `Préparation · ${feuilleCreation?.code || 'essai'}` : 'Créer une feuille PMT')}
+                    subtitle={feuilleCreation?.mode === 'modification' ? (feuilleCreation?.subtitle || '') : 'Profondeur de macrotexture · NF EN 13036-1'}
+                    context={feuilleCreation?.context}
+                    form={feuilleCreation?.form}
+                    interventionId={uid}
+                    demandeId={hasParentDemande ? parentDemandeId : ''}
+                    affaireId={hasParentAffaire ? parentAffaireId : ''}
+                    confirming={creatingDirectFeuille}
+                    onChange={(next) => setFeuilleCreation((current) => current ? { ...current, form: next } : current)}
+                    onCancel={cancelFeuilleCreation}
+                    onConfirm={confirmFeuilleCreation}
+                    ecarts={feuilleCreation?.ecarts || []}
+                    motif={feuilleCreation?.motif || ''}
+                    saveError={feuilleCreation?.saveError || ''}
+                    onMotifChange={(value) => setFeuilleCreation((current) => current ? { ...current, motif: value } : current)}
+                    onDismissEcarts={() => setFeuilleCreation((current) => current ? { ...current, ecarts: [], motif: '' } : current)}
+                />
                 <InterventionTypeModal
                     open={typePickerOpen}
                     onClose={() => setTypePickerOpen(false)}

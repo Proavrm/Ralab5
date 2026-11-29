@@ -69,6 +69,77 @@ class DemandeDocumentsRepository:
             ).fetchall()
         return [self._row_to_dict(row) for row in rows]
 
+    def list_for_affaire(self, affaire_id: int, document_type: str = "") -> list[dict]:
+        """Documents déjà enregistrés sur les demandes de l'affaire."""
+        wanted = str(document_type or "").strip().casefold()
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT dd.id, dd.demande_id, dd.document_type, dd.is_received, dd.version,
+                       dd.document_date, dd.comment, dd.stored_path, dd.uploaded_at
+                FROM demande_documents dd
+                JOIN demandes d ON d.id = dd.demande_id
+                WHERE d.affaire_rst_id = ?
+                ORDER BY dd.id DESC
+                """,
+                (int(affaire_id),),
+            ).fetchall()
+        documents: list[dict] = []
+        for row in rows:
+            item = self._row_to_dict(row)
+            item["demande_id"] = int(row["demande_id"])
+            if wanted and str(item.get("document_type") or "").strip().casefold() != wanted:
+                continue
+            if not str(item.get("stored_path") or "").strip():
+                continue
+            documents.append(item)
+        return documents
+
+    def append_for_demande(self, demande_id: int, payload: dict) -> dict:
+        """Ajoute un document sans remplacer les documents déjà rattachés."""
+        document_type = str((payload or {}).get("document_type") or "").strip()
+        stored_path = normalize_stored_path(str((payload or {}).get("stored_path") or "").strip())
+        if not document_type or not stored_path:
+            raise ValueError("Type et fichier sont requis")
+        now = self._now()
+        version = str((payload or {}).get("version") or "").strip()
+        comment = str((payload or {}).get("comment") or "").strip()
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO demande_documents (
+                    demande_id, document_type, is_received, version, document_date,
+                    comment, stored_path, uploaded_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(demande_id),
+                    document_type,
+                    1,
+                    version,
+                    None,
+                    comment,
+                    stored_path,
+                    now,
+                    now,
+                    now,
+                ),
+            )
+            uid = int(cursor.lastrowid)
+            conn.commit()
+            row = conn.execute(
+                """
+                SELECT id, demande_id, document_type, is_received, version, document_date,
+                       comment, stored_path, uploaded_at
+                FROM demande_documents
+                WHERE id = ?
+                """,
+                (uid,),
+            ).fetchone()
+        item = self._row_to_dict(row)
+        item["demande_id"] = int(row["demande_id"])
+        return item
+
     def replace_for_demande(self, demande_id: int, items: list[dict]) -> list[dict]:
         now = self._now()
         with self._connect() as conn:

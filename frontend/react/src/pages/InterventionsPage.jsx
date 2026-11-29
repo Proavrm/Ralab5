@@ -10,6 +10,7 @@ import { interventionsApi, demandesApi } from '@/services/api'
 import { useAuth } from '@/hooks/useAuth'
 import Button from '@/components/ui/Button'
 import { formatDate } from '@/lib/utils'
+import { formatInterventionCreneau } from '@/lib/interventionCreneau'
 import { buildPathWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
 import { RefreshCw, X } from 'lucide-react'
 import {
@@ -306,7 +307,7 @@ export default function InterventionsPage() {
                         </td>
                         <td className="px-3 py-1.5"><StatBadge s={row.statut} /></td>
                         <td className="px-3 py-1.5 text-xs">
-                          {row.date_label ? formatDate(row.date_label) : '—'}
+                          {formatInterventionCreneau(row) || (row.date_label ? formatDate(row.date_label) : '—')}
                         </td>
                         <td className="px-3 py-1.5 text-xs max-w-[140px] truncate" title={row.technicien_label}>
                           {row.technicien_label || '—'}

@@ -18,7 +18,15 @@ from app.core.database import ensure_ralab4_schema, get_db_path
 from app.repositories.intervention_type_catalog_repository import InterventionTypeCatalogRepository
 from app.services.work_assignment_service import sync_intervention_assignment
 from app.services.affaire_contact_service import AffaireContactService
-from fastapi import APIRouter, HTTPException, Query
+from app.services.essai_lifecycle import record_preparation_change
+from app.services.fiche_consultation import (
+    intervention_counters,
+    present_laboratoire_essai,
+    present_terrain_feuille,
+)
+from app.services.temporal_coherence import coherence_ecarts
+from api.auth import get_current_user
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 router = APIRouter()
@@ -140,6 +148,7 @@ class InterventionUpdate(BaseModel):
     zone: Optional[str] = None
     heure_debut: Optional[str] = None
     heure_fin: Optional[str] = None
+    motif: Optional[str] = None
 
 
 def _fmt_optional_date(value: date | None) -> str:
@@ -353,6 +362,9 @@ def _base_select() -> str:
             COALESCE(c.reference, '') AS campaign_ref,
             COALESCE(c.label, '') AS campaign_label,
             COALESCE(c.designation, '') AS campaign_designation,
+            COALESCE(c.zone_scope, '') AS campaign_zone,
+            COALESCE(c.criteres_controle, '') AS campaign_criteres,
+            COALESCE(c.types_essais_prevus, '') AS campaign_essais,
             d.id AS demande_id,
             d.reference AS demande_ref,
             d.reference AS demande_reference,
@@ -608,17 +620,23 @@ def _linked_essais(conn: sqlite3.Connection, intervention_uid: int, echantillons
             e.intervention_id,
             e.echantillon_id,
             e.source_label,
+            e.date_debut,
+            e.date_fin,
+            e.created_at,
+            e.updated_at,
+            e.operateur,
+            e.resultats,
             e.resultat_principal,
             e.resultat_unite,
             e.resultat_label
         FROM essais e
-        WHERE {where}
+        WHERE ({where})
         ORDER BY e.id DESC
         """,
         tuple(params),
     ).fetchall()
 
-    return [
+    built = [
         {
             "uid": int(row["id"]),
             "reference": row["reference"] or "",
@@ -633,9 +651,16 @@ def _linked_essais(conn: sqlite3.Connection, intervention_uid: int, echantillons
             "resultat_principal": row["resultat_principal"],
             "resultat_unite": row["resultat_unite"] or "",
             "resultat_label": row["resultat_label"] or "",
+            "date_debut": row["date_debut"] or "",
+            "date_fin": row["date_fin"] or "",
+            "created_at": row["created_at"] or "",
+            "updated_at": row["updated_at"] or "",
+            "operateur": row["operateur"] or "",
+            "resultats": row["resultats"] or "",
         }
         for row in rows
     ]
+    return [present_laboratoire_essai(item) for item in built]
 
 
 def _linked_feuilles_terrain(conn: sqlite3.Connection, intervention_uid: int) -> list[dict]:
@@ -648,7 +673,14 @@ def _linked_feuilles_terrain(conn: sqlite3.Connection, intervention_uid: int) ->
             f.code_feuille,
             f.label,
             f.date_feuille,
+            f.created_at,
+            f.updated_at,
             f.statut,
+            f.operateur,
+            f.resultats_json,
+            f.resultat_principal,
+            f.resultat_unite,
+            f.resultat_label,
             f.intervention_id,
             COALESCE((
                 SELECT COUNT(*)
@@ -662,7 +694,7 @@ def _linked_feuilles_terrain(conn: sqlite3.Connection, intervention_uid: int) ->
         (intervention_uid,),
     ).fetchall()
 
-    return [
+    built = [
         {
             "uid": int(row["id"]),
             "serie_id": row["serie_id"],
@@ -670,13 +702,21 @@ def _linked_feuilles_terrain(conn: sqlite3.Connection, intervention_uid: int) ->
             "code_feuille": row["code_feuille"] or "",
             "label": row["label"] or "",
             "date_feuille": row["date_feuille"] or "",
+            "created_at": row["created_at"] or "",
+            "updated_at": row["updated_at"] or "",
             "statut": row["statut"] or "",
+            "operateur": row["operateur"] or "",
+            "resultats_json": row["resultats_json"] or "",
+            "resultat_principal": row["resultat_principal"],
+            "resultat_unite": row["resultat_unite"] or "",
+            "resultat_label": row["resultat_label"] or "",
             "intervention_id": row["intervention_id"],
             "intervention_reelle_id": row["intervention_id"],
             "points_count": int(row["points_count"] or 0),
         }
         for row in rows
     ]
+    return [present_terrain_feuille(item) for item in built]
 
 
 def _support_scope(campagne_id: Optional[int], intervention_id: Optional[int]) -> str:
@@ -939,6 +979,14 @@ def get_intervention_linked_chain(uid: int):
         )
         echantillons = _linked_echantillons(conn, uid, prelevements)
         essais = _linked_essais(conn, uid, echantillons)
+        compteurs = intervention_counters(
+            feuilles_terrain,
+            essais,
+            points_terrain,
+            couches_terrain,
+            prelevements,
+            echantillons,
+        )
 
     return {
         "intervention_uid": uid,
@@ -950,6 +998,7 @@ def get_intervention_linked_chain(uid: int):
         "prelevements": prelevements,
         "echantillons": echantillons,
         "essais": essais,
+        "compteurs": compteurs,
     }
 
 
@@ -1029,10 +1078,57 @@ def create_intervention(body: InterventionCreate):
     return get_intervention(int(uid))
 
 
+def _json_dict(raw: object) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(str(raw or "").strip() or "{}")
+    except Exception:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _intervention_date_ecarts(conn: sqlite3.Connection, intervention_id: int, slot: dict) -> list[dict]:
+    found: list[dict] = []
+    feuilles = conn.execute(
+        """
+        SELECT id, reference, resultats_json, date_feuille
+        FROM feuilles_terrain
+        WHERE intervention_id = ?
+        """,
+        (intervention_id,),
+    ).fetchall()
+    for row in feuilles:
+        found.extend(coherence_ecarts(
+            chrono=str(row["reference"] or row["id"]),
+            intervention=slot,
+            payload=_json_dict(row["resultats_json"]),
+            sheet_date=row["date_feuille"],
+        ))
+    essais = conn.execute(
+        """
+        SELECT id, essai_code, resultats, date_debut, date_fin
+        FROM essais
+        WHERE intervention_id = ?
+        """,
+        (intervention_id,),
+    ).fetchall()
+    for row in essais:
+        found.extend(coherence_ecarts(
+            chrono=f"{row['essai_code'] or 'Essai'} {row['id']}",
+            intervention=slot,
+            payload=_json_dict(row["resultats"]),
+            date_debut=row["date_debut"],
+            date_fin=row["date_fin"],
+        ))
+    return found
+
+
 @router.put("/{uid}")
-def update_intervention(uid: int, body: InterventionUpdate):
+def update_intervention(uid: int, body: InterventionUpdate, actor=Depends(get_current_user)):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     fields = {key: value for key, value in body.model_dump(exclude_unset=True).items()}
+    motif = str(fields.pop("motif", "") or "").strip()
     _apply_date_fields(fields)
     if "anomalie_detectee" in fields:
         fields["anomalie_detectee"] = 1 if fields["anomalie_detectee"] else 0
@@ -1040,13 +1136,35 @@ def update_intervention(uid: int, body: InterventionUpdate):
     fields["updated_at"] = now
     with _conn() as conn:
         current = conn.execute(
-            "SELECT demande_id, statut, technicien, type_intervention, nature_reelle FROM interventions WHERE id = ?",
+            """
+            SELECT demande_id, statut, technicien, type_intervention, nature_reelle,
+                   date_intervention, date_fin, heure_debut, heure_fin
+            FROM interventions WHERE id = ?
+            """,
             (uid,),
         ).fetchone()
         if current is None:
             raise HTTPException(404, f"Intervention #{uid} introuvable")
         demande_id = int(current["demande_id"])
         _require_intervention_access(conn, current)
+        date_keys = ("date_intervention", "date_fin", "heure_debut", "heure_fin")
+        date_changes = [
+            {"champ": key, "ancienne": str(current[key] or ""), "nouvelle": str(fields.get(key) or "")}
+            for key in date_keys
+            if key in fields and str(fields.get(key) or "") != str(current[key] or "")
+        ]
+        ecarts: list[dict] = []
+        if date_changes:
+            slot = {
+                key: fields.get(key, current[key])
+                for key in date_keys
+            }
+            ecarts = _intervention_date_ecarts(conn, int(uid), slot)
+            if ecarts and not motif:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"message": "Cette période crée un écart avec des fiches rattachées.", "ecarts": ecarts},
+                )
 
         next_status = fields.get("statut", current["statut"])
         next_technicien = fields.get("technicien", current["technicien"])
@@ -1099,6 +1217,21 @@ def update_intervention(uid: int, body: InterventionUpdate):
         ):
             sync_intervention_assignment(conn, assignment_row)
         _sync_affaire_contact_from_intervention(conn, int(uid))
+        if ecarts and motif:
+            email = str(actor.get("sub") or actor.get("email") or "").strip()
+            label = str(actor.get("display_name") or actor.get("name") or email).strip()
+            record_preparation_change(
+                conn,
+                kind="intervention",
+                subject_id=int(uid),
+                status=str(current["statut"] or ""),
+                actor_email=email,
+                actor_label=label,
+                changes=date_changes,
+                motif=motif,
+                event_type="coherence_confirmee",
+                ecarts=ecarts,
+            )
     return get_intervention(uid)
 
 

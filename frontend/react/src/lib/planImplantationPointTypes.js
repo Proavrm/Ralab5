@@ -13,7 +13,7 @@ export const CANVAS_GENERIC_POINT_TYPES = [
 
 /** Préfixes reconnus pour déduire la famille depuis le code point (ordre: plus long d'abord). */
 export const POINT_CODE_FAMILY_PREFIXES = [
-    'PLD', 'FWD', 'SCB', 'ITSR', 'SC', 'SO', 'DE', 'HAP', 'AMI', 'DF', 'PMT', 'ADH', 'ACO',
+    'WES', 'PLD', 'FWD', 'SCB', 'ITSR', 'SC', 'SO', 'DE', 'HAP', 'AMI', 'DF', 'PMT', 'ADH', 'ACO',
     'PL', 'PA', 'CFE', 'GPR', 'ORN', 'ARR', 'EXT', 'PCG', 'DS', 'QS', 'EAU', 'PER', 'INF', 'EE', 'EA',
 ]
 
@@ -28,6 +28,7 @@ const TYPE_TOKEN_FAMILIES = [
     ['PMT', ['PMT', 'MACROTEXTURE']],
     ['ADH', ['ADH', 'ADHER']],
     ['ACO', ['ACO', 'ACOUST']],
+    ['WES', ['WES', 'WESTERGAARD']],
     ['PLD', ['PLD', 'DYNAPLAQUE']],
     ['PL', ['PLAQUE', 'PORTANCE']],
     ['REPERE', ['REPERE', 'REPÈRE']],

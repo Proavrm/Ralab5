@@ -196,8 +196,9 @@ export const TYPE_TO_SUGGESTED_FINALITIES = {
 
 export const CODE_REFERENTIAL = [
     { code: 'PA', label: 'Pénétromètre', family: 'Terrain / Réseaux' },
-    { code: 'PL', label: 'Portances', family: 'Plateformes / Terrassements' },
-    { code: 'PLD', label: 'Portances Dynaplaque', family: 'Plateformes / Terrassements' },
+    { code: 'PL', label: 'Plaque statique', family: 'Plateformes / Terrassements' },
+    { code: 'PLD', label: 'Dynaplaque', family: 'Plateformes / Terrassements' },
+    { code: 'WES', label: 'Westergaard', family: 'Plateformes / Terrassements' },
     { code: 'PDL', label: 'Plaque dynamique légère / EV2', family: 'Plateformes / Terrassements' },
     { code: 'DF', label: 'Déflexions', family: 'Chaussées' },
     { code: 'DS', label: 'Densité des sols en place', family: 'Sols / Terrassements' },

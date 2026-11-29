@@ -301,31 +301,36 @@ class DemandesRstRepository:
                     (uid,),
                 ).fetchall()
 
-            pmt_essais = []
-            if self._table_exists(conn, 'pmt_essais'):
-                pmt_essais = conn.execute(
+            transfer_by_source = {}
+            if self._table_exists(conn, 'feuilles_terrain'):
+                import json
+                from app.services.pmt_consolidation_trace import OPERATION
+
+                trace_rows = conn.execute(
                     """
-                    SELECT
-                        id,
-                        reference,
-                        intervention_id,
-                        campaign_id AS campagne_id,
-                        code_essai,
-                        norme,
-                        date_essai,
-                        operateur,
-                        statut,
-                        section_controlee,
-                        observations,
-                        conclusion_finale,
-                        pmt_moyenne_mm,
-                        pourcentage_valeurs_conformes
-                    FROM pmt_essais
-                    WHERE demande_id = ?
-                    ORDER BY id ASC
+                    SELECT id, reference, resultats_json
+                    FROM feuilles_terrain
+                    WHERE demande_id = ? AND UPPER(COALESCE(code_feuille, '')) = 'PMT'
                     """,
                     (uid,),
                 ).fetchall()
+                for trace in trace_rows:
+                    trace_item = dict(trace)
+                    try:
+                        payload = json.loads(trace_item.get('resultats_json') or '{}')
+                    except json.JSONDecodeError:
+                        continue
+                    transfer = (payload.get('meta') or {}).get('transfert') or {}
+                    if transfer.get('operation') != OPERATION:
+                        continue
+                    try:
+                        origin = int(transfer.get('source_id') or 0)
+                    except (TypeError, ValueError):
+                        continue
+                    transfer_by_source[(transfer.get('source_support'), origin)] = {
+                        'id': int(trace_item['id']),
+                        'reference': trace_item.get('reference') or '',
+                    }
 
         def _rows(rows):
             result = []
@@ -346,8 +351,11 @@ class DemandesRstRepository:
         plans_implantation_data = _rows(plans_implantation)
         nivellements_data = _rows(nivellements)
         feuilles_terrain_data = _rows(feuilles_terrain)
-        pmt_essais_data = _rows(pmt_essais)
-
+        for item in essais_data:
+            found = transfer_by_source.get(('core.essais', item['uid']))
+            if found:
+                item['feuille_consolidee_id'] = found['id']
+                item['feuille_consolidee_reference'] = found.get('reference') or ''
 
         echantillons_by_uid = {item['uid']: item for item in echantillons_data}
         prelevements_by_uid = {item['uid']: item for item in prelevements_data}
@@ -411,13 +419,6 @@ class DemandesRstRepository:
             if not intervention_id:
                 continue
             feuilles_by_intervention.setdefault(int(intervention_id), []).append(item)
-
-        pmt_by_intervention: dict[int, list[dict]] = {}
-        for item in pmt_essais_data:
-            intervention_id = item.get('intervention_id')
-            if not intervention_id:
-                continue
-            pmt_by_intervention.setdefault(int(intervention_id), []).append(item)
 
         terrain_source_essai_ids_by_intervention: dict[int, set[int]] = {}
         for intervention_id, items in feuilles_by_intervention.items():
@@ -505,6 +506,7 @@ class DemandesRstRepository:
                     'kind': 'feuille_terrain',
                     'category': 'terrain',
                     'uid': item['uid'],
+                    'code_feuille': item.get('code_feuille') or '',
                     'reference': item.get('reference') or '',
                     'title': _pick_text(item.get('label'), item.get('code_feuille'), 'Feuille terrain'),
                     'subtitle': _pick_text(item.get('norme'), item.get('observations')),
@@ -513,29 +515,6 @@ class DemandesRstRepository:
                     'result_label': item.get('resultat_label') or '',
                     'result_value': result_value,
                     'children': [],
-                })
-
-            for item in pmt_by_intervention.get(intervention_id, []):
-                pmt_avg = item.get('pmt_moyenne_mm')
-                pmt_conf = item.get('pourcentage_valeurs_conformes')
-                result_parts = []
-                if pmt_avg is not None:
-                    result_parts.append(f"Moy. {pmt_avg} mm")
-                if pmt_conf is not None:
-                    result_parts.append(f"{pmt_conf}% conf.")
-                related_objects.append({
-                    'kind': 'essai',
-                    'category': 'terrain',
-                    'uid': item['uid'],
-                    'reference': item.get('reference') or '',
-                    'title': _pick_text(item.get('code_essai'), 'PMT'),
-                    'subtitle': _pick_text(item.get('norme'), item.get('section_controlee'), item.get('observations')),
-                    'date': item.get('date_essai') or '',
-                    'statut': item.get('statut') or '',
-                    'result_label': item.get('conclusion_finale') or '',
-                    'result_value': ' · '.join(result_parts),
-                    'children': [],
-                    'pmt_essai_id': item['uid'],
                 })
 
             for item in prelevements_by_intervention.get(intervention_id, []):
@@ -566,7 +545,6 @@ class DemandesRstRepository:
             for item in essais_by_intervention.get(intervention_id, []):
                 code = str(item.get('essai_code') or '').strip().upper()
                 if code in {'SC', 'SO'} and int(item['uid']) in terrain_source_essai_ids:
-                    # SC/SO displayed on terrain axis via feuille_terrain; avoid duplicate "Essais labo directs" entry.
                     continue
                 echantillon_id = item.get('echantillon_id')
                 if echantillon_id and int(echantillon_id) in linked_echantillon_ids:

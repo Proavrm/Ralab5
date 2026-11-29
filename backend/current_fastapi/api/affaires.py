@@ -26,6 +26,7 @@ from app.models.affaire_rst import (
 )
 from app.models.demande_rst import DemandeRstResponseSchema
 from app.repositories.affaires_rst_repository import AffairesRstRepository
+from app.repositories.demande_documents_repository import DemandeDocumentsRepository
 from app.repositories.demandes_rst_repository import DemandesRstRepository
 from app.services.affaire_dossier_service import AffaireDossierService
 from app.services.demande_document_storage_service import (
@@ -398,6 +399,43 @@ async def upload_affaire_document(
         if doc_type == "plans":
             return save_affaire_plan(record.reference, content, file.filename or "plan")
         return save_affaire_document(record.reference, content, file.filename or "document")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/{uid}/documents")
+def list_affaire_documents(uid: int, document_type: str = Query("")):
+    record = _repo.get_by_uid(uid)
+    if not record:
+        raise HTTPException(404, f"Affaire #{uid} introuvable")
+    return {
+        "documents": DemandeDocumentsRepository().list_for_affaire(uid, document_type),
+    }
+
+
+class AffaireDocumentRegisterSchema(BaseModel):
+    demande_id: int
+    document_type: str = Field(..., min_length=1, max_length=120)
+    stored_path: str = Field(..., min_length=1)
+    version: str = ""
+    comment: str = ""
+
+
+@router.post("/{uid}/documents/register", status_code=201)
+def register_affaire_document(uid: int, body: AffaireDocumentRegisterSchema):
+    record = _repo.get_by_uid(uid)
+    if not record:
+        raise HTTPException(404, f"Affaire #{uid} introuvable")
+    docs = DemandeDocumentsRepository()
+    with docs._connect() as conn:
+        owned = conn.execute(
+            "SELECT id FROM demandes WHERE id = ? AND affaire_rst_id = ?",
+            (int(body.demande_id), int(uid)),
+        ).fetchone()
+    if not owned:
+        raise HTTPException(400, "La demande n'appartient pas à cette affaire")
+    try:
+        return docs.append_for_demande(int(body.demande_id), body.model_dump())
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 

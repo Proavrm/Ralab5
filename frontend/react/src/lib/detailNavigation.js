@@ -36,3 +36,26 @@ export function navigateBackWithFallback(navigate, searchParams, fallback = '') 
   }
   navigate(-1)
 }
+
+export const LABO_ESSAIS_PATH = '/labo/workbench?tab=essais'
+
+export function businessReturnPath(searchParams, { parentPath = '' } = {}) {
+  const fromQuery = resolveReturnTo(searchParams, '')
+  if (fromQuery) return fromQuery
+  if (isSafeReturnTo(parentPath)) return parentPath
+  return LABO_ESSAIS_PATH
+}
+
+export function reportNavigationTargets(searchParams, sheetPath = '') {
+  const origin = resolveReturnTo(searchParams, '')
+  const sheet = String(sheetPath || '').trim()
+  const sheetPathname = sheet.split('?')[0].split('#')[0]
+  const originPathname = origin.split('?')[0].split('#')[0]
+  const returnTarget = origin || sheet
+  const feuilleTarget = !sheet
+    ? ''
+    : (origin && originPathname === sheetPathname
+      ? origin
+      : (origin ? buildPathWithReturnTo(sheet, origin) : sheet))
+  return { returnTarget, feuilleTarget }
+}

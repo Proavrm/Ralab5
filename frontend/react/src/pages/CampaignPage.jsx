@@ -16,6 +16,7 @@ import {
   ZONE_TYPE_OPTIONS,
 } from '@/lib/campaignStructuredFields'
 import { formatDate } from '@/lib/utils'
+import { formatInterventionCreneau } from '@/lib/interventionCreneau'
 import {
   EmptyStateBox,
   FicheBadge,
@@ -479,7 +480,29 @@ export default function CampaignPage() {
               <Field label="Responsable travaux"><Input value={form.responsable_travaux || ''} onChange={(e) => setField('responsable_travaux', e.target.value)} /></Field>
               <Field label="Responsable contrôles"><Input value={form.responsable_controle || ''} onChange={(e) => setField('responsable_controle', e.target.value)} /></Field>
               <Field label="Responsable suivi"><Input value={form.responsable_suivi || ''} onChange={(e) => setField('responsable_suivi', e.target.value)} /></Field>
-              <Field label="Critères de contrôle" full><Textarea value={form.criteres_controle} onChange={(value) => setField('criteres_controle', value)} rows={2} /></Field>
+              <Field label="Types à ajouter" full>
+                <div className="flex flex-wrap gap-2">
+                  {['PL', 'PLD', 'WES'].map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      className="rounded border border-border px-2 py-1 text-[12px]"
+                      onClick={() => {
+                        const current = String(form.types_essais_prevus || '')
+                        const parts = current.split(/[,;\s]+/).filter(Boolean)
+                        if (parts.some((item) => item.toUpperCase() === code)) return
+                        setField('types_essais_prevus', [...parts, code].join(', '))
+                      }}
+                    >
+                      Ajouter {code}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+              <Field label="Critères de contrôle" full>
+                <Textarea value={form.criteres_controle} onChange={(value) => setField('criteres_controle', value)} rows={2} />
+                <p className="mt-1 text-[12px] text-text-muted">Référence documentaire de la campagne. Les seuils chiffrés par méthode et par zone se préparent sur l’intervention. Ce texte n’est pas converti en seuil.</p>
+              </Field>
               <Field label="Livrables attendus" full><Textarea value={form.livrables_attendus} onChange={(value) => setField('livrables_attendus', value)} rows={2} /></Field>
               <Field label="Notes" full><Textarea value={form.notes} onChange={(value) => setField('notes', value)} rows={3} /></Field>
             </div>
@@ -509,7 +532,7 @@ export default function CampaignPage() {
                       {item.statut ? <FicheBadge s={item.statut} /> : null}
                     </div>
                     <div className="mt-1 text-[12px] text-[#69758a]">
-                      {[item.type_intervention, item.date_intervention ? formatDate(item.date_intervention) : ''].filter(Boolean).join(' · ') || '—'}
+                      {[item.type_intervention, formatInterventionCreneau(item) || (item.date_intervention ? formatDate(item.date_intervention) : '')].filter(Boolean).join(' · ') || '—'}
                     </div>
                     <div className="mt-1 text-[13px] text-[#172033]">{item.sujet || item.zone || item.nature_reelle || ''}</div>
                   </button>
