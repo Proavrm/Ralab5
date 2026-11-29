@@ -83,6 +83,43 @@ def test_saved_post_replaces_the_code_default():
     assert cells[("pilotage", "view")] is False
 
 
+def test_ftp_module_keeps_other_grants_unchanged():
+    referent = resolve_authorizations("referent_scientifique_technique", "quelquun@example.fr", [])
+    technician = resolve_authorizations("technicien_laboratoire", "jdechevre@guintoli.fr", [])
+    referent_cells = {(cell["module_code"], cell["action_code"]): cell["allowed"] for cell in referent["cells"]}
+    technician_cells = {(cell["module_code"], cell["action_code"]): cell["allowed"] for cell in technician["cells"]}
+
+    assert referent_cells[("referentiel_ftp", "view")] is True
+    assert referent_cells[("referentiel_ftp", "create")] is True
+    assert referent_cells[("referentiel_ftp", "update")] is True
+    assert referent_cells[("referentiel_ftp", "validate")] is True
+    assert referent_cells[("admin", "update")] is True
+    assert referent_cells[("referentiels", "validate")] is True
+    assert technician_cells[("referentiel_ftp", "view")] is False
+    assert technician_cells[("qualite", "update")] is True
+
+    saved = {
+        "referent_scientifique_technique": {
+            "scope": "own_region",
+            "grants": {
+                "admin": {"view", "update"},
+                "referentiels": {"view"},
+            },
+        }
+    }
+    resolved = resolve_authorizations(
+        "referent_scientifique_technique",
+        "quelquun@example.fr",
+        [],
+        saved,
+    )
+    cells = {(cell["module_code"], cell["action_code"]): cell["allowed"] for cell in resolved["cells"]}
+    assert cells[("admin", "update")] is True
+    assert cells[("referentiels", "create")] is False
+    assert cells[("pilotage", "view")] is False
+    assert cells[("referentiel_ftp", "validate")] is True
+
+
 def test_designated_administrators_keep_full_control():
     assert is_authorization_grantor("marcovrm@gmail.com") is True
     assert is_authorization_grantor("mcostapereira@nge.fr") is True

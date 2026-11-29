@@ -16,6 +16,7 @@ MODULES = (
     ("pilotage", "Pilotage"),
     ("affaires_rst", "Affaires RST"),
     ("referentiels", "Référentiels"),
+    ("referentiel_ftp", "Fiches techniques produits"),
     ("g3_calculs", "G3 et calculs"),
     ("laboratoire", "Laboratoire"),
     ("qualite", "Qualité"),
@@ -141,6 +142,7 @@ POST_AUTHORIZATIONS = {
             pilotage=("view", "validate"),
             affaires_rst=("view", "create", "update", "validate"),
             referentiels=("view", "create", "update", "validate"),
+            referentiel_ftp=("view", "create", "update", "validate"),
             g3_calculs=("view", "create", "update", "validate", "sign"),
             laboratoire=("view", "validate"),
             qualite=("view", "create", "update"),
@@ -356,6 +358,22 @@ def is_authorization_grantor(email: str | None) -> bool:
     return str(email or "").strip().lower() in AUTHORIZATION_GRANTOR_EMAILS
 
 
+def _grants_with_ftp_default(level_code: str, grants: dict) -> dict:
+    """Complète uniquement le module FTP s'il est absent d'un enregistrement déjà sauvé.
+
+    Les actions des autres modules restent celles de l'enregistrement.
+    """
+    if "referentiel_ftp" in grants:
+        return grants
+    code_post = POST_AUTHORIZATIONS.get(level_code)
+    if not code_post:
+        return grants
+    actions = code_post["grants"].get("referentiel_ftp")
+    if not actions:
+        return grants
+    return {**grants, "referentiel_ftp": actions}
+
+
 def _effective_post(level_code: str, saved: dict | None) -> dict | None:
     if saved and level_code in saved:
         stored = saved[level_code]
@@ -363,7 +381,10 @@ def _effective_post(level_code: str, saved: dict | None) -> dict | None:
             module_code: frozenset(actions)
             for module_code, actions in stored.get("grants", {}).items()
         }
-        return {"scope": stored["scope"], "grants": grants}
+        return {
+            "scope": stored["scope"],
+            "grants": _grants_with_ftp_default(level_code, grants),
+        }
     return POST_AUTHORIZATIONS.get(level_code)
 
 

@@ -7,6 +7,7 @@ const MODULE_PREFIXES = [
   ['/tools', 'admin'],
   ['/contacts', 'admin'],
   ['/qualite', 'qualite'],
+  ['/ftp', 'referentiel_ftp'],
   ['/avis-technique', 'g3_calculs'],
   ['/calculs', 'g3_calculs'],
   ['/g3', 'g3_calculs'],

@@ -123,6 +123,10 @@ const RapportMoPage = lazy(() => import('@/pages/rapports/RapportMoPage'))
 const RapportCaPage = lazy(() => import('@/pages/rapports/RapportCaPage'))
 const RapportTvPage = lazy(() => import('@/pages/rapports/RapportTvPage'))
 const ValiderRapportsPage = lazy(() => import('@/pages/modeles/valider_rapports_page'))
+const FtpReferentielPage = lazy(() => import('@/pages/ftp/FtpReferentielPage'))
+const FtpProduitPage = lazy(() => import('@/pages/ftp/FtpProduitPage'))
+const FtpVerificationPage = lazy(() => import('@/pages/ftp/FtpVerificationPage'))
+const FtpContexteNeutrePage = lazy(() => import('@/pages/ftp/FtpContexteNeutrePage'))
 const LaboratoiresAdminMockupPage = lazy(() => import('@/pages/mockups/LaboratoiresAdminMockupPage'))
 const DevisMockupPage = lazy(() => import('@/pages/mockups/DevisMockupPage'))
 
@@ -223,6 +227,10 @@ export default function App() {
                 <Route path="qualite/qsse/analyse" element={<P><QsseAnalysisPage /></P>} />
                 <Route path="qualite/qsse/planning" element={<P><QssePlanningPage /></P>} />
                 <Route path="qualite/qsse/documents/view" element={<P><QsseDocumentPreviewPage /></P>} />
+                <Route path="ftp" element={<P><FtpReferentielPage /></P>} />
+                <Route path="ftp/produits/:id" element={<P><FtpProduitPage /></P>} />
+                <Route path="ftp/documents/:documentId" element={<P><FtpVerificationPage /></P>} />
+                <Route path="ftp/contexte-neutre" element={<P><FtpContexteNeutrePage /></P>} />
                 <Route path="interventions" element={<P><InterventionsPage /></P>} />
                 <Route path="interventions/:uid" element={<P><InterventionPage /></P>} />
                 <Route path="interventions/:uid/plans" element={<P><InterventionPlanImagesPage /></P>} />

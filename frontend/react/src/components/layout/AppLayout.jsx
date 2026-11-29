@@ -21,6 +21,7 @@ import {
     Handshake,
     LayoutDashboard,
     LayoutGrid,
+    Library,
     LogOut,
     MapPin,
     PanelLeft,
@@ -35,6 +36,7 @@ import { hasPermission } from '@/lib/permissions'
 import { moduleAllowed, moduleForPath } from '@/lib/moduleAccess'
 import { SessionPreviewBanner, SessionPreviewButton } from '@/components/layout/SessionPreview'
 import PresenceHeartbeat from '@/components/layout/PresenceHeartbeat'
+import { FtpDemoProvider } from '@/lib/ftp/FtpDemoProvider'
 
 const SECTION_MODULE = {
     Pilotage: 'pilotage',
@@ -44,6 +46,7 @@ const SECTION_MODULE = {
     Calculs: 'g3_calculs',
     Laboratoire: 'laboratoire',
     'Qualité': 'qualite',
+    'Référentiels techniques': 'referentiel_ftp',
     Administration: 'admin',
 }
 
@@ -302,6 +305,12 @@ export default function AppLayout() {
             ],
         },
         {
+            section: 'Référentiels techniques',
+            items: [
+                { to: '/ftp', icon: Library, label: 'Fiches techniques produits', end: true },
+            ],
+        },
+        {
             section: 'Administration',
             items: [
                 { to: '/contacts', icon: Contact, label: 'Contacts' },
@@ -538,7 +547,7 @@ export default function AppLayout() {
                     </div>
                 </div>
                 <main className="app-main flex-1 overflow-y-auto overflow-x-clip pb-0">
-                    {routeGuard}
+                    <FtpDemoProvider>{routeGuard}</FtpDemoProvider>
                 </main>
             </div>
         </div>
