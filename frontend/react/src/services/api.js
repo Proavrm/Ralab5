@@ -4,6 +4,8 @@
  * Todas as páginas usam este ficheiro — nunca fazer fetch directo nos componentes.
  */
 
+import { messageFromPlainBody } from '../lib/ftp/httpMessage.js'
+
 const BASE_URL = '/api' // proxy Vite → http://127.0.0.1:8010
 const CLOUDFLARE_ACCESS_TITLE = 'Cloudflare Access'
 const TOKEN_COOKIE = 'ralab_token'
@@ -202,7 +204,17 @@ async function parseResponse(res) {
   }
 
   if (res.status === 204) return null
-  return res.json()
+  const text = await res.text()
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  if (contentType.includes('json') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      return JSON.parse(trimmed)
+    } catch {
+      throw new Error('Le serveur a renvoyé une réponse illisible.')
+    }
+  }
+  throw new Error(messageFromPlainBody(trimmed))
 }
 
 async function request(method, path, body = null, extraHeaders = null) {

@@ -252,6 +252,10 @@ def _placeholders(sql: str) -> str:
             quote = character
             output.append(character)
         elif character == "%":
+            if index + 1 < len(sql) and sql[index + 1] == "s":
+                output.append("%s")
+                index += 2
+                continue
             output.append("%%")
         elif character == "?":
             output.append("%s")
@@ -355,6 +359,12 @@ class CompatCursor:
         return iter(self._rows)
 
 
+def _savepoint_name(name: str) -> str:
+    if not name.replace("_", "").isalnum() or name[:1].isdigit():
+        raise ValueError(name)
+    return name
+
+
 class PostgresDomainConnection:
     def __init__(self, raw, *, rollback_on_success: bool, domain: str):
         self._raw = raw
@@ -417,6 +427,15 @@ class PostgresDomainConnection:
     def rollback(self) -> None:
         self._raw.rollback()
 
+    def savepoint(self, name: str) -> None:
+        self._raw.execute(f"SAVEPOINT {_savepoint_name(name)}")
+
+    def rollback_savepoint(self, name: str) -> None:
+        self._raw.execute(f"ROLLBACK TO SAVEPOINT {_savepoint_name(name)}")
+
+    def release_savepoint(self, name: str) -> None:
+        self._raw.execute(f"RELEASE SAVEPOINT {_savepoint_name(name)}")
+
     def close(self) -> None:
         try:
             self._raw.rollback()
@@ -478,6 +497,15 @@ class ReusedConnection:
 
     def rollback(self) -> None:
         return None
+
+    def savepoint(self, name: str) -> None:
+        self._connection.savepoint(name)
+
+    def rollback_savepoint(self, name: str) -> None:
+        self._connection.rollback_savepoint(name)
+
+    def release_savepoint(self, name: str) -> None:
+        self._connection.release_savepoint(name)
 
     def close(self) -> None:
         return None

@@ -6,7 +6,7 @@ import json
 
 from psycopg.types.json import Json
 
-from app.services.ftp_document_depot import FtpDocumentError
+from app.services.ftp_document_depot import FtpDocumentError, _mark, _release, _rollback_mark
 from app.services.ftp_prompt import PROMPT_VERSION, SCHEMA_VERSION
 
 NATURES = {"mesure", "exigence", "minimale", "maximale", "nominale", "information"}
@@ -477,7 +477,7 @@ def store(connection, revision_id: int, payload: dict, author: str) -> dict:
     ).fetchone()
     if existing is not None:
         return _public(existing, True)
-    connection.execute("SAVEPOINT ftp_extraction")
+    _mark(connection, "ftp_extraction")
     try:
         created = connection.execute(
             """
@@ -506,9 +506,9 @@ def store(connection, revision_id: int, payload: dict, author: str) -> dict:
             """,
             (int(revision_id), author, checked["empreinte_import"]),
         )
-        connection.execute("RELEASE SAVEPOINT ftp_extraction")
+        _release(connection, "ftp_extraction")
     except Exception as exc:
-        connection.execute("ROLLBACK TO SAVEPOINT ftp_extraction")
+        _rollback_mark(connection, "ftp_extraction")
         if "revision figee" in str(exc):
             raise FtpDocumentError("Cette révision est liée à une version publiée.") from exc
         if getattr(exc, "sqlstate", None) == "23505":

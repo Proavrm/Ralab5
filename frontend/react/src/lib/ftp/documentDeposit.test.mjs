@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { describeDeposit, describeExtraction, documentaryIdentity } from './documentDeposit.js'
+import { messageFromPlainBody } from './httpMessage.js'
 
 test('le message distingue un dépôt, une révision et un document connu', () => {
   const revision = { nom_original: 'fiche.pdf', empreinte_sha256: 'abc' }
@@ -26,6 +27,11 @@ test('deux fichiers de même nom restent des révisions distinctes', () => {
   assert.notEqual(first.revisionId, second.revisionId)
   assert.notEqual(first.empreinte, second.empreinte)
   assert.equal(documentaryIdentity({ id: 4, nom_original: 'fiche.pdf', empreinte_sha256: 'empreinte-par-nom' }), null)
+})
+
+test('une réponse texte Internal Server Error reste lisible', () => {
+  assert.equal(messageFromPlainBody('Internal Server Error'), 'Le serveur a rencontré une erreur interne.')
+  assert.equal(messageFromPlainBody('Not found'), 'Not found')
 })
 
 test('le message d’extraction ne publie pas et ne transporte pas le contexte', () => {

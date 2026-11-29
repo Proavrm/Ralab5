@@ -225,3 +225,20 @@ def test_unauthorized_and_confidential_access_are_refused():
         ensure_ftp(viewer, "view", "confidentiel")
     assert secret.value.status_code == 403
     ensure_ftp(validator, "view", "confidentiel")
+
+
+def test_domain_connection_accepts_the_native_placeholders(database_url, root):
+    from app.core.domain_connection import PostgresDomainConnection, translate_sql
+
+    translated, _ = translate_sql("SELECT pg_advisory_xact_lock(hashtext(%s)::bigint)")
+    assert translated == "SELECT pg_advisory_xact_lock(hashtext(%s)::bigint)"
+    like_sql, _ = translate_sql("SELECT id FROM interventions WHERE type_intervention LIKE '%note%'")
+    assert "LIKE '%%note%%'" in like_sql
+    with psycopg.connect(_native(database_url)) as raw:
+        connection = PostgresDomainConnection(raw, rollback_on_success=False, domain="core")
+        result = depot.complete_deposit(
+            connection, root, io.BytesIO(_pdf(b"domaine")), "fiche domaine.pdf", "marco@nge.fr", {},
+        )
+        raw.commit()
+    assert result["issue"] == "cree"
+    assert result["revision"]["nom_original"] == "fiche domaine.pdf"

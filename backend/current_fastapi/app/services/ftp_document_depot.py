@@ -33,6 +33,30 @@ class FtpStorageError(FtpDocumentError):
     pass
 
 
+def _mark(connection, name: str) -> None:
+    marker = getattr(connection, "savepoint", None)
+    if marker is not None:
+        marker(name)
+        return
+    connection.execute(f"SAVEPOINT {name}")
+
+
+def _release(connection, name: str) -> None:
+    marker = getattr(connection, "release_savepoint", None)
+    if marker is not None:
+        marker(name)
+        return
+    connection.execute(f"RELEASE SAVEPOINT {name}")
+
+
+def _rollback_mark(connection, name: str) -> None:
+    marker = getattr(connection, "rollback_savepoint", None)
+    if marker is not None:
+        marker(name)
+        return
+    connection.execute(f"ROLLBACK TO SAVEPOINT {name}")
+
+
 def storage_root() -> Path:
     override = os.environ.get("RALAB_FTP_STORAGE", "").strip()
     if override:
@@ -401,7 +425,7 @@ def register(connection, stored: dict, author: str, metadata: dict | None = None
         if found is None:
             raise FtpDocumentError("Document introuvable.")
         issue = "revision"
-    connection.execute("SAVEPOINT ftp_depot")
+    _mark(connection, "ftp_depot")
     try:
         if root is not None:
             claim_part(root, digest, stored.get("temporaire") or "")
@@ -462,9 +486,9 @@ def register(connection, stored: dict, author: str, metadata: dict | None = None
             """,
             (int(revision_id), author, stored["nom_original"]),
         )
-        connection.execute("RELEASE SAVEPOINT ftp_depot")
+        _release(connection, "ftp_depot")
     except Exception as exc:
-        connection.execute("ROLLBACK TO SAVEPOINT ftp_depot")
+        _rollback_mark(connection, "ftp_depot")
         if not _unique(exc):
             raise
         raced = connection.execute(
@@ -489,8 +513,11 @@ def complete_deposit(connection, root: Path, stream, filename: str, author: str,
         result = register(connection, stored, author, metadata, root)
         connection.commit()
     except Exception:
-        connection.rollback()
-        discard_unreferenced(connection, root, stored["empreinte_sha256"], stored.get("temporaire") or "")
+        try:
+            connection.rollback()
+            discard_unreferenced(connection, root, stored["empreinte_sha256"], stored.get("temporaire") or "")
+        except Exception:
+            pass
         raise
     if result.get("issue") == "connu":
         final = absolute_original(root, stored["stockage_chemin"])
