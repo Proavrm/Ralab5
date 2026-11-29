@@ -2400,6 +2400,11 @@ CREATE TABLE IF NOT EXISTS "security"."user_profile_details" (
     "signature_scale_percent" BIGINT NOT NULL DEFAULT 100,
     "signature_offset_x" BIGINT NOT NULL DEFAULT 0,
     "signature_offset_y" BIGINT NOT NULL DEFAULT 0,
+    "signature_pin_hash" TEXT,
+    "signature_pin_salt" TEXT,
+    "signature_pin_failed_count" INTEGER NOT NULL DEFAULT 0,
+    "signature_pin_locked_until" TEXT,
+    "signature_pin_set_at" TEXT,
     PRIMARY KEY ("user_email")
 );
 CREATE TABLE IF NOT EXISTS "security"."users" (

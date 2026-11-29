@@ -89,6 +89,16 @@ class SecurityRepository:
         from app.core.db_engine import selected_engine
 
         if selected_engine() == "postgres":
+            for column, declaration in (
+                ("signature_pin_hash", "TEXT"),
+                ("signature_pin_salt", "TEXT"),
+                ("signature_pin_failed_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("signature_pin_locked_until", "TEXT"),
+                ("signature_pin_set_at", "TEXT"),
+            ):
+                connection.execute(
+                    f"ALTER TABLE user_profile_details ADD COLUMN IF NOT EXISTS {column} {declaration}"
+                )
             connection.executemany(
                 """
                 INSERT OR IGNORE INTO employment_levels (employment_level_code, label, sort_order)
@@ -161,6 +171,10 @@ class SecurityRepository:
             "signature_role_title",
             "signature_image_data",
             "signature_notes",
+            "signature_pin_hash",
+            "signature_pin_salt",
+            "signature_pin_locked_until",
+            "signature_pin_set_at",
         ):
             if column_name not in profile_columns:
                 connection.execute(f"ALTER TABLE user_profile_details ADD COLUMN {column_name} TEXT")
@@ -168,6 +182,7 @@ class SecurityRepository:
             "signature_scale_percent": "INTEGER NOT NULL DEFAULT 100",
             "signature_offset_x": "INTEGER NOT NULL DEFAULT 0",
             "signature_offset_y": "INTEGER NOT NULL DEFAULT 0",
+            "signature_pin_failed_count": "INTEGER NOT NULL DEFAULT 0",
         }
         for column_name, ddl_tail in numeric_profile_columns.items():
             if column_name not in profile_columns:
@@ -934,4 +949,44 @@ class SecurityRepository:
                 query,
                 (1 if is_active else 0, service_code.strip()),
             )
+            connection.commit()
+
+    def read_signature_pin(self, email: str) -> sqlite3.Row | None:
+        query = """
+            SELECT signature_pin_hash, signature_pin_salt, signature_pin_failed_count, signature_pin_locked_until
+            FROM user_profile_details
+            WHERE lower(user_email) = lower(?)
+            LIMIT 1
+        """
+        with self._connect() as connection:
+            return connection.execute(query, (email.strip().lower(),)).fetchone()
+
+    def store_signature_pin(self, email: str, salt_hex: str, digest_hex: str, set_at: str) -> None:
+        normalized = email.strip().lower()
+        query = """
+            INSERT INTO user_profile_details (
+                user_email, signature_pin_hash, signature_pin_salt,
+                signature_pin_failed_count, signature_pin_locked_until, signature_pin_set_at,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, 0, NULL, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ON CONFLICT(user_email) DO UPDATE SET
+                signature_pin_hash = excluded.signature_pin_hash,
+                signature_pin_salt = excluded.signature_pin_salt,
+                signature_pin_failed_count = 0,
+                signature_pin_locked_until = NULL,
+                signature_pin_set_at = excluded.signature_pin_set_at,
+                updated_at = CURRENT_TIMESTAMP
+        """
+        with self._connect() as connection:
+            connection.execute(query, (normalized, digest_hex, salt_hex, set_at))
+            connection.commit()
+
+    def register_signature_pin_failure(self, email: str, failures: int, locked_until: str | None) -> None:
+        query = """
+            UPDATE user_profile_details
+            SET signature_pin_failed_count = ?, signature_pin_locked_until = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE lower(user_email) = lower(?)
+        """
+        with self._connect() as connection:
+            connection.execute(query, (int(failures), locked_until, email.strip().lower()))
             connection.commit()

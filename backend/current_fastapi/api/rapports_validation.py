@@ -13,6 +13,8 @@ from api.auth import authorizations_for_user, get_current_user
 from app.core.database import get_db_path
 from app.services.dossier_emails_service import collect_dossier_emails
 from app.services.essai_codes_catalog import LABO_ESSAI_TYPES, TERRAIN_ESSAI_TEMPLATES
+from app.repositories.security_repository import SecurityRepository
+from app.services.document_signature_flow import designate_redacteur, sign_document
 from app.services.essai_lifecycle import (
     KIND_ESSAI,
     KIND_FEUILLE,
@@ -933,6 +935,7 @@ class UpdateStatusBody(BaseModel):
     comment: str | None = None
     user: str | None = None
     correction_reasons: list[str] | None = None
+    presentation_model: str | None = None
 
 
 def _actor(current: dict[str, Any], body_user: str = "") -> tuple[str, str]:
@@ -975,6 +978,7 @@ def update_report_status(report_id: str, body: UpdateStatusBody, current=Depends
             actor_label=label,
             comment=_clean(body.comment),
             reason_codes=list(body.correction_reasons or []),
+            presentation_model=_clean(body.presentation_model),
             resolved=authorizations_for_user(current),
         )
     result.update({
@@ -1047,6 +1051,107 @@ def issue_report(report_id: str, body: CommentBody, current=Depends(get_current_
         )
     result.update({"ok": True, "persisted": True, "report_id": _clean(report_id)})
     return result
+
+
+class SignatureBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    responsibility: str
+    pin: str
+    identity_email: str
+
+
+class RedacteurBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    email: str
+
+
+def _session_signer(current: dict) -> tuple[str, str, str, dict]:
+    email = _clean(current.get("sub")).lower()
+    user = SecurityRepository().get_user_by_email(email) if email else None
+    if not user:
+        raise HTTPException(status_code=401, detail="Session sans identité officielle.")
+    resolved = authorizations_for_user(current)
+    return email, _clean(user["display_name"]), _clean(user["service_code"]), resolved
+
+
+@router.get("/{report_id}/signataires")
+def list_report_signers(report_id: str, current=Depends(get_current_user)):
+    kind, subject_id = _require_subject(report_id)
+    _email, _label, _service, resolved = _session_signer(current)
+    repo = SecurityRepository()
+    with _conn() as conn:
+        from app.services.document_signature_flow import document_lab_code
+        from app.services.document_signatures import signer_in_scope
+        from app.services.essai_lifecycle import load_subject
+
+        row = load_subject(conn, kind, subject_id)
+        lab = document_lab_code(conn, kind, row)
+    if not signer_in_scope(_clean(resolved.get("scope_code")), _service, lab, full_control=bool(resolved.get("full_control"))):
+        raise HTTPException(status_code=403, detail="Ce document est hors de votre périmètre.")
+    people = []
+    for user in repo.list_active_users():
+        if not int(user["is_active"] or 0):
+            continue
+        candidate = authorizations_for_user({"sub": _clean(user["email"])})
+        if signer_in_scope(_clean(candidate.get("scope_code")), _clean(user["service_code"]), lab, full_control=bool(candidate.get("full_control"))):
+            people.append({"email": _clean(user["email"]), "display_name": _clean(user["display_name"])})
+    return {"signataires": people}
+
+
+@router.post("/{report_id}/signatures")
+def sign_report(report_id: str, body: SignatureBody, current=Depends(get_current_user)):
+    if _clean(body.identity_email).lower() != _clean(current.get("sub")).lower():
+        raise HTTPException(status_code=403, detail="La signature ne peut pas être faite au nom d'un autre utilisateur.")
+    kind, subject_id = _require_subject(report_id)
+    email, label, service_code, resolved = _session_signer(current)
+    with _conn() as conn:
+        result = sign_document(
+            conn,
+            kind,
+            subject_id,
+            responsibility=_clean(body.responsibility),
+            actor_email=email,
+            actor_label=label,
+            service_code=service_code,
+            scope_code=_clean(resolved.get("scope_code")),
+            full_control=bool(resolved.get("full_control")),
+            pin=body.pin,
+            resolved=resolved,
+        )
+    result.update({"ok": True, "persisted": True, "report_id": _clean(report_id)})
+    return result
+
+
+@router.put("/{report_id}/redacteur")
+def assign_report_redacteur(report_id: str, body: RedacteurBody, current=Depends(get_current_user)):
+    kind, subject_id = _require_subject(report_id)
+    email, _label, service_code, resolved = _session_signer(current)
+    chosen = SecurityRepository().get_user_by_email(_clean(body.email).lower())
+    if not chosen or not int(chosen["is_active"] or 0):
+        raise HTTPException(status_code=404, detail="Rédacteur introuvable.")
+    with _conn() as conn:
+        from app.services.document_signature_flow import document_lab_code
+        from app.services.document_signatures import signer_in_scope
+        from app.services.essai_lifecycle import load_subject
+
+        row = load_subject(conn, kind, subject_id)
+        lab = document_lab_code(conn, kind, row)
+        chosen_auth = authorizations_for_user({"sub": _clean(chosen["email"])})
+        if not signer_in_scope(_clean(chosen_auth.get("scope_code")), _clean(chosen["service_code"]), lab, full_control=bool(chosen_auth.get("full_control"))):
+            raise HTTPException(status_code=403, detail="Ce rédacteur est hors du périmètre du document.")
+        if not signer_in_scope(_clean(resolved.get("scope_code")), service_code, lab, full_control=bool(resolved.get("full_control"))):
+            raise HTTPException(status_code=403, detail="Ce document est hors de votre périmètre.")
+        from app.services.essai_lifecycle import assert_lifecycle_permission
+        assert_lifecycle_permission(resolved, kind, "submit")
+        redacteur = designate_redacteur(
+            conn,
+            kind,
+            subject_id,
+            actor_email=email,
+            redacteur_email=_clean(chosen["email"]),
+            redacteur_name=_clean(chosen["display_name"]),
+        )
+    return {"ok": True, "redacteur": redacteur}
 
 
 @router.get("/{report_id}/revisions")

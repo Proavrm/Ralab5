@@ -743,13 +743,14 @@ def _insert_event(
     new_revision_id: int | None,
     working_revision: int | None,
     details: dict[str, Any] | None = None,
-) -> None:
-    conn.execute(
+) -> int:
+    inserted = conn.execute(
         """
         INSERT INTO essai_events (
             subject_kind, subject_id, event_type, from_status, to_status, reason, reason_codes_json,
             actor_email, actor_label, previous_revision_id, new_revision_id, working_revision, details, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?)
+        RETURNING id
         """,
         (
             kind,
@@ -767,7 +768,9 @@ def _insert_event(
             _json_dump(details or {}),
             _now(),
         ),
-    )
+    ).fetchone()
+    created = _as_dict(inserted)
+    return int(created.get("id") or 0)
 
 
 def record_preparation_change(
@@ -833,7 +836,7 @@ def _insert_revision(
     validated_at = _now()
     report_meta = {
         "status": status,
-        "template": _clean((snapshot.get("payload") or {}).get("model_version") if isinstance(snapshot.get("payload"), dict) else ""),
+        "template": _clean(snapshot.get("presentation_model")) or _clean((snapshot.get("payload") or {}).get("model_version") if isinstance(snapshot.get("payload"), dict) else ""),
         "archived_pdf": False,
         "document_id": None,
     }
@@ -891,6 +894,15 @@ def _insert_revision(
     return created
 
 
+def normalize_presentation_model(value: object) -> str:
+    token = _clean(value).lower().replace(" ", "").replace("-", "").replace("_", "")
+    if token == "concept03":
+        return "concept03"
+    if token in {"actuel", "current"}:
+        return "actuel"
+    return ""
+
+
 def validate_subject(
     conn: Any,
     kind: str,
@@ -900,6 +912,7 @@ def validate_subject(
     actor_label: str,
     comment: str = "",
     to_status: str = STATUS_VALIDE,
+    presentation_model: str = "",
 ) -> dict[str, Any]:
     if to_status not in {STATUS_VALIDE, STATUS_EMIS}:
         to_status = STATUS_VALIDE
@@ -908,6 +921,12 @@ def validate_subject(
     if is_locked_status(from_status) and from_status == to_status:
         raise HTTPException(status_code=409, detail="Cet essai est déjà validé.")
     snapshot = build_snapshot(conn, kind, row)
+    model = normalize_presentation_model(presentation_model)
+    if model:
+        context = dict(snapshot.get("context") or {})
+        context["presentation_model"] = model
+        snapshot["context"] = context
+        snapshot["presentation_model"] = model
     payload = _sync_payload_status(_payload_from_row(kind, row), to_status, comment=comment)
     _append_json_history(payload, actor=actor_label, action="technical_validation", status=to_status, comment=comment, reasons=None)
     parent_id = row.get("current_immutable_revision_id")
@@ -1529,6 +1548,7 @@ def apply_transition(
     actor_label: str,
     comment: str,
     reason_codes: list[str] | None,
+    presentation_model: str = "",
     resolved: dict[str, Any] | None,
 ) -> dict[str, Any]:
     wanted_action = _clean(action).lower()
@@ -1538,7 +1558,8 @@ def apply_transition(
     if wanted_action in {"technical_validation", "validate"} or next_status == STATUS_VALIDE:
         assert_lifecycle_permission(resolved, kind, "validate")
         result = validate_subject(
-            conn, kind, subject_id, actor_email=actor_email, actor_label=actor_label, comment=comment, to_status=STATUS_VALIDE
+            conn, kind, subject_id, actor_email=actor_email, actor_label=actor_label, comment=comment, to_status=STATUS_VALIDE,
+            presentation_model=presentation_model,
         )
         result["action"] = "validate"
         return result

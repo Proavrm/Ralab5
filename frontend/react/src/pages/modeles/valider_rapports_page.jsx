@@ -5,7 +5,7 @@ import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/hooks/useAuth";
 import { buildEssaiTarget, isCorrectionRequested } from "@/lib/essaiValidation";
-import { rapportsValidationApi } from "@/services/api";
+import { authApi, rapportsValidationApi } from "@/services/api";
 import { isTechnicallyApprovedStatus } from "@/lib/rapportOfficialActions";
 
 const VALIDATION_PREVIEW_IFRAME_ID = "vrp-report-preview-frame";
@@ -1007,12 +1007,23 @@ function CorrectionRequestModal({ open, onClose, onSubmit, loading, reportId }) 
     );
 }
 
-function TechnicalValidationModal({ open, onClose, onConfirm, loading, reportId, comment = "" }) {
+function TechnicalValidationModal({ open, onClose, onConfirm, loading, reportId, comment = "", signerName = "" }) {
     const reportRef = String(reportId || "").trim();
+    const [pin, setPin] = useState("");
+    const [image, setImage] = useState("");
+
+    useEffect(() => {
+        if (!open) return undefined;
+        let cancelled = false;
+        authApi.signaturePin()
+            .then((response) => { if (!cancelled) setImage(response?.signature_image_data || ""); })
+            .catch(() => { if (!cancelled) setImage(""); });
+        return () => { cancelled = true; };
+    }, [open]);
 
     function handleConfirm() {
-        if (loading) return;
-        onConfirm();
+        if (loading || !pin.trim()) return;
+        onConfirm(pin.trim());
     }
 
     return (
@@ -1024,8 +1035,13 @@ function TechnicalValidationModal({ open, onClose, onConfirm, loading, reportId,
                     . Cette action verrouille l&apos;essai et crée une version immuable.
                 </p>
                 <p className="vrp-small-muted">
-                    Ceci n&apos;est pas un déverrouillage ni une demande de correction. L&apos;émission du rapport reste une étape séparée.
+                    Signataire : {signerName || "session en cours"}. Responsabilité : validation technique. Cette signature porte sur l&apos;intégralité du rapport, pages d&apos;implantation comprises. L&apos;émission reste une étape séparée. Le visa graphique n&apos;est pas une signature électronique qualifiée.
                 </p>
+                {image ? <img alt="" src={image} className="max-h-16 max-w-[220px] object-contain" /> : null}
+                <label className="block text-sm">
+                    Code PIN
+                    <input type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={(event) => setPin(event.target.value)} className="mt-1 w-full rounded border px-2 py-1" />
+                </label>
                 {String(comment || "").trim() ? (
                     <p className="vrp-correction-target-copy" style={{ whiteSpace: "pre-wrap" }}>
                         {comment}
@@ -1035,8 +1051,8 @@ function TechnicalValidationModal({ open, onClose, onConfirm, loading, reportId,
                     <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>
                         Annuler
                     </Button>
-                    <Button type="button" onClick={handleConfirm} disabled={loading}>
-                        {loading ? "Envoi…" : "Confirmer la validation"}
+                    <Button type="button" onClick={handleConfirm} disabled={loading || !pin.trim()}>
+                        {loading ? "Envoi…" : "Confirmer et signer"}
                     </Button>
                 </div>
             </div>
@@ -1538,7 +1554,7 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                     onClick={onOpenValidationConfirm}
                 >
                     <Icon name="shield" size={18} />
-                    Valider techniquement
+                    Valider et signer
                 </button>
                 <button
                     type="button"
@@ -1797,11 +1813,15 @@ export default function ValiderRapportsPage() {
         const actorLabel = formatSessionUserLabel(sessionUser);
         const actionComment = String(options.comment ?? comment ?? "").trim();
 
+        const selectedModel = new URLSearchParams(window.location.search).get("modele")
+            || window.localStorage.getItem(`ralab5.reportModel.${selectedReport.uid || selectedReport.id}`)
+            || "";
         const payload = {
             action,
             status: nextStatus,
             comment: actionComment,
             report_id: selectedReport.uid || selectedReport.id,
+            presentation_model: selectedModel,
             user: actorLabel,
             ...(Array.isArray(options.correctionReasons) && options.correctionReasons.length
                 ? { correction_reasons: options.correctionReasons }
@@ -1813,7 +1833,13 @@ export default function ValiderRapportsPage() {
         setSuccessMessage("");
 
         try {
-            const response = await rapportsValidationApi.updateStatus(selectedReport.uid || selectedReport.id, payload);
+            const response = action === "technical_validation"
+                ? await rapportsValidationApi.sign(selectedReport.uid || selectedReport.id, {
+                    responsibility: "validation",
+                    pin: options.pin || "",
+                    identity_email: sessionUser?.email || "",
+                })
+                : await rapportsValidationApi.updateStatus(selectedReport.uid || selectedReport.id, payload);
 
             if (response?.persisted === false) {
                 setErrorMessage("La décision n’a pas pu être enregistrée en base. Vérifiez que l’API backend est démarrée.");
@@ -2132,10 +2158,11 @@ export default function ValiderRapportsPage() {
                         setValidationConfirmOpen(false);
                     }
                 }}
-                onConfirm={() => handleAction("technical_validation")}
+                onConfirm={(pin) => handleAction("technical_validation", { pin })}
                 loading={actionLoading}
                 reportId={selectedReport?.id || ""}
                 comment={comment}
+                signerName={formatSessionUserLabel(sessionUser)}
             />
 
             <IssueReportModal

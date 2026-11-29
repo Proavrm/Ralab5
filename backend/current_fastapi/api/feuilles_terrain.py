@@ -419,6 +419,7 @@ def _get_feuille_row(conn: sqlite3.Connection, uid: int) -> sqlite3.Row:
         """
         SELECT
             f.*, d.reference AS demande_reference,
+            d.labo_code AS labo_code,
             a.reference AS affaire_reference,
             a.chantier AS affaire_chantier,
             a.affaire_nge AS affaire_nge,
@@ -1067,6 +1068,11 @@ def get_feuille_terrain(uid: int):
     payload = dict(row)
     payload['uid'] = int(payload.pop('id'))
     payload['payload'] = _parse_payload(payload.pop('resultats_json', None))
+    if isinstance(payload['payload'], dict):
+        from app.services.document_signature_flow import attach_document_signatures
+        from app.services.essai_lifecycle import KIND_FEUILLE
+        with _connect() as signature_conn:
+            attach_document_signatures(signature_conn, KIND_FEUILLE, uid, payload['payload'])
     payload['rapports'] = [dict(item) | {'uid': int(item['id'])} for item in rapport_rows]
 
     prelevements = [dict(item) | {'uid': int(item['id'])} for item in prelevement_rows]
@@ -1369,6 +1375,10 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
         }
         if body.payload is not None:
             merged_payload = merge_lifecycle_payload_fields(body.payload, existing_payload)
+            if isinstance(merged_payload, dict):
+                merged_payload.pop('document_signatures', None)
+                if isinstance(existing_payload, dict) and 'redacteur' in existing_payload:
+                    merged_payload['redacteur'] = existing_payload.get('redacteur')
             if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
                 merged_payload = retain_pmt_preparation(existing_payload, merged_payload)
             feuille_values['resultats_json'] = _serialize_json(merged_payload)

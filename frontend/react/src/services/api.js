@@ -310,6 +310,8 @@ export const authApi = {
   presence: ()            => api.get('/auth/presence'),
   touchPresence: (actorToken) => request('POST', '/auth/presence', {}, presenceHeaders(actorToken)),
   clearPresence: (actorToken) => request('DELETE', '/auth/presence', null, presenceHeaders(actorToken)),
+  signaturePin: () => api.get('/auth/signature-pin'),
+  saveSignaturePin: (body) => api.post('/auth/signature-pin', body),
 }
 
 // ── Affaires ──────────────────────────────────────────────────────────────────
@@ -1154,6 +1156,12 @@ export const rapportsValidationApi = {
   list: (params = {}) => api.get('/rapports/validation?' + new URLSearchParams(params)),
   updateStatus: (reportId, body) =>
     api.post(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/status`, body),
+  sign: (reportId, body) =>
+    api.post(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/signatures`, body),
+  designateRedacteur: (reportId, body) =>
+    api.put(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/redacteur`, body),
+  signataires: (reportId) =>
+    api.get(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/signataires`),
   validate: (reportId, body) =>
     api.post(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/validate`, body),
   unlock: (reportId, body) =>

@@ -996,3 +996,34 @@ def me(current=Depends(get_current_user)):
 def logout():
     # JWT é stateless — o logout é feito apagando o token no browser
     return {"message": "Déconnecté. Supprimez le token côté client."}
+
+
+class SignaturePinBody(BaseModel):
+    identity_email: str
+    pin: str
+    pin_confirmation: str
+    current_pin: str | None = None
+    reset: bool = False
+
+
+@router.get("/signature-pin")
+def read_signature_pin_status(current=Depends(get_current_user)):
+    from app.services.document_signature_flow import pin_status
+
+    email = str(current.get("sub") or "").strip().lower()
+    return pin_status(email)
+
+
+@router.post("/signature-pin")
+def write_signature_pin(body: SignaturePinBody, current=Depends(get_current_user)):
+    from app.services.document_signature_flow import configure_signature_pin
+
+    email = str(current.get("sub") or "").strip().lower()
+    return configure_signature_pin(
+        email=email,
+        identity_email=body.identity_email,
+        pin=body.pin,
+        confirmation=body.pin_confirmation,
+        current_pin=body.current_pin or "",
+        reset=bool(body.reset),
+    )
