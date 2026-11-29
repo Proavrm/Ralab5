@@ -1,0 +1,564 @@
+"""Dépôt des originaux du référentiel FTP.
+
+Le nom fourni par l'utilisateur n'est jamais un chemin. L'empreinte SHA-256
+identifie le fichier. PostgreSQL et le disque se compensent explicitement :
+une transaction annulée ne retire pas un fichier à elle seule.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import uuid
+from datetime import date
+from pathlib import Path
+
+MAX_PDF_BYTES = 25 * 1024 * 1024
+RELATIVE_PREFIX = "referentiel/ftp"
+ORIGINALS = f"{RELATIVE_PREFIX}/originals"
+INCOMING = f"{RELATIVE_PREFIX}/incoming"
+ORIGINS = ("interne", "externe", "collaboration", "inconnue")
+CONFIDENTIALITY = ("interne", "restreint", "confidentiel")
+FORMATS = {
+    ".pdf": {"mime": "application/pdf", "magic": b"%PDF-", "marker": b"%%EOF"},
+}
+
+
+class FtpDocumentError(Exception):
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+class FtpStorageError(FtpDocumentError):
+    pass
+
+
+def storage_root() -> Path:
+    override = os.environ.get("RALAB_FTP_STORAGE", "").strip()
+    if override:
+        return Path(override)
+    return Path(__file__).resolve().parents[4] / "storage"
+
+
+def relative_original(digest: str) -> str:
+    return f"{ORIGINALS}/{digest[:2]}/{digest}.pdf"
+
+
+def _parts(relative: str) -> tuple[str, ...]:
+    text = str(relative or "").replace("\\", "/").strip()
+    if not text or text.startswith("/") or ":" in text:
+        raise FtpDocumentError("Chemin de stockage invalide.")
+    parts = Path(text).parts
+    if any(part in {"", ".", ".."} for part in parts):
+        raise FtpDocumentError("Chemin de stockage invalide.")
+    return parts
+
+
+def absolute_original(root: Path, relative: str) -> Path:
+    parts = _parts(relative)
+    if len(parts) < 5 or "/".join(parts[:3]) != ORIGINALS:
+        raise FtpDocumentError("Chemin de stockage invalide.")
+    base = (Path(root) / ORIGINALS).resolve()
+    candidate = (Path(root).joinpath(*parts)).resolve()
+    if candidate != base and base not in candidate.parents:
+        raise FtpDocumentError("Chemin de stockage invalide.")
+    return candidate
+
+
+def _incoming(root: Path, name: str) -> Path:
+    folder = Path(root) / INCOMING
+    folder.mkdir(parents=True, exist_ok=True)
+    candidate = (folder / name).resolve()
+    if folder.resolve() not in candidate.parents:
+        raise FtpDocumentError("Chemin de stockage invalide.")
+    return candidate
+
+
+def _original_name(filename: str) -> tuple[str, str]:
+    name = Path(str(filename or "")).name.replace("\x00", "").strip()
+    if not name or name in {".", ".."}:
+        raise FtpDocumentError("Nom de fichier absent.")
+    suffix = Path(name).suffix.lower()
+    if suffix not in FORMATS:
+        raise FtpDocumentError("Format non autorisé. Déposez un PDF.")
+    return name[:240], suffix
+
+
+def spool(root: Path, stream, filename: str) -> dict:
+    original, suffix = _original_name(filename)
+    spec = FORMATS[suffix]
+    temporary = _incoming(root, f"{uuid.uuid4().hex}.upload")
+    hasher = hashlib.sha256()
+    size = 0
+    head = b""
+    tail = b""
+    marker_seen = False
+    try:
+        with temporary.open("wb") as handle:
+            while True:
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_PDF_BYTES:
+                    raise FtpDocumentError("Fichier trop volumineux (max 25 Mo).")
+                hasher.update(chunk)
+                handle.write(chunk)
+                if len(head) < len(spec["magic"]):
+                    head = (head + chunk)[: len(spec["magic"])]
+                tail = (tail + chunk)[-4096:]
+                if spec["marker"] in chunk or spec["marker"] in tail:
+                    marker_seen = True
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    if size == 0:
+        temporary.unlink(missing_ok=True)
+        raise FtpDocumentError("Fichier vide.")
+    if not head.startswith(spec["magic"]) or not marker_seen:
+        temporary.unlink(missing_ok=True)
+        raise FtpDocumentError("Fichier invalide ou endommagé.")
+    digest = hasher.hexdigest()
+    part = _incoming(root, f"{digest}.part")
+    os.replace(temporary, part)
+    return {
+        "nom_original": original,
+        "empreinte_sha256": digest,
+        "type_mime": spec["mime"],
+        "taille_octets": size,
+        "stockage_chemin": relative_original(digest),
+    }
+
+
+def place(root: Path, digest: str) -> Path:
+    final = absolute_original(root, relative_original(digest))
+    part = _incoming(root, f"{digest}.part")
+    if final.is_file():
+        part.unlink(missing_ok=True)
+        return final
+    if not part.is_file():
+        raise FtpDocumentError("Fichier original absent.")
+    final.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(part, final)
+    except OSError as exc:
+        raise FtpStorageError("Échec d'écriture physique.") from exc
+    return final
+
+
+def discard_unreferenced(connection, root: Path, digest: str) -> None:
+    row = connection.execute(
+        "SELECT 1 FROM referentiel.revision_documentaire WHERE empreinte_sha256 = %s",
+        (digest,),
+    ).fetchone()
+    if row is None:
+        _incoming(root, f"{digest}.part").unlink(missing_ok=True)
+
+
+def _unique(exc: Exception) -> bool:
+    state = getattr(exc, "sqlstate", None) or getattr(exc, "pgcode", None)
+    return state == "23505" or "empreinte_sha256" in str(exc)
+
+
+def _optional_text(value: str | None) -> str:
+    return str(value or "").strip()
+
+
+def _origine(value: str | None) -> str:
+    text = _optional_text(value) or "inconnue"
+    if text not in ORIGINS:
+        raise FtpDocumentError("Origine documentaire inconnue.")
+    return text
+
+
+def _confidentialite(value: str | None) -> str:
+    text = _optional_text(value) or "interne"
+    if text not in CONFIDENTIALITY:
+        raise FtpDocumentError("Confidentialité inconnue.")
+    return text
+
+
+def _date(value: str | None) -> date | None:
+    text = _optional_text(value)
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError as exc:
+        raise FtpDocumentError("Date d'émission invalide.") from exc
+
+
+def _snapshot(connection, revision_id: int) -> dict:
+    row = connection.execute(
+        """
+        SELECT d.id, d.titre, d.origine, d.confidentialite, d.diffusion, d.famille_id,
+               r.id, r.numero, r.indice_texte, r.nom_original, r.empreinte_sha256,
+               r.type_mime, r.taille_octets, r.depose_par, r.date_depot, r.date_emission,
+               r.stockage_chemin,
+               COALESCE((
+                   SELECT e.statut FROM referentiel.extraction e
+                   WHERE e.revision_id = r.id
+                   ORDER BY e.id DESC LIMIT 1
+               ), '')
+        FROM referentiel.revision_documentaire r
+        JOIN referentiel.document d ON d.id = r.document_id
+        WHERE r.id = %s
+        """,
+        (revision_id,),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Document introuvable.")
+    revisions = connection.execute(
+        """
+        SELECT id, numero, indice_texte, nom_original, empreinte_sha256, date_depot
+        FROM referentiel.revision_documentaire
+        WHERE document_id = %s
+        ORDER BY numero
+        """,
+        (row[0],),
+    ).fetchall()
+    events = connection.execute(
+        """
+        SELECT type_evenement, auteur, survenu_le, detail
+        FROM referentiel.evenement
+        WHERE revision_id = %s OR (
+            revision_id IN (SELECT id FROM referentiel.revision_documentaire WHERE document_id = %s)
+        )
+        ORDER BY survenu_le, id
+        """,
+        (revision_id, row[0]),
+    ).fetchall()
+    statut = row[17] or "recue"
+    return {
+        "document": {
+            "id": int(row[0]),
+            "titre": row[1],
+            "origine": row[2],
+            "confidentialite": row[3],
+            "diffusion": row[4],
+            "famille_id": None if row[5] is None else int(row[5]),
+        },
+        "revision": {
+            "id": int(row[6]),
+            "numero": int(row[7]),
+            "indice_texte": row[8],
+            "nom_original": row[9],
+            "empreinte_sha256": row[10],
+            "type_mime": row[11],
+            "taille_octets": int(row[12]),
+            "depose_par": row[13],
+            "date_depot": row[14].isoformat() if row[14] is not None else "",
+            "date_emission": row[15].isoformat() if row[15] is not None else "",
+        },
+        "statut": statut,
+        "reprise": statut == "recue",
+        "revisions": [
+            {
+                "id": int(item[0]),
+                "numero": int(item[1]),
+                "indice_texte": item[2],
+                "nom_original": item[3],
+                "empreinte_sha256": item[4],
+            }
+            for item in revisions
+        ],
+        "historique": [
+            {"type": item[0], "auteur": item[1], "survenu_le": item[2].isoformat(), "detail": item[3]}
+            for item in events
+        ],
+        "stockage_chemin": row[16],
+    }
+
+
+def _number(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise FtpDocumentError("Identifiant invalide.") from exc
+
+
+def _famille(connection, famille_id) -> int | None:
+    if famille_id in (None, "", 0, "0"):
+        return None
+    row = connection.execute(
+        "SELECT id FROM referentiel.famille WHERE id = %s",
+        (_number(famille_id),),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Famille inconnue dans le référentiel.")
+    return int(row[0])
+
+
+def _emitter(connection, revision_id: int, metadata: dict) -> None:
+    organisation = metadata.get("organisation_id")
+    laboratoire = metadata.get("laboratoire_id")
+    externe = metadata.get("laboratoire_externe_id")
+    chosen = [value for value in (organisation, laboratoire, externe) if value not in (None, "", 0, "0")]
+    if not chosen:
+        return
+    if len(chosen) != 1:
+        raise FtpDocumentError("Un seul émetteur peut être désigné.")
+    if organisation:
+        row = connection.execute(
+            "SELECT id FROM referentiel.organisation WHERE id = %s",
+            (_number(organisation),),
+        ).fetchone()
+        column = "organisation_id"
+    elif laboratoire:
+        row = connection.execute(
+            "SELECT id FROM core.laboratoires WHERE id = %s",
+            (_number(laboratoire),),
+        ).fetchone()
+        column = "laboratoire_id"
+    else:
+        row = connection.execute(
+            "SELECT id FROM referentiel.laboratoire_externe WHERE id = %s",
+            (_number(externe),),
+        ).fetchone()
+        column = "laboratoire_externe_id"
+    if row is None:
+        raise FtpDocumentError("Émetteur introuvable.")
+    connection.execute(
+        f"""
+        INSERT INTO referentiel.revision_emetteur
+            (revision_id, organisation_id, laboratoire_id, laboratoire_externe_id)
+        VALUES (%s, %s, %s, %s)
+        """,
+        (
+            revision_id,
+            int(row[0]) if column == "organisation_id" else None,
+            int(row[0]) if column == "laboratoire_id" else None,
+            int(row[0]) if column == "laboratoire_externe_id" else None,
+        ),
+    )
+
+
+def register(connection, stored: dict, author: str, metadata: dict | None = None) -> dict:
+    metadata = metadata or {}
+    author = _optional_text(author)
+    if not author:
+        raise FtpDocumentError("Auteur du dépôt absent.")
+    digest = stored["empreinte_sha256"]
+    connection.execute("SELECT pg_advisory_xact_lock(hashtext(%s)::bigint)", (digest,))
+    existing = connection.execute(
+        "SELECT id, nom_original FROM referentiel.revision_documentaire WHERE empreinte_sha256 = %s",
+        (digest,),
+    ).fetchone()
+    if existing is not None:
+        snapshot = _snapshot(connection, int(existing[0]))
+        same_name = existing[1] == stored["nom_original"]
+        connection.execute(
+            """
+            INSERT INTO referentiel.evenement (revision_id, type_evenement, auteur, detail)
+            VALUES (%s, 'reprise', %s, %s)
+            """,
+            (int(existing[0]), author, "Dépôt identique repris sans nouvelle copie."),
+        )
+        snapshot["issue"] = "connu"
+        snapshot["meme_nom"] = same_name
+        snapshot["fichier_present"] = False
+        return snapshot
+    requested = metadata.get("document_id")
+    issue = "cree"
+    if requested not in (None, "", 0, "0"):
+        found = connection.execute(
+            "SELECT id FROM referentiel.document WHERE id = %s",
+            (_number(requested),),
+        ).fetchone()
+        if found is None:
+            raise FtpDocumentError("Document introuvable.")
+        issue = "revision"
+    connection.execute("SAVEPOINT ftp_depot")
+    try:
+        if issue == "cree":
+            document_id = connection.execute(
+                """
+                INSERT INTO referentiel.document (titre, origine, confidentialite, diffusion, famille_id)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    _optional_text(metadata.get("titre")) or stored["nom_original"],
+                    _origine(metadata.get("origine")),
+                    _confidentialite(metadata.get("confidentialite")),
+                    _optional_text(metadata.get("diffusion")),
+                    _famille(connection, metadata.get("famille_id")),
+                ),
+            ).fetchone()[0]
+            numero = 1
+        else:
+            document_id = int(found[0])
+            numero = connection.execute(
+                "SELECT COALESCE(MAX(numero), 0) + 1 FROM referentiel.revision_documentaire WHERE document_id = %s",
+                (document_id,),
+            ).fetchone()[0]
+        revision_id = connection.execute(
+            """
+            INSERT INTO referentiel.revision_documentaire (
+                document_id, numero, date_emission, empreinte_sha256, stockage_chemin,
+                nom_original, type_mime, taille_octets, depose_par, indice_texte
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                int(document_id),
+                int(numero),
+                _date(metadata.get("date_emission")),
+                digest,
+                stored["stockage_chemin"],
+                stored["nom_original"],
+                stored["type_mime"],
+                int(stored["taille_octets"]),
+                author,
+                _optional_text(metadata.get("indice")),
+            ),
+        ).fetchone()[0]
+        connection.execute(
+            """
+            INSERT INTO referentiel.extraction (revision_id, statut) VALUES (%s, 'recue')
+            """,
+            (int(revision_id),),
+        )
+        _emitter(connection, int(revision_id), metadata)
+        connection.execute(
+            """
+            INSERT INTO referentiel.evenement (revision_id, type_evenement, auteur, detail)
+            VALUES (%s, 'depot', %s, %s)
+            """,
+            (int(revision_id), author, stored["nom_original"]),
+        )
+        connection.execute("RELEASE SAVEPOINT ftp_depot")
+    except Exception as exc:
+        connection.execute("ROLLBACK TO SAVEPOINT ftp_depot")
+        if not _unique(exc):
+            raise
+        raced = connection.execute(
+            "SELECT id FROM referentiel.revision_documentaire WHERE empreinte_sha256 = %s",
+            (digest,),
+        ).fetchone()
+        snapshot = _snapshot(connection, int(raced[0]))
+        snapshot["issue"] = "connu"
+        snapshot["meme_nom"] = False
+        snapshot["fichier_present"] = False
+        return snapshot
+    snapshot = _snapshot(connection, int(revision_id))
+    snapshot["issue"] = issue
+    snapshot["meme_nom"] = True
+    snapshot["fichier_present"] = False
+    return snapshot
+
+
+def complete_deposit(connection, root: Path, stream, filename: str, author: str, metadata: dict | None = None) -> dict:
+    stored = spool(root, stream, filename)
+    try:
+        result = register(connection, stored, author, metadata)
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        discard_unreferenced(connection, root, stored["empreinte_sha256"])
+        raise
+    try:
+        place(root, stored["empreinte_sha256"])
+        result["fichier_present"] = True
+    except FtpDocumentError:
+        result["fichier_present"] = False
+        raise
+    public = dict(result)
+    public.pop("stockage_chemin", None)
+    return public
+
+
+def read_original(connection, root: Path, revision_id: int) -> tuple[Path, dict]:
+    snapshot = _snapshot(connection, revision_id)
+    path = absolute_original(root, snapshot["stockage_chemin"])
+    if not path.is_file():
+        raise FtpDocumentError("Fichier original absent.")
+    public = dict(snapshot)
+    public.pop("stockage_chemin", None)
+    return path, public
+
+
+def list_documents(connection) -> list[dict]:
+    rows = connection.execute(
+        """
+        SELECT r.id
+        FROM referentiel.revision_documentaire r
+        JOIN (
+            SELECT document_id, MAX(numero) AS numero
+            FROM referentiel.revision_documentaire
+            GROUP BY document_id
+        ) AS latest ON latest.document_id = r.document_id AND latest.numero = r.numero
+        ORDER BY r.date_depot DESC, r.id DESC
+        """
+    ).fetchall()
+    items = []
+    for row in rows:
+        item = _snapshot(connection, int(row[0]))
+        item.pop("stockage_chemin", None)
+        items.append(item)
+    return items
+
+
+def document_detail(connection, document_id: int) -> dict:
+    row = connection.execute(
+        """
+        SELECT id FROM referentiel.revision_documentaire
+        WHERE document_id = %s
+        ORDER BY numero DESC LIMIT 1
+        """,
+        (document_id,),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Document introuvable.")
+    item = _snapshot(connection, int(row[0]))
+    item.pop("stockage_chemin", None)
+    return item
+
+
+def reconcile(connection, root: Path) -> dict:
+    referenced = {
+        row[0]
+        for row in connection.execute(
+            "SELECT stockage_chemin FROM referentiel.revision_documentaire"
+        ).fetchall()
+    }
+    originals = Path(root) / ORIGINALS
+    removed = []
+    if originals.exists():
+        for path in originals.rglob("*"):
+            if not path.is_file():
+                continue
+            relative = path.resolve().relative_to(Path(root).resolve()).as_posix()
+            if relative not in referenced:
+                path.unlink()
+                removed.append(relative)
+    missing = []
+    repaired = []
+    for relative in sorted(referenced):
+        try:
+            path = absolute_original(root, relative)
+        except FtpDocumentError:
+            missing.append(relative)
+            continue
+        if path.is_file():
+            continue
+        digest = path.stem
+        part = _incoming(root, f"{digest}.part")
+        if part.is_file():
+            place(root, digest)
+            repaired.append(relative)
+        else:
+            missing.append(relative)
+    incoming = Path(root) / INCOMING
+    if incoming.exists():
+        known = {
+            row[0]
+            for row in connection.execute(
+                "SELECT empreinte_sha256 FROM referentiel.revision_documentaire"
+            ).fetchall()
+        }
+        for path in incoming.glob("*.part"):
+            if path.stem not in known:
+                path.unlink()
+                removed.append(path.name)
+    return {"orphelins_retires": removed, "fichiers_absents": missing, "reprises": repaired}

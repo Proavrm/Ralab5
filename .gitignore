@@ -54,6 +54,7 @@ storage/exports/
 storage/qsse/
 storage/references/
 storage/qualite/
+storage/referentiel/
 
 # Duplicate / scratch filenames
 *Copie*
