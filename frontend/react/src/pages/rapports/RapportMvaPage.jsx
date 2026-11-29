@@ -6,6 +6,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { essaisApi } from "@/services/api";
 import { resolveReturnTo } from "@/lib/detailNavigation";
+import { consultedReportIsApproved } from "@/lib/rapportOfficialActions";
+import { requestOfficialReportPrint, useOfficialReportDistribution } from "@/lib/reportAutoPrint";
 import RapportRevisionBanner from "@/components/rapports/RapportRevisionBanner";
 import RapportHistoricalUnavailable from "@/components/rapports/RapportHistoricalUnavailable";
 import {
@@ -470,6 +472,12 @@ export default function RapportMvaPage() {
     const parameters = draft.parameters;
     const conclusion = draft.conclusion;
     const signature = draft.signature;
+    const distributionAllowed = consultedReportIsApproved({
+        historical: historicalState.historical,
+        revision: historicalState.revision,
+        status: draft?.lifecycle_status || draft?.rapport_status,
+    });
+    useOfficialReportDistribution(distributionAllowed);
     if (!loading && isMissingHistoricalRevision(historicalState)) {
         return (
             <RapportHistoricalUnavailable
@@ -495,7 +503,7 @@ export default function RapportMvaPage() {
                 </div>
                 <div className="mva-exact-toolbar-actions">
                     <button type="button" onClick={() => navigate(returnTo)}>Retour</button>
-                    <button type="button" onClick={() => window.print()}>Imprimer / PDF</button>
+                    <button type="button" onClick={() => requestOfficialReportPrint(() => window.print())} disabled={!distributionAllowed}>Imprimer / PDF</button>
                 </div>
             </div>
             ) : null}

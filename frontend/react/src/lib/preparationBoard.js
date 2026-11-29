@@ -1,12 +1,11 @@
 import { buildPathWithReturnTo } from '@/lib/detailNavigation'
 import { findNoteTechniqueIntervention, isNoteTechniqueIntervention } from '@/lib/noteTechniqueIntervention'
 import { DIRECT_ESSAI_TEMPLATE_BY_CODE } from '@/lib/directEssaiTemplates'
+import { essaisApi } from '@/services/api'
+import { buildDedicatedEssaiFeuillePath, isDedicatedEssaiFeuilleCode } from '@/lib/essaiFeuilleRoutes'
 import {
-  buildGenericTerrainEssaiOpenPath,
   buildTerrainFeuilleOpenPath,
   createTerrainFeuilleForIntervention,
-  isFeuilleTerrainEssaiCode,
-  isGenericTerrainEssaiCode,
 } from '@/lib/terrainFeuilleFromIntervention'
 
 function normalizeNonEmpty(value) {
@@ -108,59 +107,42 @@ export async function openEssaiCreation({
   const template = DIRECT_ESSAI_TEMPLATE_BY_CODE[code] || DIRECT_ESSAI_TEMPLATE_BY_CODE.GEN
 
   if (intervention?.uid) {
-    if (isFeuilleTerrainEssaiCode(code)) {
-      const { feuilleUid } = await createTerrainFeuilleForIntervention({
-        interventionId: Number(intervention.uid),
-        code,
-        label: template.label,
-        dateFeuille: intervention.date_intervention || '',
-        operateur: intervention.technicien || '',
+    if (isDedicatedEssaiFeuilleCode(code)) {
+      const created = await essaisApi.create({
+        intervention_id: Number(intervention.uid),
+        essai_code: template.code,
+        type_essai: template.typeEssai,
+        norme: template.norme || '',
+        statut: 'Programmé',
+        resultats: '{}',
       })
-      navigate(buildPathWithReturnTo(buildTerrainFeuilleOpenPath(feuilleUid, code), returnTo))
+      const openPath = buildDedicatedEssaiFeuillePath({ code, uid: created?.uid, isNew: false }) || `/essais/${created?.uid}`
+      navigate(buildPathWithReturnTo(openPath, returnTo))
       return
     }
 
-    if (isGenericTerrainEssaiCode(code)) {
-      navigate(buildPathWithReturnTo(
-        buildGenericTerrainEssaiOpenPath({
-          interventionId: Number(intervention.uid),
-          code,
-          interventionRef: intervention.reference || '',
-          demandeRef: demande.reference || '',
-          campagneRef: campaignLabel || intervention.campagne_reference || '',
-          site: demande.chantier || demande.site || '',
-          zone: preparation.zone_localisation || '',
-          operateur: intervention.technicien || '',
-          dateFeuille: intervention.date_intervention || '',
-          returnTo,
-        }),
-        returnTo,
-      ))
-      return
-    }
-
-    const params = new URLSearchParams({
-      intervention_id: String(intervention.uid),
-      essai_code: template.code,
-      type_essai: template.typeEssai,
+    const { feuilleUid } = await createTerrainFeuilleForIntervention({
+      interventionId: Number(intervention.uid),
+      code,
+      label: template.label,
+      dateFeuille: intervention.date_intervention || '',
+      operateur: intervention.technicien || '',
     })
-    if (intervention.reference) params.set('intervention_ref', intervention.reference)
-    if (demande.reference) params.set('demande_ref', demande.reference)
-    if (intervention.sujet || intervention.type_intervention) {
-      params.set('intervention_subject', intervention.sujet || intervention.type_intervention)
-    }
-    navigate(buildPathWithReturnTo(`/essais/new?${params.toString()}`, returnTo))
+    navigate(buildPathWithReturnTo(buildTerrainFeuilleOpenPath(feuilleUid, code), returnTo))
     return
   }
 
   if (echantillon?.uid) {
-    const params = new URLSearchParams({
-      echantillon_id: String(echantillon.uid),
+    const created = await essaisApi.create({
+      echantillon_id: Number(echantillon.uid),
       essai_code: template.code,
       type_essai: template.typeEssai,
       norme: template.norme || '',
+      statut: 'Programmé',
+      resultats: '{}',
     })
-    navigate(buildPathWithReturnTo(`/essais/new?${params.toString()}`, returnTo))
+    const openPath = buildDedicatedEssaiFeuillePath({ code, uid: created?.uid, isNew: false }) || `/essais/${created?.uid}`
+    navigate(buildPathWithReturnTo(openPath, returnTo))
     return
   }
 

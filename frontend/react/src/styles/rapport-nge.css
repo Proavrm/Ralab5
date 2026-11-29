@@ -282,9 +282,10 @@
     border-bottom: 1px solid var(--rapport-border);
 }
 
-/* Ferme le haut du premier cadre sous la ligne Laboratoire (pas de bordure sur la ligne labo elle-même) */
+/* Ferme le haut du premier cadre sous la ligne Laboratoire (pas de bordure sur la ligne labo elle-même). */
 .rapport-header + .rapport-section,
-.rapport-header + .rapport-annex-body > .rapport-section:first-child {
+.rapport-header + .rapport-annex-body > .rapport-section:first-child,
+.rapport-de-frame > .rapport-section:first-of-type {
     border-top: 1px solid var(--rapport-border);
 }
 
@@ -627,6 +628,20 @@
 
 .rapport-signature-visa {
     min-height: 18mm;
+}
+
+.rapport-signature-reserve {
+    display: flex;
+    justify-content: flex-end;
+    min-height: 34mm;
+    border-left: 1px solid var(--rapport-border);
+    border-right: 1px solid var(--rapport-border);
+    border-bottom: 1px solid var(--rapport-border);
+}
+
+.rapport-signature-reserve .rapport-signature-block {
+    width: 60mm;
+    border-left: 1px solid var(--rapport-border);
 }
 
 .rapport-document-footer {
@@ -1115,5 +1130,19 @@
         width: auto;
         padding: 0;
         background: #ffffff;
+    }
+
+    body.rapport-print-locked .rapport-page,
+    body.rapport-print-locked .rapport-print-frame,
+    body.rapport-print-locked .rapport-paper-frame {
+        display: none !important;
+    }
+
+    body.rapport-print-locked .rapport-page-shell::after {
+        content: "Impression et export PDF interdits : le rapport consulté n'est pas approuvé.";
+        display: block;
+        margin: 20mm;
+        font-family: "Century Gothic", "Trebuchet MS", Arial, Helvetica, sans-serif;
+        font-size: 14px;
     }
 }

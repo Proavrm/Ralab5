@@ -1,7 +1,7 @@
 """Ciclo de vida central dos ensaios: validação, bloqueio, versões e eventos.
 
-A cópia de trabalho permanece em core.essais / feuilles_terrain / pmt_essais /
-echantillons. As versões validadas são linhas imutáveis em core.essai_revisions.
+A cópia de trabalho permanece em core.essais / feuilles_terrain / echantillons.
+As versões validadas são linhas imutáveis em core.essai_revisions.
 """
 from __future__ import annotations
 
@@ -35,25 +35,22 @@ EDITABLE_STATUSES = frozenset({STATUS_BROUILLON, STATUS_A_VALIDER, CORRECTION_RE
 
 KIND_ESSAI = "essai"
 KIND_FEUILLE = "feuille"
-KIND_PMT = "pmt"
 KIND_TV = "tv"
-SUBJECT_KINDS = (KIND_ESSAI, KIND_FEUILLE, KIND_PMT, KIND_TV)
+SUBJECT_KINDS = (KIND_ESSAI, KIND_FEUILLE, KIND_TV)
 
 TV_ESSAI_CODES = frozenset({"ID", "TX", "PH", "MO", "CA"})
 FEUILLE_REPORT_CODES = frozenset({
-    "DE", "SC", "SO", "VC", "DF", "PL", "PLD", "FWD", "ADH", "ACO", "PA", "PER",
+    "DE", "SC", "SO", "VC", "DF", "PL", "PLD", "WES", "FWD", "PMT", "ADH", "ACO", "PA", "PER",
 })
 
 SUBJECT_TABLE = {
     KIND_ESSAI: "essais",
     KIND_FEUILLE: "feuilles_terrain",
-    KIND_PMT: "pmt_essais",
     KIND_TV: "echantillons",
 }
 SUBJECT_PAYLOAD_COLUMN = {
     KIND_ESSAI: "resultats",
     KIND_FEUILLE: "resultats_json",
-    KIND_PMT: "resultats_json",
     KIND_TV: "validation_json",
 }
 
@@ -295,7 +292,6 @@ def _backfill_lifecycle_status(conn: Any) -> None:
     specs = (
         (KIND_ESSAI, "essais", "resultats"),
         (KIND_FEUILLE, "feuilles_terrain", "resultats_json"),
-        (KIND_PMT, "pmt_essais", "resultats_json"),
         (KIND_TV, "echantillons", "validation_json"),
     )
     for kind, table, column in specs:
@@ -335,8 +331,6 @@ def parse_subject_ref(report_id: str) -> tuple[str, int] | None:
     code = prefix.strip().upper()
     if code == "ESSAI":
         return KIND_ESSAI, subject_id
-    if code == "PMT":
-        return KIND_PMT, subject_id
     if code == "TV":
         return KIND_TV, subject_id
     if code in FEUILLE_REPORT_CODES:
@@ -347,8 +341,6 @@ def parse_subject_ref(report_id: str) -> tuple[str, int] | None:
 def subject_ref(kind: str, subject_id: int, feuille_code: str = "") -> str:
     if kind == KIND_ESSAI:
         return f"ESSAI:{subject_id}"
-    if kind == KIND_PMT:
-        return f"PMT:{subject_id}"
     if kind == KIND_TV:
         return f"TV:{subject_id}"
     code = _clean(feuille_code).upper() or "SC"
@@ -356,7 +348,7 @@ def subject_ref(kind: str, subject_id: int, feuille_code: str = "") -> str:
 
 
 def permission_modules(kind: str) -> tuple[str, ...]:
-    if kind in {KIND_FEUILLE, KIND_PMT}:
+    if kind == KIND_FEUILLE:
         return ("laboratoire", "affaires_rst")
     return ("laboratoire",)
 
@@ -545,17 +537,6 @@ def _load_related_points(conn: Any, feuille_row: dict[str, Any]) -> list[dict[st
     return points
 
 
-def _load_pmt_points(conn: Any, pmt_id: int) -> list[dict[str, Any]]:
-    try:
-        rows = conn.execute(
-            "SELECT * FROM pmt_essais_points WHERE pmt_id = ? ORDER BY COALESCE(ordre, 0), id",
-            (int(pmt_id),),
-        ).fetchall()
-    except Exception:
-        return []
-    return [_as_dict(row) for row in rows]
-
-
 def _load_tv_essais(conn: Any, echantillon_id: int) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT * FROM essais WHERE echantillon_id = ? AND UPPER(COALESCE(essai_code, '')) IN ('ID','TX','PH','MO','CA') ORDER BY id",
@@ -608,7 +589,7 @@ def _load_context(conn: Any, kind: str, row: dict[str, Any]) -> dict[str, Any]:
             (int(row["id"]),),
         ).fetchone()
         return _as_dict(linked)
-    if kind in {KIND_FEUILLE, KIND_PMT}:
+    if kind == KIND_FEUILLE:
         table = SUBJECT_TABLE[kind]
         id_col = "ft" if kind == KIND_FEUILLE else "p"
         linked = conn.execute(
@@ -656,8 +637,6 @@ def build_snapshot(conn: Any, kind: str, row: dict[str, Any]) -> dict[str, Any]:
     related: dict[str, Any] = {}
     if kind == KIND_FEUILLE:
         related["points"] = _load_related_points(conn, row)
-    elif kind == KIND_PMT:
-        related["points"] = _load_pmt_points(conn, int(row["id"]))
     elif kind == KIND_TV:
         related["essais"] = _load_tv_essais(conn, int(row["id"]))
     live = {key: value for key, value in row.items() if key not in {"content"}}
@@ -742,8 +721,6 @@ def _write_live_status(
         values["validated_by"] = validated_by
     if bump_generation and "write_generation" in columns:
         values["write_generation"] = int(row.get("write_generation") or 1) + 1
-    if kind == KIND_PMT and "statut" in columns and status in LOCKED_STATUSES | {CORRECTION_REQUESTED_STATUS, STATUS_A_VALIDER}:
-        values["statut"] = status
     if not values:
         return
     clause = ", ".join(f"{key} = ?" for key in values)
@@ -790,6 +767,42 @@ def _insert_event(
             _json_dump(details or {}),
             _now(),
         ),
+    )
+
+
+def record_preparation_change(
+    conn: Any,
+    *,
+    kind: str,
+    subject_id: int,
+    status: str,
+    actor_email: str,
+    actor_label: str,
+    changes: list[dict[str, Any]],
+    motif: str = "",
+    event_type: str = "preparation_modifiee",
+    ecarts: list[dict[str, Any]] | None = None,
+) -> None:
+    details: dict[str, Any] = {"changes": changes}
+    if motif:
+        details["motif"] = motif
+    if ecarts:
+        details["ecarts"] = ecarts
+    _insert_event(
+        conn,
+        kind=kind,
+        subject_id=int(subject_id),
+        event_type=event_type,
+        from_status=status,
+        to_status=status,
+        reason=motif or "Modification de la préparation",
+        reason_codes=["preparation", "coherence"] if motif else ["preparation"],
+        actor_email=actor_email,
+        actor_label=actor_label,
+        previous_revision_id=None,
+        new_revision_id=None,
+        working_revision=None,
+        details=details,
     )
 
 

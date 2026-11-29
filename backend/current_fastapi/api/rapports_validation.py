@@ -16,7 +16,6 @@ from app.services.essai_codes_catalog import LABO_ESSAI_TYPES, TERRAIN_ESSAI_TEM
 from app.services.essai_lifecycle import (
     KIND_ESSAI,
     KIND_FEUILLE,
-    KIND_PMT,
     KIND_TV,
     apply_transition,
     assert_lifecycle_permission,
@@ -35,7 +34,7 @@ DB_PATH = get_db_path()
 
 # Feuilles terrain avec rapport imprimable (file validation unifiée).
 VALIDATED_FEUILLE_CODES = (
-    "DE", "SC", "SO", "VC", "DF", "PL", "PLD", "FWD", "ADH", "ACO", "PA", "PER",
+    "DE", "SC", "SO", "VC", "DF", "PL", "PLD", "WES", "FWD", "PMT", "ADH", "ACO", "PA", "PER",
 )
 VALIDATED_FEUILLE_CODES_SQL = ", ".join(f"'{code}'" for code in VALIDATED_FEUILLE_CODES)
 
@@ -48,7 +47,7 @@ _REPORTABLE_ESSAI_CODES = tuple(
                 entry["code"]
                 for entry in TERRAIN_ESSAI_TEMPLATES
                 if entry["code"]
-                not in {"GEN", "PMT", "SC", "SO", "DE"}  # PMT/SC/SO/DE ont leur propre source
+                not in {"GEN", "PMT", "SC", "SO", "DE"}  # ces méthodes sont des feuilles
             ),
         }
     )
@@ -127,8 +126,6 @@ def _item_search_keys(item: dict[str, Any]) -> set[str]:
             keys.add(f"{kind.upper()}:{subject_id}")
             if kind == KIND_ESSAI:
                 keys.add(f"ESSAI:{subject_id}")
-            elif kind == KIND_PMT:
-                keys.add(f"PMT:{subject_id}")
             elif kind == KIND_TV:
                 keys.add(f"TV:{subject_id}")
             elif kind == KIND_FEUILLE:
@@ -152,13 +149,11 @@ def _item_matches_search(item: dict[str, Any], search: str) -> bool:
         return False
     item_type = _clean(item.get("type")).upper()
     if kind == KIND_ESSAI:
-        return item_type not in {"SC", "DE", "PL", "PMT", "TV", "VC", "SO", "PLD", "DF", "FWD"}
-    if kind == KIND_PMT:
-        return item_type == "PMT"
+        return item_type not in {"SC", "DE", "PL", "PMT", "TV", "VC", "SO", "PLD", "WES", "DF", "FWD"}
     if kind == KIND_TV:
         return item_type == "TV"
     if kind == KIND_FEUILLE:
-        return item_type in {"SC", "DE", "PL", "VC", "SO", "PLD", "DF", "FWD"}
+        return item_type in {"SC", "DE", "PL", "PMT", "VC", "SO", "PLD", "WES", "DF", "FWD"}
     return uid.endswith(f":{subject_id}")
 
 
@@ -247,40 +242,6 @@ def _persist_feuille_validation(conn: sqlite3.Connection, feuille_id: int, body:
         WHERE id = ?
         """,
         (json.dumps(payload, ensure_ascii=False), feuille_id),
-    )
-    return True
-
-
-def _persist_pmt_validation(conn: sqlite3.Connection, pmt_id: int, body: "UpdateStatusBody", next_status: str) -> bool:
-    row = conn.execute(
-        "SELECT resultats_json, statut FROM pmt_essais WHERE id = ?",
-        (pmt_id,),
-    ).fetchone()
-    if not row:
-        return False
-
-    payload = _parse_json_dict(row["resultats_json"])
-    payload["rapport_status"] = next_status
-    payload["validation_status"] = next_status
-    payload["report_status"] = next_status
-
-    comment = _clean(body.comment)
-    if comment:
-        payload["validation_comment"] = comment
-
-    if body.correction_reasons:
-        payload["correction_reasons"] = list(body.correction_reasons)
-        payload["last_correction_at"] = datetime.now(timezone.utc).isoformat()
-
-    _append_validation_history(payload, body, next_status)
-
-    conn.execute(
-        """
-        UPDATE pmt_essais
-        SET statut = ?, resultats_json = ?, updated_at = datetime('now')
-        WHERE id = ?
-        """,
-        (next_status, json.dumps(payload, ensure_ascii=False), pmt_id),
     )
     return True
 
@@ -947,101 +908,6 @@ def list_validation_reports(
                     "technician_replied_at": terrain_validation.get("technician_replied_at"),
                     "technician_replied_by": terrain_validation.get("technician_replied_by"),
                     "history": terrain_validation["history"],
-                }
-            )
-
-        if search:
-            pmt_rows = conn.execute(
-                """
-                SELECT
-                    p.id,
-                    p.reference,
-                    p.statut,
-                    p.lifecycle_status,
-                    p.resultats_json,
-                    p.demande_id,
-                    p.intervention_id,
-                    p.created_at,
-                    p.updated_at,
-                    d.reference AS demande_reference,
-                    a.reference AS affaire_reference,
-                    a.client AS affaire_client,
-                    COALESCE(i.sujet, i.type_intervention, '') AS intervention_label
-                FROM pmt_essais p
-                LEFT JOIN demandes d ON d.id = p.demande_id
-                LEFT JOIN affaires_rst a ON a.id = d.affaire_rst_id
-                LEFT JOIN interventions i ON i.id = p.intervention_id
-                WHERE (
-                        UPPER(COALESCE(p.reference, '')) LIKE ?
-                     OR CAST(p.id AS TEXT) = ?
-                     OR UPPER('PMT:' || CAST(p.id AS TEXT)) = ?
-                     OR UPPER('PMT-' || CAST(p.id AS TEXT)) = ?
-                  )
-                ORDER BY p.updated_at DESC, p.id DESC
-                LIMIT ?
-                """,
-                (search_like, search, search, search, int(limit)),
-            ).fetchall()
-        else:
-            pmt_rows = conn.execute(
-                """
-                SELECT
-                    p.id,
-                    p.reference,
-                    p.statut,
-                    p.lifecycle_status,
-                    p.resultats_json,
-                    p.demande_id,
-                    p.intervention_id,
-                    p.created_at,
-                    p.updated_at,
-                    d.reference AS demande_reference,
-                    a.reference AS affaire_reference,
-                    a.client AS affaire_client,
-                    COALESCE(i.sujet, i.type_intervention, '') AS intervention_label
-                FROM pmt_essais p
-                LEFT JOIN demandes d ON d.id = p.demande_id
-                LEFT JOIN affaires_rst a ON a.id = d.affaire_rst_id
-                LEFT JOIN interventions i ON i.id = p.intervention_id
-                ORDER BY p.updated_at DESC, p.id DESC
-                LIMIT ?
-                """,
-                (int(limit),),
-            ).fetchall()
-
-        for row in pmt_rows:
-            ref = _clean(row["reference"])
-            pmt_id = int(row["id"])
-            pmt_payload = _parse_json_dict(row["resultats_json"])
-            pmt_validation = _validation_fields_from_payload(pmt_payload, _clean(row["statut"]))
-            items.append(
-                {
-                    "id": ref or f"PMT-{pmt_id}",
-                    "uid": f"PMT:{pmt_id}",
-                    "type": "PMT",
-                    "title": "Rapport PMT",
-                    "status": _row_lifecycle_status(row, pmt_payload, pmt_validation["status"]),
-                    "author": "",
-                    "date": _clean(row["updated_at"] or row["created_at"]),
-                    "pages": 1,
-                    "warnings": 0,
-                    "blockers": 0,
-                    "source": "NF EN 13036-1",
-                    "model": "",
-                    "affair": _clean(row["affaire_reference"]),
-                    "client": _clean(row["affaire_client"]),
-                    "site": _clean(row["intervention_label"]),
-                    "pmt_essai_id": str(pmt_id),
-                    "source_id": str(pmt_id),
-                    "essai_reference": ref,
-                    "validation_comment": pmt_validation["validation_comment"],
-                    "correction_reasons": pmt_validation["correction_reasons"],
-                    "correction_requested_by": pmt_validation.get("correction_requested_by"),
-                    "correction_requested_at": pmt_validation.get("correction_requested_at"),
-                    "technician_reply": pmt_validation.get("technician_reply"),
-                    "technician_replied_at": pmt_validation.get("technician_replied_at"),
-                    "technician_replied_by": pmt_validation.get("technician_replied_by"),
-                    "history": pmt_validation["history"],
                 }
             )
 

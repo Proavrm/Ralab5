@@ -24,6 +24,7 @@ export default function RapportDossierAnnexPage({
   standardLabel = '',
   documentCode = '',
   obraContext = null,
+  signature = null,
 }) {
   const Body = getRapportAnnexBody(code)
   if (!essai || !Body) return null
@@ -36,7 +37,9 @@ export default function RapportDossierAnnexPage({
     reference: essai.ech_ref || essai.echantillon_reference || essai.reference,
   })
   const comments = valueOrEmpty(essai.observations || res?.observations)
-  const operateur = valueOrEmpty(essai.operateur)
+  const signatureName = signature?.name || ''
+  const signatureFunction = signature?.functionName || ''
+  const signatureVisa = signature?.visa || ''
   const reportNumber = essai.reference || essai.ech_ref || essai.id || essai.uid
   const norme = resolveAnnexNorme(essai, res)
   const resolvedStandardLabel = standardLabel || (norme ? `(${norme})` : '')
@@ -65,8 +68,9 @@ export default function RapportDossierAnnexPage({
         <RapportConclusionBlock
           controlLabel="Contrôle"
           conformityLabel="Résultats transmis"
-          name={operateur}
-          functionName="Technicien laboratoire"
+          name={signatureName}
+          functionName={signatureFunction}
+          visa={signatureVisa}
           comments={comments}
           conclusionTitle="8/ CONCLUSIONS"
           commentsTitle="9/ COMMENTAIRES"

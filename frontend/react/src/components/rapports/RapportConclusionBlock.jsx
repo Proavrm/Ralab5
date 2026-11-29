@@ -9,6 +9,41 @@ function valueOrEmpty(value) {
     return value;
 }
 
+export function RapportSignatureBlock({
+    name = "",
+    functionName = "",
+    visa = "",
+}) {
+    return (
+        <div className="rapport-signature-block">
+            <div className="rapport-signature-row">
+                <span>Nom</span>
+                <strong>{valueOrEmpty(name)}</strong>
+            </div>
+            <div className="rapport-signature-row">
+                <span>Fonction</span>
+                <strong>{valueOrEmpty(functionName)}</strong>
+            </div>
+            <div className="rapport-signature-row rapport-signature-visa">
+                <span>Visa</span>
+                <strong>{valueOrEmpty(visa)}</strong>
+            </div>
+        </div>
+    );
+}
+
+export function RapportSignatureReserve({
+    name = "",
+    functionName = "",
+    visa = "",
+}) {
+    return (
+        <section className="rapport-signature-reserve">
+            <RapportSignatureBlock name={name} functionName={functionName} visa={visa} />
+        </section>
+    );
+}
+
 export default function RapportConclusionBlock({
     controlLabel = "Contrôle",
     conformityLabel = "Conforme",
@@ -17,6 +52,8 @@ export default function RapportConclusionBlock({
     comments = "",
     conclusionTitle = "4/ CONCLUSIONS",
     commentsTitle = "6/ COMMENTAIRES",
+    showSignature = true,
+    visa = "",
 }) {
     const conclusionHeading = String(conclusionTitle || "4/ CONCLUSIONS");
     const commentsHeading = String(commentsTitle || "6/ COMMENTAIRES");
@@ -40,20 +77,9 @@ export default function RapportConclusionBlock({
                 </div>
             </div>
 
-            <div className="rapport-signature-block">
-                <div className="rapport-signature-row">
-                    <span>Nom</span>
-                    <strong>{valueOrEmpty(name)}</strong>
-                </div>
-                <div className="rapport-signature-row">
-                    <span>Fonction</span>
-                    <strong>{valueOrEmpty(functionName)}</strong>
-                </div>
-                <div className="rapport-signature-row rapport-signature-visa">
-                    <span>Visa</span>
-                    <strong></strong>
-                </div>
-            </div>
+            {showSignature ? (
+                <RapportSignatureBlock name={name} functionName={functionName} visa={visa} />
+            ) : null}
         </section>
     );
 }

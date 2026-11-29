@@ -5,7 +5,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { essaisApi } from "@/services/api";
-import { resolveReturnTo } from "@/lib/detailNavigation";
+import { reportNavigationTargets, resolveReturnTo } from "@/lib/detailNavigation";
+import { consultedReportIsApproved } from "@/lib/rapportOfficialActions";
+import { requestOfficialReportPrint, useOfficialReportDistribution } from "@/lib/reportAutoPrint";
 import RapportRevisionBanner from "@/components/rapports/RapportRevisionBanner";
 import RapportHistoricalUnavailable from "@/components/rapports/RapportHistoricalUnavailable";
 import {
@@ -657,6 +659,12 @@ function RapportCFEPage({ report: reportFromProps }) {
         [reportFromProps, loadedReport, essaiId, historicalState.historical],
     );
     const essai = report.essai || (historicalState.historical ? { reference: "CFE" } : FALLBACK_REPORT.essai);
+    const distributionAllowed = consultedReportIsApproved({
+        historical: historicalState.historical,
+        revision: historicalState.revision,
+        status: essai?.lifecycle_status || essai?.rapport_status,
+    });
+    useOfficialReportDistribution(distributionAllowed);
     const measures = getReportMeasures(report);
     const siteLines = splitSiteTitle(essai.chantier);
     const isConforme = essai.conformite_globale !== false;
@@ -676,8 +684,8 @@ function RapportCFEPage({ report: reportFromProps }) {
             <style>{REPORT_CFE_STYLES}</style>
             {!isEmbed && !hideToolbar ? (
             <div className="rapport-cfe-toolbar no-print">
-                <button type="button" onClick={() => navigate(returnTo)}>Retour</button>
-                <button type="button" onClick={() => window.print()}>Imprimer / PDF</button>
+                <button type="button" onClick={() => navigate(reportNavigationTargets(searchParams, "").returnTarget || returnTo)}>Retour</button>
+                <button type="button" onClick={() => requestOfficialReportPrint(() => window.print())} disabled={!distributionAllowed}>Imprimer / PDF</button>
                 {loading ? <span>Chargement…</span> : null}
                 {error ? <span>{error}</span> : null}
                 {essaiId ? <span>Essai {essaiId}</span> : null}

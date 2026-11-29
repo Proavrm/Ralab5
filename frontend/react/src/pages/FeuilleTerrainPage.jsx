@@ -3,14 +3,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
-import { navigateBackWithFallback, navigateWithReturnTo, buildLocationTarget } from '@/lib/detailNavigation'
+import { businessReturnPath, navigateBackWithFallback, navigateWithReturnTo, buildLocationTarget } from '@/lib/detailNavigation'
 import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
 import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
+import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { getFeuilleValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 import { feuillesTerrainApi } from '@/services/api'
 import { formatDate } from '@/lib/utils'
 import { getFeuilleTypeConfig } from '@/pages/terrain/feuilleTypeRegistry'
-import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
+import { FicheMain, FichePageShell, FicheTopbar, WorksheetSubbar } from '@/components/layout/FicheLayout'
+import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
 
 const TEXTURE_OPTIONS = ['', 'argileux', 'argilo-limoneux', 'argilo-sableux', 'limono-argilo-sableux', 'limoneux', 'limono-argileux', 'limono-sableux', 'sableux', 'sablo-limoneux']
 const PROPORTION_OPTIONS = ['', '0-25 %', '25-50 %', '50-75 %', '75-90 %', '100 %']
@@ -596,7 +598,9 @@ function PrelevementManagerItem({ prelevement, currentCoucheId, coucheOptions, d
     )
 }
 
-function PointDetailView({ data, point, detailReturnTo, navigate, pointEditing, setPointEditing, pointForm, setPointField, handleSavePoint, updatePointPending, addingCouche, setAddingCouche, editingCoucheId, setEditingCoucheId, coucheForm, setCoucheField, handleCreateCouche, createCouchePending, handleUpdateCouche, updateCouchePending, handleDeleteCouche, deleteCouchePending, onBackToCoupe, prelevCoucheId, setPrelevCoucheId, prelevForm, setPrelevForm, createPrelevementPending, handleCreatePrelevement, updatePrelevementPending, handleUpdatePrelevement, handleDeletePrelevement, handleDeletePoint, deleteErrorMessage, editingCell, editingCellValue, setEditingCellValue, startEditCell, saveCellEdit, selectedCoucheRow, setSelectedCoucheRow, newCoucheRow, setNewCoucheRow, handleAddCouche, handleInsertCouche }) {
+function PointDetailView({ data, point, detailReturnTo, navigate, pointEditing, setPointEditing, pointForm, setPointField, handleSavePoint, updatePointPending, addingCouche, setAddingCouche, editingCoucheId, setEditingCoucheId, coucheForm, setCoucheField, handleCreateCouche, createCouchePending, handleUpdateCouche, updateCouchePending, handleDeleteCouche, deleteCouchePending, onBackToCoupe, prelevCoucheId, setPrelevCoucheId, prelevForm, setPrelevForm, createPrelevementPending, handleCreatePrelevement, updatePrelevementPending, handleUpdatePrelevement, handleDeletePrelevement, handleDeletePoint, deleteErrorMessage, editingCell, editingCellValue, setEditingCellValue, startEditCell, saveCellEdit, selectedCoucheRow, setSelectedCoucheRow, newCoucheRow, setNewCoucheRow, handleAddCouche, handleInsertCouche, essaiSwitcher = null }) {
+    const queryClient = useQueryClient()
+    const validationInfo = useMemo(() => getFeuilleValidationInfo(data), [data])
     const linkedPointPrelevements = Array.isArray(point?.prelevements) ? point.prelevements : []
     const couches = Array.isArray(point?.couches) ? point.couches : []
     const coucheOptions = couches.map((couche) => ({
@@ -632,35 +636,56 @@ function PointDetailView({ data, point, detailReturnTo, navigate, pointEditing, 
                 onBack={onBackToCoupe}
                 eyebrow={`Sondage · ${data.code_feuille || 'SO'}`}
                 title={point.point_code || point.reference || `Point ${point.uid}`}
+                identity={feuilleHeaderIdentity(data)}
             >
                 {data.demande_id ? <Button size="sm" variant="secondary" onClick={() => navigate(`/demandes/${data.demande_id}`)}>Demande</Button> : null}
                 {data.intervention_id ? <Button size="sm" variant="secondary" onClick={() => navigate(`/interventions/${data.intervention_id}`)}>Intervention</Button> : null}
+                {(data.campagne_id || data.campaign_id) ? <Button size="sm" variant="secondary" onClick={() => navigate(`/campagnes/${data.campagne_id || data.campaign_id}`)}>Campagne</Button> : null}
                 {!pointEditing ? (
                     <Button size="sm" variant="primary" onClick={() => setPointEditing(true)}>Modifier</Button>
                 ) : (
-                    <>
-                        <Button size="sm" onClick={() => setPointEditing(false)}>Annuler</Button>
-                        <Button size="sm" variant="primary" onClick={handleSavePoint} disabled={updatePointPending}>Enregistrer</Button>
-                    </>
+                    <Button size="sm" onClick={() => setPointEditing(false)}>Annuler</Button>
                 )}
-                <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                        const ref = encodeURIComponent(String(data?.reference || point?.point_code || point?.uid || 'view'))
-                        const params = new URLSearchParams()
-                        params.set('embed', '1')
-                        params.set('source_family', 'terrain')
-                        if (data?.uid) params.set('source_uid', String(data.uid))
-                        if (point?.uid || point?.point_code) params.set('point', String(point.uid || point.point_code))
-                        navigate(`/rapports/so/${ref}?${params.toString()}`)
-                    }}
-                >
-                    Imprimer / Ouvrir rapport
-                </Button>
             </FicheTopbar>
 
+            <WorksheetSubbar>
+                {essaiSwitcher}
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                    <EssaiLifecycleBar
+                        placement="bar"
+                        validation={validationInfo}
+                        lifecycle={data}
+                        reportId={data?.uid ? `${String(data?.code_feuille || 'SC').toUpperCase()}:${data.uid}` : ''}
+                        onReload={() => queryClient.invalidateQueries({ queryKey: ['feuille-terrain', data?.uid] })}
+                    />
+                    {pointEditing ? (
+                        <Button size="sm" variant="primary" onClick={handleSavePoint} disabled={updatePointPending}>Enregistrer</Button>
+                    ) : null}
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                            const ref = encodeURIComponent(String(data?.reference || point?.point_code || point?.uid || 'view'))
+                            const params = new URLSearchParams()
+                            params.set('embed', '1')
+                            params.set('source_family', 'terrain')
+                            if (data?.uid) params.set('source_uid', String(data.uid))
+                            if (point?.uid || point?.point_code) params.set('point', String(point.uid || point.point_code))
+                            navigate(`/rapports/so/${ref}?${params.toString()}`)
+                        }}
+                    >
+                        Imprimer / Ouvrir rapport
+                    </Button>
+                </div>
+            </WorksheetSubbar>
+
             <FicheMain>
+                <EssaiCorrectionBanner
+                    validation={validationInfo}
+                    essaiLabel="sondage"
+                    reportId={data?.uid ? `${String(data?.code_feuille || 'SC').toUpperCase()}:${data.uid}` : ''}
+                    onReload={() => queryClient.invalidateQueries({ queryKey: ['feuille-terrain', data?.uid] })}
+                />
 
                 {deleteErrorMessage ? (
                     <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{deleteErrorMessage}</div>
@@ -1159,6 +1184,7 @@ export default function FeuilleTerrainPage() {
     const [newCoucheRow, setNewCoucheRow] = useState(null) // { z_haut, z_bas, insertAfterUid } or null
     const [editingCellValue, setEditingCellValue] = useState('')
     const [prelevForm, setPrelevForm] = useState({ profondeur: '', quantite: '' })
+    const [pointDirty, setPointDirty] = useState(false)
 
     const { data, isLoading, error } = useQuery({
         queryKey: ['feuille-terrain', uid],
@@ -1185,9 +1211,10 @@ export default function FeuilleTerrainPage() {
             setCoucheFormState(buildCoucheForm())
             setAddingCouche(false)
             setPrelevCoucheId(null)
-            setPrelevForm({ profondeur: '', quantite: '' })
-            return
-        }
+        setPrelevForm({ profondeur: '', quantite: '' })
+        setPointDirty(false)
+        return
+    }
         setPointForm(buildPointForm(selectedPoint))
         setPointEditing(searchParams.get('edit') === '1')
         setEditingCoucheId(null)
@@ -1197,9 +1224,11 @@ export default function FeuilleTerrainPage() {
         setPrelevForm({ profondeur: '', quantite: '' })
         setEditingCell(null)
         setEditingCellValue('')
+        setPointDirty(false)
     }, [selectedPoint, searchParams])
 
     function setCoucheField(key, value) {
+        setPointDirty(true)
         if (key === '__reset__') {
             setCoucheFormState(value)
             return
@@ -1208,6 +1237,7 @@ export default function FeuilleTerrainPage() {
     }
 
     function setPointField(key, value) {
+        setPointDirty(true)
         setPointForm((current) => ({ ...current, [key]: value }))
     }
 
@@ -1241,6 +1271,7 @@ export default function FeuilleTerrainPage() {
         mutationFn: (payload) => feuillesTerrainApi.updatePoint(uid, selectedPoint.uid, payload),
         onSuccess: (saved) => {
             queryClient.setQueryData(['feuille-terrain', uid], saved)
+            setPointDirty(false)
             setPointEditing(false)
             if (isStratigraphicCarotte) {
                 navigate(buildScModelRoute(selectedPoint.uid))
@@ -1314,14 +1345,18 @@ export default function FeuilleTerrainPage() {
         setEditingCellValue(currentValue == null ? '' : String(currentValue))
     }
 
-    function saveCellEdit() {
-        if (!editingCell) return
+    async function saveCellEdit() {
+        if (!editingCell) return true
         const { coucheUid, field } = editingCell
         const pointCouches = Array.isArray(selectedPoint?.couches) ? selectedPoint.couches : []
         const couche = pointCouches.find(c => c.uid === coucheUid)
-        if (!couche) { setEditingCell(null); return }
+        if (!couche) { setEditingCell(null); return true }
         const payload = toCouchePayload({ ...buildCoucheForm(couche), [field]: editingCellValue })
-        updateCoucheMutation.mutate({ coucheUid, payload })
+        try {
+            await updateCoucheMutation.mutateAsync({ coucheUid, payload })
+        } catch {
+            return false
+        }
         // Save custom value if it's a text field and not a number field
         const numFields = ['z_haut', 'z_bas', 'profondeur_eau']
         if (!numFields.includes(field) && editingCellValue && editingCellValue.trim()) {
@@ -1329,6 +1364,7 @@ export default function FeuilleTerrainPage() {
         }
         setEditingCell(null)
         setEditingCellValue('')
+        return true
     }
 
     function handleInsertCouche() {
@@ -1353,6 +1389,22 @@ export default function FeuilleTerrainPage() {
     function handleSavePoint() {
         if (!selectedPoint) return
         updatePointMutation.mutate(toPointPayload(pointForm))
+    }
+
+    async function savePointForSwitch() {
+        try {
+            if (editingCell) {
+                const savedCell = await saveCellEdit()
+                if (savedCell === false) return false
+            }
+            if (pointEditing && selectedPoint) {
+                await updatePointMutation.mutateAsync(toPointPayload(pointForm))
+            }
+            setPointDirty(false)
+            return true
+        } catch {
+            return false
+        }
     }
 
     function handleCreateCouche(inlineForm) {
@@ -1410,7 +1462,9 @@ export default function FeuilleTerrainPage() {
 
     if (feuilleType.renderer === 'technical-de') {
         const explicitReturnTo = String(searchParams.get('return_to') || '').trim()
-        const returnTo = explicitReturnTo || '/tools'
+        const returnTo = explicitReturnTo || businessReturnPath(searchParams, {
+            parentPath: data?.intervention_id ? `/interventions/${data.intervention_id}` : '',
+        })
         return (
             <Navigate
                 replace
@@ -1421,7 +1475,9 @@ export default function FeuilleTerrainPage() {
 
     if (feuilleType.renderer === 'technical-pld') {
         const explicitReturnTo = String(searchParams.get('return_to') || '').trim()
-        const returnTo = explicitReturnTo || '/tools'
+        const returnTo = explicitReturnTo || businessReturnPath(searchParams, {
+            parentPath: data?.intervention_id ? `/interventions/${data.intervention_id}` : '',
+        })
         return (
             <Navigate
                 replace
@@ -1432,7 +1488,9 @@ export default function FeuilleTerrainPage() {
 
     if (feuilleType.renderer === 'technical-pl') {
         const explicitReturnTo = String(searchParams.get('return_to') || '').trim()
-        const returnTo = explicitReturnTo || '/tools'
+        const returnTo = explicitReturnTo || businessReturnPath(searchParams, {
+            parentPath: data?.intervention_id ? `/interventions/${data.intervention_id}` : '',
+        })
         return (
             <Navigate
                 replace
@@ -1441,9 +1499,24 @@ export default function FeuilleTerrainPage() {
         )
     }
 
+    if (feuilleType.renderer === 'technical-wes') {
+        const explicitReturnTo = String(searchParams.get('return_to') || '').trim()
+        const returnTo = explicitReturnTo || businessReturnPath(searchParams, {
+            parentPath: data?.intervention_id ? `/interventions/${data.intervention_id}` : '',
+        })
+        return (
+            <Navigate
+                replace
+                to={`/modeles/wes/${encodeURIComponent(String(uid))}?return_to=${encodeURIComponent(returnTo)}`}
+            />
+        )
+    }
+
     if (feuilleType.renderer === 'technical-df') {
         const explicitReturnTo = String(searchParams.get('return_to') || '').trim()
-        const returnTo = explicitReturnTo || '/tools'
+        const returnTo = explicitReturnTo || businessReturnPath(searchParams, {
+            parentPath: data?.intervention_id ? `/interventions/${data.intervention_id}` : '',
+        })
         return (
             <Navigate
                 replace
@@ -1454,7 +1527,9 @@ export default function FeuilleTerrainPage() {
 
     if (feuilleType.renderer === 'technical-fwd') {
         const explicitReturnTo = String(searchParams.get('return_to') || '').trim()
-        const returnTo = explicitReturnTo || '/tools'
+        const returnTo = explicitReturnTo || businessReturnPath(searchParams, {
+            parentPath: data?.intervention_id ? `/interventions/${data.intervention_id}` : '',
+        })
         return (
             <Navigate
                 replace
@@ -1464,15 +1539,14 @@ export default function FeuilleTerrainPage() {
     }
 
     if (feuilleType.renderer === 'technical-pmt') {
-        const returnTo = buildLocationTarget({ pathname: `/feuilles-terrain/${uid}` })
-        const params = new URLSearchParams()
-        params.set('return_to', returnTo)
-        const sourceEssaiId = String(data?.source_essai_id || '').trim()
-        if (sourceEssaiId) params.set('pmt_essai_id', sourceEssaiId)
+        const explicitReturnTo = String(searchParams.get('return_to') || '').trim()
+        const returnTo = explicitReturnTo || businessReturnPath(searchParams, {
+            parentPath: data?.intervention_id ? `/interventions/${data.intervention_id}` : '',
+        })
         return (
             <Navigate
                 replace
-                to={`/modeles/pmt?${params.toString()}`}
+                to={`/modeles/pmt/${encodeURIComponent(String(uid))}?return_to=${encodeURIComponent(returnTo)}`}
             />
         )
     }
@@ -1488,19 +1562,6 @@ export default function FeuilleTerrainPage() {
 
     if (isSondageSheet && !isStratigraphicCarotte && selectedPoint) {
         return (
-            <div className="flex flex-col gap-4 p-6 max-w-[1400px] mx-auto w-full">
-                <EssaiLifecycleBar
-                    validation={validationInfo}
-                    lifecycle={data}
-                    reportId={uid ? `${String(data?.code_feuille || 'SC').toUpperCase()}:${uid}` : ''}
-                    onReload={() => queryClient.invalidateQueries({ queryKey: ['feuille-terrain', uid] })}
-                />
-                <EssaiCorrectionBanner
-                    validation={validationInfo}
-                    essaiLabel="sondage"
-                    reportId={uid ? `${String(data?.code_feuille || 'SC').toUpperCase()}:${uid}` : ''}
-                    onReload={() => queryClient.invalidateQueries({ queryKey: ['feuille-terrain', uid] })}
-                />
             <PointDetailView
                 data={data}
                 point={selectedPoint}
@@ -1550,8 +1611,16 @@ export default function FeuilleTerrainPage() {
                 setNewCoucheRow={setNewCoucheRow}
                 handleAddCouche={handleAddCouche}
                 handleInsertCouche={handleInsertCouche}
+                essaiSwitcher={(
+                    <EssaiQuickSwitcher
+                        identity={uid ? `feuille:${uid}` : ''}
+                        code={data?.code_feuille || ''}
+                        chantier={data?.affaire_chantier || data?.chantier || ''}
+                        dirty={pointDirty || Boolean(editingCell || addingCouche || newCoucheRow || editingCoucheId)}
+                        onSave={savePointForSwitch}
+                    />
+                )}
             />
-            </div>
         )
     }
 
@@ -1563,24 +1632,44 @@ export default function FeuilleTerrainPage() {
                 eyebrow={isSondageSheet ? 'Coupe de sondages' : 'Feuille terrain'}
                 title={data.reference}
                 subtitle={[data.label, data.intervention_reference, data.demande_reference].filter(Boolean).join(' · ')}
+                identity={feuilleHeaderIdentity(data)}
             >
                 {data.demande_id ? <Button variant="secondary" size="sm" onClick={() => navigate(`/demandes/${data.demande_id}`)}>Demande</Button> : null}
                 {data.intervention_id ? <Button variant="secondary" size="sm" onClick={() => navigate(`/interventions/${data.intervention_id}`)}>Intervention</Button> : null}
+                {(data.campagne_id || data.campaign_id) ? <Button variant="secondary" size="sm" onClick={() => navigate(`/campagnes/${data.campagne_id || data.campaign_id}`)}>Campagne</Button> : null}
             </FicheTopbar>
 
+            <WorksheetSubbar>
+                <EssaiQuickSwitcher
+                    identity={uid ? `feuille:${uid}` : ''}
+                    code={data?.code_feuille || ''}
+                    chantier={data?.affaire_chantier || data?.chantier || ''}
+                    dirty={false}
+                    onSave={async () => true}
+                />
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                    <EssaiLifecycleBar
+                        placement="bar"
+                        validation={validationInfo}
+                        lifecycle={data}
+                        reportId={uid ? `${String(data?.code_feuille || 'PL').toUpperCase()}:${uid}` : ''}
+                        onReload={() => queryClient.invalidateQueries({ queryKey: ['feuille-terrain', uid] })}
+                    />
+                </div>
+            </WorksheetSubbar>
+
             <FicheMain>
+                {feuilleType.renderer === 'generic-terrain' ? (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                        La feuille technique {feuilleType.code} n’est pas encore développée. L’essai est déjà créé : son identité, ses rattachements et son enregistrement utilisent le circuit commun.
+                    </div>
+                ) : null}
                 {deleteErrorMessage ? (
                     <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
                         {deleteErrorMessage}
                     </div>
                 ) : null}
 
-                <EssaiLifecycleBar
-                    validation={validationInfo}
-                    lifecycle={data}
-                    reportId={uid ? `${String(data?.code_feuille || 'PL').toUpperCase()}:${uid}` : ''}
-                    onReload={() => queryClient.invalidateQueries({ queryKey: ['feuille-terrain', uid] })}
-                />
                 <EssaiCorrectionBanner
                     validation={validationInfo}
                     essaiLabel="feuille terrain"

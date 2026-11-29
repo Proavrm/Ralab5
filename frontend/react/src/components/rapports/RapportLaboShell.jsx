@@ -9,7 +9,8 @@ import RapportPrintMeta from '@/components/rapports/RapportPrintMeta'
 import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
 import { parseRes } from '@/components/essais/essaiFormUi'
 import { essaisApi } from '@/services/api'
-import { resolveReturnTo } from '@/lib/detailNavigation'
+import { reportNavigationTargets } from '@/lib/detailNavigation'
+import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
 import { buildLaboratoryHeaderLine, buildRapportSiteTitle } from '@/lib/rapportLabHeader'
 import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
 import {
@@ -56,7 +57,9 @@ export default function RapportLaboShell({
   const essaiId = String(params.essaiId || searchParams.get('essai_id') || searchParams.get('source_uid') || '').trim()
   const reportId = buildValidationReportId({ kind: 'essai', code, subjectId: essaiId })
   const historicalState = useHistoricalReport(searchParams, reportId)
-  const returnTo = resolveReturnTo(searchParams, essaiId ? `/modeles/${code.toLowerCase()}/${encodeURIComponent(essaiId)}` : `/modeles/${code.toLowerCase()}`)
+  const sheetPath = essaiId ? `/modeles/${String(code || '').toLowerCase()}/${encodeURIComponent(essaiId)}` : `/modeles/${String(code || '').toLowerCase()}`
+  const { returnTarget, feuilleTarget } = reportNavigationTargets(searchParams, sheetPath)
+  const returnTo = returnTarget || sheetPath
   const [essai, setEssai] = useState(null)
   const [res, setRes] = useState({})
   const [labs, setLabs] = useState([])
@@ -134,7 +137,13 @@ export default function RapportLaboShell({
     ? (historicalState.laboratoryLine || buildLaboratoryHeaderLine(essai?.labo_code || '', []))
     : buildLaboratoryHeaderLine(essai?.labo_code || 'AUV', labs)
   const comments = valueOrEmpty(essai?.observations || res?.observations)
-  const operateur = valueOrEmpty(essai?.operateur)
+  const approvalContext = {
+    historical: historicalState.historical,
+    revision: historicalState.revision,
+    status: essai?.lifecycle_status || essai?.rapport_status || res?.rapport_status,
+    validatedBy: essai?.validated_by,
+  }
+  const signature = officialReportSignature(approvalContext)
   const resolvedStandardLabel = typeof standardLabel === 'function'
     ? standardLabel({ essai, res, historical: historicalState.historical })
     : (historicalState.historical && essai?.norme
@@ -164,7 +173,9 @@ export default function RapportLaboShell({
       toolbar={(
         <RapportToolbar
           reportReference={essaiId ? `${code}-${essaiId}` : code}
-          feuilleTarget={returnTo}
+          returnTarget={returnTarget}
+          feuilleTarget={feuilleTarget}
+          distributionAllowed={consultedReportIsApproved(approvalContext)}
         />
       )}
     >
@@ -199,8 +210,9 @@ export default function RapportLaboShell({
             <RapportConclusionBlock
               controlLabel="Contrôle"
               conformityLabel="Résultats transmis"
-              name={operateur}
-              functionName="Technicien laboratoire"
+              name={signature.name}
+              functionName={signature.functionName}
+              visa={signature.visa}
               comments={comments}
             />
             <RapportPrintMeta

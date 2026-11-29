@@ -6,7 +6,7 @@ import sqlite3
 from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.core.database import get_db_path
@@ -15,11 +15,22 @@ from app.services.essai_labo_context import EquipmentLabMismatch, assert_trial_e
 from app.services.essai_lifecycle import (
     KIND_FEUILLE,
     assert_subject_writable,
+    lifecycle_status_from_row,
     merge_lifecycle_payload_fields,
     public_lifecycle,
+    record_preparation_change,
     touch_working_copy,
 )
+from api.auth import get_current_user
 from app.services.feuille_rapport_validation_service import parse_resultats_payload
+from app.services.portance_family import preparation_document
+from app.services.temporal_coherence import coherence_ecarts
+from app.services.terrain_preparation import (
+    apply_common_preparation_edit,
+    apply_pmt_preparation_edit,
+    build_pmt_sheet_payload,
+    retain_pmt_preparation,
+)
 from api.point_code_logic import allocate_next_point_code_for_scope, point_code_exists_in_scope
 
 router = APIRouter()
@@ -101,6 +112,36 @@ class FeuilleTerrainCreatePayload(BaseModel):
     date_feuille: str = ''
     operateur: str = ''
     observations: str = ''
+    creation: Optional[dict[str, Any]] = None
+
+
+class FeuillePreparationPayload(BaseModel):
+    date_prevue: str = ''
+    date_fin_prevue: str = ''
+    plusieurs_jours: bool = False
+    heure_debut: str = ''
+    heure_fin: str = ''
+    nb_points_prevus: str = ''
+    technicien_prevu: str = ''
+    equipement_prevu: Optional[dict[str, Any]] = None
+    instructions: str = ''
+    identification: str = ''
+    partie_ouvrage: str = ''
+    couche: str = ''
+    nature_revetement: str = ''
+    type_enrobe: str = ''
+    reference_formulation: str = ''
+    date_mise_en_oeuvre: str = ''
+    profils_prevus: str = ''
+    positions_prevues: list[Any] = Field(default_factory=list)
+    plan_uid: str = ''
+    plan_reference: str = ''
+    lieu_fabrication: str = ''
+    ftp_stored_path: str = ''
+    criteres: Optional[dict[str, Any]] = None
+    techniciens_prevus: list[Any] = Field(default_factory=list)
+    operateur_identites: Optional[list[Any]] = None
+    motif: str = ''
 
 
 class FeuilleTerrainUpdatePayload(BaseModel):
@@ -184,6 +225,8 @@ def _default_feuille_label(code_feuille: str) -> str:
         return 'Sondage à la pelle'
     if normalized == 'VC':
         return 'Feuille de visite chantier'
+    if normalized == 'WES':
+        return 'Coefficient de Westergaard'
     if normalized == 'PLD':
         return 'Portances dynaplaque'
     if normalized == 'PL':
@@ -376,6 +419,10 @@ def _get_feuille_row(conn: sqlite3.Connection, uid: int) -> sqlite3.Row:
         """
         SELECT
             f.*, d.reference AS demande_reference,
+            a.reference AS affaire_reference,
+            a.chantier AS affaire_chantier,
+            a.affaire_nge AS affaire_nge,
+            a.numero_etude AS numero_etude,
             c.reference AS campagne_reference,
             c.label AS campagne_label,
             i.reference AS intervention_reference,
@@ -383,6 +430,7 @@ def _get_feuille_row(conn: sqlite3.Connection, uid: int) -> sqlite3.Row:
             i.sujet AS intervention_subject
         FROM feuilles_terrain f
         LEFT JOIN demandes d ON d.id = f.demande_id
+        LEFT JOIN affaires_rst a ON a.id = d.affaire_rst_id
         LEFT JOIN campagnes c ON c.id = f.campagne_id
         LEFT JOIN interventions i ON i.id = f.intervention_id
         WHERE f.id = ?
@@ -1060,6 +1108,23 @@ def get_feuille_terrain(uid: int):
     return payload
 
 
+def _initial_feuille_payload(intervention, code_feuille: str, creation: dict | None = None) -> dict[str, Any]:
+    normalized = str(code_feuille or '').strip().upper()
+    if normalized == 'PMT' and isinstance(creation, dict):
+        return build_pmt_sheet_payload(dict(intervention), creation)
+    payload = {
+        'source': 'manual_intervention_create',
+        'intervention_id': int(intervention['id']),
+        'intervention_reference': intervention['reference'] or '',
+        'demande_reference': intervention['demande_reference'] or '',
+        'code_feuille': code_feuille,
+    }
+    preparation = preparation_document(dict(intervention), code_feuille)
+    if preparation is not None:
+        payload['preparation'] = preparation
+    return payload
+
+
 @router.post('', status_code=201)
 def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
     code_feuille = _normalize_feuille_code(body.code_feuille)
@@ -1077,11 +1142,21 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
                 i.date_intervention,
                 i.technicien,
                 i.type_intervention,
+                i.observations,
                 d.annee,
                 d.labo_code,
-                d.reference AS demande_reference
+                d.reference AS demande_reference,
+                a.reference AS affaire_reference,
+                a.chantier AS chantier,
+                c.reference AS campagne_reference,
+                c.designation AS campagne_designation,
+                c.zone_scope AS campagne_zone,
+                c.criteres_controle AS campagne_criteres_texte,
+                c.types_essais_prevus AS campagne_essais
             FROM interventions i
             JOIN demandes d ON d.id = i.demande_id
+            LEFT JOIN affaires_rst a ON a.id = d.affaire_rst_id
+            LEFT JOIN campagnes c ON c.id = i.campagne_id
             WHERE i.id = ?
             ''',
             (int(body.intervention_id),),
@@ -1094,7 +1169,6 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
         labo_ref = str(intervention['labo_code'] or 'SP').strip().upper() or 'SP'
         reference = _next_feuille_reference(conn, year_ref, labo_ref, code_feuille)
         now_sql = _now_sql()
-        now_stamp = datetime.now().strftime('%Y%m%d%H%M%S')
 
         terrain_series_intervention_id = int(intervention['id'])
         terrain_feuille_intervention_id = int(intervention['id'])
@@ -1103,8 +1177,24 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
         if not series_columns:
             raise HTTPException(status_code=400, detail='Table series_essais_terrain indisponible')
 
+        creation = body.creation if isinstance(body.creation, dict) else None
+        try:
+            initial_payload = _initial_feuille_payload(intervention, code_feuille, creation)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if code_feuille == 'PMT' and creation is not None:
+            people = creation.get('techniciens_prevus') if isinstance(creation.get('techniciens_prevus'), list) else []
+            planned_operator = ', '.join(str(item).strip() for item in people if str(item).strip()) or str(creation.get('technicien_prevu') or '').strip()
+            sheet_date = body.date_feuille or ''
+            sheet_operator = body.operateur.strip() or planned_operator
+            sheet_notes = body.observations.strip() or str(creation.get('instructions') or '').strip()
+        else:
+            sheet_date = body.date_feuille or intervention['date_intervention'] or ''
+            sheet_operator = body.operateur.strip() or intervention['technicien'] or ''
+            sheet_notes = body.observations.strip()
+
         series_values = {
-            'reference': f'SER-{code_feuille}-{intervention["demande_id"]}-{now_stamp}',
+            'reference': f'SER-{reference}',
             'demande_id': int(intervention['demande_id']),
             'campagne_id': intervention['campagne_id'],
             'intervention_id': terrain_series_intervention_id,
@@ -1115,11 +1205,11 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
             'group_signature': f'MANUAL|{int(intervention["id"])}|{code_feuille}|{reference}',
             'import_mode': 'manual_intervention_create',
             'statut': 'Planifiée',
-            'date_essai': body.date_feuille or intervention['date_intervention'] or '',
-            'operateur': body.operateur.strip() or intervention['technicien'] or '',
+            'date_essai': sheet_date,
+            'operateur': sheet_operator,
             'section_controlee': '',
             'couche': '',
-            'observations': body.observations.strip() or f'Création manuelle depuis {intervention["reference"]}',
+            'observations': sheet_notes or f'Création manuelle depuis {intervention["reference"]}',
             'payload_json': _serialize_json({
                 'source': 'manual_intervention_create',
                 'intervention_id': int(intervention['id']),
@@ -1146,18 +1236,12 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
             'serie_id': int(serie_id),
             'code_feuille': code_feuille,
             'label': body.label.strip() or _default_feuille_label(code_feuille),
-            'norme': '',
-            'date_feuille': body.date_feuille or intervention['date_intervention'] or '',
-            'operateur': body.operateur.strip() or intervention['technicien'] or '',
+            'norme': 'NF EN 13036-1:2010' if code_feuille == 'PMT' and creation is not None else '',
+            'date_feuille': sheet_date,
+            'operateur': sheet_operator,
             'statut': 'Planifiée',
-            'observations': body.observations.strip() or f'Création manuelle depuis {intervention["reference"]}',
-            'resultats_json': _serialize_json({
-                'source': 'manual_intervention_create',
-                'intervention_id': int(intervention['id']),
-                'intervention_reference': intervention['reference'] or '',
-                'demande_reference': intervention['demande_reference'] or '',
-                'code_feuille': code_feuille,
-            }),
+            'observations': sheet_notes or f'Création manuelle depuis {intervention["reference"]}',
+            'resultats_json': _serialize_json(initial_payload),
             'created_at': now_sql,
             'updated_at': now_sql,
         }
@@ -1171,6 +1255,76 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
         conn.commit()
 
     return get_feuille_terrain(int(feuille_id))
+
+
+@router.put('/{uid}/preparation')
+def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, current=Depends(get_current_user)):
+    with _connect() as conn:
+        feuille_row = _get_feuille_row(conn, uid)
+        code = str(feuille_row['code_feuille'] or '').strip().upper()
+        row = assert_subject_writable(conn, KIND_FEUILLE, uid, action='modifier la préparation')
+        existing_payload = parse_resultats_payload(feuille_row['resultats_json'])
+        submitted = body.model_dump()
+        motif = str(submitted.get('motif') or '').strip()
+        if code == 'PMT':
+            edited, changes = apply_pmt_preparation_edit(
+                existing_payload,
+                submitted,
+                sheet_date=feuille_row['date_feuille'] or '',
+            )
+            edited = retain_pmt_preparation(existing_payload, edited, explicit_edit=True)
+        else:
+            edited, changes = apply_common_preparation_edit(existing_payload, submitted)
+        date_changed = any(item.get('champ') in {'date_prevue', 'date_fin_prevue', 'heure_debut', 'heure_fin'} for item in changes)
+        ecarts = []
+        if date_changed:
+            mission = conn.execute(
+                'SELECT date_intervention, date_fin, heure_debut, heure_fin FROM interventions WHERE id = ?',
+                (feuille_row['intervention_id'],),
+            ).fetchone()
+            ecarts = coherence_ecarts(
+                chrono=str(feuille_row['reference'] or uid),
+                intervention=dict(mission) if mission else None,
+                payload=edited,
+                sheet_date=feuille_row['date_feuille'] or '',
+            )
+            if ecarts and not motif:
+                conn.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail={'message': 'Cette programmation crée un écart de dates.', 'ecarts': ecarts},
+                )
+        if changes:
+            now_sql = _now_sql()
+            meta = edited.get('meta') if isinstance(edited.get('meta'), dict) else {}
+            if code == 'PMT':
+                conn.execute(
+                    'UPDATE feuilles_terrain SET resultats_json = ?, operateur = ?, updated_at = ? WHERE id = ?',
+                    (_serialize_json(edited), str(meta.get('operateur') or ''), now_sql, uid),
+                )
+            else:
+                conn.execute(
+                    'UPDATE feuilles_terrain SET resultats_json = ?, updated_at = ? WHERE id = ?',
+                    (_serialize_json(edited), now_sql, uid),
+                )
+            email = str(current.get('sub') or current.get('email') or '').strip()
+            label = str(current.get('display_name') or current.get('name') or email).strip()
+            record_preparation_change(
+                conn,
+                kind=KIND_FEUILLE,
+                subject_id=uid,
+                status=lifecycle_status_from_row(KIND_FEUILLE, row),
+                actor_email=email,
+                actor_label=label,
+                changes=changes,
+                motif=motif,
+                ecarts=ecarts,
+            )
+            touch_working_copy(conn, KIND_FEUILLE, uid)
+            conn.commit()
+        else:
+            conn.rollback()
+    return get_feuille_terrain(uid)
 
 
 @router.put('/{uid}')
@@ -1214,9 +1368,10 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
             'updated_at': now_sql,
         }
         if body.payload is not None:
-            feuille_values['resultats_json'] = _serialize_json(
-                merge_lifecycle_payload_fields(body.payload, existing_payload)
-            )
+            merged_payload = merge_lifecycle_payload_fields(body.payload, existing_payload)
+            if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+                merged_payload = retain_pmt_preparation(existing_payload, merged_payload)
+            feuille_values['resultats_json'] = _serialize_json(merged_payload)
         feuille_update = {key: value for key, value in feuille_values.items() if key in feuilles_columns}
         if feuille_update:
             clause = ', '.join(f'{key} = ?' for key in feuille_update)

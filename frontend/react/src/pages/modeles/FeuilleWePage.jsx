@@ -3,7 +3,9 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import TeneurEnEauForm from '@/components/essais/TeneurEnEauForm'
-import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
+import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
+import { FicheMain, FichePageShell, FicheTopbar, WorksheetSubbar } from '@/components/layout/FicheLayout'
+import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
 import { buildLocationTarget, navigateBackWithFallback, navigateWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
 import {
   buildDedicatedEssaiRapportPath,
@@ -155,10 +157,13 @@ export default function FeuilleWePage() {
   const [loading, setLoading] = useState(!isNew || hasEchantillon)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [formDirty, setFormDirty] = useState(false)
 
   const essaiUid = String(essai?.uid || (!isNew ? uidFromPath : '') || '')
   const parentEchantillonUid = Number.parseInt(String(essai?.echantillon_id || echantillonId || ''), 10) || null
   const parentInterventionUid = Number.parseInt(String(essai?.intervention_id || interventionId || ''), 10) || null
+  const parentDemandeUid = String(essai?.demande_id || '').trim()
+  const parentCampagneUid = String(essai?.campagne_id || essai?.campaign_id || '').trim()
   const childReturnTo = buildLocationTarget(location)
   const validationInfo = useMemo(() => getFeuilleValidationInfo(essai), [essai])
   const isLocked = isRecordLocked(essai, validationInfo)
@@ -227,6 +232,7 @@ export default function FeuilleWePage() {
         setMetaForm(metaFromEssai(loaded))
         setFormKey(String(loaded?.uid || currentUid))
         setEditing(false)
+        setFormDirty(false)
         setError('')
       } catch (err) {
         if (cancelled) return
@@ -245,6 +251,7 @@ export default function FeuilleWePage() {
   ].filter(Boolean).join(' › '), [currentEssai])
 
   function setMeta(key, value) {
+    setFormDirty(true)
     setMetaForm((current) => {
       const next = { ...current, [key]: value }
       if (key === 'date_fin') {
@@ -290,7 +297,7 @@ export default function FeuilleWePage() {
   }
 
   async function handleSave() {
-    if (isLocked) return
+    if (isLocked) return false
     try {
       setSaving(true)
       const saved = await persist()
@@ -299,6 +306,7 @@ export default function FeuilleWePage() {
       setWeRes(serializeWeResultats(unwrapWeResultats(saved?.resultats || weRes)))
       setMetaForm(metaFromEssai(saved, metaForm))
       setEditing(false)
+      setFormDirty(false)
       setError('')
       if (savedUid && savedUid !== uidFromPath) {
         const query = fallbackReturnTo ? `?return_to=${encodeURIComponent(fallbackReturnTo)}` : ''
@@ -307,7 +315,7 @@ export default function FeuilleWePage() {
       return savedUid
     } catch (err) {
       setError(err?.message || 'Enregistrement impossible.')
-      return essaiUid
+      return false
     } finally {
       setSaving(false)
     }
@@ -315,6 +323,7 @@ export default function FeuilleWePage() {
 
   async function openReport() {
     const savedUid = editing ? await handleSave() : essaiUid
+    if (savedUid === false) return
     const target = buildDedicatedEssaiRapportPath({
       code: 'WE',
       uid: savedUid || essaiUid,
@@ -339,38 +348,66 @@ export default function FeuilleWePage() {
         eyebrow="Laboratoire"
         title={currentEssai.type_essai || 'Teneur en eau'}
         subtitle={essaiBreadcrumb || undefined}
+        identity={feuilleHeaderIdentity(currentEssai)}
       >
         <Badge s={displayStatus} />
         {parentEchantillonUid ? (
           <Button size="sm" variant="secondary" onClick={() => navigateWithReturnTo(navigate, `/echantillons/${parentEchantillonUid}`, childReturnTo)} tabIndex={0}>
-            🧪 Échantillon
+            Échantillon
           </Button>
         ) : null}
-        {!parentEchantillonUid && parentInterventionUid ? (
+        {parentDemandeUid ? (
+          <Button size="sm" variant="secondary" onClick={() => navigate(`/demandes/${parentDemandeUid}`)}>Demande</Button>
+        ) : null}
+        {parentInterventionUid ? (
           <Button size="sm" variant="secondary" onClick={() => navigateWithReturnTo(navigate, `/interventions/${parentInterventionUid}`, childReturnTo)} tabIndex={0}>
-            🔗 Intervention
+            Intervention
           </Button>
         ) : null}
-        <Button size="sm" variant="secondary" onClick={openReport} tabIndex={0}>Imprimer / Rapport</Button>
+        {parentCampagneUid ? (
+          <Button size="sm" variant="secondary" onClick={() => navigate(`/campagnes/${parentCampagneUid}`)}>Campagne</Button>
+        ) : null}
         {canEdit ? (
-          <>
-            <Button onClick={() => {
-              if (isNew && !essaiUid) navigateBackWithFallback(navigate, searchParams, fallbackReturnTo)
-              else {
-                setWeRes(serializeWeResultats(unwrapWeResultats(essai?.resultats || weRes)))
-                setMetaForm(metaFromEssai(essai, metaForm))
-                setFormKey(`${essaiUid}-view`)
-                setEditing(false)
-              }
-            }} tabIndex={0}>Annuler</Button>
-            <Button variant="primary" onClick={handleSave} disabled={saving} tabIndex={0}>
-              {saving ? '…' : '✓ Enregistrer'}
-            </Button>
-          </>
+          <Button onClick={() => {
+            if (isNew && !essaiUid) navigateBackWithFallback(navigate, searchParams, fallbackReturnTo)
+            else {
+              setWeRes(serializeWeResultats(unwrapWeResultats(essai?.resultats || weRes)))
+              setMetaForm(metaFromEssai(essai, metaForm))
+              setFormKey(`${essaiUid}-view`)
+              setEditing(false)
+            }
+          }} tabIndex={0}>Annuler</Button>
         ) : isLocked ? null : (
-          <Button size="sm" variant="primary" onClick={openEdit} tabIndex={0}>✏️ Modifier</Button>
+          <Button size="sm" variant="primary" onClick={openEdit} tabIndex={0}>Modifier</Button>
         )}
       </FicheTopbar>
+
+      <WorksheetSubbar>
+        <EssaiQuickSwitcher
+          identity={essaiUid ? `essai:${essaiUid}` : ''}
+          code="WE"
+          chantier={currentEssai.chantier || currentEssai.affaire_chantier || ''}
+          dirty={formDirty}
+          onSave={handleSave}
+        />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {essaiUid ? (
+            <EssaiLifecycleBar
+              placement="bar"
+              validation={validationInfo}
+              lifecycle={essai}
+              reportId={reportId}
+              onReload={reloadEssai}
+            />
+          ) : null}
+          <Button size="sm" variant="secondary" onClick={openReport} tabIndex={0}>Imprimer / Rapport</Button>
+          {canEdit ? (
+            <Button variant="primary" onClick={handleSave} disabled={saving} tabIndex={0}>
+              {saving ? '…' : 'Enregistrer'}
+            </Button>
+          ) : null}
+        </div>
+      </WorksheetSubbar>
 
       <FicheMain>
         <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
@@ -380,12 +417,6 @@ export default function FeuilleWePage() {
 
           {essaiUid ? (
             <>
-              <EssaiLifecycleBar
-                validation={validationInfo}
-                lifecycle={essai}
-                reportId={reportId}
-                onReload={reloadEssai}
-              />
               <EssaiCorrectionBanner
                 validation={validationInfo}
                 essaiLabel="essai WE"
@@ -454,7 +485,7 @@ export default function FeuilleWePage() {
           <TeneurEnEauForm
             key={formKey}
             res={weRes}
-            onChange={setWeRes}
+            onChange={(next) => { setFormDirty(true); setWeRes(next) }}
             readOnly={!canEdit}
             essai={essai || { echantillon_id: hasEchantillon ? echantillonId : null, intervention_id: hasIntervention ? interventionId : null, uid: essaiUid, designation: linkedEchantillon?.designation || '' }}
           />

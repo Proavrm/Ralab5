@@ -3,6 +3,7 @@ import RapportConclusionBlock from "../../components/rapports/RapportConclusionB
 import RapportFooter from "../../components/rapports/RapportFooter";
 import RapportHeader from "../../components/rapports/RapportHeader";
 import RapportToolbar from "../../components/rapports/RapportToolbar";
+import { consultedReportIsApproved, officialReportSignature } from "@/lib/rapportOfficialActions";
 import RapportManagementHeader from "@/components/rapports/RapportManagementHeader";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
@@ -559,7 +560,16 @@ export default function RapportDEPage() {
     return (
         <RapportPageShell
             managementHeader={managementHeader}
-            toolbar={<RapportToolbar reportReference={toolbarReference} />}
+            toolbar={(
+                <RapportToolbar
+                    reportReference={toolbarReference}
+                    distributionAllowed={consultedReportIsApproved({
+                        historical,
+                        revision,
+                        status: source?.lifecycle_status || source?.payload?.rapport_status,
+                    })}
+                />
+            )}
         >
             <div className="rapport-de-paper-stack">
                 {loading ? <div className="rapport-de-inline-alert">Chargement du rapport DE…</div> : null}
@@ -720,8 +730,14 @@ export default function RapportDEPage() {
                 <RapportConclusionBlock
                     controlLabel={resolvedReport.conclusion?.controlLabel}
                     conformityLabel={resolvedReport.conclusion?.conformityLabel}
-                    name={resolvedReport.conclusion?.name}
-                    functionName={resolvedReport.conclusion?.functionName}
+                    name={officialReportSignature({
+                        historical,
+                        revision,
+                        status: source?.lifecycle_status || source?.payload?.rapport_status,
+                        validatedBy: source?.validated_by,
+                    }).name}
+                    functionName=""
+                    visa=""
                     comments={resolvedReport.conclusion?.comments}
                 />
 

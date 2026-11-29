@@ -3,8 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import Button from "@/components/ui/Button"
 import EssaiCorrectionBanner from "@/components/essais/EssaiCorrectionBanner"
-import { WorksheetMain, WorksheetPageShell, WorksheetTopbar } from "@/components/layout/FicheLayout"
+import EssaiQuickSwitcher from "@/components/essais/EssaiQuickSwitcher"
+import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from "@/components/layout/FicheLayout"
+import { feuilleHeaderIdentity } from "@/lib/feuilleHeaderIdentity"
 import EssaiLifecycleBar from "@/components/essais/EssaiLifecycleBar"
+import { businessReturnPath } from "@/lib/detailNavigation"
 import { getFeuilleValidationInfo, isRecordLocked } from "@/lib/essaiValidation"
 import { feuillesTerrainApi, interventionsApi, qualiteApi } from "@/services/api"
 import { formatDate } from "@/lib/utils"
@@ -109,6 +112,7 @@ export default function ModeleSCPage() {
     const [newCoucheRow, setNewCoucheRow] = useState(null)
     const [editingCellValue, setEditingCellValue] = useState("")
     const [prelevForm, setPrelevForm] = useState({ profondeur: "", quantite: "" })
+    const [pointDirty, setPointDirty] = useState(false)
     const [equipmentOptions, setEquipmentOptions] = useState([])
     const [equipmentLoading, setEquipmentLoading] = useState(false)
     const [equipmentError, setEquipmentError] = useState("")
@@ -122,12 +126,13 @@ export default function ModeleSCPage() {
             setAddingCouche(false)
             setPrelevCoucheId(null)
             setPrelevForm({ profondeur: "", quantite: "" })
-            setEditingCell(null)
-            setEditingCellValue("")
-            setSelectedCoucheRow(null)
-            setNewCoucheRow(null)
-            return
-        }
+        setEditingCell(null)
+        setEditingCellValue("")
+        setSelectedCoucheRow(null)
+        setNewCoucheRow(null)
+        setPointDirty(false)
+        return
+    }
         if (isDraftPoint) {
             setPointForm((current) => {
                 const merged = mergeInheritedScPointFields(
@@ -176,9 +181,11 @@ export default function ModeleSCPage() {
         setEditingCellValue("")
         setSelectedCoucheRow(null)
         setNewCoucheRow(null)
+        setPointDirty(false)
     }, [activePoint, isDraftPoint, data, interventionData])
 
     function setCoucheField(key, value) {
+        setPointDirty(true)
         if (key === "__reset__") {
             setCoucheFormState(value)
             return
@@ -187,6 +194,7 @@ export default function ModeleSCPage() {
     }
 
     function setPointField(key, value) {
+        setPointDirty(true)
         setPointForm((current) => {
             const resolved = typeof value === 'function' ? value(current[key]) : value
             const next = { ...current, [key]: resolved }
@@ -198,6 +206,7 @@ export default function ModeleSCPage() {
     }
 
     function patchPointForm(patch) {
+        setPointDirty(true)
         setPointForm((current) => applyOperatorSondeurCrossFill({ ...current, ...patch }))
     }
 
@@ -209,6 +218,7 @@ export default function ModeleSCPage() {
         },
         onSuccess: (saved) => {
             queryClient.setQueryData(["feuille-terrain", sourceUid], saved)
+            setPointDirty(false)
         },
     })
 
@@ -216,6 +226,7 @@ export default function ModeleSCPage() {
         mutationFn: (payload) => feuillesTerrainApi.createPoint(sourceUid, payload),
         onSuccess: (saved) => {
             queryClient.setQueryData(["feuille-terrain", sourceUid], saved)
+            setPointDirty(false)
             const previousIds = new Set(points.map((item) => item.uid))
             const createdPoint = (Array.isArray(saved?.points) ? saved.points : []).find((item) => !previousIds.has(item.uid))
                 || (Array.isArray(saved?.points) ? saved.points[saved.points.length - 1] : null)
@@ -305,24 +316,29 @@ export default function ModeleSCPage() {
         setEditingCellValue(currentValue == null ? "" : String(currentValue))
     }
 
-    function saveCellEdit() {
-        if (!editingCell || !selectedPoint) return
+    async function saveCellEdit() {
+        if (!editingCell || !selectedPoint) return true
         const { coucheUid, field } = editingCell
         const pointCouches = Array.isArray(selectedPoint?.couches) ? selectedPoint.couches : []
         const couche = pointCouches.find((c) => String(c.uid) === String(coucheUid))
         if (!couche) {
             setEditingCell(null)
-            return
+            return true
         }
         const merged = { ...scBuildCoucheForm(couche), [field]: editingCellValue }
         const payload = scToCouchePayload(merged)
-        updateCoucheMutation.mutate({ coucheUid, payload })
+        try {
+            await updateCoucheMutation.mutateAsync({ coucheUid, payload })
+        } catch {
+            return false
+        }
         const numFields = ["z_haut", "z_bas", "profondeur_eau"]
         if (!numFields.includes(field) && editingCellValue && editingCellValue.trim()) {
             feuillesTerrainApi.saveCustomValue(field, editingCellValue.trim()).catch(() => {})
         }
         setEditingCell(null)
         setEditingCellValue("")
+        return true
     }
 
     function handleInsertCouche() {
@@ -348,6 +364,23 @@ export default function ModeleSCPage() {
             return
         }
         updatePointMutation.mutate(payload)
+    }
+
+    async function savePointForSwitch() {
+        try {
+            if (editingCell) {
+                const savedCell = await saveCellEdit()
+                if (savedCell === false) return false
+            }
+            if (!activePoint) return true
+            const payload = scToPointPayload(pointForm, data?.code_feuille)
+            if (isDraftPoint) await createPointMutation.mutateAsync(payload)
+            else await updatePointMutation.mutateAsync(payload)
+            setPointDirty(false)
+            return true
+        } catch {
+            return false
+        }
     }
 
     async function persistPointPhotos(nextCoupes) {
@@ -444,21 +477,9 @@ export default function ModeleSCPage() {
                         Intervention
                     </Button>
                 ) : null}
-                {!isDraftPoint ? (
-                    <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                            const ref = encodeURIComponent(String(data?.reference || activePoint?.point_code || activePoint?.uid || "view"))
-                            const params = new URLSearchParams()
-                            params.set("embed", "1")
-                            params.set("source_family", "terrain")
-                            if (data?.uid || sourceUid) params.set("source_uid", String(data?.uid || sourceUid))
-                            if (activePoint?.uid || activePoint?.point_code) params.set("point", String(activePoint.uid || activePoint.point_code))
-                            navigate(`/rapports/sc/${ref}?${params.toString()}`)
-                        }}
-                    >
-                        Imprimer / Ouvrir rapport
+                {(data?.campagne_id || data?.campaign_id) ? (
+                    <Button variant="secondary" size="sm" onClick={() => navigate(`/campagnes/${data.campagne_id || data.campaign_id}`)}>
+                        Campagne
                     </Button>
                 ) : null}
             </>
@@ -470,14 +491,36 @@ export default function ModeleSCPage() {
                 point={activePoint}
                 interventionData={interventionData}
                 isDraftPoint={isDraftPoint}
+                subbarEnd={(
+                    <>
+                      <EssaiLifecycleBar
+                        placement="bar"
+                        validation={validationInfo}
+                        lifecycle={data}
+                        reportId={sourceUid ? `SC:${sourceUid}` : ''}
+                        onReload={() => queryClient.invalidateQueries({ queryKey: ["feuille-terrain", sourceUid] })}
+                      />
+                      {!isDraftPoint ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            const ref = encodeURIComponent(String(data?.reference || activePoint?.point_code || activePoint?.uid || "view"))
+                            const params = new URLSearchParams()
+                            params.set("embed", "1")
+                            params.set("source_family", "terrain")
+                            if (data?.uid || sourceUid) params.set("source_uid", String(data?.uid || sourceUid))
+                            if (activePoint?.uid || activePoint?.point_code) params.set("point", String(activePoint.uid || activePoint.point_code))
+                            navigate(`/rapports/sc/${ref}?${params.toString()}`)
+                          }}
+                        >
+                          Imprimer / Ouvrir rapport
+                        </Button>
+                      ) : null}
+                    </>
+                )}
                 topBanner={(
                     <>
-                        <EssaiLifecycleBar
-                          validation={validationInfo}
-                          lifecycle={data}
-                          reportId={sourceUid ? `SC:${sourceUid}` : ''}
-                          onReload={() => queryClient.invalidateQueries({ queryKey: ["feuille-terrain", sourceUid] })}
-                        />
                         <EssaiCorrectionBanner
                           validation={validationInfo}
                           essaiLabel="sondage SC"
@@ -543,6 +586,15 @@ export default function ModeleSCPage() {
                 handleAddCouche={handleAddCouche}
                 handleInsertCouche={handleInsertCouche}
                 sheetToolbarActions={sheetToolbarActions}
+                essaiSwitcher={(
+                    <EssaiQuickSwitcher
+                        identity={sourceUid ? `feuille:${sourceUid}` : ''}
+                        code="SC"
+                        chantier={data?.affaire_chantier || data?.chantier || ''}
+                        dirty={pointDirty || Boolean(editingCell || addingCouche || newCoucheRow || editingCoucheId)}
+                        onSave={savePointForSwitch}
+                    />
+                )}
                 equipmentOptions={equipmentOptions}
                 equipmentLoading={equipmentLoading}
                 equipmentError={equipmentError}
@@ -589,9 +641,10 @@ export default function ModeleSCPage() {
         <WorksheetPageShell>
             <WorksheetTopbar
                 backLabel="← Retour"
-                onBack={() => navigate(returnTo || "/tools")}
+                onBack={() => navigate(returnTo || businessReturnPath(searchParams))}
                 eyebrow="Feuille SC · Coupe de sondages"
                 title={data?.reference || sourceUid}
+                identity={feuilleHeaderIdentity(data)}
             >
                 {data?.demande_id ? (
                     <Button size="sm" onClick={() => navigate(`/demandes/${data.demande_id}`)}>Demande</Button>
@@ -599,15 +652,31 @@ export default function ModeleSCPage() {
                 {data?.intervention_id ? (
                     <Button size="sm" onClick={() => navigate(`/interventions/${data.intervention_id}`)}>Intervention</Button>
                 ) : null}
+                {(data?.campagne_id || data?.campaign_id) ? (
+                    <Button size="sm" onClick={() => navigate(`/campagnes/${data.campagne_id || data.campaign_id}`)}>Campagne</Button>
+                ) : null}
             </WorksheetTopbar>
 
-            <WorksheetMain className="gap-5 py-6">
-                <EssaiLifecycleBar
-                    validation={validationInfo}
-                    lifecycle={data}
-                    reportId={sourceUid ? `SC:${sourceUid}` : ''}
-                    onReload={() => queryClient.invalidateQueries({ queryKey: ["feuille-terrain", sourceUid] })}
+            <WorksheetSubbar>
+                <EssaiQuickSwitcher
+                    identity={sourceUid ? `feuille:${sourceUid}` : ''}
+                    code="SC"
+                    chantier={data?.affaire_chantier || data?.chantier || ''}
+                    dirty={false}
+                    onSave={async () => true}
                 />
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                    <EssaiLifecycleBar
+                        placement="bar"
+                        validation={validationInfo}
+                        lifecycle={data}
+                        reportId={sourceUid ? `SC:${sourceUid}` : ''}
+                        onReload={() => queryClient.invalidateQueries({ queryKey: ["feuille-terrain", sourceUid] })}
+                    />
+                </div>
+            </WorksheetSubbar>
+
+            <WorksheetMain className="gap-5 py-6">
                 <EssaiCorrectionBanner
                     validation={validationInfo}
                     essaiLabel="feuille SC"

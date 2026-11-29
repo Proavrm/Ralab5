@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
 import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
+import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import Input from '@/components/ui/Input'
 import { demandesApi, feuillesTerrainApi, interventionsApi, interventionCampaignsApi } from '@/services/api'
 import {
@@ -12,6 +13,7 @@ import {
 } from '@/lib/essaiValidation'
 import { formatDate } from '@/lib/utils'
 import { navigateBackWithFallback, resolveReturnTo } from '@/lib/detailNavigation'
+import { persistTerrainFeuille } from '@/lib/terrainFeuilleFromIntervention'
 import {
   buildVisiteChantierDocument,
   buildVisiteChantierInitialPayload,
@@ -19,7 +21,8 @@ import {
   mergeVisiteChantierPayload,
   VISITE_CHANTIER_LABEL,
 } from '@/lib/modeleVisiteChantierContent'
-import { WorksheetMain, WorksheetPageShell, WorksheetTopbar } from '@/components/layout/FicheLayout'
+import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
+import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
 
 const META_CHIP_TONES = {
   neutral: 'border-[#dbe1ea] bg-[#f8fafc] text-[#475569]',
@@ -216,6 +219,7 @@ export default function ModeleVisiteChantierPage() {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [saveInfo, setSaveInfo] = useState('')
+  const [savedSnapshot, setSavedSnapshot] = useState('')
 
   const { data: feuille, isLoading: feuilleLoading, error: feuilleError } = useQuery({
     queryKey: ['feuille-visite-chantier', feuilleUid],
@@ -253,8 +257,11 @@ export default function ModeleVisiteChantierPage() {
 
   useEffect(() => {
     if (isPreview) {
-      setPayload(buildVisiteChantierInitialPayload())
-      setHeader({ dateFeuille: '', operateur: '', observations: '' })
+      const nextPayload = buildVisiteChantierInitialPayload()
+      const nextHeader = { dateFeuille: '', operateur: '', observations: '' }
+      setPayload(nextPayload)
+      setHeader(nextHeader)
+      setSavedSnapshot(JSON.stringify({ payload: nextPayload, header: nextHeader }))
       return
     }
     if (!feuille) return
@@ -265,12 +272,15 @@ export default function ModeleVisiteChantierPage() {
       campaign,
       feuille,
     })
-    setPayload(mergeVisiteChantierPayload(storedPayload, defaults))
-    setHeader({
+    const nextPayload = mergeVisiteChantierPayload(storedPayload, defaults)
+    const nextHeader = {
       dateFeuille: String(feuille.date_feuille || '').slice(0, 10),
       operateur: feuille.operateur || '',
       observations: feuille.observations || '',
-    })
+    }
+    setPayload(nextPayload)
+    setHeader(nextHeader)
+    setSavedSnapshot(JSON.stringify({ payload: nextPayload, header: nextHeader }))
   }, [isPreview, feuille, intervention, demande, campaign, storedPayload])
 
   const document = useMemo(() => buildVisiteChantierDocument({
@@ -286,7 +296,8 @@ export default function ModeleVisiteChantierPage() {
   const validationInfo = useMemo(() => getFeuilleValidationInfo(feuille), [feuille])
   const rapportStatusLabel = getRapportStatusLabel(validationInfo.status)
   const isFormLocked = isFeuilleRapportLocked(validationInfo)
-  const isReadOnly = isPreview || isFormLocked
+  const canCreateFromContext = isPreview && Boolean(String(searchParams.get('intervention_id') || '').trim())
+  const isReadOnly = isFormLocked || (isPreview && !canCreateFromContext)
   const validationPath = document.meta.reference
     ? `/rapports/validation?report=${encodeURIComponent(document.meta.reference)}`
     : '/rapports/validation'
@@ -307,8 +318,10 @@ export default function ModeleVisiteChantierPage() {
     setSaveInfo('')
   }
 
+  const sheetDirty = Boolean(payload) && JSON.stringify({ payload, header }) !== savedSnapshot
+
   async function handleSave() {
-    if (!feuilleUid || !payload || isFormLocked) return
+    if (!payload || isFormLocked || saving) return false
     setSaving(true)
     setSaveError('')
     setSaveInfo('')
@@ -322,19 +335,31 @@ export default function ModeleVisiteChantierPage() {
         constats: payload.constats,
         sortie: payload.sortie,
       }
-      await feuillesTerrainApi.update(feuilleUid, {
-        date_feuille: header.dateFeuille || null,
+      const persisted = await persistTerrainFeuille({
+        uid: feuilleUid,
+        interventionId: feuille?.intervention_id || searchParams.get('intervention_id') || '',
+        code: 'VC',
+        label: VISITE_CHANTIER_LABEL,
+        payload: nextPayload,
+        dateFeuille: header.dateFeuille || '',
         operateur: header.operateur || '',
         observations: header.observations || '',
-        payload: nextPayload,
       })
-      await qc.invalidateQueries({ queryKey: ['feuille-visite-chantier', feuilleUid] })
+      if (persisted.created) {
+        const query = new URLSearchParams()
+        if (searchParams.get('return_to')) query.set('return_to', searchParams.get('return_to'))
+        navigate(`${persisted.openPath}${query.toString() ? `?${query}` : ''}`, { replace: true })
+      }
+      await qc.invalidateQueries({ queryKey: ['feuille-visite-chantier', persisted.feuilleUid] })
       if (interventionId) {
         await qc.invalidateQueries({ queryKey: ['visite-chantier-intervention', interventionId] })
       }
       setSaveInfo('Feuille enregistrée')
+      setSavedSnapshot(JSON.stringify({ payload, header }))
+      return true
     } catch (error) {
       setSaveError(error.message || 'Erreur lors de l\'enregistrement')
+      return false
     } finally {
       setSaving(false)
     }
@@ -356,8 +381,9 @@ export default function ModeleVisiteChantierPage() {
         onBack={() => navigateBackWithFallback(navigate, returnTo)}
         eyebrow="Terrain · Visite chantier"
         title={document.meta.reference || VISITE_CHANTIER_LABEL}
+        identity={feuilleHeaderIdentity(feuille)}
       >
-        {isPreview ? (
+        {isPreview && !canCreateFromContext ? (
           <span className="inline-flex items-center rounded-full border border-border bg-bg px-2.5 py-1 text-[11px] font-bold text-text-muted">
             Modèle — aperçu
           </span>
@@ -368,6 +394,23 @@ export default function ModeleVisiteChantierPage() {
                 Rapport {rapportStatusLabel}
               </span>
             ) : null}
+            {demandeId ? <Button size="sm" onClick={() => navigate(`/demandes/${demandeId}`)}>Demande</Button> : null}
+            {interventionId ? <Button size="sm" onClick={() => navigate(`/interventions/${interventionId}`)}>Intervention</Button> : null}
+            {campaignId ? <Button size="sm" onClick={() => navigate(`/campagnes/${campaignId}`)}>Campagne</Button> : null}
+          </>
+        )}
+      </WorksheetTopbar>
+
+      <WorksheetSubbar>
+        <EssaiQuickSwitcher
+          identity={feuilleUid ? `feuille:${feuilleUid}` : ''}
+          code="VC"
+          chantier={feuille?.affaire_chantier || feuille?.chantier || demande?.chantier || ''}
+          dirty={sheetDirty}
+          onSave={handleSave}
+        />
+        {!isPreview || canCreateFromContext ? (
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <Button size="sm" variant="secondary" onClick={() => navigate(validationPath)}>
               Validation rapport
             </Button>
@@ -379,9 +422,9 @@ export default function ModeleVisiteChantierPage() {
                 {saving ? 'Enregistrement…' : 'Enregistrer'}
               </Button>
             ) : null}
-          </>
-        )}
-      </WorksheetTopbar>
+          </div>
+        ) : null}
+      </WorksheetSubbar>
 
       <WorksheetMain className="max-w-[980px] gap-5 py-6">
         {feuilleError ? (

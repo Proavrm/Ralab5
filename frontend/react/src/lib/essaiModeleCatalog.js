@@ -240,7 +240,15 @@ export const ESSAI_MODELE_CATALOG = {
     route: '/modeles/pld',
     dedicated: true,
     status: 'active',
-    summary: 'Feuille PLD : module EV2 Dynaplaque selon le CRE NF P 94-117-2.',
+    summary: 'Feuille PLD : module Dynaplaque (MPa) selon NF P 94-117-2. Ce n’est pas l’EV2 statique.',
+  },
+  WES: {
+    code: 'WES',
+    label: 'Westergaard',
+    route: '/modeles/wes',
+    dedicated: true,
+    status: 'active',
+    summary: 'Feuille WES : coefficient de réaction Kw (MPa/m) selon NF P 94-117-3. Ni EV2, ni module Dynaplaque.',
   },
   PL: {
     code: 'PL',

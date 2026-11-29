@@ -4,7 +4,8 @@ import Button from '@/components/ui/Button'
 import Input from '@/components/ui/Input'
 import { getEssaiModeleDefinition } from '@/lib/essaiModeleCatalog'
 import { resolveReturnTo } from '@/lib/detailNavigation'
-import { WorksheetMain, WorksheetPageShell, WorksheetTopbar } from '@/components/layout/FicheLayout'
+import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
+import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
 
 const FIELD_LABELS = {
   point: 'Point / repère',
@@ -51,6 +52,7 @@ export default function ModeleEssaiBasePage() {
   const returnTo = resolveReturnTo(searchParams.get('return_to'), '/labo/workbench?tab=essais')
   const [values, setValues] = useState({})
   const [savedAt, setSavedAt] = useState('')
+  const [formDirty, setFormDirty] = useState(false)
 
   useEffect(() => {
     const fields = definition.fields || ['point', 'localisation', 'resultat', 'observations']
@@ -61,6 +63,7 @@ export default function ModeleEssaiBasePage() {
         const parsed = JSON.parse(raw)
         setValues({ ...initial, ...(parsed?.values || {}) })
         setSavedAt(parsed?.saved_at || '')
+        setFormDirty(false)
         return
       }
     } catch {
@@ -68,9 +71,11 @@ export default function ModeleEssaiBasePage() {
     }
     setValues(initial)
     setSavedAt('')
+    setFormDirty(false)
   }, [definition, essaiId])
 
   function setField(key, value) {
+    setFormDirty(true)
     setValues((current) => ({ ...current, [key]: value }))
   }
 
@@ -78,6 +83,8 @@ export default function ModeleEssaiBasePage() {
     const payload = { values, saved_at: new Date().toISOString() }
     window.localStorage.setItem(storageKey(definition.code, essaiId), JSON.stringify(payload))
     setSavedAt(payload.saved_at)
+    setFormDirty(false)
+    return true
   }
 
   const fields = definition.fields || ['point', 'localisation', 'resultat', 'observations']
@@ -93,8 +100,20 @@ export default function ModeleEssaiBasePage() {
         <span className="inline-flex items-center rounded-full border border-border bg-bg px-2.5 py-1 text-[11px] font-bold text-text-muted">
           {definition.status === 'base' ? 'Modèle de base' : definition.status}
         </span>
-        <Button size="sm" onClick={handleSave}>Enregistrer brouillon</Button>
       </WorksheetTopbar>
+
+      <WorksheetSubbar>
+        <EssaiQuickSwitcher
+          identity={/^\d+$/.test(essaiId) ? `essai:${essaiId}` : ''}
+          code={definition.code}
+          chantier={values.localisation || ''}
+          dirty={formDirty}
+          onSave={handleSave}
+        />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <Button size="sm" onClick={handleSave}>Enregistrer brouillon</Button>
+        </div>
+      </WorksheetSubbar>
 
       <WorksheetMain className="max-w-[960px] gap-4 py-6">
         <section className="overflow-hidden rounded-[18px] border border-[#dbe1ea] bg-white shadow-[0_6px_22px_rgba(0,49,112,0.06)]">

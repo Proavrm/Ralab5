@@ -8,7 +8,8 @@ import RapportToolbar from '@/components/rapports/RapportToolbar'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
 import { formatDateFr, formatNumber, valueOrEmpty } from '@/components/rapports/RapportLaboShell'
 import { parseRes } from '@/components/essais/essaiFormUi'
-import { resolveReturnTo } from '@/lib/detailNavigation'
+import { reportNavigationTargets, resolveReturnTo } from '@/lib/detailNavigation'
+import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
 import { getDossierRapportDef } from '@/lib/dossierRapports'
 import { resolveEssaiCodeFromRecord } from '@/lib/essaiFeuilleRoutes'
 import { computeCaResultats, unwrapCaResultats } from '@/lib/caEssai'
@@ -100,10 +101,11 @@ export default function RapportTvPage() {
   ).trim()
   const reportId = buildValidationReportId({ kind: 'tv', code: 'TV', subjectId: echantillonId })
   const historicalState = useHistoricalReport(searchParams, reportId)
-  const returnTo = resolveReturnTo(
+  const navigation = reportNavigationTargets(
     searchParams,
     echantillonId ? `/echantillons/${encodeURIComponent(echantillonId)}` : '/labo/workbench?tab=echantillons',
   )
+  const returnTo = navigation.returnTarget || resolveReturnTo(searchParams, '')
 
   const [echantillon, setEchantillon] = useState(null)
   const [byCode, setByCode] = useState({})
@@ -258,8 +260,14 @@ export default function RapportTvPage() {
       toolbar={(
         <RapportToolbar
           reportReference={echantillonId ? `TV-${echantillonId}` : 'TV'}
-          feuilleTarget={returnTo}
+          returnTarget={navigation.returnTarget}
+          feuilleTarget={navigation.feuilleTarget}
           dossierPrint
+          distributionAllowed={consultedReportIsApproved({
+            historical: historicalState.historical,
+            revision: historicalState.revision,
+            status: echantillon?.lifecycle_status,
+          })}
         />
       )}
     >
@@ -398,8 +406,14 @@ export default function RapportTvPage() {
             <RapportConclusionBlock
               controlLabel="Contrôle"
               conformityLabel="Résultats transmis"
-              name={operateur}
-              functionName="Technicien laboratoire"
+              name={officialReportSignature({
+                historical: historicalState.historical,
+                revision: historicalState.revision,
+                status: echantillon?.lifecycle_status,
+                validatedBy: echantillon?.validated_by,
+              }).name}
+              functionName=""
+              visa=""
               comments={conclusion}
               conclusionTitle="5/ CONCLUSIONS"
               commentsTitle="6/ COMMENTAIRES"
@@ -416,6 +430,12 @@ export default function RapportTvPage() {
             obraContext={obraContext}
             labs={labs}
             laboratory={laboratory}
+            signature={officialReportSignature({
+              historical: historicalState.historical,
+              revision: historicalState.revision,
+              status: echantillon?.lifecycle_status,
+              validatedBy: echantillon?.validated_by,
+            })}
             subtitle={TV_DOSSIER?.annexLabels?.[code]}
             documentCode={`DG-Q / RE ${code}`}
           />

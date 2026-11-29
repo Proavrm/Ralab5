@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import RapportConclusionBlock from '@/components/rapports/RapportConclusionBlock'
+import RapportConclusionBlock, { RapportSignatureReserve } from '@/components/rapports/RapportConclusionBlock'
 import RapportFooter from '@/components/rapports/RapportFooter'
 import RapportHeader from '@/components/rapports/RapportHeader'
 import RapportToolbar from '@/components/rapports/RapportToolbar'
@@ -8,7 +8,8 @@ import RapportPageShell from '@/components/rapports/RapportPageShell'
 import RapportPrintMeta from '@/components/rapports/RapportPrintMeta'
 import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
 import { feuillesTerrainApi } from '@/services/api'
-import { resolveReturnTo } from '@/lib/detailNavigation'
+import { reportNavigationTargets } from '@/lib/detailNavigation'
+import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
 import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
 import {
   buildValidationReportId,
@@ -50,6 +51,10 @@ export default function RapportTerrainShell({
   unwrapPayload = (value) => value,
   computePayload = (value) => value,
   conclusionFromPayload,
+  resolveAffaireNumber,
+  resolveEditionDate,
+  resolveSiteTitle,
+  splitDocument,
   children,
 }) {
   const params = useParams()
@@ -68,12 +73,11 @@ export default function RapportTerrainShell({
     ? buildValidationReportId({ kind: 'essai', code: normalizedCode, subjectId: feuilleUid })
     : buildValidationReportId({ kind: 'feuille', code: normalizedCode, subjectId: feuilleUid })
   const historicalState = useHistoricalReport(searchParams, reportId)
-  const returnTo = resolveReturnTo(
-    searchParams,
-    feuilleUid
-      ? `/modeles/${normalizedCode.toLowerCase()}/${encodeURIComponent(feuilleUid)}`
-      : `/modeles/${normalizedCode.toLowerCase()}`,
-  )
+  const feuillePath = feuilleUid
+    ? `/modeles/${normalizedCode.toLowerCase()}/${encodeURIComponent(feuilleUid)}`
+    : `/modeles/${normalizedCode.toLowerCase()}`
+  const { returnTarget, feuilleTarget } = reportNavigationTargets(searchParams, feuillePath)
+  const returnTo = returnTarget || feuillePath
   const [feuille, setFeuille] = useState(null)
   const [payload, setPayload] = useState({})
   const [loading, setLoading] = useState(Boolean(feuilleUid))
@@ -91,7 +95,7 @@ export default function RapportTerrainShell({
         setLimitations([])
         setError(
           `Cet identifiant correspond à un essai laboratoire (${normalizedCode}), pas à une feuille de terrain. `
-          + 'Le rapport PL/PLD consulte uniquement les feuilles de terrain, sans créer de feuille fictive.',
+          + 'Le rapport consulte uniquement les feuilles de terrain, sans créer de feuille fictive.',
         )
         setLoading(false)
         return
@@ -148,12 +152,22 @@ export default function RapportTerrainShell({
   }, [feuilleUid, normalizedCode, isLabEssaiIdentifier, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision])
 
   const headerDate = payload?.date_essai || payload?.header?.test_date || feuille?.date_feuille
-  const siteTitle = payload?.partie_ouvrage
+  const defaultSiteTitle = payload?.partie_ouvrage
     || payload?.header?.site
     || payload?.header?.zone
     || payload?.section_controlee
     || feuille?.chantier
     || ''
+  const headerContext = { feuille, payload, historical: historicalState.historical }
+  const affaireNumber = resolveAffaireNumber
+    ? resolveAffaireNumber(headerContext)
+    : (payload?.header?.affaire_ref || feuille?.affaire_ref || feuille?.demande_ref)
+  const editionDate = resolveEditionDate
+    ? formatDateFr(resolveEditionDate(headerContext))
+    : formatDateFr(headerDate)
+  const siteTitle = resolveSiteTitle ? resolveSiteTitle(headerContext) : defaultSiteTitle
+  const documentPages = typeof splitDocument === 'function' ? splitDocument(headerContext) : null
+  const pages = Array.isArray(documentPages) && documentPages.length ? documentPages : [null]
   const conclusion = conclusionFromPayload
     ? conclusionFromPayload(payload, feuille)
     : {
@@ -163,9 +177,15 @@ export default function RapportTerrainShell({
       functionName: 'Technicien',
       comments: typeof payload?.conclusion === 'string' ? payload.conclusion : (payload?.conclusion?.comments || ''),
     }
-  const unvalidated = !historicalState.historical && isUnvalidatedStatus(
-    feuille?.lifecycle_status || payload?.rapport_status || payload?.validation_status,
-  )
+  const approvalContext = {
+    historical: historicalState.historical,
+    revision: historicalState.revision,
+    status: feuille?.lifecycle_status || payload?.rapport_status || payload?.validation_status,
+    validatedBy: feuille?.validated_by,
+  }
+  const signature = officialReportSignature(approvalContext)
+  const distributionAllowed = consultedReportIsApproved(approvalContext)
+  const unvalidated = !historicalState.historical && isUnvalidatedStatus(approvalContext.status)
   if (!loading && isMissingHistoricalRevision(historicalState)) {
     return (
       <RapportHistoricalUnavailable
@@ -182,49 +202,86 @@ export default function RapportTerrainShell({
       toolbar={(
         <RapportToolbar
           reportReference={feuilleUid ? `${normalizedCode}-${feuilleUid}` : normalizedCode}
-          feuilleTarget={returnTo}
+          returnTarget={returnTarget}
+          feuilleTarget={feuilleTarget}
+          distributionAllowed={distributionAllowed}
         />
       )}
     >
       <div className="rapport-de-paper-stack">
         {loading ? <div className="rapport-de-inline-alert">Chargement du rapport {normalizedCode}…</div> : null}
         {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
-        <main className="rapport-page rapport-page-a4 rapport-de-page" id={`rapport-${normalizedCode.toLowerCase()}-printable`}>
-          <div className="rapport-print-frame rapport-de-frame">
-            <RapportRevisionBanner
-              historical={historicalState.historical}
-              unvalidated={unvalidated}
-              revisionNo={historicalState.revisionNo}
-              validatedAt={historicalState.revision?.validated_at}
-              validatedBy={historicalState.revision?.validated_by_label || historicalState.revision?.validated_by_email}
-              limitations={limitations}
-            />
-            <RapportHeader
-              reportTypeLabel={`${normalizedCode} n°`}
-              reportNumber={feuille?.reference || feuilleUid}
-              chronoNumber={feuille?.reference || feuilleUid}
-              affaireNumber={payload?.header?.affaire_ref || feuille?.affaire_ref || feuille?.demande_ref}
-              editionDate={formatDateFr(headerDate)}
-              siteTitle={siteTitle}
-              subtitle={subtitle}
-              standardLabel={standardLabel}
-            />
-            {typeof children === 'function' ? children({ feuille, payload, historical: historicalState.historical }) : children}
-            <RapportConclusionBlock
-              controlLabel={conclusion.controlLabel || 'Contrôle'}
-              conformityLabel={conclusion.conformityLabel || ''}
-              name={conclusion.name || ''}
-              functionName={conclusion.functionName || ''}
-              comments={conclusion.comments || ''}
-            />
-            <RapportPrintMeta
-              revisionNo={historicalState.revisionNo}
-              validatedAt={formatRevisionDateFr(historicalState.revision?.validated_at)}
-              printDate={todayPrintDateFr()}
-            />
-            <RapportFooter documentCode={documentCode} />
-          </div>
-        </main>
+        {pages.map((page, pageIndex) => {
+          const isLastPage = pageIndex === pages.length - 1
+          const body = typeof children === 'function'
+            ? children({
+              feuille,
+              payload,
+              historical: historicalState.historical,
+              page,
+              pageIndex,
+              pageCount: pages.length,
+            })
+            : children
+          return (
+            <main
+              className="rapport-page rapport-page-a4 rapport-de-page"
+              id={pages.length > 1
+                ? `rapport-${normalizedCode.toLowerCase()}-printable-${pageIndex + 1}`
+                : `rapport-${normalizedCode.toLowerCase()}-printable`}
+              key={`rapport-${normalizedCode.toLowerCase()}-page-${pageIndex + 1}`}
+            >
+              <div className="rapport-print-frame rapport-de-frame">
+                <RapportRevisionBanner
+                  historical={historicalState.historical}
+                  unvalidated={unvalidated}
+                  revisionNo={historicalState.revisionNo}
+                  validatedAt={historicalState.revision?.validated_at}
+                  validatedBy={historicalState.revision?.validated_by_label || historicalState.revision?.validated_by_email}
+                  limitations={limitations}
+                />
+                <RapportHeader
+                  reportTypeLabel={`${normalizedCode} n°`}
+                  reportNumber={feuille?.reference || feuilleUid}
+                  chronoNumber={feuille?.reference || feuilleUid}
+                  affaireNumber={affaireNumber}
+                  editionDate={editionDate}
+                  siteTitle={siteTitle}
+                  subtitle={subtitle}
+                  standardLabel={standardLabel}
+                />
+                {pages.length > 1 ? (
+                  <div className="text-right text-[11px] text-text-muted">{`Page ${pageIndex + 1}/${pages.length}`}</div>
+                ) : null}
+                {body}
+                {isLastPage ? (
+                  <RapportConclusionBlock
+                    controlLabel={conclusion.controlLabel || 'Contrôle'}
+                    conformityLabel={conclusion.conformityLabel || ''}
+                    comments={conclusion.comments || ''}
+                    name={signature.name}
+                    functionName={signature.functionName}
+                    visa={signature.visa}
+                  />
+                ) : (
+                  <RapportSignatureReserve
+                    name={signature.name}
+                    functionName={signature.functionName}
+                    visa={signature.visa}
+                  />
+                )}
+                {isLastPage ? (
+                  <RapportPrintMeta
+                    revisionNo={historicalState.revisionNo}
+                    validatedAt={formatRevisionDateFr(historicalState.revision?.validated_at)}
+                    printDate={todayPrintDateFr()}
+                  />
+                ) : null}
+                <RapportFooter documentCode={documentCode} />
+              </div>
+            </main>
+          )
+        })}
       </div>
     </RapportPageShell>
   )

@@ -27,6 +27,8 @@ export default function RapportPlPage() {
                   <div><span>Partie d'ouvrage :</span><strong>{valueOrEmpty(payload.partie_ouvrage)}</strong></div>
                   <div><span>Nature du matériau :</span><strong>{valueOrEmpty(payload.nature_materiau)}</strong></div>
                   <div><span>Diamètre plaque :</span><strong>{valueOrEmpty(formatNumber(payload.diametre_plaque_mm))} mm</strong></div>
+                  <div><span>Mode :</span><strong>{payload.mode_acquisition === 'mesures_brutes' ? 'Mesures brutes' : 'Résultats saisis'}</strong></div>
+                  <div><span>Validité :</span><strong>{valueOrEmpty(payload.validite)}</strong></div>
                 </div>
               </div>
             </section>

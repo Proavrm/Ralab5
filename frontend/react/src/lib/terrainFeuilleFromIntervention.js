@@ -1,11 +1,35 @@
-import { feuillesTerrainApi } from '@/services/api'
+import { api, feuillesTerrainApi } from '@/services/api'
 import { buildScEssaiRoute } from '@/lib/essaiValidation'
 import { getTerrainEssaiConfig, getTerrainEssaiRoute } from '@/lib/terrainEssaiConfigs'
+import {
+  isUnsavedFeuilleUid,
+  officialTerrainFeuilleReference,
+  parsePositiveId,
+  terrainSavePlan,
+} from '@/lib/terrainFeuilleIdentity'
 
-export const FEUILLE_TERRAIN_ESSAI_CODES = new Set(['DE', 'SC', 'SO', 'PMT', 'PL', 'PLD', 'VC', 'DF', 'FWD'])
+export {
+  isUnsavedFeuilleUid,
+  officialTerrainFeuilleReference,
+  parsePositiveId,
+  terrainSavePlan,
+}
+
+export const FEUILLE_TERRAIN_ESSAI_CODES = new Set(['DE', 'SC', 'SO', 'PMT', 'PL', 'PLD', 'WES', 'VC', 'DF', 'FWD'])
+export const PORTANCE_SHEET_CODES = new Set(['PL', 'PLD', 'WES'])
 
 export function isFeuilleTerrainEssaiCode(code) {
   return FEUILLE_TERRAIN_ESSAI_CODES.has(String(code || '').trim().toUpperCase())
+}
+
+export function isPortanceSheetCode(code) {
+  return PORTANCE_SHEET_CODES.has(String(code || '').trim().toUpperCase())
+}
+
+export function interventionIdFromEssai(essai) {
+  const raw = essai?.intervention_id || essai?.intervention_reelle_id
+  const parsed = Number.parseInt(String(raw ?? ''), 10)
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null
 }
 
 export function isGenericTerrainEssaiCode(code) {
@@ -47,6 +71,9 @@ export function buildTerrainFeuilleOpenPath(feuilleUid, code) {
   if (normalizedCode === 'PLD') {
     return `/modeles/pld/${encodeURIComponent(feuilleId)}`
   }
+  if (normalizedCode === 'WES') {
+    return `/modeles/wes/${encodeURIComponent(feuilleId)}`
+  }
   if (normalizedCode === 'PL') {
     return `/modeles/pl/${encodeURIComponent(feuilleId)}`
   }
@@ -55,6 +82,9 @@ export function buildTerrainFeuilleOpenPath(feuilleUid, code) {
   }
   if (normalizedCode === 'FWD') {
     return `/modeles/fwd/${encodeURIComponent(feuilleId)}`
+  }
+  if (normalizedCode === 'PMT') {
+    return `/modeles/pmt/${encodeURIComponent(feuilleId)}`
   }
   if (normalizedCode === 'SC') {
     return buildScEssaiRoute(feuilleId, '', true)
@@ -75,25 +105,81 @@ export function findLinkedFeuilleTerrainByCode(feuilles = [], code) {
   ) || null
 }
 
+export async function findLinkedTerrainFeuille(interventionId, code) {
+  const normalized = String(code || '').trim().toUpperCase()
+  const id = Number.parseInt(String(interventionId ?? ''), 10)
+  if (!Number.isInteger(id) || id <= 0 || !normalized) return null
+  const chain = await api.get(`/interventions/${id}/linked-chain`)
+  return findLinkedFeuilleTerrainByCode(chain?.feuilles_terrain, normalized)
+}
+
+export async function persistTerrainFeuille({
+  uid,
+  interventionId,
+  code,
+  label = '',
+  payload,
+  dateFeuille = '',
+  operateur = '',
+  observations,
+}) {
+  const plan = terrainSavePlan({ uid, interventionId })
+  if (plan === 'refuse') {
+    throw new Error('Cette feuille n’est pas liée à une intervention. L’enregistrement ne crée rien.')
+  }
+
+  let targetUid = String(uid || '').trim()
+  let created = null
+  if (plan === 'create') {
+    created = await createTerrainFeuilleForIntervention({
+      interventionId: parsePositiveId(interventionId),
+      code,
+      label,
+      dateFeuille,
+      operateur,
+    })
+    targetUid = String(created.feuilleUid)
+  }
+
+  const body = {
+    payload,
+    date_feuille: dateFeuille,
+    operateur,
+  }
+  if (observations !== undefined) body.observations = observations
+  const saved = await feuillesTerrainApi.update(targetUid, body)
+  return {
+    feuilleUid: targetUid,
+    openPath: buildTerrainFeuilleOpenPath(targetUid, code),
+    created: Boolean(created),
+    reference: String(saved?.reference || created?.created?.reference || '').trim(),
+    saved,
+  }
+}
+
 export async function createTerrainFeuilleForIntervention({
   interventionId,
   code,
   label = '',
   dateFeuille = '',
   operateur = '',
+  creation = null,
 }) {
   const normalizedCode = String(code || '').trim().toUpperCase()
-  if (!isFeuilleTerrainEssaiCode(normalizedCode)) {
-    throw new Error(`Code feuille terrain non supporté: ${normalizedCode || '—'}`)
+  if (!normalizedCode) {
+    throw new Error('Le code de la méthode est requis.')
   }
 
-  const created = await feuillesTerrainApi.create({
+  const body = {
     intervention_id: Number(interventionId),
     code_feuille: normalizedCode,
     label,
     date_feuille: dateFeuille,
     operateur,
-  })
+  }
+  if (creation && typeof creation === 'object') body.creation = creation
+
+  const created = await feuillesTerrainApi.create(body)
 
   const feuilleUid = created?.uid ?? created?.id
   if (!feuilleUid) {

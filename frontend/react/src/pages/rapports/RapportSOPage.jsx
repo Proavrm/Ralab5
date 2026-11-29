@@ -16,6 +16,7 @@ import {
 import RapportHeader from '@/components/rapports/RapportHeader'
 import RapportFooter from '@/components/rapports/RapportFooter'
 import RapportToolbar from '@/components/rapports/RapportToolbar'
+import { consultedReportIsApproved } from '@/lib/rapportOfficialActions'
 import RapportConclusionBlock from '@/components/rapports/RapportConclusionBlock'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
 import '@/styles/rapport-nge.css'
@@ -390,7 +391,16 @@ function RapportSOPage() {
 
     return (
         <RapportPageShell
-            toolbar={<RapportToolbar reportReference={toolbarReference} />}
+            toolbar={(
+                <RapportToolbar
+                    reportReference={toolbarReference}
+                    distributionAllowed={consultedReportIsApproved({
+                        historical,
+                        revision,
+                        status: source?.lifecycle_status || source?.payload?.rapport_status,
+                    })}
+                />
+            )}
         >
             <div className="rapport-so-paper-stack">
                 {loading ? <div className="rapport-so-inline-alert">Chargement du rapport SO…</div> : null}

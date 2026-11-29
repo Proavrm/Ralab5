@@ -1,7 +1,9 @@
 import { useMemo } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import RapportConclusionBlock from '@/components/rapports/RapportConclusionBlock'
+import RapportConclusionBlock, { RapportSignatureReserve } from '@/components/rapports/RapportConclusionBlock'
+import { reportNavigationTargets } from '@/lib/detailNavigation'
+import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
 import RapportFooter from '@/components/rapports/RapportFooter'
 import RapportHeader from '@/components/rapports/RapportHeader'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
@@ -9,7 +11,6 @@ import RapportToolbar from '@/components/rapports/RapportToolbar'
 import {
   buildVisiteChantierDocument,
   buildVisiteChantierInitialPayload,
-  buildVisiteChantierRapportPath,
   buildVisiteChantierRapportSections,
   VISITE_CHANTIER_LABEL,
 } from '@/lib/modeleVisiteChantierContent'
@@ -192,12 +193,16 @@ export default function RapportVisiteChantierPage() {
       : 'Pour information'
 
   const totalPages = 2
-  const rapportPath = feuilleUid
-    ? buildVisiteChantierRapportPath({ feuilleUid })
-    : buildVisiteChantierRapportPath()
-  const feuilleTarget = feuilleUid
-    ? `/feuilles-terrain/vc/${encodeURIComponent(feuilleUid)}?return_to=${encodeURIComponent(rapportPath)}`
-    : ''
+  const navigation = reportNavigationTargets(
+    searchParams,
+    feuilleUid ? `/feuilles-terrain/vc/${encodeURIComponent(feuilleUid)}` : '',
+  )
+  const signature = officialReportSignature({
+    historical: historicalState.historical,
+    revision: historicalState.revision,
+    status: feuille?.lifecycle_status || feuille?.payload?.rapport_status,
+    validatedBy: feuille?.validated_by,
+  })
   const headerProps = {
     reportTypeLabel: 'VC n°',
     reportNumber: document.meta.reference || feuilleUid || 'view',
@@ -213,7 +218,13 @@ export default function RapportVisiteChantierPage() {
       toolbar={(
         <RapportToolbar
           reportReference={document.meta.reference || `VC-${feuilleUid || 'view'}`}
-          feuilleTarget={feuilleTarget}
+          returnTarget={navigation.returnTarget}
+          feuilleTarget={navigation.feuilleTarget}
+          distributionAllowed={consultedReportIsApproved({
+            historical: historicalState.historical,
+            revision: historicalState.revision,
+            status: feuille?.lifecycle_status || feuille?.payload?.rapport_status,
+          })}
         />
       )}
     >
@@ -231,6 +242,7 @@ export default function RapportVisiteChantierPage() {
             <RapportHeader {...headerProps} />
             <div className="rapport-vc-page-indicator">Page 1/{totalPages}</div>
             <VcRapportSections sections={sections} end={VC_PAGE1_SECTION_COUNT} />
+            <RapportSignatureReserve name={signature.name} functionName={signature.functionName} visa={signature.visa} />
           </div>
         </main>
 
@@ -260,8 +272,9 @@ export default function RapportVisiteChantierPage() {
             <RapportConclusionBlock
               controlLabel="Visite chantier"
               conformityLabel={alertLabel}
-              name={document.meta.technicien}
-              functionName="Technicien RST"
+              name={signature.name}
+              functionName={signature.functionName}
+              visa={signature.visa}
               comments={[
                 document.payload?.sortie?.synthese,
                 document.payload?.sortie?.suites,

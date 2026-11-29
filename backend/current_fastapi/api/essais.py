@@ -25,14 +25,19 @@ from app.services.essai_lifecycle import (
     KIND_ESSAI,
     assert_subject_writable,
     is_subject_locked,
+    lifecycle_status_from_row,
     merge_lifecycle_payload_fields,
     public_lifecycle,
+    record_preparation_change,
     touch_working_copy,
 )
 from app.services.feuille_rapport_validation_service import parse_resultats_payload
+from app.services.temporal_coherence import coherence_ecarts
+from app.services.terrain_preparation import apply_common_preparation_edit
+from api.auth import get_current_user
 from app.services.essai_labo_context import EquipmentLabMismatch, assert_trial_equipment_lab
 from app.services.work_assignment_service import sync_essai_assignment
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 router = APIRouter()
@@ -49,7 +54,9 @@ TYPES_ESSAI = [
 STATUTS_ESSAI = ["Programmé", "En cours", "Terminé", "Annulé"]
 
 INTERVENTION_ESSAI_LABELS = {
+    "PL": "Essai à la plaque statique",
     "PLD": "Portances des plates-formes Dynaplaque",
+    "WES": "Essai Westergaard",
     "DE": "Masse volumique des enrobés",
     "DF": "Déflexion",
     "CFE": "Contrôle de fabrication enrobés",
@@ -132,6 +139,20 @@ class EssaiUpdate(BaseModel):
     observations: Optional[str] = None
     source_label: Optional[str] = None
     write_generation: Optional[int] = None
+
+
+class EssaiPreparationPayload(BaseModel):
+    date_prevue: str = ""
+    date_fin_prevue: str = ""
+    plusieurs_jours: bool = False
+    heure_debut: str = ""
+    heure_fin: str = ""
+    nb_points_prevus: str = ""
+    technicien_prevu: str = ""
+    techniciens_prevus: list = Field(default_factory=list)
+    equipement_prevu: Optional[dict] = None
+    instructions: str = ""
+    motif: str = ""
 
 
 def _conn():
@@ -798,128 +819,8 @@ def _resolve_essai_parent(conn: sqlite3.Connection, echantillon_id: Optional[int
 
 
 def _intervention_import_entries(intervention_row: sqlite3.Row) -> list[dict]:
-    observations = _safe_parse_json_text(intervention_row["observations"])
-    essai_code = str(observations.get("essai_code") or observations.get("source_essai_code") or "").strip().upper()
-    if not essai_code:
-        return []
-
-    essai_label = str(
-        observations.get("essai_label")
-        or INTERVENTION_ESSAI_LABELS.get(essai_code)
-        or intervention_row["type_intervention"]
-        or intervention_row["sujet"]
-        or essai_code
-    ).strip()
-    payload = observations.get("payload") if isinstance(observations.get("payload"), dict) else {}
-    source_candidates = observations.get("source_candidates") if isinstance(observations.get("source_candidates"), list) else []
-    source_sheets = payload.get("source_sheets") if isinstance(payload.get("source_sheets"), list) else []
-
-    entries: list[dict] = []
-    if source_candidates:
-        for index, item in enumerate(source_candidates, start=1):
-            if not isinstance(item, dict):
-                continue
-            source_label = str(item.get("sample_local_ref") or item.get("sheet_name") or f"Source {index}").strip()
-            signature = "|".join([
-                str(item.get("file_hash") or "").strip(),
-                str(item.get("sheet_name") or "").strip(),
-                str(item.get("sample_local_ref") or "").strip(),
-            ]).strip("|") or f"{intervention_row['id']}|{essai_code}|{index}"
-            entries.append(
-                {
-                    "essai_code": essai_code,
-                    "type_essai": essai_label,
-                    "source_signature": signature,
-                    "source_label": source_label,
-                    "date_debut": item.get("date_essai") or item.get("date_prelevement") or item.get("date_mise_en_oeuvre") or intervention_row["date_intervention"],
-                    "operateur": intervention_row["technicien"],
-                    "resultats": json.dumps(payload if len(source_candidates) == 1 else {}, ensure_ascii=False),
-                    "observations": json.dumps(
-                        {
-                            "import_context": {
-                                "kind": "intervention_import",
-                                "essai_code": essai_code,
-                                "essai_label": essai_label,
-                                "source_label": source_label,
-                                "source_signature": signature,
-                                "source_candidate": item,
-                                "intervention_id": int(intervention_row["id"]),
-                                "intervention_reference": str(intervention_row["reference"] or ""),
-                                "grouped_payload": payload if len(source_candidates) == 1 else {},
-                                "group_source_count": len(source_candidates),
-                            }
-                        },
-                        ensure_ascii=False,
-                    ),
-                }
-            )
-
-    elif source_sheets:
-        for index, sheet_name in enumerate(source_sheets, start=1):
-            source_label = str(sheet_name or f"Source {index}").strip()
-            signature = f"{intervention_row['id']}|{essai_code}|sheet|{source_label}"
-            entries.append(
-                {
-                    "essai_code": essai_code,
-                    "type_essai": essai_label,
-                    "source_signature": signature,
-                    "source_label": source_label,
-                    "date_debut": intervention_row["date_intervention"],
-                    "operateur": intervention_row["technicien"],
-                    "resultats": json.dumps(payload if len(source_sheets) == 1 else {}, ensure_ascii=False),
-                    "observations": json.dumps(
-                        {
-                            "import_context": {
-                                "kind": "intervention_import",
-                                "essai_code": essai_code,
-                                "essai_label": essai_label,
-                                "source_label": source_label,
-                                "source_signature": signature,
-                                "sheet_name": source_label,
-                                "intervention_id": int(intervention_row["id"]),
-                                "intervention_reference": str(intervention_row["reference"] or ""),
-                                "grouped_payload": payload if len(source_sheets) == 1 else {},
-                                "group_source_count": len(source_sheets),
-                            }
-                        },
-                        ensure_ascii=False,
-                    ),
-                }
-            )
-
-    else:
-        source_label = str(observations.get("sheet_name") or essai_label or essai_code).strip()
-        signature = f"{intervention_row['id']}|{essai_code}|single|{source_label}"
-        entries.append(
-            {
-                "essai_code": essai_code,
-                "type_essai": essai_label,
-                "source_signature": signature,
-                "source_label": source_label,
-                "date_debut": intervention_row["date_intervention"],
-                "operateur": intervention_row["technicien"],
-                "resultats": json.dumps(payload, ensure_ascii=False),
-                "observations": json.dumps(
-                    {
-                        "import_context": {
-                            "kind": "intervention_import",
-                            "essai_code": essai_code,
-                            "essai_label": essai_label,
-                            "source_label": source_label,
-                            "source_signature": signature,
-                            "intervention_id": int(intervention_row["id"]),
-                            "intervention_reference": str(intervention_row["reference"] or ""),
-                            "grouped_payload": payload,
-                            "group_source_count": 1,
-                        }
-                    },
-                    ensure_ascii=False,
-                ),
-            }
-        )
-
-    return entries
-
+    """Les observations historiques ne sont plus une file de création."""
+    return []
 
 def _next_ech_ref(conn, demande_id: int) -> tuple[str, int, str, int]:
     row = conn.execute("SELECT annee, labo_code FROM demandes WHERE id = ?", (demande_id,)).fetchone()
@@ -1025,124 +926,16 @@ def _row(row) -> dict:
 
 
 def _sync_intervention_essais(conn: sqlite3.Connection, intervention_id: int) -> list[dict]:
+    """Liste les essais déjà liés à l'intervention.
+
+    Les observations d'import restent une provenance. Elles ne créent pas
+    d'essai, ni à l'ouverture ni par cet appel. Une méthode de terrain
+    se crée sur une feuille, par une action explicite.
+    """
     intervention = _get_intervention_row(conn, intervention_id)
     if not intervention:
         raise HTTPException(404, f"Intervention #{intervention_id} introuvable")
-    _require_terrain_essais_enabled(conn, int(intervention["demande_id"]))
 
-    entries = _intervention_import_entries(intervention)
-    if not entries:
-        return []
-
-    existing_rows = conn.execute(
-        """
-        SELECT id, source_signature, resultats, resultat_principal, resultat_unite, resultat_label,
-               statut, observations, operateur, date_debut, source_label, essai_code, type_essai
-        FROM essais WHERE intervention_id = ? ORDER BY id
-        """,
-        (intervention_id,),
-    ).fetchall()
-    existing_by_signature = {str(row["source_signature"] or ""): row for row in existing_rows if str(row["source_signature"] or "").strip()}
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-    for entry in entries:
-        existing = existing_by_signature.get(entry["source_signature"])
-        if existing is None:
-            rp, ru, rl = _compute_result_summary(
-                entry["essai_code"],
-                entry["type_essai"],
-                entry["resultats"],
-                conn=conn,
-                echantillon_id=None,
-                essai_id=None,
-            )
-            conn.execute(
-                """
-                INSERT INTO essais (
-                    echantillon_id, intervention_id, essai_code, type_essai, norme, statut, date_debut, date_fin,
-                    resultats, operateur, observations, source_signature, source_label,
-                    resultat_principal, resultat_unite, resultat_label, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, '', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    None,
-                    intervention_id,
-                    entry["essai_code"],
-                    entry["type_essai"],
-                    "Programmé",
-                    entry["date_debut"],
-                    entry["resultats"],
-                    entry["operateur"],
-                    entry["observations"],
-                    entry["source_signature"],
-                    entry["source_label"],
-                    rp,
-                    ru,
-                    rl,
-                    now,
-                    now,
-                ),
-            )
-            continue
-
-        if is_subject_locked(conn, KIND_ESSAI, int(existing["id"])):
-            continue
-
-        existing_resultats = str(existing["resultats"] or "").strip()
-        kept = bool(existing_resultats and existing_resultats != "{}")
-        next_resultats = existing_resultats if kept else entry["resultats"]
-        if kept:
-            rp, ru, rl = existing["resultat_principal"], existing["resultat_unite"], existing["resultat_label"]
-        else:
-            rp, ru, rl = _compute_result_summary(
-                entry["essai_code"],
-                entry["type_essai"],
-                next_resultats,
-                conn=conn,
-                echantillon_id=None,
-                essai_id=int(existing["id"]),
-            )
-        next_operateur = existing["operateur"] or entry["operateur"]
-        next_date = existing["date_debut"] or entry["date_debut"]
-        if (
-            str(existing["resultats"] or "") == str(next_resultats or "")
-            and existing["resultat_principal"] == rp
-            and str(existing["resultat_unite"] or "") == str(ru or "")
-            and str(existing["resultat_label"] or "") == str(rl or "")
-            and str(existing["observations"] or "") == str(entry["observations"] or "")
-            and str(existing["source_label"] or "") == str(entry["source_label"] or "")
-            and str(existing["essai_code"] or "") == str(entry["essai_code"] or "")
-            and str(existing["type_essai"] or "") == str(entry["type_essai"] or "")
-            and str(existing["operateur"] or "") == str(next_operateur or "")
-            and str(existing["date_debut"] or "") == str(next_date or "")
-        ):
-            continue
-        conn.execute(
-            """
-            UPDATE essais
-            SET intervention_id = ?, essai_code = ?, type_essai = ?, date_debut = COALESCE(NULLIF(date_debut, ''), ?),
-                operateur = COALESCE(NULLIF(operateur, ''), ?), observations = ?, source_label = ?,
-                resultats = ?, resultat_principal = ?, resultat_unite = ?, resultat_label = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (
-                intervention_id,
-                entry["essai_code"],
-                entry["type_essai"],
-                entry["date_debut"],
-                entry["operateur"],
-                entry["observations"],
-                entry["source_label"],
-                next_resultats,
-                rp,
-                ru,
-                rl,
-                now,
-                int(existing["id"]),
-            ),
-        )
-
-    conn.commit()
     rows = conn.execute(
         "SELECT id FROM essais WHERE intervention_id = ? ORDER BY COALESCE(date_debut, created_at), id",
         (intervention_id,),
@@ -1186,6 +979,7 @@ def list_echantillons(
             a.chantier AS chantier,
             a.site AS site,
             a.affaire_nge AS affaire_nge,
+            a.numero_etude AS numero_etude,
             (SELECT dp.finalite FROM demande_preparations dp WHERE dp.demande_id = d.id LIMIT 1) AS destination,
             COALESCE((SELECT COUNT(*) FROM essais es WHERE es.echantillon_id = ech.id), 0) AS essai_count,
             p.reference AS prelevement_reference,
@@ -1252,6 +1046,7 @@ def get_echantillon(uid: int):
                 a.chantier AS chantier,
                 a.site AS site,
                 a.affaire_nge AS affaire_nge,
+            a.numero_etude AS numero_etude,
                 (SELECT dp.finalite FROM demande_preparations dp WHERE dp.demande_id = d.id LIMIT 1) AS destination,
                 COALESCE((SELECT COUNT(*) FROM essais es WHERE es.echantillon_id = ech.id), 0) AS essai_count,
                 p.reference AS prelevement_reference,
@@ -1386,6 +1181,25 @@ def meta():
     return {"types_essai": TYPES_ESSAI, "statuts_ech": STATUTS_ECH, "statuts_essai": STATUTS_ESSAI}
 
 
+def _attach_feuille_consolidee(conn, data: dict) -> None:
+    """Annote un essai PMT déjà transféré. Ne crée rien et n'ouvre pas une autre méthode."""
+    if str(data.get("essai_code") or "").strip().upper() != "PMT" or data.get("feuille_consolidee_id"):
+        return
+    uid = data.get("uid") if data.get("uid") is not None else data.get("id")
+    try:
+        essai_id = int(uid or 0)
+    except (TypeError, ValueError):
+        return
+    if essai_id <= 0:
+        return
+    from app.services.pmt_consolidation_trace import transferred_feuille
+
+    transferred = transferred_feuille(conn, "core.essais", essai_id)
+    if transferred:
+        data["feuille_consolidee_id"] = transferred["id"]
+        data["feuille_consolidee_reference"] = transferred["reference"]
+
+
 @router.get("")
 def list_essais(
     echantillon_id: Optional[int] = Query(None),
@@ -1422,6 +1236,7 @@ def list_essais(
             a.chantier AS chantier,
             a.site AS site,
             a.affaire_nge AS affaire_nge,
+            a.numero_etude AS numero_etude,
             (SELECT dp.finalite FROM demande_preparations dp WHERE dp.demande_id = d.id LIMIT 1) AS destination
         FROM essais e
         LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
@@ -1486,6 +1301,7 @@ def list_essais(
             data["resultat_principal"] = rp
             data["resultat_unite"] = ru
             data["resultat_label"] = rl
+            _attach_feuille_consolidee(conn, data)
             items.append(_row(data))
     return items
 
@@ -1523,6 +1339,7 @@ def get_essai(uid: int):
                 a.chantier AS chantier,
                 a.site AS site,
                 a.affaire_nge AS affaire_nge,
+            a.numero_etude AS numero_etude,
                 (SELECT dp.finalite FROM demande_preparations dp WHERE dp.demande_id = d.id LIMIT 1) AS destination
             FROM essais e
             LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
@@ -1545,6 +1362,7 @@ def get_essai(uid: int):
         data["resultat_unite"] = ru
         data["resultat_label"] = rl
         data.update(public_lifecycle(KIND_ESSAI, data))
+        _attach_feuille_consolidee(conn, data)
     return _row(data)
 
 
@@ -1643,6 +1461,75 @@ def _essai_fields_changed(stored, fields: dict) -> bool:
         if not _same_essai_value(stored[key], value):
             return True
     return False
+
+
+@router.put("/{uid}/preparation")
+def update_essai_preparation(uid: int, body: EssaiPreparationPayload, current=Depends(get_current_user)):
+    with _conn() as conn:
+        row = assert_subject_writable(conn, KIND_ESSAI, uid, action="modifier la préparation")
+        stored = conn.execute(
+            "SELECT resultats, date_debut, date_fin, intervention_id, essai_code FROM essais WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        if not stored:
+            raise HTTPException(404, f"Essai #{uid} introuvable")
+        submitted = body.model_dump()
+        motif = str(submitted.get("motif") or "").strip()
+        edited, changes = apply_common_preparation_edit(
+            parse_resultats_payload(stored["resultats"]),
+            submitted,
+        )
+        date_changed = any(item.get("champ") in {"date_prevue", "date_fin_prevue", "heure_debut", "heure_fin"} for item in changes)
+        ecarts = []
+        if date_changed and stored["intervention_id"]:
+            mission = conn.execute(
+                "SELECT date_intervention, date_fin, heure_debut, heure_fin FROM interventions WHERE id = ?",
+                (stored["intervention_id"],),
+            ).fetchone()
+            ecarts = coherence_ecarts(
+                chrono=f"{stored['essai_code'] or 'Essai'} {uid}",
+                intervention=dict(mission) if mission else None,
+                payload=edited,
+                date_debut=stored["date_debut"],
+                date_fin=stored["date_fin"],
+            )
+            if ecarts and not motif:
+                conn.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail={"message": "Cette programmation crée un écart de dates.", "ecarts": ecarts},
+                )
+        if changes:
+            people = edited.get("preparation", {}).get("techniciens_prevus") if isinstance(edited.get("preparation"), dict) else None
+            operator = ", ".join(str(item).strip() for item in people if str(item).strip()) if isinstance(people, list) and people else str((edited.get("preparation") or {}).get("technicien_prevu") or "")
+            if operator:
+                conn.execute(
+                    "UPDATE essais SET resultats = ?, operateur = ? WHERE id = ?",
+                    (json.dumps(edited, ensure_ascii=False), operator, uid),
+                )
+            else:
+                conn.execute(
+                    "UPDATE essais SET resultats = ? WHERE id = ?",
+                    (json.dumps(edited, ensure_ascii=False), uid),
+                )
+            email = str(current.get("sub") or current.get("email") or "").strip()
+            label = str(current.get("display_name") or current.get("name") or email).strip()
+            record_preparation_change(
+                conn,
+                kind=KIND_ESSAI,
+                subject_id=uid,
+                status=lifecycle_status_from_row(KIND_ESSAI, row),
+                actor_email=email,
+                actor_label=label,
+                changes=changes,
+                motif=motif,
+                ecarts=ecarts,
+            )
+            touch_working_copy(conn, KIND_ESSAI, uid)
+            conn.commit()
+        else:
+            conn.rollback()
+    return get_essai(uid)
 
 
 @router.patch("/{uid}")

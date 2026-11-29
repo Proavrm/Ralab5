@@ -14,6 +14,7 @@ import RapportHeader from '@/components/rapports/RapportHeader'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
 import RapportToolbar from '@/components/rapports/RapportToolbar'
 import { useReportAutoPrint } from '@/lib/reportAutoPrint'
+import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
 import { readTerrainDraft } from '@/lib/terrainEssaiDraft'
 import { getTerrainEssaiConfig } from '@/lib/terrainEssaiConfigs'
 import '@/styles/rapport-nge.css'
@@ -55,7 +56,16 @@ export default function TerrainEssaiRapportPage({ code: codeProp = 'FWD' }) {
 
   return (
     <RapportPageShell
-      toolbar={<RapportToolbar reportReference={`${config.code}-${essaiId}`} />}
+      toolbar={(
+        <RapportToolbar
+          reportReference={`${config.code}-${essaiId}`}
+          distributionAllowed={consultedReportIsApproved({
+            historical: historicalState.historical,
+            revision: historicalState.revision,
+            status: draft?.lifecycle_status || draft?.rapport_status,
+          })}
+        />
+      )}
     >
       <RapportRevisionBanner
         historical={historicalState.historical}
@@ -135,8 +145,14 @@ export default function TerrainEssaiRapportPage({ code: codeProp = 'FWD' }) {
               ? 'Non conforme'
               : 'Pour information'
         }
-        name={draft.conclusion?.controller || header.operator}
-        functionName="Technicien"
+        name={officialReportSignature({
+          historical: historicalState.historical,
+          revision: historicalState.revision,
+          status: draft?.lifecycle_status || draft?.rapport_status,
+          validatedBy: draft?.validated_by,
+        }).name}
+        functionName=""
+        visa=""
         comments={draft.conclusion?.comments || ''}
       />
 

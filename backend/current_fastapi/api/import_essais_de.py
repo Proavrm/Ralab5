@@ -1340,7 +1340,7 @@ def _find_or_create_de_terrain_point(
         "norme": "NF P 98-241-1",
         "date_feuille": sheet_row.get("date_essai") or sheet_row.get("anchor_date") or "",
         "operateur": _clean(sheet_row.get("operateur")),
-        "statut": "Importée",
+        "statut": "Terminé",
         "observations": f"Import DE - {file_name}::{sheet_name}",
         "resultats_json": json.dumps(resultats_payload, ensure_ascii=False),
         "resultat_principal": principal,

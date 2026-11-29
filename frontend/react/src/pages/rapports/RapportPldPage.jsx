@@ -1,12 +1,15 @@
 import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
+import { PORTANCE_METHODS } from '@/lib/portanceFamily'
 import { computePldResultats, unwrapPldPayload } from '@/lib/pldEssai'
+
+const method = PORTANCE_METHODS.PLD
 
 export default function RapportPldPage() {
   return (
     <RapportTerrainShell
       code="PLD"
-      subtitle="PORTANCE DYNAPLAQUE"
-      standardLabel="(NF P 94-117-2)"
+      subtitle="MODULE DYNAPLAQUE"
+      standardLabel={`(${method.norme})`}
       documentCode="DG-Q / RE PLD"
       unwrapPayload={unwrapPldPayload}
       computePayload={computePldResultats}
@@ -27,6 +30,10 @@ export default function RapportPldPage() {
                   <div><span>Partie d'ouvrage :</span><strong>{valueOrEmpty(payload.partie_ouvrage)}</strong></div>
                   <div><span>Nature du matériau :</span><strong>{valueOrEmpty(payload.nature_materiau)}</strong></div>
                   <div><span>Diamètre plaque :</span><strong>{valueOrEmpty(formatNumber(payload.diametre_plaque_mm))} mm</strong></div>
+                  <div><span>Grandeur :</span><strong>{method.grandeurLabel} ({method.unit})</strong></div>
+                  <div><span>Mode :</span><strong>{payload.mode_acquisition === 'mesures_brutes' ? 'Mesures brutes' : 'Résultats saisis'}</strong></div>
+                  <div><span>Validité :</span><strong>{valueOrEmpty(payload.validite)}</strong></div>
+                  <div><span>Conformité :</span><strong>{valueOrEmpty(payload.conformite_contractuelle)}</strong></div>
                 </div>
               </div>
             </section>
@@ -34,7 +41,7 @@ export default function RapportPldPage() {
               <h2>2/ <span>CRITERES DE CONFORMITE</span></h2>
               <div className="rapport-criteria-grid">
                 <div><span>Source :</span><strong>{valueOrEmpty(payload.source_criteres)}</strong></div>
-                <div><span>EV2 mini :</span><strong>{valueOrEmpty(formatNumber(payload.critere_ev2_min_mpa))} MPa</strong></div>
+                <div><span>Module Dynaplaque mini :</span><strong>{valueOrEmpty(formatNumber(payload.critere_module_dyn_min_mpa))} MPa</strong></div>
               </div>
             </section>
             <section className="rapport-section rapport-section-results">
@@ -44,7 +51,7 @@ export default function RapportPldPage() {
                   <tr>
                     <th>N° essai</th>
                     <th>Localisation</th>
-                    <th>EV2 (MPa)</th>
+                    <th>Module Dynaplaque (MPa)</th>
                     <th>Observations</th>
                   </tr>
                 </thead>
@@ -53,7 +60,7 @@ export default function RapportPldPage() {
                     <tr key={row.id ?? index}>
                       <td>{valueOrEmpty(row.point_no || row.point)}</td>
                       <td>{valueOrEmpty(row.localisation)}</td>
-                      <td>{formatNumber(row.ev2_mpa)}</td>
+                      <td>{formatNumber(row.module_dyn_mpa)}</td>
                       <td>{valueOrEmpty(row.observation)}</td>
                     </tr>
                   ))}
@@ -61,7 +68,7 @@ export default function RapportPldPage() {
                     <td colSpan={2}><strong>Moyenne / mini / maxi</strong></td>
                     <td>
                       <strong>
-                        {formatNumber(payload.moyenne_ev2_mpa)}
+                        {formatNumber(payload.moyenne_module_dyn_mpa)}
                         {' / '}
                         {formatNumber(payload.valeur_min_mpa)}
                         {' / '}

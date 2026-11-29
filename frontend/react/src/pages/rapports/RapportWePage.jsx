@@ -9,7 +9,8 @@ import RapportPrintMeta from '@/components/rapports/RapportPrintMeta'
 import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
 import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
 import { essaisApi } from '@/services/api'
-import { resolveReturnTo } from '@/lib/detailNavigation'
+import { reportNavigationTargets } from '@/lib/detailNavigation'
+import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
 import { calcWeDetermination, computeWeDraft, unwrapWeResultats, weMethodeLabel, weUsageLabel } from '@/lib/weEssai'
 import {
   buildValidationReportId,
@@ -71,12 +72,19 @@ export default function RapportWePage() {
   const essaiId = String(params.essaiId || searchParams.get('essai_id') || searchParams.get('source_uid') || '').trim()
   const reportId = buildValidationReportId({ kind: 'essai', code: 'WE', subjectId: essaiId })
   const historicalState = useHistoricalReport(searchParams, reportId)
-  const returnTo = resolveReturnTo(searchParams, essaiId ? `/modeles/we/${encodeURIComponent(essaiId)}` : '/modeles/we')
+  const navigation = reportNavigationTargets(searchParams, essaiId ? `/modeles/we/${encodeURIComponent(essaiId)}` : '/modeles/we')
+  const returnTo = navigation.returnTarget
   const [we, setWe] = useState(null)
   const [essai, setEssai] = useState(null)
   const [loading, setLoading] = useState(Boolean(essaiId && /^\d+$/.test(essaiId)))
   const [error, setError] = useState('')
   const [limitations, setLimitations] = useState([])
+  const signature = officialReportSignature({
+    historical: historicalState.historical,
+    revision: historicalState.revision,
+    status: essai?.lifecycle_status || essai?.rapport_status,
+    validatedBy: essai?.validated_by,
+  })
 
   useReportAutoPrint(searchParams, !loading && !historicalState.loading && !historicalState.error)
 
@@ -162,7 +170,13 @@ export default function RapportWePage() {
       toolbar={(
         <RapportToolbar
           reportReference={essaiId ? `WE-${essaiId}` : 'WE'}
-          feuilleTarget={returnTo}
+          returnTarget={navigation.returnTarget}
+          feuilleTarget={navigation.feuilleTarget}
+          distributionAllowed={consultedReportIsApproved({
+            historical: historicalState.historical,
+            revision: historicalState.revision,
+            status: essai?.lifecycle_status || essai?.rapport_status,
+          })}
         />
       )}
     >
@@ -261,8 +275,9 @@ export default function RapportWePage() {
             <RapportConclusionBlock
               controlLabel="Contrôle"
               conformityLabel={status}
-              name={essai?.validated_by || ''}
-              functionName={historicalState.historical ? 'Validation technique' : ''}
+              name={signature.name}
+              functionName={signature.functionName}
+              visa={signature.visa}
               comments=""
             />
             <RapportPrintMeta

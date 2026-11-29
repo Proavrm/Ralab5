@@ -14,6 +14,55 @@ from tests.test_postgres_phase7c import _login_headers, _post
 LIFECYCLE_DB = "ralab5_beta_tmp_lifecycle"
 
 
+def test_mc01_pmt_report_id_targets_the_terrain_sheet():
+    from app.services.essai_lifecycle import KIND_ESSAI, KIND_FEUILLE, parse_subject_ref
+
+    assert parse_subject_ref("PMT:42") == (KIND_FEUILLE, 42)
+    assert parse_subject_ref("DE:42") == (KIND_FEUILLE, 42)
+    assert parse_subject_ref("ESSAI:42") == (KIND_ESSAI, 42)
+    assert parse_subject_ref("PMT:42") != parse_subject_ref("ESSAI:42")
+
+
+def test_pmt01_blank_save_uses_the_feuille_reference(monkeypatch):
+    _postgres(monkeypatch)
+    monkeypatch.setattr("api.affaires._dossiers.sync", lambda record: None)
+    headers = _login_headers()
+    _affaire, _demande, _campaign, intervention = _context(headers)
+    assert _pg("SELECT to_regclass('core.pmt_essais')")[0] is None
+    created = []
+    for label in ("PMT A", "PMT B"):
+        status, feuille, raw = _post("/api/feuilles-terrain", headers, {
+            "intervention_id": intervention["uid"],
+            "code_feuille": "PMT",
+            "label": label,
+            "date_feuille": "2099-01-04",
+            "operateur": "ZZ-BETA",
+        })
+        assert status == 201, raw[:400]
+        created.append(feuille)
+    assert created[0]["uid"] != created[1]["uid"]
+    assert created[0]["reference"]
+    assert created[0]["reference"] != created[1]["reference"]
+    assert "chrono" not in (created[0].get("payload") or {})
+    status, saved, raw = _http(
+        "PUT", f"/api/feuilles-terrain/{created[0]['uid']}", headers=headers,
+        body=json.dumps({
+            "payload": {"meta": {"date_essai": "2099-01-04"}, "points_rows": [{"point": "P1"}]},
+            "operateur": "ZZ-BETA",
+        }).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:400]
+    status, again, raw = _http("GET", f"/api/feuilles-terrain/{created[0]['uid']}", headers=headers)
+    assert status == 200, raw[:300]
+    assert again["reference"] == created[0]["reference"]
+    assert again["reference"] == saved.get("reference", again["reference"])
+    assert again["intervention_id"] == intervention["uid"]
+    assert _pg("SELECT to_regclass('core.pmt_essais')")[0] is None
+    status, _other, raw = _http("GET", f"/api/feuilles-terrain/{created[1]['uid']}", headers=headers)
+    assert status == 200 and _other["uid"] == created[1]["uid"]
+
+
 def _postgres(monkeypatch):
     activate_disposable_postgres(monkeypatch, auth=True, database=LIFECYCLE_DB)
 
@@ -318,30 +367,39 @@ def test_validated_nested_writes_keep_metadata(monkeypatch):
         assert status == 409, (path, raw[:300])
     assert _lifecycle_tuple("feuilles_terrain", sc_id) == feuille_guard
 
-    with psycopg.connect(_url()) as connection:
-        marker = _marker()
-        pmt_id = connection.execute(
-            """
-            INSERT INTO core.pmt_essais (
-                intervention_id, reference, resultats_json, code_essai, operateur,
-                import_source_file, import_source_sheet
-            )
-            VALUES (%s, %s, %s, 'PMT', 'ZZ-BETA', %s, 'PMT-NESTED')
-            RETURNING id
-            """,
-            (intervention["uid"], f"PMT-{marker}", json.dumps({"pmt_moyenne_mm": 0.8}), f"nested-{marker}.xlsx"),
-        ).fetchone()[0]
-        connection.commit()
-    status, _pmt_val, raw = _post(f"/api/rapports/validation/PMT:{pmt_id}/validate", headers, {"comment": "PMT nested"})
+    assert _pg("SELECT to_regclass('core.pmt_essais')")[0] is None
+    status, first_pmt, raw = _post("/api/feuilles-terrain", headers, {
+        "intervention_id": intervention["uid"],
+        "code_feuille": "PMT",
+        "label": "PMT 1",
+        "date_feuille": "2099-01-04",
+        "operateur": "ZZ-BETA",
+    })
+    assert status == 201, raw[:400]
+    status, second_pmt, raw = _post("/api/feuilles-terrain", headers, {
+        "intervention_id": intervention["uid"],
+        "code_feuille": "PMT",
+        "label": "PMT 2",
+        "date_feuille": "2099-01-05",
+        "operateur": "ZZ-BETA",
+    })
+    assert status == 201, raw[:400]
+    assert int(first_pmt["uid"]) != int(second_pmt["uid"])
+    assert _pg("SELECT to_regclass('core.pmt_essais')")[0] is None
+    pmt_id = first_pmt["uid"]
+    status, _pmt_val, raw = _post(f"/api/rapports/validation/PMT:{pmt_id}/validate", headers, {"comment": "PMT feuille"})
     assert status == 200, raw[:400]
-    pmt_guard = _lifecycle_tuple("pmt_essais", pmt_id)
+    pmt_guard = _lifecycle_tuple("feuilles_terrain", pmt_id)
     status, _runtime, raw = _http(
-        "PUT", f"/api/pmt-essais/{pmt_id}/runtime-values", headers=headers,
-        body=json.dumps({"runtime_values": {"meta": {"observations": "x"}, "points_rows": [{"point": "P1"}]}}).encode(),
+        "PUT", f"/api/feuilles-terrain/{pmt_id}", headers=headers,
+        body=json.dumps({"payload": {"meta": {"observations": "x"}, "points_rows": [{"point": "P1"}]}}).encode(),
         content_type="application/json",
     )
     assert status == 409, raw[:300]
-    assert _lifecycle_tuple("pmt_essais", pmt_id) == pmt_guard
+    assert _lifecycle_tuple("feuilles_terrain", pmt_id) == pmt_guard
+    status, _open_second, raw = _http("GET", f"/api/feuilles-terrain/{second_pmt['uid']}", headers=headers)
+    assert status == 200, raw[:300]
+    assert _pg("SELECT to_regclass('core.pmt_essais')")[0] is None
 
 
 def test_unlock_requires_validate_permission(monkeypatch):
@@ -446,26 +504,20 @@ def test_pmt_photos_equipment_concurrency_and_diff(monkeypatch):
     )
     assert status == 409, raw[:300]
 
-    with psycopg.connect(_url()) as connection:
-        marker = _marker()
-        pmt_id = connection.execute(
-            """
-            INSERT INTO core.pmt_essais (
-                intervention_id, reference, resultats_json, code_essai, operateur,
-                import_source_file, import_source_sheet
-            )
-            VALUES (%s, %s, %s, 'PMT', 'ZZ-BETA', %s, 'PMT1')
-            RETURNING id
-            """,
-            (intervention["uid"], f"PMT-{marker}", json.dumps({"pmt_moyenne_mm": 0.82}), f"lifecycle-{marker}.xlsx"),
-        ).fetchone()[0]
-        connection.commit()
-
+    status, pmt_feuille, raw = _post("/api/feuilles-terrain", headers, {
+        "intervention_id": intervention["uid"],
+        "code_feuille": "PMT",
+        "label": "PMT",
+        "date_feuille": "2099-01-04",
+        "operateur": "ZZ-BETA",
+    })
+    assert status == 201, raw[:400]
+    pmt_id = pmt_feuille["uid"]
     status, pmt_val, raw = _post(f"/api/rapports/validation/PMT:{pmt_id}/validate", headers, {"comment": "PMT"})
     assert status == 200, raw[:400]
     status, _pmt_write, raw = _http(
-        "PUT", f"/api/pmt-essais/{pmt_id}/runtime-values", headers=headers,
-        body=json.dumps({"runtime_values": {"meta": {"observations": "x"}, "points_rows": [{"point": "P1"}]}}).encode(),
+        "PUT", f"/api/feuilles-terrain/{pmt_id}", headers=headers,
+        body=json.dumps({"payload": {"meta": {"observations": "x"}, "points_rows": [{"point": "P1"}]}}).encode(),
         content_type="application/json",
     )
     assert status == 409, raw[:300]

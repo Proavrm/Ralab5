@@ -12,7 +12,9 @@ import { api } from '@/services/api'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { formatDate } from '@/lib/utils'
-import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
+import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
+import { FicheMain, FichePageShell, FicheTopbar, WorksheetSubbar } from '@/components/layout/FicheLayout'
+import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
 
 // ── Helpers UI ────────────────────────────────────────────────────────────────
 function Card({ title, children }) {
@@ -184,9 +186,13 @@ export default function EssaiDetailPage() {
   const qc = useQueryClient()
 
   const [editing, setEditing] = useState(false)
+  const [formDirty, setFormDirty] = useState(false)
   const [form, setForm] = useState({})
   const [resultatsJson, setResultatsJson] = useState(null)
-  function set(k, v) { setForm(f => ({ ...f, [k]: v })) }
+  function set(k, v) {
+    setFormDirty(true)
+    setForm(f => ({ ...f, [k]: v }))
+  }
 
   const { data: essai, isLoading, isError } = useQuery({
     queryKey: ['essai', String(uid)],
@@ -204,6 +210,7 @@ export default function EssaiDetailPage() {
     onSuccess: (saved) => {
       qc.setQueryData(['essai', String(uid)], saved)
       setEditing(false)
+      setFormDirty(false)
       setResultatsJson(null)
     },
   })
@@ -219,7 +226,20 @@ export default function EssaiDetailPage() {
       observations: essai.observations || '',
     })
     setResultatsJson(essai.resultats || '{}')
+    setFormDirty(false)
     setEditing(true)
+  }
+
+  async function saveForSwitch() {
+    const payload = { ...form }
+    if (resultatsJson !== null) payload.resultats = resultatsJson
+    try {
+      await saveMut.mutateAsync(payload)
+      setFormDirty(false)
+      return true
+    } catch {
+      return false
+    }
   }
 
   function handleSave() {
@@ -260,10 +280,24 @@ export default function EssaiDetailPage() {
         eyebrow="Laboratoire"
         title={essai.type_essai || `Essai #${uid}`}
         subtitle={essaiSubtitle || undefined}
+        identity={feuilleHeaderIdentity(essai)}
       >
         <Badge s={essai.statut} />
-        {!editing && <Button size="sm" variant="primary" onClick={openEdit}>✏️ Modifier</Button>}
+        {essai.demande_id ? <Button size="sm" variant="secondary" onClick={() => navigate(`/demandes/${essai.demande_id}`)}>Demande</Button> : null}
+        {essai.intervention_id ? <Button size="sm" variant="secondary" onClick={() => navigate(`/interventions/${essai.intervention_id}`)}>Intervention</Button> : null}
+        {(essai.campagne_id || essai.campaign_id) ? <Button size="sm" variant="secondary" onClick={() => navigate(`/campagnes/${essai.campagne_id || essai.campaign_id}`)}>Campagne</Button> : null}
+        {!editing && <Button size="sm" variant="primary" onClick={openEdit}>Modifier</Button>}
       </FicheTopbar>
+
+      <WorksheetSubbar>
+        <EssaiQuickSwitcher
+          identity={uid ? `essai:${uid}` : ''}
+          code={essai.essai_code || essai.code_essai || ''}
+          chantier={essai.chantier || essai.affaire_chantier || ''}
+          dirty={editing && formDirty}
+          onSave={saveForSwitch}
+        />
+      </WorksheetSubbar>
 
       <FicheMain>
       <div className="max-w-[900px] mx-auto w-full flex flex-col gap-4">
@@ -341,7 +375,7 @@ export default function EssaiDetailPage() {
           {EssaiForm ? (
             <EssaiForm
               resultats={editing ? (resultatsJson ?? essai.resultats) : essai.resultats}
-              onChange={setResultatsJson}
+              onChange={(next) => { setFormDirty(true); setResultatsJson(next) }}
               readOnly={!editing}
             />
           ) : (
@@ -361,7 +395,7 @@ export default function EssaiDetailPage() {
         {/* Actions */}
         {editing && (
           <div className="flex justify-end gap-2">
-            <Button onClick={() => { setEditing(false); setResultatsJson(null) }}>Annuler</Button>
+            <Button onClick={() => { setEditing(false); setResultatsJson(null); setFormDirty(false) }}>Annuler</Button>
             <Button variant="primary" onClick={handleSave} disabled={saveMut.isPending}>
               {saveMut.isPending ? '…' : '✓ Enregistrer'}
             </Button>

@@ -5,6 +5,12 @@ import React, { useEffect, useMemo, useState } from "react"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { api, essaisApi } from "@/services/api"
 import { resolveReturnTo } from "@/lib/detailNavigation"
+import EssaiLifecycleBar from "@/components/essais/EssaiLifecycleBar"
+import EssaiQuickSwitcher from "@/components/essais/EssaiQuickSwitcher"
+import { WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from "@/components/layout/FicheLayout"
+import Button from "@/components/ui/Button"
+import { feuilleHeaderIdentity } from "@/lib/feuilleHeaderIdentity"
+import { getFeuilleValidationInfo } from "@/lib/essaiValidation"
 import {
     buildDedicatedEssaiRapportPath,
     parseEssaiResultats,
@@ -813,7 +819,13 @@ export default function ModeleCFEPage({ initialDraft, onSave, onOpenReport }) {
     const [draft, setDraft] = useState(initialDraft || EMPTY_DRAFT)
     const [saveMessage, setSaveMessage] = useState("")
     const [essaiUid, setEssaiUid] = useState(isNew ? "" : uidFromPath)
+    const [sheetRecord, setSheetRecord] = useState(null)
+    const [savedDraftJson, setSavedDraftJson] = useState(() => JSON.stringify(initialDraft || EMPTY_DRAFT))
     const computed = useMemo(() => buildComputed(draft), [draft])
+    const validationInfo = useMemo(() => getFeuilleValidationInfo(sheetRecord), [sheetRecord])
+    const demandeId = String(sheetRecord?.demande_id || "").trim()
+    const linkedInterventionId = String(sheetRecord?.intervention_id || (Number.isFinite(interventionId) && interventionId > 0 ? interventionId : "")).trim()
+    const campagneId = String(sheetRecord?.campagne_id || sheetRecord?.campaign_id || "").trim()
 
     useEffect(() => {
         let cancelled = false
@@ -822,15 +834,21 @@ export default function ModeleCFEPage({ initialDraft, onSave, onOpenReport }) {
 
         async function loadEssai() {
             if (!currentUid || creating) {
+                const nextDraft = initialDraft || EMPTY_DRAFT
                 setEssaiUid("")
-                setDraft(initialDraft || EMPTY_DRAFT)
+                setSheetRecord(null)
+                setDraft(nextDraft)
+                setSavedDraftJson(JSON.stringify(nextDraft))
                 return
             }
             try {
                 const essai = await essaisApi.get(currentUid)
                 if (cancelled) return
+                const nextDraft = draftFromCfeResultats(essai?.resultats) || initialDraft || EMPTY_DRAFT
                 setEssaiUid(String(essai?.uid || currentUid))
-                setDraft(draftFromCfeResultats(essai?.resultats) || initialDraft || EMPTY_DRAFT)
+                setSheetRecord(essai)
+                setDraft(nextDraft)
+                setSavedDraftJson(JSON.stringify(nextDraft))
             } catch (err) {
                 if (cancelled) return
                 setSaveMessage(err?.message || "Impossible de charger la feuille CFE.")
@@ -928,12 +946,13 @@ export default function ModeleCFEPage({ initialDraft, onSave, onOpenReport }) {
                 const query = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : ""
                 navigate(`/modeles/cfe/${encodeURIComponent(savedUid)}${query}`, { replace: true })
             }
+            setSavedDraftJson(JSON.stringify(draft))
             setSaveMessage(savedUid ? "Feuille CFE enregistrée." : "Brouillon CFE enregistré localement.")
             window.setTimeout(() => setSaveMessage(""), 2500)
             return savedUid
         } catch (err) {
             setSaveMessage(err?.message || "Enregistrement CFE impossible.")
-            return essaiUid
+            return false
         }
     }
 
@@ -946,6 +965,7 @@ export default function ModeleCFEPage({ initialDraft, onSave, onOpenReport }) {
         }
 
         const savedUid = await handleSave()
+        if (savedUid === false) return
         window.localStorage.setItem("ralab_cfe_report_preview", JSON.stringify(payload))
         const target = buildDedicatedEssaiRapportPath({
             code: "CFE",
@@ -956,30 +976,52 @@ export default function ModeleCFEPage({ initialDraft, onSave, onOpenReport }) {
     }
 
     return (
-        <div className="cfe-page">
+        <WorksheetPageShell>
             <style>{CFE_STYLES}</style>
-
-            <header className="cfe-hero">
-                <div>
-                    <p className="cfe-kicker">Feuille d'essai</p>
-                    <h1>CFE - Contrôle de fabrication des enrobés</h1>
-                    <p className="cfe-hero-subtitle">
-                        Saisie granulométrie, teneur en liant, module de richesse et conformité.
-                    </p>
-                    <div className="cfe-hero-actions">
-                        <button type="button" className="cfe-secondary-button" onClick={() => navigate(returnTo)}>← Retour</button>
-                        <button type="button" className="cfe-secondary-button" onClick={() => setDraft(DEFAULT_DRAFT)}>Recharger exemple</button>
-                    </div>
+            <WorksheetTopbar
+                backLabel="← Retour"
+                onBack={() => navigate(returnTo)}
+                eyebrow="Feuille essai"
+                title="CFE"
+                subtitle={draft.reference ? `${draft.reference}${draft.numeroChrono ? ` n° ${draft.numeroChrono}` : ""}` : "Contrôle de fabrication des enrobés"}
+                identity={feuilleHeaderIdentity(sheetRecord)}
+            >
+                <span className="text-[12px] font-semibold text-text">
+                    {computed.globalStatus === true ? "Conforme" : computed.globalStatus === false ? "Non conforme" : "À vérifier"}
+                </span>
+                <Button size="sm" variant="secondary" onClick={() => setDraft(DEFAULT_DRAFT)}>Recharger exemple</Button>
+                {demandeId ? <Button size="sm" variant="secondary" onClick={() => navigate(`/demandes/${demandeId}`)}>Demande</Button> : null}
+                {linkedInterventionId ? <Button size="sm" variant="secondary" onClick={() => navigate(`/interventions/${linkedInterventionId}`)}>Intervention</Button> : null}
+                {campagneId ? <Button size="sm" variant="secondary" onClick={() => navigate(`/campagnes/${campagneId}`)}>Campagne</Button> : null}
+            </WorksheetTopbar>
+            <WorksheetSubbar>
+                <EssaiQuickSwitcher
+                    identity={essaiUid ? `essai:${essaiUid}` : ""}
+                    code="CFE"
+                    chantier={draft.chantier || sheetRecord?.chantier || ""}
+                    dirty={JSON.stringify(draft) !== savedDraftJson}
+                    onSave={handleSave}
+                />
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                    {essaiUid ? (
+                        <EssaiLifecycleBar
+                            placement="bar"
+                            validation={validationInfo}
+                            lifecycle={sheetRecord}
+                            reportId={`ESSAI:${essaiUid}`}
+                            onReload={async () => {
+                                const essai = await essaisApi.get(essaiUid)
+                                setSheetRecord(essai)
+                            }}
+                        />
+                    ) : null}
+                    <Button size="sm" variant="primary" onClick={handleSave}>Enregistrer</Button>
+                    <Button size="sm" variant="secondary" onClick={handleOpenReport}>Imprimer / Rapport</Button>
+                    {saveMessage ? <span className="text-[12px] text-text-muted">{saveMessage}</span> : null}
                 </div>
-                <div className="cfe-hero-panel">
-                    <span>Contrôle global</span>
-                    <strong className={computed.globalStatus === true ? "ok" : computed.globalStatus === false ? "ko" : "neutral"}>
-                        {computed.globalStatus === true ? "Conforme" : computed.globalStatus === false ? "Non conforme" : "À vérifier"}
-                    </strong>
-                    <small>{draft.reference} n° {draft.numeroChrono || "-"}</small>
-                </div>
-            </header>
+            </WorksheetSubbar>
 
+            <div className="cfe-page" style={{ minHeight: "auto" }}>
             <div className="cfe-layout">
                 <main className="cfe-main-column">
                     <SectionCard
@@ -1063,12 +1105,6 @@ export default function ModeleCFEPage({ initialDraft, onSave, onOpenReport }) {
                 </main>
 
                 <aside className="cfe-side-column">
-                    <SectionCard title="Actions" className="sticky-card">
-                        <button type="button" className="cfe-primary-button" onClick={handleSave}>Enregistrer la feuille</button>
-                        <button type="button" className="cfe-secondary-button" onClick={handleOpenReport}>Imprimer / Rapport</button>
-                        {saveMessage ? <p className="cfe-save-message">{saveMessage}</p> : null}
-                    </SectionCard>
-
                     <SectionCard title="Conformité">
                         <div className="cfe-status-list">
                             <StatusPill status={computed.granularStatus} label="Granulométrie" />
@@ -1112,7 +1148,8 @@ export default function ModeleCFEPage({ initialDraft, onSave, onOpenReport }) {
                     </SectionCard>
                 </aside>
             </div>
-        </div>
+            </div>
+        </WorksheetPageShell>
     )
 }
 

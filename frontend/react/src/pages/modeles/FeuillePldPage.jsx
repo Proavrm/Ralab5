@@ -18,8 +18,8 @@ export default function FeuillePldPage() {
       serializePayload={serializePldPayload}
       unwrapPayload={unwrapPldPayload}
       heroFromPayload={(payload) => (
-        payload?.moyenne_ev2_mpa != null
-          ? { value: String(payload.moyenne_ev2_mpa), label: 'EV2 moy. (MPa)' }
+        payload?.moyenne_module_dyn_mpa != null
+          ? { value: String(payload.moyenne_module_dyn_mpa), label: 'Module Dynaplaque moy. (MPa)' }
           : null
       )}
     />

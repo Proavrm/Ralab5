@@ -65,6 +65,17 @@ const FEUILLE_TYPE_REGISTRY = {
             supportsCarottePhoto: false,
         },
     },
+    WES: {
+        code: 'WES',
+        family: 'technical-form',
+        renderer: 'technical-wes',
+        title: 'Feuille technique',
+        flags: {
+            usesPointDetailView: false,
+            supportsPointDepthIntervalCm: false,
+            supportsCarottePhoto: false,
+        },
+    },
     DF: {
         code: 'DF',
         family: 'technical-form',

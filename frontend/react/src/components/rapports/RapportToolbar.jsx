@@ -1,25 +1,34 @@
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { printRapportDossier } from "@/lib/rapportDossierExport";
 import { photosPendingInDocument } from "@/components/rapports/AuthorizedReportPhoto";
+import { resolveReturnTo } from "@/lib/detailNavigation";
+import { requestOfficialReportPrint, useOfficialReportDistribution } from "@/lib/reportAutoPrint";
 
 export default function RapportToolbar({
     reportReference = "",
     feuilleTarget = "",
+    returnTarget = "",
     dossierPrint = false,
     printDisabled = false,
+    distributionAllowed = false,
 }) {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const origin = String(returnTarget || resolveReturnTo(searchParams, "")).trim();
+    useOfficialReportDistribution(Boolean(distributionAllowed) && !printDisabled);
 
     function handlePrint() {
         if (photosPendingInDocument()) {
             window.alert("Les photographies ne sont pas encore chargées. Attendez la fin du chargement avant d'imprimer ou d'enregistrer le PDF.");
             return;
         }
-        if (dossierPrint) {
-            printRapportDossier();
-            return;
-        }
-        window.print();
+        requestOfficialReportPrint(() => {
+            if (dossierPrint) {
+                printRapportDossier();
+                return;
+            }
+            window.print();
+        });
     }
 
     function handleOpenFeuille() {
@@ -27,6 +36,10 @@ export default function RapportToolbar({
         if (target) {
             navigate(target);
         }
+    }
+
+    function handleReturn() {
+        if (origin) navigate(origin);
     }
 
     function handleValidate() {
@@ -42,28 +55,35 @@ export default function RapportToolbar({
 
     return (
         <div className="rapport-toolbar no-print">
+            {origin ? (
+                <button type="button" onClick={handleReturn}>Retour</button>
+            ) : null}
             {feuilleTarget ? (
                 <button type="button" onClick={handleOpenFeuille}>Feuille essai</button>
             ) : null}
             <button
                 type="button"
                 onClick={handlePrint}
-                disabled={printDisabled}
-                title={printDisabled
+                disabled={printDisabled || !distributionAllowed}
+                title={!distributionAllowed
+                    ? "Impression indisponible avant l'approbation technique du rapport consulté"
+                    : (printDisabled
                     ? "Aucun document à imprimer"
-                    : (dossierPrint ? "Imprime le résumé et toutes les annexes d’essais" : "Imprimer")}
+                    : (dossierPrint ? "Imprime le résumé et toutes les annexes d’essais" : "Imprimer"))}
             >
                 Imprimer
             </button>
             <button
                 type="button"
                 onClick={handlePrint}
-                disabled={printDisabled}
-                title={printDisabled
+                disabled={printDisabled || !distributionAllowed}
+                title={!distributionAllowed
+                    ? "Export PDF indisponible avant l'approbation technique du rapport consulté"
+                    : (printDisabled
                     ? "Aucun document à exporter"
                     : (dossierPrint
                     ? "Ouvre la boîte d’impression du navigateur — résumé TV + annexes, sans menu RaLab"
-                    : "Export PDF via dialogue d’impression du navigateur")}
+                    : "Export PDF via dialogue d’impression du navigateur"))}
             >
                 Exporter PDF
             </button>

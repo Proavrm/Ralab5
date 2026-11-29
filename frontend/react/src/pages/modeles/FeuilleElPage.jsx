@@ -23,7 +23,9 @@ import {
   TERRAIN_PRODUCT_SELECT_OPTIONS,
   renderTerrainSelectOptionExtras,
 } from '@/lib/terrainEssaiSelectOptions'
-import { WorksheetMain, WorksheetPageShell, WorksheetTopbar } from '@/components/layout/FicheLayout'
+import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
+import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
+import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
 
 const EL_STORAGE_KEY = 'ralab5:el:draft'
 const DEFAULT_LABORATORY = 'Laboratoire Rhône-Alpes - 29-31 rue des Tâches - ZI Mi-Plaine - 69800 SAINT PRIEST'
@@ -287,6 +289,7 @@ export default function FeuilleElPage() {
 
   const [draft, setDraft] = useState(() => readStoredDraft(persistedUid || 'new'))
   const [essaiUid, setEssaiUid] = useState(persistedUid)
+  const [sheetRecord, setSheetRecord] = useState(null)
   const [saveState, setSaveState] = useState('idle')
   const [loading, setLoading] = useState(
     Boolean(persistedUid)
@@ -304,6 +307,7 @@ export default function FeuilleElPage() {
     async function load() {
       if (!currentUid || creating) {
         setEssaiUid('')
+        setSheetRecord(null)
         const hasParent = (Number.isInteger(echantillonId) && echantillonId > 0)
           || (Number.isInteger(prelevementId) && prelevementId > 0)
           || (Number.isInteger(interventionId) && interventionId > 0)
@@ -327,6 +331,7 @@ export default function FeuilleElPage() {
         const essai = await essaisApi.get(currentUid)
         if (cancelled) return
         setEssaiUid(String(essai?.uid || currentUid))
+        setSheetRecord(essai)
         let next = draftFromResultats(essai?.resultats) || readStoredDraft(currentUid)
         const linkedEchantillonId = Number.parseInt(String(essai?.echantillon_id || echantillonId || ''), 10)
         const linkedPrelevementId = Number.parseInt(String(essai?.prelevement_id || prelevementId || ''), 10)
@@ -439,12 +444,13 @@ export default function FeuilleElPage() {
     } catch (err) {
       setSaveState('error')
       setError(err?.message || 'Enregistrement impossible.')
-      return essaiUid
+      return false
     }
   }
 
   async function openReport() {
     const savedUid = await saveDraftNow()
+    if (savedUid === false) return
     const target = buildDedicatedEssaiRapportPath({
       code: 'EL',
       uid: savedUid || essaiUid,
@@ -469,11 +475,29 @@ export default function FeuilleElPage() {
         eyebrow="Feuille d'essai"
         title="EL · Extraction de liant"
         subtitle="NF EN 12697-1"
+        identity={feuilleHeaderIdentity(sheetRecord)}
       >
-        <Button variant="secondary" size="sm" onClick={() => setDraft(DEFAULT_DRAFT)}>Recharger exemple</Button>
-        <Button variant="primary" size="sm" onClick={saveDraftNow}>Enregistrer</Button>
-        <Button variant="secondary" size="sm" onClick={openReport}>Imprimer / Rapport</Button>
+        <Button variant="secondary" size="sm" onClick={() => { setDraft(DEFAULT_DRAFT); setSaveState('saving') }}>Recharger exemple</Button>
+        {sheetRecord?.demande_id ? <Button size="sm" onClick={() => navigate(`/demandes/${sheetRecord.demande_id}`)}>Demande</Button> : null}
+        {sheetRecord?.intervention_id ? <Button size="sm" onClick={() => navigate(`/interventions/${sheetRecord.intervention_id}`)}>Intervention</Button> : null}
+        {(sheetRecord?.campagne_id || sheetRecord?.campaign_id) ? (
+          <Button size="sm" onClick={() => navigate(`/campagnes/${sheetRecord.campagne_id || sheetRecord.campaign_id}`)}>Campagne</Button>
+        ) : null}
       </WorksheetTopbar>
+
+      <WorksheetSubbar>
+        <EssaiQuickSwitcher
+          identity={essaiUid ? `essai:${essaiUid}` : ''}
+          code="EL"
+          chantier={sheetRecord?.chantier || sheetRecord?.affaire_chantier || draft.chantier || ''}
+          dirty={saveState === 'saving'}
+          onSave={saveDraftNow}
+        />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <Button variant="primary" size="sm" onClick={saveDraftNow}>Enregistrer</Button>
+          <Button variant="secondary" size="sm" onClick={openReport}>Imprimer / Rapport</Button>
+        </div>
+      </WorksheetSubbar>
 
       <WorksheetMain>
         <div className="mx-auto flex max-w-[1280px] flex-col gap-4 px-6 py-5">

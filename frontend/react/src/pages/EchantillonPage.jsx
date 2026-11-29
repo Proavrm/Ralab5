@@ -15,7 +15,7 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { api } from '@/services/api'
+import { api, essaisApi } from '@/services/api'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { buildLocationTarget, navigateBackWithFallback, navigateWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
@@ -542,6 +542,7 @@ export default function EchantillonPage() {
   })
   const [hasLoadedForm, setHasLoadedForm] = useState(isNew)
   const [newEssaiCode, setNewEssaiCode] = useState('WE')
+  const [creatingEssai, setCreatingEssai] = useState(false)
 
   function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
 
@@ -606,24 +607,32 @@ export default function EchantillonPage() {
     })
   }
 
-  function handleCreateEssai() {
+  async function handleCreateEssai() {
+    if (creatingEssai || !uid || !newEssaiCode) return
     const type = TYPES_ESSAI.find(t => t.code === newEssaiCode)
-    const params = new URLSearchParams({
-      echantillon_id: uid,
-      essai_code:     newEssaiCode,
-      type_essai:     type?.label || newEssaiCode,
-      norme:          type?.norme || '',
-      init_resultats: type?.init_resultats || '{}',
-    })
-    const dedicatedPath = isDedicatedEssaiFeuilleCode(newEssaiCode)
-      ? buildDedicatedEssaiFeuillePath({
-          code: newEssaiCode,
-          isNew: true,
-          query: Object.fromEntries(params),
-          returnTo: childReturnTo,
-        })
-      : `/essais/new?${params.toString()}`
-    navigateWithReturnTo(navigate, dedicatedPath, childReturnTo)
+    setCreatingEssai(true)
+    try {
+      const created = await essaisApi.create({
+        echantillon_id: Number(uid),
+        essai_code: newEssaiCode,
+        type_essai: type?.label || newEssaiCode,
+        norme: type?.norme || '',
+        statut: 'Programmé',
+        resultats: type?.init_resultats || '{}',
+      })
+      const openPath = isDedicatedEssaiFeuilleCode(newEssaiCode)
+        ? buildDedicatedEssaiFeuillePath({
+            code: newEssaiCode,
+            uid: created?.uid,
+            isNew: false,
+          })
+        : `/essais/${created?.uid}`
+      navigateWithReturnTo(navigate, openPath || `/essais/${created?.uid}`, childReturnTo)
+    } catch (err) {
+      window.alert(err?.message || 'Impossible de créer l’essai.')
+    } finally {
+      setCreatingEssai(false)
+    }
   }
 
   useEffect(() => {
@@ -874,7 +883,7 @@ export default function EchantillonPage() {
                   <option key={t.code} value={t.code}>{t.code} — {t.label}</option>
                 ))}
               </Select>
-              <Button variant="primary" size="sm" onClick={handleCreateEssai}>
+              <Button variant="primary" size="sm" onClick={handleCreateEssai} disabled={creatingEssai}>
                 + Créer cet essai
               </Button>
               <Button
@@ -912,7 +921,7 @@ export default function EchantillonPage() {
                           {essaiDate && <span className="text-[11px] font-medium text-text-muted">· {essaiDate}</span>}
                         </div>
                         <div className="flex items-center gap-3 mt-0.5">
-                          {e.reference && <span className="text-[11px] text-text-muted font-mono">{e.reference}</span>}
+                          { e.reference && <span className="text-[11px] text-text-muted font-mono">{e.reference}</span> }
                           {e.norme     && <span className="text-[11px] text-text-muted">{e.norme}</span>}
                           {e.operateur && <span className="text-[11px] text-text-muted">· {e.operateur}</span>}
                         </div>

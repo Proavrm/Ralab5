@@ -178,7 +178,6 @@ export function buildEssaiTarget(report) {
     const type = String(report?.type || '').trim().toUpperCase()
     const sourceUid = String(report?.sourceUid || '').trim()
     const pointUid = String(report?.pointUid || '').trim()
-    const pmtEssaiId = String(report?.pmtEssaiId || report?.sourceId || '').trim()
     const echantillonId = String(report?.echantillonId || report?.echantillon_id || '').trim()
 
     if (type === 'TV') {
@@ -200,6 +199,9 @@ export function buildEssaiTarget(report) {
     if (type === 'PLD' && sourceUid) {
         return `/modeles/pld/${encodeURIComponent(sourceUid)}`
     }
+    if (type === 'WES' && sourceUid) {
+        return `/modeles/wes/${encodeURIComponent(sourceUid)}`
+    }
     if (type === 'PL' && sourceUid) {
         return `/modeles/pl/${encodeURIComponent(sourceUid)}`
     }
@@ -209,10 +211,8 @@ export function buildEssaiTarget(report) {
     if (type === 'FWD' && sourceUid) {
         return `/modeles/fwd/${encodeURIComponent(sourceUid)}`
     }
-    if (type === 'PMT' && pmtEssaiId) {
-        const params = new URLSearchParams()
-        params.set('pmt_essai_id', pmtEssaiId)
-        return `/modeles/pmt?${params.toString()}`
+    if (type === 'PMT' && sourceUid) {
+        return `/modeles/pmt/${encodeURIComponent(sourceUid)}`
     }
     if (type === 'SO' && sourceUid) {
         const params = new URLSearchParams()

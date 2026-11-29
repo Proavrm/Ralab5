@@ -28,13 +28,14 @@ import { api, feuillesTerrainApi } from '@/services/api'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { buildLocationTarget, navigateBackWithFallback, navigateWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
-import { createTerrainFeuilleForIntervention, isFeuilleTerrainEssaiCode } from '@/lib/terrainFeuilleFromIntervention'
 import {
   buildDedicatedEssaiFeuillePath,
   isDedicatedEssaiFeuilleCode,
   resolveEssaiCodeFromRecord,
 } from '@/lib/essaiFeuilleRoutes'
-import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
+import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
+import { FicheMain, FichePageShell, FicheTopbar, WorksheetSubbar } from '@/components/layout/FicheLayout'
+import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
 import TeneurEnEauForm from '@/components/essais/TeneurEnEauForm'
 import GranulometrieForm from '@/components/essais/GranulometrieForm'
 import { sieveFinalizationBlock } from '@/lib/sieveBeforeUse'
@@ -429,14 +430,6 @@ export default function EssaiPage() {
   const normalizedInitialCode = String(initialEssaiCode || '').trim().toUpperCase()
   const allowsInterventionParent = allowsInterventionParentForEssai(normalizedInitialCode, !!linkedInterventionId)
   const effectiveInterventionId = allowsInterventionParent ? linkedInterventionId : null
-  const shouldRedirectToFeuille = (
-    isNew
-    && !isModelo
-    && !linkedEchantillonId
-    && !!effectiveInterventionId
-    && isFeuilleTerrainEssaiCode(normalizedInitialCode)
-  )
-
   const initResultats = searchParams.get('init_resultats') || '{}'
   const initMeta = {
     type_essai: searchParams.get('type_essai') || '',
@@ -445,15 +438,16 @@ export default function EssaiPage() {
   }
 
   const [editing,  setEditing]  = useState(isNew)
+  const [formDirty, setFormDirty] = useState(false)
   const [resJson,  setResJson]  = useState(isNew ? initResultats : null)
   const [saveError, setSaveError] = useState('')
   const [metaForm, setMetaForm] = useState(isNew ? initMeta : {})
   const [modeloSearchQ,       setModeloSearchQ]       = useState('')
   const [modeloSearchLoading, setModeloSearchLoading] = useState(false)
   const [modeloSearchMsg,     setModeloSearchMsg]     = useState(null)
-  const [redirectingToFeuille, setRedirectingToFeuille] = useState(false)
   const dedicatedNewCode = isDedicatedEssaiFeuilleCode(normalizedInitialCode) ? normalizedInitialCode : ''
   function setMeta(k, v) {
+    setFormDirty(true)
     setMetaForm(f => {
       const next = { ...f, [k]: v }
       if (k === 'date_fin') {
@@ -503,46 +497,6 @@ export default function EssaiPage() {
     )
   )
 
-  useEffect(() => {
-    if (!shouldRedirectToFeuille || !linkedIntervention) return
-
-    let cancelled = false
-    setRedirectingToFeuille(true)
-
-    async function redirectToTerrainFeuille() {
-      try {
-        const { openPath } = await createTerrainFeuilleForIntervention({
-          interventionId: effectiveInterventionId,
-          code: normalizedInitialCode,
-          label: initialTypeEssai || initialEssaiCode,
-          dateFeuille: linkedIntervention?.date_intervention || '',
-          operateur: linkedIntervention?.technicien || '',
-        })
-        if (!cancelled) {
-          navigateWithReturnTo(
-            navigate,
-            openPath,
-            resolveReturnTo(searchParams, `/interventions/${effectiveInterventionId}`),
-            { replace: true }
-          )
-        }
-      } catch {
-        if (!cancelled) setRedirectingToFeuille(false)
-      }
-    }
-
-    redirectToTerrainFeuille()
-    return () => { cancelled = true }
-  }, [
-    shouldRedirectToFeuille,
-    linkedIntervention,
-    effectiveInterventionId,
-    normalizedInitialCode,
-    initialTypeEssai,
-    initialEssaiCode,
-    navigate,
-    searchParams,
-  ])
 
   useEffect(() => {
     if (!shouldRedirectToDedicatedFeuille) return
@@ -606,7 +560,7 @@ export default function EssaiPage() {
         navigateWithReturnTo(navigate, `/essais/${saved.uid}`, resolveReturnTo(searchParams, defaultReturnPath), { replace: true })
       } else {
         qc.setQueryData(['essai', String(uid)], saved)
-        setEditing(false); setResJson(null)
+        setEditing(false); setResJson(null); setFormDirty(false)
       }
     },
   })
@@ -617,7 +571,7 @@ export default function EssaiPage() {
     setModeloSearchLoading(true)
     setModeloSearchMsg(null)
     try {
-      const terrainCodes = ['CFE', 'PLD', 'DF', 'SC', 'SO']
+      const terrainCodes = ['CFE', 'PL', 'PLD', 'WES', 'DF', 'SC', 'SO']
       const isTerrainType = terrainCodes.includes(String(initialEssaiCode).toUpperCase())
       let rows
       if (isTerrainType) {
@@ -631,7 +585,16 @@ export default function EssaiPage() {
         return
       }
       const normalizedQ = q.toUpperCase()
-      const found = items.find((item) => String(item?.reference || '').toUpperCase() === normalizedQ) || items[0]
+      const found = items.find((item) => String(item?.reference || '').toUpperCase() === normalizedQ)
+      if (!found) {
+        setModeloSearchMsg({
+          type: 'err',
+          msg: items.length > 1
+            ? `${items.length} résultats. Indiquez la référence exacte.`
+            : `Aucune référence exacte pour « ${q} ».`,
+        })
+        return
+      }
 
       let payloadSource = found
       if (isTerrainType && found?.uid != null) {
@@ -651,10 +614,8 @@ export default function EssaiPage() {
         payloadSource?.intervention_reference ||
         `#${payloadSource?.id || payloadSource?.uid}`
       setModeloSearchMsg({
-        type: items.length > 1 ? 'info' : 'ok',
-        msg: items.length > 1
-          ? `${items.length} resultados — a carregar o mais recente: ${ref}`
-          : `Dados carregados: ${ref}`,
+        type: 'ok',
+        msg: `Données chargées : ${ref}`,
       })
     } catch (e) {
       setModeloSearchMsg({ type: 'err', msg: `Erro: ${e.message}` })
@@ -668,7 +629,35 @@ export default function EssaiPage() {
     if (isRecordLocked(currentEssai, getFeuilleValidationInfo(currentEssai))) return
     setMetaForm(buildMetaFromEssai(currentEssai, initMeta))
     setResJson(essai.resultats || '{}')
+    setFormDirty(false)
     setEditing(true)
+  }
+
+  async function saveForSwitch() {
+    if (isNew && !linkedEchantillonId && !effectiveInterventionId) return false
+    const nextStatus = getStatusFromMeta(metaForm)
+    const essaiCode = currentEssai?.essai_code || currentEssai?.code_essai || metaForm.essai_code || ''
+    if (nextStatus === 'Terminé' && (essaiCode === 'GR' || String(metaForm.type_essai || currentEssai?.type_essai || '').toLowerCase().includes('granulo'))) {
+      const block = sieveFinalizationBlock(parseRes(resJson ?? currentEssai?.resultats))
+      if (block) {
+        setSaveError(block)
+        return false
+      }
+    }
+    setSaveError('')
+    try {
+      await saveMut.mutateAsync({
+        ...metaForm,
+        statut: getStatusFromMeta(metaForm),
+        date_debut: toDateInputValue(metaForm.date_debut) || null,
+        date_fin: toDateInputValue(metaForm.date_fin) || null,
+        resultats: resJson ?? currentEssai?.resultats ?? initResultats,
+      })
+      setFormDirty(false)
+      return true
+    } catch {
+      return false
+    }
   }
 
   function handleSave() {
@@ -691,6 +680,36 @@ export default function EssaiPage() {
       resultats: resJson ?? currentEssai?.resultats ?? initResultats,
     })
   }
+
+  const currentEssai = isNew
+    ? {
+        uid: 'new',
+        reference: '',
+        echantillon_id: linkedEchantillonId,
+        intervention_id: effectiveInterventionId,
+        essai_code: initialEssaiCode,
+        code_essai: initialEssaiCode,
+        type_essai: metaForm.type_essai || initMeta.type_essai,
+        norme: metaForm.norme || initMeta.norme,
+        statut: getStatusFromMeta(metaForm),
+        operateur: metaForm.operateur || '',
+        date_debut: metaForm.date_debut || '',
+        date_fin: metaForm.date_fin || '',
+        resultats: resJson ?? initResultats,
+        source_label: initialSourceLabel || '',
+        ech_ref: linkedEchantillon?.reference || '',
+        echantillon_reference: linkedEchantillon?.reference || '',
+        designation: linkedEchantillon?.designation || '',
+        intervention_reference: linkedIntervention?.reference || '',
+        intervention_subject: linkedIntervention?.sujet || '',
+        demande_ref: linkedEchantillon?.demande_ref || '',
+        demande_reference: linkedEchantillon?.demande_reference || '',
+        affaire_ref: linkedEchantillon?.affaire_ref || '',
+        affaire_reference: linkedEchantillon?.affaire_reference || '',
+      }
+    : (essai ?? null)
+
+  const validationInfo = useMemo(() => getFeuilleValidationInfo(currentEssai), [currentEssai])
 
   if (!isNew && isLoading) return (
     <FichePageShell>
@@ -725,11 +744,11 @@ export default function EssaiPage() {
     </FichePageShell>
   )
 
-  if (isNew && (isLinkedEchantillonLoading || isLinkedInterventionLoading || redirectingToFeuille || shouldRedirectToFeuille || shouldRedirectToDedicatedFeuille)) {
+  if (isNew && (isLinkedEchantillonLoading || isLinkedInterventionLoading || shouldRedirectToDedicatedFeuille)) {
     return (
       <FichePageShell>
         <div className="text-xs text-text-muted text-center py-16">
-          {shouldRedirectToFeuille || shouldRedirectToDedicatedFeuille ? 'Ouverture de la feuille…' : 'Chargement…'}
+          {shouldRedirectToDedicatedFeuille ? 'Ouverture de la feuille…' : 'Chargement…'}
         </div>
       </FichePageShell>
     )
@@ -753,35 +772,6 @@ export default function EssaiPage() {
     </FichePageShell>
   )
 
-  const currentEssai = isNew
-    ? {
-        uid: 'new',
-        reference: '',
-        echantillon_id: linkedEchantillonId,
-        intervention_id: effectiveInterventionId,
-        essai_code: initialEssaiCode,
-        code_essai: initialEssaiCode,
-        type_essai: metaForm.type_essai || initMeta.type_essai,
-        norme: metaForm.norme || initMeta.norme,
-        statut: getStatusFromMeta(metaForm),
-        operateur: metaForm.operateur || '',
-        date_debut: metaForm.date_debut || '',
-        date_fin: metaForm.date_fin || '',
-        resultats: resJson ?? initResultats,
-        source_label: initialSourceLabel || '',
-        ech_ref: linkedEchantillon?.reference || '',
-        echantillon_reference: linkedEchantillon?.reference || '',
-        designation: linkedEchantillon?.designation || '',
-        intervention_reference: linkedIntervention?.reference || '',
-        intervention_subject: linkedIntervention?.sujet || '',
-        demande_ref: linkedEchantillon?.demande_ref || '',
-        demande_reference: linkedEchantillon?.demande_reference || '',
-        affaire_ref: linkedEchantillon?.affaire_ref || '',
-        affaire_reference: linkedEchantillon?.affaire_reference || '',
-      }
-    : essai
-
-  const validationInfo = useMemo(() => getFeuilleValidationInfo(currentEssai), [currentEssai])
   const isLocked = isRecordLocked(currentEssai, validationInfo)
   const canEdit = editing && !isLocked
 
@@ -799,6 +789,8 @@ export default function EssaiPage() {
   const childReturnTo = buildLocationTarget(location)
   const parentEchantillonUid = Number.parseInt(String(currentEssai?.echantillon_id || linkedEchantillonId || ''), 10) || null
   const parentInterventionUid = Number.parseInt(String(currentEssai?.intervention_id || linkedInterventionId || ''), 10) || null
+  const parentDemandeUid = String(currentEssai?.demande_id || '').trim()
+  const parentCampagneUid = String(currentEssai?.campagne_id || currentEssai?.campaign_id || '').trim()
   const fallbackReturnTo = resolveReturnTo(
     searchParams,
     parentEchantillonUid
@@ -852,33 +844,61 @@ export default function EssaiPage() {
         eyebrow="Laboratoire"
         title={currentEssai.type_essai || (isNew ? 'Nouvel essai' : `Essai #${uid}`)}
         subtitle={essaiBreadcrumb || undefined}
+        identity={feuilleHeaderIdentity(currentEssai)}
       >
         <Badge s={displayStatus} />
         {parentEchantillonUid ? (
           <Button size="sm" variant="secondary" onClick={() => navigateWithReturnTo(navigate, `/echantillons/${parentEchantillonUid}`, childReturnTo)} tabIndex={0}>
-            🧪 Échantillon
+            Échantillon
           </Button>
         ) : null}
-        {!parentEchantillonUid && parentInterventionUid ? (
+        {parentDemandeUid ? (
+          <Button size="sm" variant="secondary" onClick={() => navigate(`/demandes/${parentDemandeUid}`)}>Demande</Button>
+        ) : null}
+        {parentInterventionUid ? (
           <Button size="sm" variant="secondary" onClick={() => navigateWithReturnTo(navigate, `/interventions/${parentInterventionUid}`, childReturnTo)} tabIndex={0}>
-            🔗 Intervention
+            Intervention
           </Button>
+        ) : null}
+        {parentCampagneUid ? (
+          <Button size="sm" variant="secondary" onClick={() => navigate(`/campagnes/${parentCampagneUid}`)}>Campagne</Button>
         ) : null}
         {canEdit ? (
-          <>
-            <Button onClick={() => {
-              if (isNew) { navigateBackWithFallback(navigate, searchParams, fallbackReturnTo) }
-              else { setEditing(false); setResJson(null) }
-            }} tabIndex={0}>Annuler</Button>
-            <Button variant="primary" onClick={handleSave} disabled={saveMut.isPending} tabIndex={0}>
-              {saveMut.isPending ? '…' : '✓ Enregistrer'}
-            </Button>
-            {saveError ? <span className="text-[12px] text-danger max-w-[280px]">{saveError}</span> : null}
-          </>
+          <Button onClick={() => {
+            if (isNew) { navigateBackWithFallback(navigate, searchParams, fallbackReturnTo) }
+            else { setEditing(false); setResJson(null); setFormDirty(false) }
+          }} tabIndex={0}>Annuler</Button>
         ) : isLocked ? null : (
-          <Button size="sm" variant="primary" onClick={openEdit} tabIndex={0}>✏️ Modifier</Button>
+          <Button size="sm" variant="primary" onClick={openEdit} tabIndex={0}>Modifier</Button>
         )}
       </FicheTopbar>
+
+      <WorksheetSubbar>
+        <EssaiQuickSwitcher
+          identity={!isNew && uid ? `essai:${uid}` : ''}
+          code={currentEssai?.essai_code || currentEssai?.code_essai || ''}
+          chantier={currentEssai?.chantier || currentEssai?.affaire_chantier || ''}
+          dirty={canEdit && formDirty}
+          onSave={saveForSwitch}
+        />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {!isNew ? (
+            <EssaiLifecycleBar
+              placement="bar"
+              validation={validationInfo}
+              lifecycle={currentEssai}
+              reportId={uid ? `ESSAI:${uid}` : ''}
+              onReload={() => qc.invalidateQueries({ queryKey: ['essai', String(uid)] })}
+            />
+          ) : null}
+          {canEdit ? (
+            <Button variant="primary" onClick={handleSave} disabled={saveMut.isPending} tabIndex={0}>
+              {saveMut.isPending ? '…' : 'Enregistrer'}
+            </Button>
+          ) : null}
+          {saveError ? <span className="text-[12px] text-danger max-w-[280px]">{saveError}</span> : null}
+        </div>
+      </WorksheetSubbar>
 
       <FicheMain>
       <div className="max-w-[1400px] mx-auto w-full flex flex-col gap-4">
@@ -932,12 +952,6 @@ export default function EssaiPage() {
 
         {!isNew ? (
           <>
-            <EssaiLifecycleBar
-              validation={validationInfo}
-              lifecycle={currentEssai}
-              reportId={uid ? `ESSAI:${uid}` : ''}
-              onReload={() => qc.invalidateQueries({ queryKey: ['essai', String(uid)] })}
-            />
             <EssaiCorrectionBanner
               validation={validationInfo}
               essaiLabel={`essai ${String(currentEssai?.essai_code || currentEssai?.code_essai || '').toUpperCase() || 'labo'}`}
@@ -1030,7 +1044,7 @@ export default function EssaiPage() {
 
         {/* Formulaire de saisie */}
         {EssaiForm ? (
-          <EssaiForm res={res} onChange={setResJson} readOnly={!canEdit} essai={currentEssai} />
+          <EssaiForm res={res} onChange={(next) => { setFormDirty(true); setResJson(next) }} readOnly={!canEdit} essai={currentEssai} />
         ) : (
           <Card>
             <div className="text-center py-6">

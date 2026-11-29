@@ -5,7 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import Button from "@/components/ui/Button"
 import PhotoCropModal from "@/components/ui/PhotoCropModal"
 import Input from "@/components/ui/Input"
-import { WorksheetMain, WorksheetPageShell, WorksheetTopbar } from "@/components/layout/FicheLayout"
+import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from "@/components/layout/FicheLayout"
+import { feuilleHeaderIdentity } from "@/lib/feuilleHeaderIdentity"
 import { navigateWithReturnTo } from "@/lib/detailNavigation"
 import { buildScAffaireDemandeLine, buildScInterventionTitle } from "@/lib/sc/pointInheritance"
 import { TrialEquipmentSelect } from "@/components/essais/TrialEquipmentSelect"
@@ -1335,7 +1336,7 @@ function ScPrelevementManagerItem({ prelevement, currentCoucheId, coucheOptions,
     )
 }
 
-function ScPointDetailView({ data, point, interventionData = null, isDraftPoint = false, topBanner = null, detailReturnTo, navigate, pointEditing, setPointEditing, pointForm, setPointField, patchPointForm = null, handleSavePoint, persistPointPhotos = null, updatePointPending, savePointErrorMessage = '', addingCouche, setAddingCouche, editingCoucheId, setEditingCoucheId, coucheForm, setCoucheField, handleCreateCouche, createCouchePending, handleUpdateCouche, updateCouchePending, handleDeleteCouche, deleteCouchePending, onBackToCoupe, prelevCoucheId, setPrelevCoucheId, prelevForm, setPrelevForm, createPrelevementPending, handleCreatePrelevement, updatePrelevementPending, handleUpdatePrelevement, handleDeletePrelevement, handleDeletePoint, deleteErrorMessage, editingCell, setEditingCell, editingCellValue, setEditingCellValue, startEditCell, saveCellEdit, selectedCoucheRow, setSelectedCoucheRow, newCoucheRow, setNewCoucheRow, handleAddCouche, handleInsertCouche, sheetToolbarActions = null, equipmentOptions = [], equipmentLoading = false, equipmentError = '' }) {
+function ScPointDetailView({ data, point, interventionData = null, isDraftPoint = false, topBanner = null, detailReturnTo, navigate, pointEditing, setPointEditing, pointForm, setPointField, patchPointForm = null, handleSavePoint, persistPointPhotos = null, updatePointPending, savePointErrorMessage = '', addingCouche, setAddingCouche, editingCoucheId, setEditingCoucheId, coucheForm, setCoucheField, handleCreateCouche, createCouchePending, handleUpdateCouche, updateCouchePending, handleDeleteCouche, deleteCouchePending, onBackToCoupe, prelevCoucheId, setPrelevCoucheId, prelevForm, setPrelevForm, createPrelevementPending, handleCreatePrelevement, updatePrelevementPending, handleUpdatePrelevement, handleDeletePrelevement, handleDeletePoint, deleteErrorMessage, editingCell, setEditingCell, editingCellValue, setEditingCellValue, startEditCell, saveCellEdit, selectedCoucheRow, setSelectedCoucheRow, newCoucheRow, setNewCoucheRow, handleAddCouche, handleInsertCouche, sheetToolbarActions = null, essaiSwitcher = null, subbarEnd = null, equipmentOptions = [], equipmentLoading = false, equipmentError = '' }) {
     const queryClient = useQueryClient()
     const feuilleType = useMemo(() => getFeuilleTypeConfig(data?.code_feuille), [data?.code_feuille])
     const isSCFeuille = feuilleType.flags.supportsPointDepthIntervalCm
@@ -2393,12 +2394,10 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
                     isDraftPoint ? 'Non enregistré' : null,
                 ].filter(Boolean).join(' · ') || 'Sondage SC'}
                 title={pointDisplayTitle}
+                identity={feuilleHeaderIdentity(data)}
             >
                 <div className="flex flex-wrap items-center gap-2">
                     {sheetToolbarActions}
-                    <Button variant="primary" size="sm" onClick={handleSavePoint} disabled={updatePointPending}>
-                        {updatePointPending ? 'Enregistrement…' : 'Enregistrer'}
-                    </Button>
                     <button
                         onClick={() => {
                             const message = isDraftPoint
@@ -2412,6 +2411,16 @@ function ScPointDetailView({ data, point, interventionData = null, isDraftPoint 
                     </button>
                 </div>
             </WorksheetTopbar>
+
+            <WorksheetSubbar>
+                {essaiSwitcher}
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                    {subbarEnd}
+                    <Button variant="primary" size="sm" onClick={handleSavePoint} disabled={updatePointPending}>
+                        {updatePointPending ? 'Enregistrement…' : 'Enregistrer'}
+                    </Button>
+                </div>
+            </WorksheetSubbar>
 
             {topBanner ? (
                 <div className="mx-auto w-full max-w-[1900px] px-6 pt-4">

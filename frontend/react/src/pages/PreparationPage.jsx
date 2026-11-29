@@ -14,6 +14,9 @@ import { collectInterventionsForBoard } from '@/lib/preparationBoard'
 import InterventionTypeModal, { applyInterventionTypeToPath } from '@/components/interventions/InterventionTypeModal'
 import { buildPathWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
 import { buildCreateInterventionHref, openEssaiCreation } from '@/lib/preparationBoard'
+import { buildTerrainFeuilleOpenPath, createTerrainFeuilleForIntervention } from '@/lib/terrainFeuilleFromIntervention'
+import FeuilleCreationModal from '@/components/terrain/FeuilleCreationModal'
+import { emptyPmtCreationForm, pmtCreationPayload } from '@/lib/pmtCreation'
 import { resolvePlanningFocusDate, resolvePlanningTimelineStartDate } from '@/lib/planningShared'
 import {
   FicheMain,
@@ -88,6 +91,8 @@ export default function PreparationPage() {
   const [view, setView] = useState('planning')
   const [interventionCreateDraft, setInterventionCreateDraft] = useState(null)
   const [boardError, setBoardError] = useState('')
+  const [pmtCreation, setPmtCreation] = useState(null)
+  const [creatingPmt, setCreatingPmt] = useState(false)
 
   const { data: nav, isLoading: navLoading } = useQuery({
     queryKey: ['demande-nav', demandeUid],
@@ -263,7 +268,48 @@ export default function PreparationPage() {
     }),
   })
 
+  async function confirmPmtCreation() {
+    if (!pmtCreation?.intervention?.uid || creatingPmt) return
+    const creation = pmtCreationPayload(pmtCreation.form)
+    setCreatingPmt(true)
+    setBoardError('')
+    try {
+      const { feuilleUid } = await createTerrainFeuilleForIntervention({
+        interventionId: Number(pmtCreation.intervention.uid),
+        code: 'PMT',
+        label: 'Profondeur de macrotexture',
+        dateFeuille: creation.date_prevue,
+        operateur: creation.technicien_prevu,
+        creation,
+      })
+      setPmtCreation(null)
+      navigate(buildPathWithReturnTo(buildTerrainFeuilleOpenPath(feuilleUid, 'PMT'), preparationReturnPath))
+    } catch (error) {
+      setBoardError(error.message || 'Impossible de créer la feuille PMT.')
+    } finally {
+      setCreatingPmt(false)
+    }
+  }
+
   async function handleCreateEssai(payload) {
+    if (String(payload?.essaiCode || '').toUpperCase() === 'PMT' && payload?.intervention?.uid) {
+      setPmtCreation({
+        intervention: payload.intervention,
+        form: emptyPmtCreationForm({
+          date: payload.intervention.date_intervention,
+          technicien: payload.intervention.technicien,
+          zone: payload.intervention.zone_intervention,
+          materiau: payload.intervention.nature_materiau,
+        }),
+        context: {
+          chantier: payload.intervention.chantier || demandeForHero?.chantier || '',
+          affaire: demandeForHero?.affaire_reference || demandeForHero?.affaire_ref || '',
+          demande: demandeForHero?.reference || '',
+          intervention: payload.intervention.reference || '',
+        },
+      })
+      return
+    }
     setBoardError('')
     try {
       await createEssaiMutation.mutateAsync(payload)
@@ -422,6 +468,20 @@ export default function PreparationPage() {
         )}
       </FicheMain>
 
+      <FeuilleCreationModal
+        open={Boolean(pmtCreation)}
+        title="Créer une feuille PMT"
+        subtitle="Profondeur de macrotexture · NF EN 13036-1"
+        context={pmtCreation?.context}
+        form={pmtCreation?.form}
+        interventionId={pmtCreation?.intervention?.uid}
+        demandeId={demandeUid}
+        affaireId={nav?.demande?.affaire_rst_id || nav?.affaire_rst_id || ''}
+        confirming={creatingPmt}
+        onChange={(next) => setPmtCreation((current) => current ? { ...current, form: next } : current)}
+        onCancel={() => setPmtCreation(null)}
+        onConfirm={confirmPmtCreation}
+      />
       <InterventionTypeModal
         open={Boolean(interventionCreateDraft)}
         onClose={() => setInterventionCreateDraft(null)}

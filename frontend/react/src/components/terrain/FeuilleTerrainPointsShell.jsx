@@ -3,10 +3,13 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
 import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
-import { getFeuilleValidationInfo } from '@/lib/essaiValidation'
-import { resolveReturnTo } from '@/lib/detailNavigation'
+import { getFeuilleValidationInfo, isFeuilleRapportLocked } from '@/lib/essaiValidation'
+import { LABO_ESSAIS_PATH, resolveReturnTo } from '@/lib/detailNavigation'
+import { persistTerrainFeuille } from '@/lib/terrainFeuilleFromIntervention'
 import { feuillesTerrainApi } from '@/services/api'
+import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
+import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
 
 function resolveFeuilleUid(paramsUid, searchParams) {
   const fromPath = String(paramsUid || '').trim()
@@ -33,7 +36,7 @@ export default function FeuilleTerrainPointsShell({
   const uid = resolveFeuilleUid(params.uid, searchParams)
   const interventionId = Number.parseInt(searchParams.get('intervention_id') || '', 10)
   const hasIntervention = Number.isInteger(interventionId) && interventionId > 0
-  const returnTo = resolveReturnTo(searchParams, hasIntervention ? `/interventions/${interventionId}` : '/tools')
+  const returnTo = resolveReturnTo(searchParams, hasIntervention ? `/interventions/${interventionId}` : LABO_ESSAIS_PATH)
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -42,15 +45,13 @@ export default function FeuilleTerrainPointsShell({
   const [feuilleData, setFeuilleData] = useState(null)
   const [payload, setPayload] = useState(initialPayload)
   const [savedSnapshot, setSavedSnapshot] = useState('')
-  const [siblings, setSiblings] = useState([])
-  const [selectedFeuilleUid, setSelectedFeuilleUid] = useState(String(uid || ''))
-
   const currentSnapshot = useMemo(() => JSON.stringify(payload || {}), [payload])
   const hasUnsavedChanges = Boolean(savedSnapshot) && currentSnapshot !== savedSnapshot
   const validationInfo = useMemo(
     () => getFeuilleValidationInfo({ payload, ...(feuilleData || {}) }),
     [feuilleData, payload],
   )
+  const locked = Boolean(feuilleData?.lifecycle_locked) || isFeuilleRapportLocked(validationInfo)
   const hero = heroFromPayload ? heroFromPayload(payload) : null
   const feuilleRef = String(feuilleData?.reference || (uid ? `#${uid}` : ''))
   const feuilleLinks = useMemo(() => ({
@@ -71,22 +72,6 @@ export default function FeuilleTerrainPointsShell({
       try {
         setLoading(true)
         setError('')
-        if (!uid && hasIntervention) {
-          const created = await feuillesTerrainApi.create({
-            intervention_id: interventionId,
-            code_feuille: normalizedCode,
-            label: title,
-            date_feuille: searchParams.get('test_date') || searchParams.get('date_feuille') || '',
-            operateur: searchParams.get('operateur') || searchParams.get('operator') || '',
-          })
-          const nextUid = created?.uid ?? created?.id
-          if (!nextUid) throw new Error('Feuille terrain créée sans identifiant.')
-          if (cancelled) return
-          const query = new URLSearchParams()
-          if (returnTo) query.set('return_to', returnTo)
-          navigate(`${routeBase}/${encodeURIComponent(String(nextUid))}${query.toString() ? `?${query}` : ''}`, { replace: true })
-          return
-        }
         if (!uid) {
           setFeuilleData(null)
           setPayload(serializePayload(unwrapPayload(initialPayload)))
@@ -104,7 +89,6 @@ export default function FeuilleTerrainPointsShell({
         setFeuilleData(data)
         setPayload(hydrated)
         setSavedSnapshot(JSON.stringify(hydrated || {}))
-        setSelectedFeuilleUid(String(uid))
       } catch (err) {
         if (!cancelled) setError(err?.message || `Impossible de charger la feuille ${normalizedCode}.`)
       } finally {
@@ -114,45 +98,40 @@ export default function FeuilleTerrainPointsShell({
     return () => { cancelled = true }
   }, [uid, hasIntervention, interventionId, normalizedCode])
 
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const rows = await feuillesTerrainApi.list({ limit: 400, code_feuille: normalizedCode })
-        if (cancelled) return
-        setSiblings((Array.isArray(rows) ? rows : []).map((row) => ({
-          uid: String(row?.uid || ''),
-          reference: String(row?.reference || `#${row?.uid || ''}`),
-        })))
-      } catch {
-        if (!cancelled) setSiblings([])
-      }
-    })()
-    return () => { cancelled = true }
-  }, [normalizedCode])
-
   async function handleSave() {
-    if (!uid) {
+    if (saving) return false
+    if (!uid && !hasIntervention) {
       setResult({ type: 'err', msg: 'Créez cette feuille depuis une intervention pour l’enregistrer.' })
-      return
+      return false
     }
-    if (!hasUnsavedChanges) {
+    if (uid && !hasUnsavedChanges) {
       setResult({ type: 'ok', msg: `Feuille ${normalizedCode} inchangée. Le résultat historique est conservé.` })
-      return
+      return true
     }
     setSaving(true)
     try {
       const nextPayload = serializePayload(payload)
-      await feuillesTerrainApi.update(uid, {
+      const persisted = await persistTerrainFeuille({
+        uid,
+        interventionId,
+        code: normalizedCode,
+        label: title,
         payload: nextPayload,
-        date_feuille: nextPayload.date_essai || nextPayload.header?.test_date || feuilleData?.date_feuille || '',
-        operateur: nextPayload.operateur || nextPayload.header?.operator || feuilleData?.operateur || '',
+        dateFeuille: nextPayload.date_essai || nextPayload.header?.test_date || feuilleData?.date_feuille || searchParams.get('date_feuille') || '',
+        operateur: nextPayload.operateur || nextPayload.header?.operator || feuilleData?.operateur || searchParams.get('operateur') || '',
       })
+      if (persisted.created) {
+        const query = new URLSearchParams()
+        if (returnTo) query.set('return_to', returnTo)
+        navigate(`${routeBase}/${encodeURIComponent(persisted.feuilleUid)}${query.toString() ? `?${query}` : ''}`, { replace: true })
+      }
       setPayload(nextPayload)
       setSavedSnapshot(JSON.stringify(nextPayload || {}))
       setResult({ type: 'ok', msg: `Feuille ${normalizedCode} enregistrée.` })
+      return true
     } catch (err) {
       setResult({ type: 'err', msg: err?.message || 'Enregistrement impossible.' })
+      return false
     } finally {
       setSaving(false)
     }
@@ -169,7 +148,8 @@ export default function FeuilleTerrainPointsShell({
     if (feuilleLinks.demandeId) query.set('demande_id', feuilleLinks.demandeId)
     if (feuilleLinks.interventionId) query.set('intervention_id', feuilleLinks.interventionId)
     if (feuilleLinks.campagneId) query.set('campagne_id', feuilleLinks.campagneId)
-    query.set('return_to', `${routeBase}/${encodeURIComponent(String(uid))}`)
+    const currentFeuille = `${routeBase}/${encodeURIComponent(String(uid))}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`
+    query.set('return_to', currentFeuille)
     navigate(`/rapports/${normalizedCode.toLowerCase()}/view?${query.toString()}`)
   }
 
@@ -191,17 +171,6 @@ export default function FeuilleTerrainPointsShell({
         {label}
       </Button>
     )
-  }
-
-  function handleSwitchFeuille() {
-    const nextUid = String(selectedFeuilleUid || '').trim()
-    if (!nextUid || nextUid === String(uid || '')) return
-    if (hasUnsavedChanges) {
-      const proceed = window.confirm('Des changements ne sont pas enregistrés. Voulez-vous changer de feuille sans sauvegarder ?')
-      if (!proceed) return
-    }
-    const query = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : ''
-    navigate(`${routeBase}/${encodeURIComponent(nextUid)}${query}`)
   }
 
   if (loading) {
@@ -232,71 +201,63 @@ export default function FeuilleTerrainPointsShell({
         eyebrow="Feuille essai"
         title={title || `Feuille ${normalizedCode}`}
         subtitle={feuilleRef || subtitle || defaultNorme || undefined}
+        identity={feuilleHeaderIdentity(feuilleData)}
       >
-        <Button variant="primary" size="sm" onClick={handleSave} disabled={saving || !uid}>
-          {saving ? 'Enregistrement…' : 'Enregistrer'}
+        {renderContextButton('Demande', '/demandes', feuilleLinks.demandeId)}
+        {renderContextButton('Intervention', '/interventions', feuilleLinks.interventionId)}
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!feuilleLinks.campagneId}
+          onClick={() => {
+            const campaignId = String(feuilleLinks.campagneId || '').trim()
+            if (!campaignId) return
+            const query = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : ''
+            navigate(`/campagnes/${encodeURIComponent(campaignId)}${query}`)
+          }}
+        >
+          Campagne
         </Button>
-        <Button variant="secondary" size="sm" onClick={openReport} disabled={!uid}>Imprimer / Rapport</Button>
       </WorksheetTopbar>
 
       <WorksheetSubbar>
-        <div className="flex min-w-[340px] flex-1 items-center gap-2 ml-auto">
-          <select
-            value={selectedFeuilleUid}
-            onChange={(event) => setSelectedFeuilleUid(String(event.target.value || ''))}
-            className="w-full rounded-lg border border-border bg-bg px-2 py-1.5 text-xs outline-none focus:border-nge"
-          >
-            <option value="">Sélectionner une référence {normalizedCode}…</option>
-            {siblings.map((row) => (
-              <option key={row.uid} value={row.uid}>
-                {row.reference}
-              </option>
-            ))}
-          </select>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={handleSwitchFeuille}
-            disabled={!selectedFeuilleUid || selectedFeuilleUid === String(uid || '')}
-          >
-            Ouvrir
+        <EssaiQuickSwitcher
+          identity={uid ? `feuille:${uid}` : ''}
+          code={normalizedCode}
+          chantier={feuilleData?.affaire_chantier || feuilleData?.chantier || ''}
+          dirty={hasUnsavedChanges}
+          onSave={handleSave}
+        />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {uid ? (
+            <EssaiLifecycleBar
+              placement="bar"
+              validation={validationInfo}
+              lifecycle={feuilleData}
+              reportId={`${normalizedCode}:${uid}`}
+              onReload={async () => {
+                const data = await feuillesTerrainApi.get(uid)
+                setFeuilleData(data)
+              }}
+            />
+          ) : null}
+          <Button variant="primary" size="sm" onClick={handleSave} disabled={saving || locked || (!uid && !hasIntervention) || (Boolean(uid) && !hasUnsavedChanges)}>
+            {saving ? 'Enregistrement…' : 'Enregistrer'}
           </Button>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {renderContextButton('Demande', '/demandes', feuilleLinks.demandeId)}
-          {renderContextButton('Intervention', '/interventions', feuilleLinks.interventionId)}
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={!feuilleLinks.campagneId}
-            onClick={() => {
-              const campaignId = String(feuilleLinks.campagneId || '').trim()
-              if (!campaignId) return
-              const query = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : ''
-              navigate(`/campagnes/${encodeURIComponent(campaignId)}${query}`)
-            }}
-          >
-            Campagne
-          </Button>
+          <Button variant="secondary" size="sm" onClick={openReport} disabled={!uid}>Imprimer / Rapport</Button>
         </div>
       </WorksheetSubbar>
 
       <WorksheetMain>
         {!uid ? (
           <div className="rounded-lg border border-[#dbe1ea] bg-white px-4 py-3 text-sm text-text-muted">
-            Feuille {normalizedCode} non enregistrée. Ouvrez une référence existante ou créez-la depuis une intervention.
+            Feuille {normalizedCode} non enregistrée. La saisie reste locale et n’est pas écrite en base. Ouvrez une référence existante ou créez-la depuis une intervention.
           </div>
         ) : null}
-        {uid ? (
-          <EssaiLifecycleBar
-            validation={validationInfo}
-            lifecycle={feuilleData}
-            reportId={`${normalizedCode}:${uid}`}
-            onReload={async () => {
-              const data = await feuillesTerrainApi.get(uid)
-              setFeuilleData(data)
-            }}
-          />
+        {uid && hasUnsavedChanges ? (
+          <div className="rounded-lg border border-[#e7c98a] bg-[#fff8e6] px-4 py-2 text-[12px] text-[#6b4e16]">
+            Modifications non enregistrées.
+          </div>
         ) : null}
         <EssaiCorrectionBanner
           validation={validationInfo}
@@ -318,8 +279,11 @@ export default function FeuilleTerrainPointsShell({
           <Form
             res={payload}
             onChange={setPayload}
-            readOnly={!uid}
+            readOnly={locked}
+            feuille={feuilleData}
             norme={String(feuilleData?.norme || '').trim() || defaultNorme}
+            interventionId={feuilleLinks.interventionId}
+            validatedBy={feuilleData?.validated_by || ''}
           />
         ) : null}
         {result ? (

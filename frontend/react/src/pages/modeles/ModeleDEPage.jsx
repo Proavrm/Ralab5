@@ -12,9 +12,13 @@ import {
 import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
 import { getFeuilleValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 import { normalizePositionCodes } from '@/lib/positionCodes'
+import { businessReturnPath } from '@/lib/detailNavigation'
 import { equipmentNoLongerUsable } from '@/components/essais/TrialEquipmentSelect'
+import { persistTerrainFeuille } from '@/lib/terrainFeuilleFromIntervention'
 import { feuillesTerrainApi, qualiteApi } from '@/services/api'
+import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
+import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
 
 function resolveFeuilleUid(paramsUid, searchParams) {
   const fromPath = String(paramsUid || '').trim()
@@ -36,14 +40,14 @@ export default function ModeleDEPage() {
   const [feuilleData, setFeuilleData] = useState(null)
   const [draft, setDraft] = useState({ meta: {}, points_rows: [] })
   const [savedDraftSnapshot, setSavedDraftSnapshot] = useState('')
-  const [deFeuilles, setDeFeuilles] = useState([])
-  const [selectedFeuilleUid, setSelectedFeuilleUid] = useState(String(uid || ''))
   const [equipmentOptions, setEquipmentOptions] = useState([])
   const [equipmentLoading, setEquipmentLoading] = useState(false)
   const [equipmentError, setEquipmentError] = useState('')
 
   const returnToRaw = String(searchParams.get('return_to') || '').trim()
-  const returnTo = returnToRaw || '/tools'
+  const returnTo = returnToRaw || businessReturnPath(searchParams, {
+    parentPath: feuilleData?.intervention_id ? `/interventions/${feuilleData.intervention_id}` : '',
+  })
 
   const feuilleLinks = useMemo(() => ({
     interventionId: String(
@@ -99,7 +103,6 @@ export default function ModeleDEPage() {
         setFeuillePayload(payload)
         setDraft(hydratedDraft)
         setSavedDraftSnapshot(JSON.stringify(hydratedDraft))
-        setSelectedFeuilleUid(String(uid))
       } catch (e) {
         if (!cancelled) setError(e?.message || 'Impossible de charger la feuille DE.')
       } finally {
@@ -109,51 +112,28 @@ export default function ModeleDEPage() {
     return () => { cancelled = true }
   }, [uid])
 
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const rows = await feuillesTerrainApi.list({ limit: 400 })
-        if (cancelled) return
-        const filtered = (Array.isArray(rows) ? rows : [])
-          .filter((row) => String(row?.code_feuille || '').trim().toUpperCase() === 'DE')
-          .map((row) => ({
-            uid: String(row?.uid || ''),
-            reference: String(row?.reference || `#${row?.uid || ''}`),
-          }))
-        setDeFeuilles(filtered)
-      } catch {
-        if (!cancelled) setDeFeuilles([])
-      }
-    })()
-    return () => { cancelled = true }
-  }, [])
-
-
   async function handleSave() {
-    if (!uid || uid === 'new') {
-      setResult({ type: 'err', msg: "Feuille vide : elle n'est pas liée à une intervention, l'enregistrement n'est pas possible." })
-      return
-    }
-    if (!hasUnsavedChanges) {
+    const interventionId = searchParams.get('intervention_id') || feuilleLinks.interventionId
+    const unsaved = !uid || uid === 'new'
+    if (!unsaved && !hasUnsavedChanges) {
       setResult({ type: 'ok', msg: 'Feuille DE inchangée. Le résultat historique est conservé.' })
-      return
+      return true
     }
     const runtimeValues = buildDeRuntimePayload(draft)
     const snapshot = runtimeValues?.meta?.equipment_snapshot
     if (snapshot?.equipment_id) {
       try {
         const rows = await qualiteApi.equipmentCandidates.list('gammadensimetre', {
-          interventionId: feuilleLinks.interventionId,
+          interventionId,
         })
         const current = (Array.isArray(rows) ? rows : []).find((item) => item.equipment_id === snapshot.equipment_id)
         if (equipmentNoLongerUsable(snapshot, current)) {
           const keep = window.confirm("Le matériel sélectionné n'est plus utilisable actuellement. Enregistrer en conservant la situation figée lors de l'essai ?")
-          if (!keep) return
+          if (!keep) return false
         }
       } catch {
         setResult({ type: 'err', msg: "Impossible de vérifier l'utilisabilité actuelle du gammadensimètre." })
-        return
+        return false
       }
     }
     try {
@@ -161,18 +141,30 @@ export default function ModeleDEPage() {
         ...(feuillePayload && typeof feuillePayload === 'object' ? feuillePayload : {}),
         ...runtimeValues,
       }
-      await feuillesTerrainApi.update(uid, {
+      const persisted = await persistTerrainFeuille({
+        uid,
+        interventionId,
+        code: 'DE',
+        label: 'Densité enrobés',
         payload: nextPayload,
-        date_feuille: runtimeValues.meta?.date_essai || feuilleData?.date_feuille || '',
+        dateFeuille: runtimeValues.meta?.date_essai || feuilleData?.date_feuille || '',
         operateur: runtimeValues.meta?.operateur || feuilleData?.operateur || '',
       })
+      if (persisted.reference) setFeuilleRef(persisted.reference)
+      if (persisted.created) {
+        const query = new URLSearchParams()
+        if (returnToRaw) query.set('return_to', returnToRaw)
+        navigate(`/modeles/de/${encodeURIComponent(persisted.feuilleUid)}${query.toString() ? `?${query}` : ''}`, { replace: true })
+      }
       setFeuillePayload(nextPayload)
       const savedDraft = toDeDraft(runtimeValues)
       setDraft(savedDraft)
       setSavedDraftSnapshot(JSON.stringify(savedDraft))
       setResult({ type: 'ok', msg: 'Feuille DE enregistrée.' })
+      return true
     } catch (e) {
       setResult({ type: 'err', msg: e?.message || 'Enregistrement impossible.' })
+      return false
     }
   }
 
@@ -186,7 +178,7 @@ export default function ModeleDEPage() {
     if (feuilleLinks.demandeId) params.set('demande_id', feuilleLinks.demandeId)
     if (feuilleLinks.interventionId) params.set('intervention_id', feuilleLinks.interventionId)
     if (feuilleLinks.campagneId) params.set('campagne_id', feuilleLinks.campagneId)
-    params.set('return_to', `/modeles/de/${encodeURIComponent(String(uid || ''))}`)
+    params.set('return_to', `/modeles/de/${encodeURIComponent(String(uid || ''))}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`)
     navigate(`/rapports/de/view?${params.toString()}`)
   }
 
@@ -271,17 +263,6 @@ export default function ModeleDEPage() {
     navigate(`/campagnes/${encodeURIComponent(campaignId)}${query}`)
   }
 
-  function handleSwitchFeuille() {
-    const nextUid = String(selectedFeuilleUid || '').trim()
-    if (!nextUid || nextUid === String(uid || '')) return
-    if (hasUnsavedChanges) {
-      const proceed = window.confirm('Des changements ne sont pas enregistrés. Voulez-vous changer de feuille sans sauvegarder ?')
-      if (!proceed) return
-    }
-    const query = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : ''
-    navigate(`/modeles/de/${encodeURIComponent(nextUid)}${query}`)
-  }
-
   if (loading) {
     return (
       <WorksheetPageShell>
@@ -310,51 +291,31 @@ export default function ModeleDEPage() {
         eyebrow="Feuille essai"
         title="Feuille DE"
         subtitle={feuilleRef || undefined}
+        identity={feuilleHeaderIdentity(feuilleData)}
       >
-        <Button variant="primary" size="sm" onClick={handleSave} disabled={isFormLocked}>Enregistrer</Button>
-        <Button variant="secondary" size="sm" onClick={openReport}>Imprimer / Rapport</Button>
+        {renderContextButton('Demande', '/demandes', feuilleLinks.demandeId)}
+        {renderContextButton('Intervention', '/interventions', feuilleLinks.interventionId)}
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!feuilleLinks.campagneId}
+          onClick={openCampaignContext}
+        >
+          Campagne
+        </Button>
       </WorksheetTopbar>
 
       <WorksheetSubbar>
-        <div className="flex min-w-[340px] flex-1 items-center gap-2 ml-auto">
-          <select
-            value={selectedFeuilleUid}
-            onChange={(event) => setSelectedFeuilleUid(String(event.target.value || ''))}
-            className="w-full rounded-lg border border-border bg-bg px-2 py-1.5 text-xs outline-none focus:border-nge"
-          >
-            <option value="">Sélectionner une référence DE…</option>
-            {deFeuilles.map((row) => (
-              <option key={row.uid} value={row.uid}>
-                {row.reference}
-              </option>
-            ))}
-          </select>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={handleSwitchFeuille}
-            disabled={!selectedFeuilleUid || selectedFeuilleUid === String(uid || '')}
-          >
-            Ouvrir
-          </Button>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          {renderContextButton('Demande', '/demandes', feuilleLinks.demandeId)}
-          {renderContextButton('Intervention', '/interventions', feuilleLinks.interventionId)}
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={!feuilleLinks.campagneId}
-            onClick={openCampaignContext}
-          >
-            Campagne
-          </Button>
-        </div>
-      </WorksheetSubbar>
-
-      <WorksheetMain>
+        <EssaiQuickSwitcher
+          identity={uid && uid !== 'new' ? `feuille:${uid}` : ''}
+          code="DE"
+          chantier={feuilleData?.affaire_chantier || feuilleData?.chantier || ''}
+          dirty={hasUnsavedChanges}
+          onSave={handleSave}
+        />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <EssaiLifecycleBar
+            placement="bar"
             validation={validationInfo}
             lifecycle={feuilleData}
             reportId={uid ? `DE:${uid}` : ''}
@@ -364,6 +325,12 @@ export default function ModeleDEPage() {
               setFeuilleData(data)
             }}
           />
+          <Button variant="primary" size="sm" onClick={handleSave} disabled={isFormLocked}>Enregistrer</Button>
+          <Button variant="secondary" size="sm" onClick={openReport}>Imprimer / Rapport</Button>
+        </div>
+      </WorksheetSubbar>
+
+      <WorksheetMain>
           <EssaiCorrectionBanner
             validation={validationInfo}
             essaiLabel="essai DE"

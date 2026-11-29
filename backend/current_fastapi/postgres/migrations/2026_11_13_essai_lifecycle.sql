@@ -28,19 +28,6 @@ ALTER TABLE "core"."feuilles_terrain"
 ALTER TABLE "core"."feuilles_terrain"
     ADD COLUMN IF NOT EXISTS "validated_by" TEXT NOT NULL DEFAULT '';
 
-ALTER TABLE "core"."pmt_essais"
-    ADD COLUMN IF NOT EXISTS "lifecycle_status" TEXT NOT NULL DEFAULT 'Brouillon';
-ALTER TABLE "core"."pmt_essais"
-    ADD COLUMN IF NOT EXISTS "working_revision" BIGINT NOT NULL DEFAULT 1;
-ALTER TABLE "core"."pmt_essais"
-    ADD COLUMN IF NOT EXISTS "current_immutable_revision_id" BIGINT;
-ALTER TABLE "core"."pmt_essais"
-    ADD COLUMN IF NOT EXISTS "write_generation" BIGINT NOT NULL DEFAULT 1;
-ALTER TABLE "core"."pmt_essais"
-    ADD COLUMN IF NOT EXISTS "validated_at" TEXT;
-ALTER TABLE "core"."pmt_essais"
-    ADD COLUMN IF NOT EXISTS "validated_by" TEXT NOT NULL DEFAULT '';
-
 ALTER TABLE "core"."echantillons"
     ADD COLUMN IF NOT EXISTS "lifecycle_status" TEXT NOT NULL DEFAULT 'Brouillon';
 ALTER TABLE "core"."echantillons"

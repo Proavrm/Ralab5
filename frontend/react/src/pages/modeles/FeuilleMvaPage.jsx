@@ -6,6 +6,12 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, essaisApi } from "@/services/api";
 import { resolveReturnTo } from "@/lib/detailNavigation";
+import EssaiLifecycleBar from "@/components/essais/EssaiLifecycleBar";
+import EssaiQuickSwitcher from "@/components/essais/EssaiQuickSwitcher";
+import { WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from "@/components/layout/FicheLayout";
+import Button from "@/components/ui/Button";
+import { feuilleHeaderIdentity } from "@/lib/feuilleHeaderIdentity";
+import { getFeuilleValidationInfo } from "@/lib/essaiValidation";
 import {
     buildDedicatedEssaiRapportPath,
     parseEssaiResultats,
@@ -442,8 +448,14 @@ export default function FeuilleMvaPage() {
     const [loading, setLoading] = useState(Boolean(persistedUid));
     const [error, setError] = useState("");
     const [essaiUid, setEssaiUid] = useState(persistedUid);
+    const [sheetRecord, setSheetRecord] = useState(null);
+    const [savedDraftJson, setSavedDraftJson] = useState("");
 
     const calculation = useMemo(() => calculateMvaDraft(draft), [draft]);
+    const validationInfo = useMemo(() => getFeuilleValidationInfo(sheetRecord), [sheetRecord]);
+    const demandeId = String(sheetRecord?.demande_id || "").trim();
+    const linkedInterventionId = String(sheetRecord?.intervention_id || (Number.isFinite(interventionId) && interventionId > 0 ? interventionId : "")).trim();
+    const campagneId = String(sheetRecord?.campagne_id || sheetRecord?.campaign_id || "").trim();
 
     useEffect(() => {
         let cancelled = false;
@@ -452,8 +464,11 @@ export default function FeuilleMvaPage() {
 
         async function loadEssai() {
             if (!currentUid || creating) {
+                const nextDraft = readStoredDraft("new");
                 setEssaiUid("");
-                setDraft(readStoredDraft("new"));
+                setSheetRecord(null);
+                setDraft(nextDraft);
+                setSavedDraftJson(JSON.stringify(nextDraft));
                 setLoading(false);
                 return;
             }
@@ -463,12 +478,17 @@ export default function FeuilleMvaPage() {
                 const essai = await essaisApi.get(currentUid);
                 if (cancelled) return;
                 const fromApi = draftFromResultats(essai?.resultats);
+                const nextDraft = fromApi || readStoredDraft(currentUid);
                 setEssaiUid(String(essai?.uid || currentUid));
-                setDraft(fromApi || readStoredDraft(currentUid));
+                setSheetRecord(essai);
+                setDraft(nextDraft);
+                setSavedDraftJson(JSON.stringify(nextDraft));
             } catch (err) {
                 if (cancelled) return;
                 setError(err?.message || "Impossible de charger la feuille MVA.");
-                setDraft(readStoredDraft(currentUid));
+                const storedDraft = readStoredDraft(currentUid);
+                setDraft(storedDraft);
+                setSavedDraftJson(JSON.stringify(storedDraft));
             } finally {
                 if (!cancelled) setLoading(false);
             }
@@ -582,12 +602,13 @@ export default function FeuilleMvaPage() {
             }
             setSaveState("saved");
             setError("");
-            return savedUid;
+            setSavedDraftJson(JSON.stringify(draft));
+            return savedUid || true;
         } catch (err) {
             console.warn("Unable to save MVA draft", err);
             setSaveState("error");
             setError(err?.message || "Enregistrement impossible.");
-            return essaiUid;
+            return false;
         }
     }
 
@@ -598,6 +619,7 @@ export default function FeuilleMvaPage() {
 
     async function openReport() {
         const savedUid = await saveDraftNow();
+        if (savedUid === false) return;
         const target = buildDedicatedEssaiRapportPath({
             code: "MVA",
             uid: savedUid || essaiUid,
@@ -614,49 +636,61 @@ export default function FeuilleMvaPage() {
 
     if (loading) {
         return (
-            <main className="mva-page">
-                <style>{mvaPageStyles}</style>
-                <p className="mva-page__eyebrow">Chargement de la feuille MVA…</p>
-            </main>
+            <WorksheetPageShell>
+                <p className="px-6 py-10 text-sm text-text-muted">Chargement de la feuille MVA…</p>
+            </WorksheetPageShell>
         );
     }
 
     return (
-        <main className="mva-page">
+        <WorksheetPageShell>
             <style>{mvaPageStyles}</style>
-
-            <header className="mva-page__header">
-                <div>
-                    <p className="mva-page__eyebrow">Feuille d'essai</p>
-                    <h1>MVA · Masse volumique des enrobés</h1>
-                    <p>
-                        NF EN 12697-6-A1 · Calcul par éprouvette avec masse sèche,
-                        masse sèche paraffinée et masse dans l'eau.
-                    </p>
-                    {error ? <p className="mva-save-state mva-save-state--error">{error}</p> : null}
+            <WorksheetTopbar
+                backLabel="← Retour"
+                onBack={() => navigate(returnTo)}
+                eyebrow="Feuille essai"
+                title="MVA"
+                subtitle="Masse volumique des enrobés · NF EN 12697-6-A1"
+                identity={feuilleHeaderIdentity(sheetRecord)}
+            >
+                <span className={`mva-save-state mva-save-state--${saveState}`}>
+                    {saveState === "saving" && "Sauvegarde…"}
+                    {saveState === "saved" && "Sauvegardé"}
+                    {saveState === "error" && "Erreur sauvegarde"}
+                    {saveState === "idle" && (essaiUid ? `Essai #${essaiUid}` : "Brouillon local")}
+                </span>
+                <Button size="sm" variant="secondary" onClick={resetToExample}>Recharger exemple</Button>
+                {demandeId ? <Button size="sm" variant="secondary" onClick={() => navigate(`/demandes/${demandeId}`)}>Demande</Button> : null}
+                {linkedInterventionId ? <Button size="sm" variant="secondary" onClick={() => navigate(`/interventions/${linkedInterventionId}`)}>Intervention</Button> : null}
+                {campagneId ? <Button size="sm" variant="secondary" onClick={() => navigate(`/campagnes/${campagneId}`)}>Campagne</Button> : null}
+            </WorksheetTopbar>
+            <WorksheetSubbar>
+                <EssaiQuickSwitcher
+                    identity={essaiUid ? `essai:${essaiUid}` : ""}
+                    code="MVA"
+                    chantier={draft.header?.reportTitle || sheetRecord?.chantier || ""}
+                    dirty={Boolean(savedDraftJson) && JSON.stringify(draft) !== savedDraftJson}
+                    onSave={saveDraftNow}
+                />
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                    {essaiUid ? (
+                        <EssaiLifecycleBar
+                            placement="bar"
+                            validation={validationInfo}
+                            lifecycle={sheetRecord}
+                            reportId={`ESSAI:${essaiUid}`}
+                            onReload={async () => {
+                                const essai = await essaisApi.get(essaiUid);
+                                setSheetRecord(essai);
+                            }}
+                        />
+                    ) : null}
+                    <Button size="sm" variant="primary" onClick={saveDraftNow}>Enregistrer</Button>
+                    <Button size="sm" variant="secondary" onClick={openReport}>Imprimer / Rapport</Button>
                 </div>
-
-                <div className="mva-page__actions">
-                    <button type="button" className="mva-button mva-button--ghost" onClick={() => navigate(returnTo)}>
-                        ← Retour
-                    </button>
-                    <span className={`mva-save-state mva-save-state--${saveState}`}>
-                        {saveState === "saving" && "Sauvegarde…"}
-                        {saveState === "saved" && "Sauvegardé"}
-                        {saveState === "error" && "Erreur sauvegarde"}
-                        {saveState === "idle" && (essaiUid ? `Essai #${essaiUid}` : "Brouillon local")}
-                    </span>
-                    <button type="button" className="mva-button mva-button--ghost" onClick={resetToExample}>
-                        Recharger exemple
-                    </button>
-                    <button type="button" className="mva-button mva-button--secondary" onClick={saveDraftNow}>
-                        Enregistrer
-                    </button>
-                    <button type="button" className="mva-button mva-button--primary" onClick={openReport}>
-                        Imprimer / Rapport
-                    </button>
-                </div>
-            </header>
+            </WorksheetSubbar>
+            <div className="mva-page" style={{ minHeight: "auto" }}>
+            {error ? <p className="mva-save-state mva-save-state--error">{error}</p> : null}
 
             <section className="mva-summary-grid" aria-label="Synthèse MVA">
                 <SummaryCard
@@ -864,7 +898,8 @@ export default function FeuilleMvaPage() {
                     </section>
                 </aside>
             </section>
-        </main>
+            </div>
+        </WorksheetPageShell>
     );
 }
 

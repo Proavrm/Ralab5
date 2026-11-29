@@ -30,7 +30,7 @@ export function buildValidationReportId({ kind, code, subjectId } = {}) {
   const type = String(code || '').trim().toUpperCase()
   if (family === 'pmt' || type === 'PMT') return `PMT:${id}`
   if (family === 'tv' || type === 'TV') return `TV:${id}`
-  if (family === 'feuille' || ['DE', 'SC', 'SO', 'VC', 'DF', 'PL', 'PLD', 'FWD', 'ADH', 'ACO', 'PA', 'PER'].includes(type)) {
+  if (family === 'feuille' || ['DE', 'SC', 'SO', 'VC', 'DF', 'PL', 'PLD', 'WES', 'FWD', 'ADH', 'ACO', 'PA', 'PER'].includes(type)) {
     return `${type || 'SC'}:${id}`
   }
   return `ESSAI:${id}`

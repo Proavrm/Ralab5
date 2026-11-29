@@ -1,4 +1,33 @@
 import { useEffect } from 'react'
+
+export function useOfficialReportDistribution(allowed) {
+  useEffect(() => {
+    if (allowed) {
+      document.body.classList.remove('rapport-print-locked')
+      document.body.dataset.rapportDistribution = 'allowed'
+    } else {
+      document.body.classList.add('rapport-print-locked')
+      document.body.dataset.rapportDistribution = 'locked'
+    }
+    return () => {
+      document.body.classList.remove('rapport-print-locked')
+      delete document.body.dataset.rapportDistribution
+    }
+  }, [allowed])
+}
+
+export function officialPrintIsAllowed() {
+  return document.body?.dataset?.rapportDistribution === 'allowed'
+}
+
+export function requestOfficialReportPrint(action) {
+  if (!officialPrintIsAllowed()) {
+    window.alert("Impression et export PDF indisponibles : le rapport consulté n'est pas approuvé.")
+    return false
+  }
+  if (typeof action === 'function') action()
+  return true
+}
 import {
   disableRapportDossierExport,
   enableRapportDossierExport,
@@ -28,16 +57,18 @@ export function useReportAutoPrint(searchParams, ready = true, options = {}) {
         window.setTimeout(tryPrint, 250)
         return
       }
-      if (dossier) {
-        printRapportDossier()
-        return
-      }
-      try {
-        window.focus()
-        window.print()
-      } catch {
-        // Le navigateur peut bloquer print() si la page n'est pas prête.
-      }
+      requestOfficialReportPrint(() => {
+        if (dossier) {
+          printRapportDossier()
+          return
+        }
+        try {
+          window.focus()
+          window.print()
+        } catch {
+          // Le navigateur peut bloquer print() si la page n'est pas prête.
+        }
+      })
     }
 
     const timer = window.setTimeout(tryPrint, 900)

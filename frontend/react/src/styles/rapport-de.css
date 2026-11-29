@@ -248,6 +248,11 @@ body.rapport-dossier-export .app-main {
         margin: 0;
     }
 
+    .rapport-de-paper-stack > .rapport-page:not(:last-child) {
+        page-break-after: always;
+        break-after: page;
+    }
+
     html.rapport-dossier-export,
     body.rapport-dossier-export,
     html.rapport-dossier-export #root,
@@ -300,6 +305,11 @@ body.rapport-dossier-export .app-main {
     body.rapport-fmt-active .rapport-dossier-stack > .rapport-page:last-child {
         page-break-after: auto !important;
         break-after: auto !important;
+    }
+
+    body.rapport-fmt-active .rapport-de-paper-stack > .rapport-page:not(:last-child) {
+        page-break-after: always !important;
+        break-after: page !important;
     }
 
     .rapport-dossier-stack > .rapport-dossier-annex.rapport-page {

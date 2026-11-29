@@ -11,7 +11,8 @@ import {
   writeTerrainDraft,
 } from '@/lib/terrainEssaiDraft'
 import { getTerrainEssaiConfig, getTerrainRapportRoute } from '@/lib/terrainEssaiConfigs'
-import { WorksheetMain, WorksheetPageShell, WorksheetTopbar } from '@/components/layout/FicheLayout'
+import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
+import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
 
 function emptyPoint(columns, index) {
   return Object.fromEntries((columns || []).map((col) => [col.key, col.key === 'point_code' ? `P${index + 1}` : '']))
@@ -25,6 +26,7 @@ export default function TerrainEssaiPage() {
   const essaiId = String(searchParams.get('essai_id') || searchParams.get('source_uid') || 'draft').trim()
   const returnTo = resolveReturnTo(searchParams.get('return_to'), '/labo/workbench?tab=essais')
   const [draft, setDraft] = useState(() => readTerrainDraft(code, essaiId))
+  const [formDirty, setFormDirty] = useState(false)
 
   useEffect(() => {
     const loaded = readTerrainDraft(code, essaiId)
@@ -33,6 +35,7 @@ export default function TerrainEssaiPage() {
       ...loaded,
       header: { ...loaded.header, ...contextHeader },
     })
+    setFormDirty(false)
   }, [code, essaiId, searchParams])
 
   if (!config) {
@@ -44,18 +47,22 @@ export default function TerrainEssaiPage() {
   }
 
   function setHeader(key, value) {
+    setFormDirty(true)
     setDraft((current) => ({ ...current, header: { ...current.header, [key]: value } }))
   }
 
   function setValue(key, value) {
+    setFormDirty(true)
     setDraft((current) => ({ ...current, values: { ...current.values, [key]: value } }))
   }
 
   function setConclusion(key, value) {
+    setFormDirty(true)
     setDraft((current) => ({ ...current, conclusion: { ...current.conclusion, [key]: value } }))
   }
 
   function setPoint(index, key, value) {
+    setFormDirty(true)
     setDraft((current) => {
       const points = [...(current.points || [])]
       points[index] = { ...(points[index] || {}), [key]: value }
@@ -64,6 +71,7 @@ export default function TerrainEssaiPage() {
   }
 
   function addPoint() {
+    setFormDirty(true)
     setDraft((current) => ({
       ...current,
       points: [...(current.points || []), emptyPoint(config.pointColumns, (current.points || []).length)],
@@ -71,6 +79,7 @@ export default function TerrainEssaiPage() {
   }
 
   function removePoint(index) {
+    setFormDirty(true)
     setDraft((current) => ({
       ...current,
       points: (current.points || []).filter((_, itemIndex) => itemIndex !== index),
@@ -80,6 +89,8 @@ export default function TerrainEssaiPage() {
   function handleSave() {
     const saved = writeTerrainDraft(config.code, essaiId, draft)
     setDraft(saved)
+    setFormDirty(false)
+    return true
   }
 
   function handleOpenRapport() {
@@ -99,9 +110,21 @@ export default function TerrainEssaiPage() {
         title={config.label}
         subtitle={config.subtitle}
       >
-        <Button size="sm" variant="secondary" onClick={handleOpenRapport}>Imprimer / Rapport</Button>
-        <Button size="sm" onClick={handleSave}>Enregistrer brouillon</Button>
       </WorksheetTopbar>
+
+      <WorksheetSubbar>
+        <EssaiQuickSwitcher
+          identity={/^\d+$/.test(essaiId) && searchParams.get('source_uid') ? `feuille:${essaiId}` : ''}
+          code={config.code}
+          chantier={draft.header?.chantier || draft.header?.localisation || ''}
+          dirty={formDirty}
+          onSave={handleSave}
+        />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <Button size="sm" onClick={handleSave}>Enregistrer brouillon</Button>
+          <Button size="sm" variant="secondary" onClick={handleOpenRapport}>Imprimer / Rapport</Button>
+        </div>
+      </WorksheetSubbar>
 
       <WorksheetMain className="max-w-[1100px] gap-4 py-6">
         {draft.saved_at ? (

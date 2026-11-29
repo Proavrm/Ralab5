@@ -1,4 +1,5 @@
 import { buildPathWithReturnTo } from '@/lib/detailNavigation'
+import { buildTerrainFeuilleOpenPath } from '@/lib/terrainFeuilleFromIntervention'
 
 export const DEDICATED_ESSAI_FEUILLE_CODES = {
   MVA: {
@@ -286,4 +287,54 @@ export function parseEssaiResultats(raw) {
   } catch {
     return {}
   }
+}
+
+const TERRAIN_REPORT_ROUTES = {
+  DE: '/rapports/de/view',
+  DF: '/rapports/df/view',
+  FWD: '/rapports/fwd/view',
+  PL: '/rapports/pl/view',
+  PLD: '/rapports/pld/view',
+  WES: '/rapports/wes/view',
+  PMT: '/rapports/pmt/view',
+  SC: '/rapports/sc/view',
+  SO: '/rapports/so/view',
+  VC: '/rapports/vc/view',
+}
+
+export function buildFicheRapportPath(fiche) {
+  const kind = String(fiche?.subject_kind || '').trim()
+  const uid = String(fiche?.uid ?? '').trim()
+  const code = normalizeEssaiCode(fiche?.essai_code || fiche?.code_essai || fiche?.display_code || fiche?.code || '')
+  if (!uid || !code) return null
+  if (kind === 'feuille') {
+    const route = TERRAIN_REPORT_ROUTES[code]
+    if (!route) return null
+    return appendQuery(route, {
+      mode: 'work',
+      source_kind: 'feuille_terrain',
+      source_uid: uid,
+      feuille_uid: uid,
+    })
+  }
+  if (kind === 'essai') {
+    return buildDedicatedEssaiRapportPath({ code, uid })
+  }
+  return null
+}
+
+export function buildConsultationOpenPath(fiche, returnTo = '') {
+  const identity = String(fiche?.identity || '').trim()
+  const kind = String(fiche?.subject_kind || (identity.startsWith('feuille:') ? 'feuille' : identity.startsWith('essai:') ? 'essai' : '')).trim()
+  const uid = String(fiche?.uid ?? '').trim()
+  const code = normalizeEssaiCode(fiche?.code || fiche?.essai_code || fiche?.code_feuille || fiche?.code_essai)
+  if (!uid || !kind) return null
+  if (kind === 'feuille') {
+    const path = buildTerrainFeuilleOpenPath(uid, code)
+    return returnTo ? buildPathWithReturnTo(path, returnTo) : path
+  }
+  if (kind === 'essai') {
+    return buildEssaiOpenPath({ ...fiche, uid, essai_code: code || fiche?.essai_code }, returnTo)
+  }
+  return null
 }

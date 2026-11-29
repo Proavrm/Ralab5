@@ -6,7 +6,8 @@ import RapportHeader from '@/components/rapports/RapportHeader'
 import RapportToolbar from '@/components/rapports/RapportToolbar'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
 import { essaisApi } from '@/services/api'
-import { resolveReturnTo } from '@/lib/detailNavigation'
+import { reportNavigationTargets } from '@/lib/detailNavigation'
+import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
 import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
 import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
 import {
@@ -64,7 +65,8 @@ export default function RapportElPage() {
   const essaiId = String(params.essaiId || searchParams.get('essai_id') || searchParams.get('source_uid') || '').trim()
   const reportId = buildValidationReportId({ kind: 'essai', code: 'EL', subjectId: essaiId })
   const historicalState = useHistoricalReport(searchParams, reportId)
-  const returnTo = resolveReturnTo(searchParams, essaiId ? `/modeles/el/${encodeURIComponent(essaiId)}` : '/modeles/el')
+  const navigation = reportNavigationTargets(searchParams, essaiId ? `/modeles/el/${encodeURIComponent(essaiId)}` : '/modeles/el')
+  const returnTo = navigation.returnTarget
   const [draft, setDraft] = useState(null)
   const [loading, setLoading] = useState(Boolean(essaiId && /^\d+$/.test(essaiId)))
   const [error, setError] = useState('')
@@ -156,7 +158,13 @@ export default function RapportElPage() {
       toolbar={(
         <RapportToolbar
           reportReference={essaiId ? `EL-${essaiId}` : 'EL'}
-          feuilleTarget={returnTo}
+          returnTarget={navigation.returnTarget}
+          feuilleTarget={navigation.feuilleTarget}
+          distributionAllowed={consultedReportIsApproved({
+            historical: historicalState.historical,
+            revision: historicalState.revision,
+            status: draft?.lifecycle_status || draft?.rapport_status,
+          })}
         />
       )}
     >
@@ -256,8 +264,14 @@ export default function RapportElPage() {
             <RapportConclusionBlock
               controlLabel={draft?.conclusion?.controlLabel || 'Contrôle'}
               conformityLabel={status}
-              name={draft?.conclusion?.name}
-              functionName={draft?.conclusion?.functionName}
+              name={officialReportSignature({
+                historical: historicalState.historical,
+                revision: historicalState.revision,
+                status: draft?.lifecycle_status || draft?.rapport_status,
+                validatedBy: draft?.validated_by,
+              }).name}
+              functionName=""
+              visa=""
               comments={draft?.conclusion?.comments}
             />
             <RapportFooter documentCode="DG-Q / RE EL" />

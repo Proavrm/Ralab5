@@ -12,6 +12,7 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { essaisApi, feuillesTerrainApi } from '@/services/api'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
 import RapportToolbar from '@/components/rapports/RapportToolbar'
+import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
 import RapportHeader from '@/components/rapports/RapportHeader'
 import RapportPrintMeta from '@/components/rapports/RapportPrintMeta'
 import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
@@ -555,9 +556,9 @@ function buildReportFromSource(source, essaiId, searchParams, photoGallery = [])
         rows: primaryCoupe.rows,
         comments: firstValue(normalizedSource?.comments, normalizedSource?.commentaires, meta.commentaires, point.commentaires, point.notes, ''),
         signature: {
-            name: firstValue(normalizedSource?.signature?.name, normalizedSource?.signataire_nom, meta.signataire_nom, DEFAULT_SIGNATURE.name),
-            function: firstValue(normalizedSource?.signature?.function, normalizedSource?.signataire_fonction, meta.signataire_fonction, DEFAULT_SIGNATURE.function),
-            visa: firstValue(normalizedSource?.signature?.visa, normalizedSource?.visa, meta.visa, DEFAULT_SIGNATURE.visa),
+            name: firstValue(normalizedSource?.signature?.name, normalizedSource?.signataire_nom, meta.signataire_nom, ''),
+            function: firstValue(normalizedSource?.signature?.function, normalizedSource?.signataire_fonction, meta.signataire_fonction, ''),
+            visa: firstValue(normalizedSource?.signature?.visa, normalizedSource?.visa, meta.visa, ''),
         },
         documentCode: firstValue(normalizedSource?.documentCode, normalizedSource?.document_code, meta.document_code, DEFAULT_DOCUMENT_CODE),
     }
@@ -1407,7 +1408,7 @@ function ScCommentsFooter({ report }) {
                 <span>Fonction</span>
                 <strong>{signature.function}</strong>
                 <span>Visa</span>
-                <strong className="rapport-sc-signature-visa">{signature.visa || report.documentCode || ''}</strong>
+                <strong className="rapport-sc-signature-visa">{signature.visa || ''}</strong>
             </div>
         </section>
     )
@@ -1507,10 +1508,24 @@ function RapportSCPage() {
         revisionNo: revision?.revision_no,
     })
 
-    const report = useMemo(
+    const approvalSignature = officialReportSignature({
+        historical,
+        revision,
+        status: source?.lifecycle_status || source?.payload?.rapport_status,
+        validatedBy: source?.validated_by,
+    })
+    const builtReport = useMemo(
         () => buildReportFromSource(historical ? (source || {}) : (source || DEMO_REPORT), essaiId, searchParams, photoGallery),
         [source, essaiId, searchParams, photoGallery, historical],
     )
+    const report = {
+        ...builtReport,
+        signature: {
+            name: approvalSignature.name,
+            function: approvalSignature.functionName,
+            visa: approvalSignature.visa,
+        },
+    }
     const identification = report.identification
     const toolbarReference = identification?.chrono || identification?.scNumber || essaiId || ''
     const supplementaryCoupes = Array.isArray(report.supplementaryCoupes) ? report.supplementaryCoupes : []
@@ -1532,7 +1547,16 @@ function RapportSCPage() {
 
     return (
         <RapportPageShell
-            toolbar={<RapportToolbar reportReference={toolbarReference} />}
+            toolbar={(
+                <RapportToolbar
+                    reportReference={toolbarReference}
+                    distributionAllowed={consultedReportIsApproved({
+                        historical,
+                        revision,
+                        status: source?.lifecycle_status || source?.payload?.rapport_status,
+                    })}
+                />
+            )}
         >
             <style>{SC_PRINT_STYLES}</style>
             <div className="rapport-sc-paper-stack">

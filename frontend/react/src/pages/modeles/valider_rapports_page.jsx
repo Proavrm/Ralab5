@@ -1,11 +1,12 @@
 // ValiderRapportsPage.jsx
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/hooks/useAuth";
 import { buildEssaiTarget, isCorrectionRequested } from "@/lib/essaiValidation";
 import { rapportsValidationApi } from "@/services/api";
+import { isTechnicallyApprovedStatus } from "@/lib/rapportOfficialActions";
 
 const VALIDATION_PREVIEW_IFRAME_ID = "vrp-report-preview-frame";
 
@@ -343,6 +344,12 @@ function buildAutoprintReportTarget(report, revisionNo = null) {
     return `${path}?${params.toString()}`;
 }
 
+function refuseUnapprovedOfficialPrint(report) {
+    if (isTechnicallyApprovedStatus(report?.status)) return false;
+    window.alert("Impression et export PDF indisponibles : le rapport consulté n'est pas approuvé.");
+    return true;
+}
+
 function printValidationPreview() {
     const iframe = document.getElementById(VALIDATION_PREVIEW_IFRAME_ID);
     if (!(iframe instanceof HTMLIFrameElement)) {
@@ -364,6 +371,7 @@ function printValidationPreview() {
 }
 
 function openReportPrintFallback(report) {
+    if (refuseUnapprovedOfficialPrint(report)) return false;
     const printTarget = buildAutoprintReportTarget(report);
     if (!printTarget) {
         return false;
@@ -385,6 +393,7 @@ function openReportPrintFallback(report) {
 }
 
 function openReportPrintDialog(report) {
+    if (refuseUnapprovedOfficialPrint(report)) return false;
     if (printValidationPreview()) {
         return true;
     }
@@ -567,10 +576,12 @@ function buildReportTarget(report) {
         return `/rapports/de/view?${params.toString()}`;
     }
     if (type === "PMT") {
-        const resolved = pmtEssaiId || sourceId || uid || id;
+        const resolved = sourceUid || sourceId || uid || id;
         if (!resolved) return "";
         const params = new URLSearchParams();
-        params.set("pmt_essai_id", String(resolved));
+        params.set("source_kind", "feuille_terrain");
+        params.set("source_uid", String(resolved));
+        params.set("feuille_uid", String(resolved));
         appendValidationIframeParams(params);
         return `/rapports/pmt/view?${params.toString()}`;
     }
@@ -616,7 +627,7 @@ function buildReportTarget(report) {
         return `/rapports/vc/${encodeURIComponent(feuilleUid)}?${params.toString()}`;
     }
 
-    if (type === "PL" || type === "PLD" || type === "DF" || type === "FWD") {
+    if (type === "PL" || type === "PLD" || type === "WES" || type === "DF" || type === "FWD") {
         const uidUpper = uid.toUpperCase();
         const sourceFamily = String(report?.sourceFamily || report?.source_family || "").trim().toLowerCase();
         const isLabEssai = uidUpper.startsWith("ESSAI:") || sourceFamily === "essai";
@@ -1607,6 +1618,7 @@ function SuccessBanner({ message, onDismiss }) {
 
 export default function ValiderRapportsPage() {
     const navigate = useNavigate();
+    const location = useLocation();
     const { user: sessionUser } = useAuth();
     const [urlParams] = useSearchParams();
     const [reports, setReports] = useState([]);
@@ -1938,7 +1950,7 @@ export default function ValiderRapportsPage() {
             setErrorMessage("Impossible de construire l’URL de la feuille essai pour ce dossier.");
             return;
         }
-        const returnTo = buildReportTarget(report) || "/rapports/validation";
+        const returnTo = `${location.pathname}${location.search}` || "/rapports/validation";
         const separator = target.includes("?") ? "&" : "?";
         navigate(`${target}${separator}return_to=${encodeURIComponent(returnTo)}`);
     }
