@@ -14,6 +14,7 @@ import {
   familyLabel,
   statusLabel,
 } from '@/lib/ftp/demoData'
+import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
 import { useFtpDemo } from '@/lib/ftp/FtpDemoProvider'
 
 const VIEWS = [
@@ -95,7 +96,8 @@ export default function FtpReferentielPage() {
         <Button size="sm" variant="primary" disabled={!access.canCreate} onClick={() => setManualOpen(true)}>Ajouter</Button>
       </FicheTopbar>
       <FicheMain>
-        <p className="text-xs text-text-muted">Jeu d’illustration. Les ajouts restent dans cette session d’écran et ne sont pas enregistrés.</p>
+        <p className="text-xs text-text-muted">Les produits de cette page restent un jeu d’illustration. Le dépôt PDF ci-dessous est le seul enregistrement PostgreSQL.</p>
+        <FtpDepotPanel />
         <div className="flex flex-wrap gap-2">
           {VIEWS.map((item) => (
             <button

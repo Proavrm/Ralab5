@@ -1258,3 +1258,10 @@ export const plansImplantationApi = {
     api.get(`/plans-implantation/search-points?intervention_id=${interventionId}&code=${encodeURIComponent(code)}`),
   delete: (uid) => api.delete(`/plans-implantation/${uid}`),
 }
+
+export const ftpDocumentApi = {
+  list: () => api.get('/referentiel-ftp/documents'),
+  detail: (id) => api.get(`/referentiel-ftp/documents/${id}`),
+  deposit: (file, fields = {}) => api.postForm('/referentiel-ftp/documents', buildImportFormData(file, fields)),
+  fileUrl: (revisionId) => `/api/referentiel-ftp/revisions/${revisionId}/fichier`,
+}

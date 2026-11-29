@@ -3,6 +3,7 @@ import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import Modal from '@/components/ui/Modal'
 import { copyTextToClipboard } from '@/lib/copilotPrompts'
+import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
 import { useFtpAccess } from '@/lib/ftp/access'
 import {
   categoryLabel,
@@ -399,7 +400,8 @@ export default function FtpPicker({
               />
             </label>
             {depositNotice ? <p className="text-sm text-text">{depositNotice}</p> : null}
-            <p className="text-xs text-text-muted">Un nom déjà connu reprend le document existant, sans second fichier. Essayez liant-exemple.pdf pour un traitement en attente, couple-exemple.pdf pour plusieurs produits, ou gb014-exemple-revc.pdf pour un document déjà vérifié.</p>
+            <p className="text-xs text-text-muted">La répétition par nom reste dans cette session et n’écrit rien. Essayez liant-exemple.pdf, couple-exemple.pdf ou gb014-exemple-revc.pdf. Le formulaire suivant dépose le PDF réel, avec les mêmes règles, sans modifier le chantier de la page appelante.</p>
+            <FtpDepotPanel />
           </div>
         ) : null}
 
