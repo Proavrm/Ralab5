@@ -1,5 +1,5 @@
-import { summarizePmtRows } from './compute'
-import { normalizePositionCodes } from '../positionCodes'
+import { summarizePmtRows } from './compute.js'
+import { normalizePositionCodes } from '../positionCodes.js'
 
 export function normalizePmtRows(rows = []) {
   if (!Array.isArray(rows)) return []
@@ -70,10 +70,16 @@ export function normalizePmtRuntimeValues(values = {}) {
   const safe = values && typeof values === 'object' ? values : {}
   const meta = normalizePmtMeta(safe.meta)
   const pointsRows = normalizePmtRows(safe.points_rows)
-  const resume = summarizePmtRows(pointsRows, meta.criteria_pmt_min)
-  return {
+  const resume = summarizePmtRows(pointsRows, meta.criteres, {
+    surfaces: safe.preparation?.surfaces,
+    commonVolume: meta.volume_materiau_mm3,
+  })
+  const next = {
     meta,
     points_rows: pointsRows,
     resume,
   }
+  if (safe.preparation && typeof safe.preparation === 'object') next.preparation = safe.preparation
+  if (safe.preparation_applied) next.preparation_applied = true
+  return next
 }

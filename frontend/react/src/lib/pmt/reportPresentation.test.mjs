@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  depthBelowStoredCriterion,
+  formatStoredNumber,
+  paginatePmtRows,
+  presentPmtReport,
+} from './reportPresentation.js'
+
+function spaces(value) {
+  return String(value).replace(/\u202f|\u00a0/g, ' ')
+}
+
+test('2026-SP-PMT0003 presents the linked affaire and the stored historical mean', () => {
+  const report = presentPmtReport({
+    meta: {
+      date_essai: '04-05/03/2026',
+      laboratoire: 'SP',
+      provenance: {
+        statistiques_historiques: {
+          nombre_mesures: 25,
+          profondeur_moyenne_mm: 0.72,
+          pourcentage_valeurs_conformes: 100,
+          interpretation: "Valeurs lues dans le fichier source. Le pourcentage historique n'est pas une conclusion de conformite verifiee par RaLab5.",
+        },
+      },
+    },
+    points_rows: Array.from({ length: 25 }, (_, index) => ({
+      point: index + 1,
+      diametre_moyen_tache_mm: 200,
+      profondeur_macrotexture_mm: index === 0 ? 0.66 : 0.72,
+    })),
+  }, {
+    reference: '2026-SP-PMT0003',
+    affaire_reference: '2026-RA-008',
+    demande_ref: '2026-SP-D0045',
+    date_feuille: '04-05/03/2026',
+  })
+
+  assert.equal(report.affaireNumber, '2026-RA-008')
+  assert.equal(report.editionDate, '')
+  assert.equal(report.rows.length, 25)
+  assert.equal(report.volumeMm3, '')
+  assert.equal(spaces(formatStoredNumber(report.historical.meanMm)), '0,72')
+  assert.equal(report.rows.some((row) => Number(row.depth) === 100), false)
+  assert.equal(report.storedSummary.meanMm, '')
+  assert.equal(report.criteria.minPmt, '')
+  assert.equal(depthBelowStoredCriterion(report.rows[0].depth, report.criteria.minPmt), false)
+})
+
+test('2025-SP-PMT0001 keeps the historical mean and the stored volume', () => {
+  const report = presentPmtReport({
+    meta: {
+      volume_materiau_mm3: 25000,
+      volume_materiau_texte: '25 000 m3',
+      criteria_pmt_min: 0.4,
+      statistiques_historiques: {
+        nombre_essais: 8,
+        pmt_moyenne_mm: 0.6863,
+        pourcentage_valeurs_conformes: 100,
+      },
+    },
+    resume: {
+      points: 8,
+      profondeur_macrotexture_generale_mm: 0.69,
+      pourcentage_valeurs_conformes: 100,
+    },
+    points_rows: Array.from({ length: 8 }, (_, index) => ({
+      point: index + 1,
+      profondeur_macrotexture_mm: 0.66,
+    })),
+  }, { affaire_reference: '2021-RA-002', demande_ref: '2025-SP-D0105' })
+
+  assert.equal(report.affaireNumber, '2021-RA-002')
+  assert.equal(report.rows.length, 8)
+  assert.equal(spaces(formatStoredNumber(report.volumeMm3)), '25 000')
+  assert.equal(spaces(formatStoredNumber(report.historical.meanMm)), '0,6863')
+  assert.equal(report.storedSummary.meanMm, 0.69)
+  assert.notEqual(String(report.historical.meanMm), String(report.storedSummary.meanMm))
+})
+
+test('an empty PMT sheet does not invent a depth from the diameter', () => {
+  const report = presentPmtReport({
+    meta: { laboratoire: 'SP', date_essai: '2026-11-26' },
+    points_rows: [],
+  }, { reference: '2026-SP-PMT0001', demande_ref: '2026-SP-D0045' })
+  const ignored = presentPmtReport({
+    meta: { volume_materiau_mm3: 25000 },
+    points_rows: [{ point: 1, diametre_moyen_tache_mm: 200, profondeur_macrotexture_mm: null }],
+  }, {})
+
+  assert.equal(report.rows.length, 0)
+  assert.equal(report.affaireNumber, '')
+  assert.equal(report.volumeMm3, '')
+  assert.equal(report.historical, null)
+  assert.equal(report.editionDate, '')
+  assert.equal(ignored.rows[0].depth, '')
+  assert.equal(formatStoredNumber(ignored.rows[0].depth), '')
+  assert.deepEqual(paginatePmtRows(report.rows), [{ rows: [], showStatistics: true }])
+  assert.equal(paginatePmtRows(Array.from({ length: 25 }, (_, index) => index)).length, 2)
+})

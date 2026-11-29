@@ -1,748 +1,191 @@
-// FILE: RapportPMTPage.jsx
-// Chemin non confirme: remplacer le fichier a son emplacement reel dans frontend/react/src/pages/rapports/RapportPMTPage.jsx.
-import RapportConclusionBlock from "../../components/rapports/RapportConclusionBlock";
-import RapportFooter from "../../components/rapports/RapportFooter";
-import RapportHeader from "../../components/rapports/RapportHeader";
-import RapportToolbar from "../../components/rapports/RapportToolbar";
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import Button from "@/components/ui/Button";
-import { feuillesTerrainApi, pmtEssaisApi } from "@/services/api";
-import RapportRevisionBanner from "@/components/rapports/RapportRevisionBanner";
-import RapportHistoricalUnavailable from "@/components/rapports/RapportHistoricalUnavailable";
-import RapportPrintMeta from "@/components/rapports/RapportPrintMeta";
+import RapportTerrainShell, { valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
+import { hasPositionCode } from '@/lib/positionCodes'
 import {
-    buildValidationReportId,
-    formatRevisionDateFr,
-    hydratePmtFromRevision,
-    isMissingHistoricalRevision,
-    todayPrintDateFr,
-    useHistoricalReport,
-} from "@/lib/rapportRevision";
-import RapportPageShell from "@/components/rapports/RapportPageShell";
-import { computePmtFromDiameterAndVolume } from "@/lib/pmt/compute";
-import { hasPositionCode, normalizePositionCodes } from "@/lib/positionCodes";
-import { useReportAutoPrint } from "@/lib/reportAutoPrint";
-import "@/styles/rapport-nge.css";
-import "@/styles/rapport-de.css";
+  depthBelowStoredCriterion,
+  formatStoredNumber,
+  paginatePmtRows,
+  pmtConclusion,
+  presentPmtReport,
+} from '@/lib/pmt/reportPresentation'
 
-const EMPTY_RUNTIME_FALLBACK = {
-    header: {
-        reportNumber: "",
-        chronoNumber: "",
-        affaireNumber: "",
-        editionDate: "",
-        siteTitle: "",
-        laboratory: "",
-    },
-    general: {
-        operator: "",
-        testDate: "",
-        layer: "",
-        implementationDate: "",
-        implementationWorkshop: "",
-        controlledProduct: "",
-        formulaNumber: "",
-        layerThickness: "",
-        manufacturingLocation: "",
-        controlledSection: "",
-        weatherConditions: "",
-    },
-    criteria: {
-        source: "",
-        definition: "",
-        minPmt: "",
-    },
-    results: {
-        materialVolume: "",
-        materialVolumeUnit: "mm³",
-        points: [],
-        testCount: "",
-        averageTextureDepth: "",
-        conformityRate: "",
-    },
-    conclusion: {
-        controlLabel: "",
-        conformityLabel: "",
-        name: "",
-        functionName: "",
-        comments: "",
-    },
-    footer: {
-        documentCode: "",
-    },
-};
-
-function valueOrEmpty(value) {
-    if (value === null || value === undefined) {
-        return "";
-    }
-
-    return value;
-}
-
-function firstValue(...values) {
-    for (const value of values) {
-        if (value !== null && value !== undefined && String(value).trim() !== "") return value;
-    }
-    return "";
-}
-
-function parsePmtNumericValue(value) {
-    if (value === null || value === undefined) return null;
-    const normalized = String(value).trim().replace("%", "").replace(",", ".");
-    if (!normalized) return null;
-    const parsed = Number(normalized);
-    return Number.isFinite(parsed) ? parsed : null;
-}
-
-function formatFrenchNumber(value, maximumFractionDigits = 2) {
-    const numeric = parsePmtNumericValue(value);
-    if (numeric == null) return valueOrEmpty(value);
-    return numeric.toLocaleString("fr-FR", {
-        minimumFractionDigits: maximumFractionDigits,
-        maximumFractionDigits,
-    });
-}
-
-function normalizePmtRows(rows, meta = {}) {
-    if (!Array.isArray(rows)) return [];
-    const volumeMm3 = firstValue(meta?.volume_materiau_mm3, meta?.volume_material_mm3, "");
-    return rows.map((row, index) => {
-        const source = row && typeof row === "object" ? row : {};
-        const diameter = firstValue(
-            source.diameter,
-            source.diametre_moyen_tache_mm,
-            source.diametre_moyen_mm,
-            source.diameter_mm,
-            ""
-        );
-        const computedNum = meta?.freezeResults
-            ? null
-            : computePmtFromDiameterAndVolume(diameter, firstValue(source.volume_materiau_mm3, volumeMm3));
-        const computedTexture = computedNum == null ? "" : computedNum;
-        return {
-            ...source,
-            essayNumber: firstValue(source.essayNumber, source.essai, source.point, String(index + 1)),
-            profileNumber: firstValue(source.profileNumber, source.profil, source.profile, ""),
-            position_codes: normalizePositionCodes(source.position_codes),
-            diameter,
-            textureDepth: firstValue(
-                source.textureDepth,
-                source.profondeur_macrotexture_mm,
-                source.pmt_mm,
-                source.texture_depth_mm,
-                computedTexture,
-                ""
-            ),
-            observations: firstValue(source.observations, source.observation, ""),
-        };
-    });
-}
-
-function summarizePmtRows(rows, minPmt) {
-    const values = (Array.isArray(rows) ? rows : [])
-        .map((row) => parsePmtNumericValue(row?.textureDepth))
-        .filter((value) => value != null);
-    const min = parsePmtNumericValue(minPmt);
-    const conformCount = min == null ? values.length : values.filter((value) => value >= min).length;
-    const average = values.length
-        ? values.reduce((sum, value) => sum + value, 0) / values.length
-        : null;
-
-    return {
-        count: values.length,
-        averageTextureDepth: average == null ? "" : formatFrenchNumber(average, 2),
-        conformityRate: values.length ? formatFrenchNumber((conformCount / values.length) * 100, 2) : "",
-    };
-}
-
-function isPmtNonConforme(textureDepth, minPmt) {
-    const value = parsePmtNumericValue(textureDepth);
-    const min = parsePmtNumericValue(minPmt);
-    if (value == null || min == null) return false;
-    return value < min;
-}
-
-function unwrapSource(source) {
-    if (!source || typeof source !== "object") return null;
-    const runtimeValues = source.runtime_values && typeof source.runtime_values === "object"
-        ? source.runtime_values
-        : null;
-    const values = source.values && typeof source.values === "object"
-        ? source.values
-        : runtimeValues && typeof runtimeValues === "object"
-            ? runtimeValues
-            : source.payload && typeof source.payload === "object"
-                ? source.payload
-                : null;
-    if (!values) return source;
-    return {
-        ...source,
-        ...values,
-        meta: {
-            ...(source.meta && typeof source.meta === "object" ? source.meta : {}),
-            ...(values.meta && typeof values.meta === "object" ? values.meta : {}),
-        },
-        sourceEnvelope: source,
-    };
-}
-
-function isNumericId(value) {
-    return /^\d+$/.test(String(value || "").trim());
-}
-
-function useReportSourcePMT(essaiId, searchParams) {
-    const [state, setState] = useState({ loading: false, error: "", source: null, historical: false, revision: null, limitations: [] });
-    const pmtEssaiId = String(searchParams.get("pmt_essai_id") || essaiId || "").trim();
-    const reportId = buildValidationReportId({ kind: "pmt", code: "PMT", subjectId: pmtEssaiId });
-    const historicalState = useHistoricalReport(searchParams, reportId);
-
-    useEffect(() => {
-        if (historicalState.historical) {
-            if (historicalState.loading) {
-                setState({ loading: true, error: "", source: null, historical: true, revision: null, limitations: [] });
-                return undefined;
-            }
-            if (historicalState.error || !historicalState.revision) {
-                setState({
-                    loading: false,
-                    error: historicalState.error || "Version historique introuvable pour PMT.",
-                    source: null,
-                    historical: true,
-                    revision: null,
-                    limitations: [],
-                });
-                return undefined;
-            }
-            setState({
-                loading: false,
-                error: "",
-                source: hydratePmtFromRevision(historicalState.revision),
-                historical: true,
-                revision: historicalState.revision,
-                limitations: [
-                    ...(historicalState.limitations || []),
-                    "Les profondeurs PMT affichées sont celles stockées dans la révision. Aucun recálculo n'est appliqué.",
-                ],
-            });
-            return undefined;
-        }
-
-        if (!pmtEssaiId) {
-            setState({
-                loading: false,
-                error: "Aucun essai PMT sélectionné. Rapport ouvert vide.",
-                source: null,
-                historical: false,
-                revision: null,
-                limitations: [],
-            });
-            return undefined;
-        }
-        if (!isNumericId(pmtEssaiId)) {
-            setState({
-                loading: false,
-                error: "Identifiant essai PMT invalide.",
-                source: null,
-                historical: false,
-                revision: null,
-                limitations: [],
-            });
-            return undefined;
-        }
-        let isCancelled = false;
-        setState({ loading: true, error: "", source: null, historical: false, revision: null, limitations: [] });
-
-        pmtEssaisApi.get(pmtEssaiId)
-            .then((payload) => {
-                if (isCancelled) return;
-                setState({ loading: false, error: "", source: payload, historical: false, revision: null, limitations: [] });
-            })
-            .catch(() => {
-                if (isCancelled) return;
-                setState({
-                    loading: false,
-                    error: "Données réelles non disponibles pour ce rapport PMT.",
-                    source: null,
-                    historical: false,
-                    revision: null,
-                    limitations: [],
-                });
-            });
-
-        return () => {
-            isCancelled = true;
-        };
-    }, [pmtEssaiId, historicalState.historical, historicalState.loading, historicalState.error, historicalState.revision, historicalState.limitations]);
-
-    return state;
-}
-
-function buildPmtReportFromSource(source, fallback) {
-    const normalized = unwrapSource(source) || {};
-    const meta = normalized?.meta || {};
-    const rawRows = Array.isArray(normalized?.points_rows)
-        ? normalized.points_rows
-        : Array.isArray(normalized?.results?.points)
-            ? normalized.results.points
-            : Array.isArray(normalized?.results?.rows)
-                ? normalized.results.rows
-                : Array.isArray(normalized?.points)
-                    ? normalized.points
-                    : [];
-    const pointsRows = normalizePmtRows(rawRows, { ...meta, freezeResults: Boolean(source?.historical || normalized?.historical) });
-    const computedSummary = summarizePmtRows(pointsRows, meta?.criteria_pmt_min);
-    const summary = normalized?.resume && typeof normalized.resume === "object" ? normalized.resume : {};
-    const conformityLabel = firstValue(
-        meta?.conformite === "conforme"
-            ? "Conforme"
-            : meta?.conformite === "non_conforme"
-                ? "Non conforme"
-                : meta?.conformite === "pour_info"
-                    ? "Pour info"
-                    : "",
-        fallback.conclusion?.conformityLabel
-    );
-
-    return {
-        ...fallback,
-        header: {
-            ...fallback.header,
-            reportNumber: firstValue(normalized?.reference, meta?.reference_rapport, fallback.header.reportNumber),
-            chronoNumber: firstValue(meta?.chrono, meta?.numero_chrono, normalized?.chrono, fallback.header.chronoNumber),
-            affaireNumber: firstValue(
-                meta?.affaire_nge_raw,
-                meta?.affaire_nge,
-                meta?.reference_chantier,
-                normalized?.affaire,
-                fallback.header.affaireNumber
-            ),
-            editionDate: firstValue(normalized?.date_redaction, meta?.date_redaction, fallback.header.editionDate),
-            siteTitle: firstValue(
-                normalized?.chantier,
-                normalized?.label,
-                meta?.chantier,
-                meta?.section_controlee,
-                meta?.emplacement,
-                fallback.header.siteTitle
-            ),
-            laboratory: firstValue(meta?.laboratoire, fallback.header.laboratory),
-        },
-        general: {
-            ...fallback.general,
-            operator: firstValue(normalized?.operateur, meta?.operateur, fallback.general.operator),
-            testDate: firstValue(meta?.date_essai, normalized?.date_debut, fallback.general.testDate),
-            layer: firstValue(meta?.couche, normalized?.couche, fallback.general.layer),
-            implementationDate: firstValue(meta?.date_mise_en_oeuvre, fallback.general.implementationDate),
-            implementationWorkshop: firstValue(meta?.atelier_mise_en_oeuvre, normalized?.atelier_mise_en_oeuvre, fallback.general.implementationWorkshop),
-            controlledProduct: firstValue(meta?.produit_controle, normalized?.produit_controle, fallback.general.controlledProduct),
-            formulaNumber: firstValue(meta?.numero_formule, normalized?.numero_formule, fallback.general.formulaNumber),
-            layerThickness: firstValue(meta?.epaisseur_couche_cm, fallback.general.layerThickness),
-            manufacturingLocation: firstValue(meta?.lieu_fabrication, normalized?.lieu_fabrication, fallback.general.manufacturingLocation),
-            weatherConditions: firstValue(meta?.conditions_meteo, fallback.general.weatherConditions),
-            controlledSection: firstValue(meta?.section_controlee, normalized?.section_controlee, fallback.general.controlledSection),
-        },
-        criteria: {
-            ...fallback.criteria,
-            source: firstValue(meta?.criteria_source, fallback.criteria?.source),
-            definition: firstValue(meta?.criteria_definition, meta?.criteria_pmt_min ? `PMT ≥ ${meta.criteria_pmt_min}` : "", fallback.criteria?.definition),
-            minPmt: firstValue(meta?.criteria_pmt_min, fallback.criteria?.minPmt),
-        },
-        results: {
-            ...fallback.results,
-            points: pointsRows,
-            rows: pointsRows,
-            materialVolume: firstValue(meta?.volume_materiau_mm3, normalized?.results?.materialVolume, fallback.results.materialVolume),
-            materialVolumeUnit: firstValue(meta?.volume_materiau_unit, normalized?.results?.materialVolumeUnit, "mm³", fallback.results.materialVolumeUnit),
-            testCount: firstValue(summary?.nombre_points_valides, summary?.nombre_points, computedSummary.count, fallback.results.testCount),
-            averageTextureDepth: formatFrenchNumber(firstValue(summary?.profondeur_macrotexture_generale_mm, computedSummary.averageTextureDepth, fallback.results.averageTextureDepth), 2),
-            conformityRate: formatFrenchNumber(firstValue(summary?.pourcentage_valeurs_conformes, computedSummary.conformityRate, fallback.results.conformityRate), 2),
-        },
-        conclusion: {
-            ...fallback.conclusion,
-            conformityLabel,
-            comments: firstValue(meta?.commentaires, meta?.conclusion_courte, fallback.conclusion?.comments),
-            name: firstValue(meta?.nom, fallback.conclusion?.name),
-            functionName: firstValue(meta?.fonction, fallback.conclusion?.functionName),
-        },
-        footer: {
-            ...fallback.footer,
-            documentCode: firstValue(
-                normalized?.wbs_short,
-                normalized?.wbs_full,
-                meta?.wbs_short,
-                meta?.wbs_full,
-                fallback.footer?.documentCode
-            ),
-        },
-    };
+function hasStoredSummary(summary) {
+  return [summary?.count, summary?.meanMm, summary?.conformityPercent, summary?.minMm, summary?.maxMm]
+    .some((value) => value != null && String(value).trim() !== '')
 }
 
 export default function RapportPMTPage() {
-    const { essaiId = "modele" } = useParams();
-    const navigate = useNavigate();
-    const [searchParams] = useSearchParams();
-    const returnTo = String(searchParams.get("return_to") || "").trim();
-    const feuilleUidFromQuery = String(searchParams.get("feuille_uid") || "").trim();
-    const { loading, error, source, historical, revision, limitations } = useReportSourcePMT(essaiId, searchParams);
-    useReportAutoPrint(searchParams, !loading && !error);
-    const [navLinks, setNavLinks] = useState({
-        demandeId: "",
-        interventionId: "",
-        campagneId: "",
-    });
-    const resolvedReport = useMemo(() => {
-        const fallback = EMPTY_RUNTIME_FALLBACK;
-        const seed = source && typeof source === "object" ? source : {};
-        return buildPmtReportFromSource(seed, fallback);
-    }, [source]);
-
-    const RESULT_ROWS_COUNT = 22;
-    const sourceRows = Array.isArray(resolvedReport.results?.rows)
-        ? resolvedReport.results.rows
-        : Array.isArray(resolvedReport.results?.points)
-            ? resolvedReport.results.points
-            : [];
-    const pagedRows = useMemo(() => {
-        const rows = Array.isArray(sourceRows) ? sourceRows : [];
-        const chunks = [];
-        for (let i = 0; i < rows.length; i += RESULT_ROWS_COUNT) {
-            chunks.push(rows.slice(i, i + RESULT_ROWS_COUNT));
-        }
-        if (chunks.length === 0) chunks.push([]);
-        return chunks.map((chunk) =>
-            Array.from({ length: RESULT_ROWS_COUNT }, (_, index) => {
-                if (chunk[index]) return { ...chunk[index], isEmpty: false };
-                return {
-                    essayNumber: "",
-                    profileNumber: "",
-                    position_codes: [],
-                    diameter: "",
-                    textureDepth: "",
-                    observations: "",
-                    isEmpty: true,
-                };
-            })
-        );
-    }, [sourceRows]);
-    const totalPages = pagedRows.length;
-
-    useEffect(() => {
-        let cancelled = false;
-        const normalized = source && typeof source === "object" ? source : {};
-        const meta = normalized?.meta && typeof normalized.meta === "object" ? normalized.meta : {};
-        const payload = normalized?.payload && typeof normalized.payload === "object" ? normalized.payload : {};
-
-        const directDemande = String(
-            searchParams.get("demande_id") || normalized?.demande_id || meta?.demande_id || payload?.demande_id || ""
-        ).trim();
-        const directIntervention = String(
-            searchParams.get("intervention_id") || normalized?.intervention_id || meta?.intervention_id || payload?.intervention_id || ""
-        ).trim();
-        const directCampagne = String(
-            searchParams.get("campagne_id") || searchParams.get("campaign_id") || normalized?.campagne_id || normalized?.campaign_id || meta?.campagne_id || meta?.campaign_id || payload?.campagne_id || payload?.campaign_id || ""
-        ).trim();
-
-        if (directDemande || directIntervention || directCampagne) {
-            setNavLinks({
-                demandeId: directDemande,
-                interventionId: directIntervention,
-                campagneId: directCampagne,
-            });
-            return undefined;
-        }
-
-        if (normalized?.historical) {
-            setNavLinks({
-                demandeId: String(normalized?.demande_id || "").trim(),
-                interventionId: String(normalized?.intervention_id || "").trim(),
-                campagneId: String(normalized?.campagne_id || normalized?.campaign_id || "").trim(),
-            });
-            return undefined;
-        }
-
-        const terrainUid = String(
-            normalized?.source_terrain_uid || searchParams.get("source_uid") || ""
-        ).trim();
-        const sourceFamily = String(searchParams.get("source_family") || "").trim().toLowerCase();
-        if (!terrainUid || (sourceFamily && sourceFamily !== "terrain")) {
-            setNavLinks({ demandeId: "", interventionId: "", campagneId: "" });
-            return undefined;
-        }
-
-        feuillesTerrainApi.get(terrainUid)
-            .then((row) => {
-                if (cancelled) return;
-                const p = row?.payload && typeof row.payload === "object" ? row.payload : {};
-                setNavLinks({
-                    demandeId: String(row?.demande_id || p?.demande_id || "").trim(),
-                    interventionId: String(row?.intervention_id || p?.intervention_id || "").trim(),
-                    campagneId: String(row?.campagne_id || row?.campaign_id || p?.campagne_id || p?.campaign_id || "").trim(),
-                });
-            })
-            .catch(() => {
-                if (cancelled) return;
-                setNavLinks({ demandeId: "", interventionId: "", campagneId: "" });
-            });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [source, searchParams]);
-
-    const toolbarReference = resolvedReport.header?.chronoNumber || resolvedReport.header?.reportNumber || essaiId || "";
-    const workflowActionsEnabled = false;
-
-    const navButton = (label, path, id) => {
-        const hasId = Boolean(String(id || "").trim());
+  return (
+    <RapportTerrainShell
+      code="PMT"
+      subtitle="MESURE DE LA PROFONDEUR DE MACROTEXTURE DE LA SURFACE D'UN REVETEMENT"
+      standardLabel="(NF EN 13036-1)"
+      documentCode="DG-Q / RE PMT"
+      preserveFeuilleReturn
+      resolveAffaireNumber={({ payload, feuille }) => presentPmtReport(payload, feuille).affaireNumber}
+      resolveEditionDate={({ payload, feuille }) => presentPmtReport(payload, feuille).editionDate}
+      resolveSiteTitle={({ payload, feuille }) => presentPmtReport(payload, feuille).siteTitle}
+      conclusionFromPayload={pmtConclusion}
+      splitDocument={({ payload, feuille }) => paginatePmtRows(presentPmtReport(payload, feuille).rows)}
+    >
+      {({ payload, feuille, page }) => {
+        const report = presentPmtReport(payload, feuille)
+        const rows = page?.rows || []
+        const showStatistics = page?.showStatistics !== false
         return (
-            <Button
-                key={label}
-                variant="secondary"
-                size="sm"
-                disabled={!hasId}
-                onClick={() => hasId ? navigate(`${path}/${encodeURIComponent(String(id).trim())}`) : null}
-                className={!hasId ? "border-amber-300 bg-amber-50 text-amber-800" : ""}
-                title={hasId ? `${label} ${id}` : `${label} indisponible (debug: ID manquant)`}
-            >
-                {label}
-            </Button>
-        );
-    };
+          <>
+            <section className="rapport-section rapport-section-general">
+              <h2>1/ <span>RENSEIGNEMENTS GENERAUX</span></h2>
+              <div className="rapport-general-grid">
+                <div className="rapport-field-list">
+                  <div><span>Opérateur :</span><strong>{valueOrEmpty(report.general.operator)}</strong></div>
+                  <div><span>Date de l'essai :</span><strong>{valueOrEmpty(report.general.testDate)}</strong></div>
+                  <div><span>Couche :</span><strong>{valueOrEmpty(report.general.layer)}</strong></div>
+                  <div><span>Date de mise en œuvre :</span><strong>{valueOrEmpty(report.general.implementationDate)}</strong></div>
+                </div>
+                <div className="rapport-field-list">
+                  <div><span>Produit contrôlé :</span><strong>{valueOrEmpty(report.general.controlledProduct)}</strong></div>
+                  <div><span>N° formule :</span><strong>{valueOrEmpty(report.general.formulaNumber)}</strong></div>
+                  <div><span>Epaisseur de la couche :</span><strong>{valueOrEmpty(report.general.layerThickness)}</strong></div>
+                  <div><span>Lieu de fabrication :</span><strong>{valueOrEmpty(report.general.manufacturingLocation)}</strong></div>
+                  <div><span>Section contrôlée :</span><strong>{valueOrEmpty(report.general.controlledSection)}</strong></div>
+                  <div><span>Conditions météorologiques :</span><strong>{valueOrEmpty(report.general.weatherConditions)}</strong></div>
+                </div>
+                <div className="rapport-field-full">
+                  <span>Atelier de mise en œuvre :</span>
+                  <strong>{valueOrEmpty(report.general.implementationWorkshop)}</strong>
+                </div>
+              </div>
+            </section>
 
-    const campaignButton = () => {
-        const hasId = Boolean(String(navLinks.campagneId || "").trim());
-        const target = hasId ? `/campagnes/${encodeURIComponent(String(navLinks.campagneId).trim())}${returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : ""}` : "";
-        return (
-            <Button
-                variant="secondary"
-                size="sm"
-                disabled={!hasId}
-                onClick={() => hasId ? navigate(target) : null}
-                className={!hasId ? "border-amber-300 bg-amber-50 text-amber-800" : ""}
-                title={hasId ? `Campagne ${navLinks.campagneId}` : "Campagne indisponible (debug: ID manquant)"}
-            >
-                Campagne
-            </Button>
-        );
-    };
+            <section className="rapport-section rapport-section-criteria">
+              <h2>2/ <span>CRITERES DE CONFORMITE</span></h2>
+              <div className="rapport-criteria-grid">
+                <div>
+                  <span>Source des critères :</span>
+                  <strong>{valueOrEmpty(report.criteria.source)}</strong>
+                </div>
+                <div>
+                  <span>Définition des critères / objectifs :</span>
+                  <strong>{valueOrEmpty(report.criteria.definition)}</strong>
+                </div>
+                <div>
+                  <span>Référence normative renseignée :</span>
+                  <strong>{valueOrEmpty(report.criteria.standard)}</strong>
+                </div>
+              </div>
+            </section>
 
-    const feuilleButton = () => {
-        const feuilleUid = feuilleUidFromQuery || String(searchParams.get("source_uid") || "").trim();
-        const hasId = Boolean(feuilleUid);
-        const query = new URLSearchParams();
-        if (returnTo) query.set("return_to", returnTo);
-        const pmtEssaiId = String(searchParams.get("pmt_essai_id") || "").trim();
-        if (pmtEssaiId) query.set("pmt_essai_id", pmtEssaiId);
-        const target = hasId ? `/modeles/pmt?${query.toString()}` : "";
-        return (
-            <Button
-                variant="secondary"
-                size="sm"
-                disabled={!hasId}
-                onClick={() => hasId ? navigate(target) : null}
-                className={!hasId ? "border-amber-300 bg-amber-50 text-amber-800" : ""}
-                title={hasId ? `Feuille PMT ${feuilleUid}` : "Feuille indisponible (debug: feuille_uid manquant)"}
-            >
-                Feuille
-            </Button>
-        );
-    };
-
-    const workNavigationBar = (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-bg px-3 py-2">
-            <Button variant="secondary" size="sm" onClick={() => navigate(returnTo || "/modeles/pmt")}>
-                ← Retour
-            </Button>
-            {feuilleButton()}
-            {navButton("Demande", "/demandes", navLinks.demandeId)}
-            {navButton("Intervention", "/interventions", navLinks.interventionId)}
-            {campaignButton()}
-        </div>
-    );
-
-    const managementHeader = (
-        <div className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
-            {workNavigationBar}
-            <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-text-muted">Work PMT</div>
-            <h1 className="mt-1 text-2xl font-semibold text-text">Rapport runtime — PMT</h1>
-            <p className="mt-2 text-sm text-text-muted">
-                Document de travail: {String(source?.reference || searchParams.get("source_ref") || essaiId || "")}
-            </p>
-        </div>
-    );
-
-    if (!loading && isMissingHistoricalRevision({ historical, loading, error, revision })) {
-        return (
-            <RapportHistoricalUnavailable
-                error={error}
-                revisionNo={revision?.revision_no}
-                reportReference={essaiId ? `PMT-${essaiId}` : "PMT"}
-            />
-        );
-    }
-
-    return (
-        <RapportPageShell
-            managementHeader={managementHeader}
-            toolbar={<RapportToolbar reportReference={toolbarReference} />}
-        >
-            <div className="rapport-de-paper-stack">
-                {loading ? <div className="rapport-de-inline-alert">Chargement du rapport PMT…</div> : null}
-                <RapportRevisionBanner
-                    historical={Boolean(historical)}
-                    revisionNo={revision?.revision_no}
-                    validatedAt={revision?.validated_at}
-                    validatedBy={revision?.validated_by_label || revision?.validated_by_email}
-                    limitations={limitations || []}
-                />
-                {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
-                {pagedRows.map((rows, pageIndex) => {
-                    const isLastPage = pageIndex === totalPages - 1;
+            <section className="rapport-section rapport-section-results">
+              <div className="rapport-section-title-row">
+                <h2>3/ <span>RESULTATS DES ESSAIS</span></h2>
+                <div>
+                  <span>Volume de matériau utilisé :</span>
+                  <strong>{formatStoredNumber(report.volumeMm3)}</strong>
+                  {report.volumeMm3 != null && String(report.volumeMm3).trim() !== '' ? <span> mm³</span> : null}
+                </div>
+              </div>
+              <table className="rapport-results-table">
+                <colgroup>
+                  <col className="rapport-col-essai" />
+                  <col className="rapport-col-profils" />
+                  <col className="rapport-col-position" />
+                  <col className="rapport-col-position" />
+                  <col className="rapport-col-position" />
+                  <col className="rapport-col-masse" />
+                  <col className="rapport-col-compacite" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>N°<br />Essai</th>
+                    <th>Profil</th>
+                    <th>G</th>
+                    <th>A</th>
+                    <th>D</th>
+                    <th>Diamètre moyen de la tache<br />(mm)</th>
+                    <th>Profondeurs de macrotexture<br />(mm)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(rows.length ? rows : [{}]).map((row, index) => {
+                    const below = depthBelowStoredCriterion(row.depth, report.criteria.minPmt)
                     return (
-                        <main className="rapport-page rapport-page-a4 rapport-de-page rapport-pmt-page" id={`rapport-pmt-printable-${pageIndex + 1}`} key={`pmt-page-${pageIndex + 1}`}>
-                            <div className="rapport-print-frame rapport-de-frame">
-                                <RapportHeader
-                                    reportTypeLabel="PMT n°"
-                                    reportNumber={resolvedReport.header?.reportNumber}
-                                    chronoNumber={resolvedReport.header?.chronoNumber}
-                                    affaireNumber={resolvedReport.header?.affaireNumber}
-                                    editionDate={resolvedReport.header?.editionDate}
-                                    siteTitle={resolvedReport.header?.siteTitle}
-                                    laboratory={resolvedReport.header?.laboratory}
-                                    subtitle="MESURE DE LA PROFONDEUR DE MACROTEXTURE DE LA SURFACE D'UN REVETEMENT"
-                                    standardLabel="(NF EN 13036-1)"
-                                />
-                                <div className="text-right text-[11px] text-text-muted">{`Page ${pageIndex + 1}/${totalPages}`}</div>
-                                <section className="rapport-section rapport-section-general">
-                                    <h2>1/ <span>RENSEIGNEMENTS GENERAUX</span></h2>
-                                    <div className="rapport-general-grid">
-                                        <div className="rapport-field-list">
-                                            <div><span>Opérateur :</span><strong>{valueOrEmpty(resolvedReport.general?.operator)}</strong></div>
-                                            <div><span>Date de l'essai :</span><strong>{valueOrEmpty(resolvedReport.general?.testDate)}</strong></div>
-                                            <div><span>Couche :</span><strong>{valueOrEmpty(resolvedReport.general?.layer)}</strong></div>
-                                            <div><span>Date de mise en œuvre :</span><strong>{valueOrEmpty(resolvedReport.general?.implementationDate)}</strong></div>
-                                        </div>
-
-                                        <div className="rapport-field-list">
-                                            <div><span>Produit contrôlé :</span><strong>{valueOrEmpty(resolvedReport.general?.controlledProduct)}</strong></div>
-                                            <div><span>N° formule :</span><strong>{valueOrEmpty(resolvedReport.general?.formulaNumber)}</strong></div>
-                                            <div><span>Epaisseur de la couche :</span><strong>{valueOrEmpty(resolvedReport.general?.layerThickness)}</strong></div>
-                                            <div><span>Lieu de fabrication :</span><strong>{valueOrEmpty(resolvedReport.general?.manufacturingLocation)}</strong></div>
-                                            <div><span>Section contrôlée :</span><strong>{valueOrEmpty(resolvedReport.general?.controlledSection)}</strong></div>
-                                            <div><span>Conditions météorologiques :</span><strong>{valueOrEmpty(resolvedReport.general?.weatherConditions)}</strong></div>
-                                        </div>
-
-                                        <div className="rapport-field-full">
-                                            <span>Atelier de mise en œuvre :</span>
-                                            <strong>{valueOrEmpty(resolvedReport.general?.implementationWorkshop)}</strong>
-                                        </div>
-                                    </div>
-                                </section>
-
-                                <section className="rapport-section rapport-section-criteria">
-                                    <h2>2/ <span>CRITERES DE CONFORMITE</span></h2>
-                                    <div className="rapport-criteria-grid">
-                                        <div>
-                                            <span>Source des critères :</span>
-                                            <strong>{valueOrEmpty(resolvedReport.criteria?.source)}</strong>
-                                        </div>
-                                        <div>
-                                            <span>Définition des critères / objectifs :</span>
-                                            <strong>{valueOrEmpty(resolvedReport.criteria?.definition)}</strong>
-                                        </div>
-                                    </div>
-                                </section>
-
-                                <section className="rapport-section rapport-section-results">
-                                    <div className="rapport-section-title-row">
-                                        <h2>3/ <span>RESULTATS DES ESSAIS</span></h2>
-                                        <div>
-                                            <span>Volume de matériau utilisé :</span>
-                                            <strong>{valueOrEmpty(resolvedReport.results?.materialVolume)}</strong>
-                                            <span>{valueOrEmpty(resolvedReport.results?.materialVolumeUnit)}</span>
-                                        </div>
-                                    </div>
-
-                                    <table className="rapport-results-table">
-                                        <colgroup>
-                                            <col className="rapport-col-essai" />
-                                            <col className="rapport-col-profils" />
-                                            <col className="rapport-col-position" />
-                                            <col className="rapport-col-position" />
-                                            <col className="rapport-col-position" />
-                                            <col className="rapport-col-masse" />
-                                            <col className="rapport-col-compacite" />
-                                        </colgroup>
-                                        <thead>
-                                            <tr>
-                                                <th>N°<br />Essai</th>
-                                                <th>Profil</th>
-                                                <th>G</th>
-                                                <th>A</th>
-                                                <th>D</th>
-                                                <th>Diamètre moyen de la tache<br />(mm)</th>
-                                                <th>Profondeurs de macrotexture<br />(mm)</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {rows.map((row, index) => {
-                                                const pmtNonConforme = !row?.isEmpty && isPmtNonConforme(
-                                                    row.textureDepth,
-                                                    resolvedReport.criteria?.minPmt
-                                                );
-                                                return (
-                                                    <tr
-                                                        key={`pmt-result-row-${pageIndex}-${index}`}
-                                                        className={row?.isEmpty ? "rapport-empty-row" : ""}
-                                                    >
-                                                        <td>{row?.isEmpty ? "" : valueOrEmpty(row?.essayNumber)}</td>
-                                                        <td>{row?.isEmpty ? "" : valueOrEmpty(row?.profileNumber)}</td>
-                                                        <td>{row?.isEmpty ? "" : hasPositionCode(row?.position_codes, "G") ? "X" : ""}</td>
-                                                        <td>{row?.isEmpty ? "" : hasPositionCode(row?.position_codes, "A") ? "X" : ""}</td>
-                                                        <td>{row?.isEmpty ? "" : hasPositionCode(row?.position_codes, "D") ? "X" : ""}</td>
-                                                        <td>{row?.isEmpty ? "" : valueOrEmpty(row?.diameter)}</td>
-                                                        <td className={pmtNonConforme ? "rapport-cell-nonconforme" : ""}>{row?.isEmpty ? "" : valueOrEmpty(row?.textureDepth)}</td>
-                                                    </tr>
-                                                );
-                                            })}
-                                            {isLastPage ? (
-                                                <>
-                                                    <tr className="rapport-average-row">
-                                                        <td>Nb d'essais :</td>
-                                                        <td>{valueOrEmpty(resolvedReport.results?.testCount)}</td>
-                                                        <td colSpan="4">Profondeur de macrotexture générale :</td>
-                                                        <td>{valueOrEmpty(resolvedReport.results?.averageTextureDepth)}</td>
-                                                    </tr>
-                                                    <tr className="rapport-conformity-row">
-                                                        <td className="rapport-conformity-cell" colSpan="7">
-                                                            <div className="rapport-conformity-content">
-                                                                <span>Pourcentage de valeurs conformes :</span>
-                                                                <strong>{valueOrEmpty(resolvedReport.results?.conformityRate)}</strong>
-                                                            </div>
-                                                        </td>
-                                                    </tr>
-                                                </>
-                                            ) : null}
-                                        </tbody>
-                                    </table>
-                                </section>
-
-                                <RapportConclusionBlock
-                                    controlLabel={resolvedReport.conclusion?.controlLabel}
-                                    conformityLabel={resolvedReport.conclusion?.conformityLabel}
-                                    name={resolvedReport.conclusion?.name}
-                                    functionName={resolvedReport.conclusion?.functionName}
-                                    comments={resolvedReport.conclusion?.comments}
-                                />
-                            </div>
-
-                            <RapportFooter documentCode={resolvedReport.footer?.documentCode} />
-                        </main>
-                    );
-                })}
-            </div>
-        </RapportPageShell>
-    );
+                      <tr key={`pmt-row-${index}`} className={row.point == null && row.depth == null ? 'rapport-empty-row' : ''}>
+                        <td>{valueOrEmpty(row.point)}</td>
+                        <td>{valueOrEmpty(row.profil)}</td>
+                        <td>{hasPositionCode(row.positionCodes, 'G') ? 'X' : ''}</td>
+                        <td>{hasPositionCode(row.positionCodes, 'A') ? 'X' : ''}</td>
+                        <td>{hasPositionCode(row.positionCodes, 'D') ? 'X' : ''}</td>
+                        <td>{formatStoredNumber(row.diameter)}</td>
+                        <td className={below ? 'rapport-cell-nonconforme' : ''}>{formatStoredNumber(row.depth)}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+              {showStatistics ? (
+                <>
+                  {report.historical ? (
+                    <div className="rapport-criteria-grid">
+                      <div>
+                        <span>Statistiques historiques importées :</span>
+                        <strong>
+                          {report.historical.count !== '' && report.historical.count != null
+                            ? `${formatStoredNumber(report.historical.count)} mesures`
+                            : ''}
+                          {report.historical.meanMm !== '' && report.historical.meanMm != null
+                            ? ` — moyenne ${formatStoredNumber(report.historical.meanMm)} mm`
+                            : ''}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Pourcentage historique importé :</span>
+                        <strong>
+                          {report.historical.conformityPercent !== '' && report.historical.conformityPercent != null
+                            ? `${formatStoredNumber(report.historical.conformityPercent)} %`
+                            : ''}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Lecture :</span>
+                        <strong>{valueOrEmpty(report.historical.note)}</strong>
+                      </div>
+                    </div>
+                  ) : null}
+                  {hasStoredSummary(report.storedSummary) ? (
+                    <div className="rapport-criteria-grid">
+                      <div>
+                        <span>Résultats enregistrés sur la feuille :</span>
+                        <strong>
+                          {report.storedSummary.count !== '' && report.storedSummary.count != null
+                            ? `${formatStoredNumber(report.storedSummary.count)} points`
+                            : ''}
+                          {report.storedSummary.meanMm !== '' && report.storedSummary.meanMm != null
+                            ? ` — moyenne ${formatStoredNumber(report.storedSummary.meanMm)} mm`
+                            : ''}
+                          {report.storedSummary.minMm !== '' && report.storedSummary.minMm != null
+                            ? ` — mini ${formatStoredNumber(report.storedSummary.minMm)} mm`
+                            : ''}
+                          {report.storedSummary.maxMm !== '' && report.storedSummary.maxMm != null
+                            ? ` — maxi ${formatStoredNumber(report.storedSummary.maxMm)} mm`
+                            : ''}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Pourcentage enregistré sur la feuille :</span>
+                        <strong>
+                          {report.storedSummary.conformityPercent !== '' && report.storedSummary.conformityPercent != null
+                            ? `${formatStoredNumber(report.storedSummary.conformityPercent)} %`
+                            : ''}
+                        </strong>
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+            </section>
+          </>
+        )
+      }}
+    </RapportTerrainShell>
+  )
 }

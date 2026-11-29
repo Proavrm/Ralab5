@@ -14,8 +14,8 @@ export function createDefaultPmtDraft() {
       reference_chantier: '',
       date_essai: '',
       emplacement: '',
-      criteria_pmt_min: 0.8,
-      criteria_conformity_min_pct: 80,
+      criteria_pmt_min: '',
+      criteria_conformity_min_pct: '',
     },
     points_rows: createDefaultRows(),
   })

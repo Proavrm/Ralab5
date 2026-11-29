@@ -1,3 +1,5 @@
+import { summarizePmtSheet } from './engine.js'
+
 /** Chiffres + un seul séparateur décimal ; s’arrête au premier caractère non numérique (ex. « 25000 m³ » → « 25000 »). */
 export function sanitizePmtNumberFieldInput(raw) {
   if (raw == null || raw === '') return ''
@@ -24,49 +26,26 @@ export function parsePmtNumericValue(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-/** PMT (mm) = 4V / (π d²) avec V en mm³, d en mm (NF EN 13036-1 / même logique que le rapport). */
-export function computePmtFromDiameterAndVolume(diameterMm, volumeMm3) {
-  const d = parsePmtNumericValue(diameterMm)
-  const v = parsePmtNumericValue(volumeMm3)
-  if (d == null || d <= 0 || v == null || v <= 0) return null
-  return Number(((4 * v) / (Math.PI * d * d)).toFixed(2))
-}
-
-/** d (mm) = √(4V / (π · PMT)) */
-export function computeDiameterFromPmtAndVolume(pmtMm, volumeMm3) {
-  const pmt = parsePmtNumericValue(pmtMm)
-  const v = parsePmtNumericValue(volumeMm3)
-  if (pmt == null || pmt <= 0 || v == null || v <= 0) return null
-  return Number(Math.sqrt((4 * v) / (Math.PI * pmt)).toFixed(2))
-}
-
-/** V (mm³) = π d² PMT / 4 */
-export function computeVolumeFromDiameterAndPmt(diameterMm, pmtMm) {
-  const d = parsePmtNumericValue(diameterMm)
-  const pmt = parsePmtNumericValue(pmtMm)
-  if (d == null || d <= 0 || pmt == null || pmt <= 0) return null
-  return Number(((Math.PI * d * d * pmt) / 4).toFixed(2))
-}
-
-export function summarizePmtRows(rows = [], minThreshold = null) {
-  const values = (Array.isArray(rows) ? rows : [])
-    .map((row) => parsePmtNumericValue(row?.profondeur_macrotexture_mm ?? row?.pmt_mm))
-    .filter((value) => value != null)
-
-  const threshold = parsePmtNumericValue(minThreshold)
-  const count = values.length
-  const average = count ? Number((values.reduce((sum, v) => sum + v, 0) / count).toFixed(2)) : null
-  const min = count ? Number(Math.min(...values).toFixed(2)) : null
-  const max = count ? Number(Math.max(...values).toFixed(2)) : null
-  const conformCount = threshold == null ? count : values.filter((v) => v >= threshold).length
-  const conformityPct = count ? Number(((conformCount / count) * 100).toFixed(2)) : null
-
+export function summarizePmtRows(rows = [], criteres = null, options = {}) {
+  const summary = summarizePmtSheet(rows, { ...options, criteres })
   return {
-    points: count,
-    profondeur_macrotexture_generale_mm: average,
-    min_pmt_mm: min,
-    max_pmt_mm: max,
-    pourcentage_valeurs_conformes: conformityPct,
+    points: summary.mesures,
+    profondeur_macrotexture_generale_mm: summary.moyenne,
+    min_pmt_mm: summary.minimum,
+    max_pmt_mm: summary.maximum,
+    ecart_type_mm: summary.ecart_type,
+    ecart_type_convention: summary.ecart_type_convention,
+    pourcentage_valeurs_conformes: null,
+    conformite: summary.conformite,
+    conclusion_criteres: summary.conclusion_criteres,
+    portee: summary.portee,
+    synthese_unique: summary.synthese_unique,
+    par_surface: summary.par_surface,
+    criteres: summary.criteres,
+    evaluation: summary.evaluation,
+    evaluations: summary.evaluations,
+    recommandation_54: summary.recommandation_54,
+    moteur: summary.moteur,
   }
 }
 

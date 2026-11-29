@@ -1,0 +1,35 @@
+# PMT05 — Validité, exploitabilité et conformité
+
+**Date :** 29 novembre 2026  
+**Norme :** NF EN 13036-1:2010  
+**Moteur :** `pmt-macrotexture-1`, formule et modes d'acquisition inchangés  
+**Source officielle des critères :** `meta.criteres`
+
+## Distinctions
+
+- Calculable : la formule du paragraphe 6 produit une PMT à partir du volume et du diamètre du mode choisi.
+- Exploitable : la PMT retenue est un nombre fini supérieur ou égal à zéro. Une valeur saisie ou importée peut l'être sans diamètres ni volume reconstruits.
+- Validité technique : non vérifiée. Aucun formulaire de contrôle normatif n'est ajouté, et une mesure calculable n'est pas déclarée valide.
+- Conformité : comparaison aux seuls critères contractuels actifs.
+
+Le domaine d'application 0,25 à 5 mm, exprimé en PMP, ne rejette pas une PMT et n'est pas un seuil contractuel.
+
+## Recommandation et effectif
+
+La recommandation du paragraphe 5.4, au moins quatre mesures ponctuelles sur la surface, est affichée et ne bloque pas la conclusion. Le nombre de points prévu n'est pas utilisé comme minimum. Un minimum contractuel n'est évalué que lorsqu'il est enregistré explicitement dans `meta.criteres.nombre_min_mesures`.
+
+## Critères
+
+Les trois critères, leur activation, leur source et leur référence sont lus et écrits dans `meta.criteres`, depuis le modal de préparation et depuis la feuille de réalisation. Il n'y a pas de seconde copie éditable.
+
+- seuil individuel minimal ;
+- PMT moyenne minimale ;
+- proportion minimale de mesures atteignant un seuil.
+
+Aucun seuil n'est imposé par défaut. Un critère inactif est non applicable. Un critère actif incomplet, ou sans mesure exploitable, est non évalué. L'égalité au seuil est conforme. `criteria_pmt_min` et les critères copiés sur une surface sont conservés. Une divergence avec la source officielle est signalée sur la feuille. Aucune de ces valeurs n'est supprimée. Neuf feuilles historiques conservent le seuil `0,4` sans objet `meta.criteres`. Ce seuil n'est pas recopié dans un critère actif.
+
+## Statistiques et conclusion
+
+Pour chaque surface identifiée : nombre de mesures exploitables, moyenne arithmétique, minimum, maximum, écart-type expérimental de diviseur n − 1. L'écart-type est absent lorsque n est inférieur à 2. Les surfaces distinctes ne sont pas fusionnées. Les mesures exploitables non conformes restent dans les statistiques. Les statistiques historiques importées ne sont pas recalculées.
+
+La conclusion est non conforme dès qu'un critère actif l'est. Sans critère non conforme, un critère actif non évalué empêche une conclusion conforme. Sans critère actif, la conclusion est non évaluée. Si des lignes prévues sont encore vides et que les critères renseignés seraient conformes, la feuille affiche une synthèse provisoire.

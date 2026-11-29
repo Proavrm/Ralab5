@@ -1,17 +1,35 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
+import { adminApi, qualiteApi } from '@/services/api'
 import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
 import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
 import { getPmtValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
+import PersonMultiSelect from '@/components/ui/PersonMultiSelect'
+import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
-import { pmtEssaisApi } from '../../services/api'
+import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
+import { businessReturnPath } from '@/lib/detailNavigation'
+import { persistTerrainFeuille } from '@/lib/terrainFeuilleFromIntervention'
+import { feuillesTerrainApi } from '../../services/api'
 import {
-  listModelDefinitionsPMT,
-  upsertModelDefinitionPMT,
-} from '../../services/pmtModelWorkStore'
+  competenceLines,
+  evaluationContext,
+  operatorIdentities,
+  submissionWarnings,
+} from '@/lib/equipmentSelection'
 import { createDefaultPmtDraft } from '../../lib/pmt/draft'
+import { clearObsoletePmtLocalDrafts, emptyPmtCriteria, PMT_CRITERION_SOURCES } from '@/lib/terrainPreparation'
+import { emptyForecastPmtRow } from '@/lib/pmt/forecast'
+import {
+  PMT_ACQUISITION,
+  inferPmtAcquisition,
+  integratePmtPoint,
+  pmtCriteriaSignals,
+} from '@/lib/pmt/engine'
 import { normalizePmtRuntimeValues } from '../../lib/pmt/normalize'
 import { presentStoredSummary } from '@/lib/storedResults'
 
@@ -23,42 +41,14 @@ function hydratePmtDraft(values) {
   const normalized = normalizePmtRuntimeValues(source)
   return storedResume ? { ...normalized, resume: storedResume } : normalized
 }
+import { sanitizePmtNumberFieldInput, summarizePmtRows } from '../../lib/pmt/compute'
 import {
-  computeDiameterFromPmtAndVolume,
-  computePmtFromDiameterAndVolume,
-  computeVolumeFromDiameterAndPmt,
-  parsePmtNumericValue,
-  sanitizePmtNumberFieldInput,
-  summarizePmtRows,
-} from '../../lib/pmt/compute'
-import {
-  TERRAIN_CRITERIA_SOURCE_SELECT_OPTIONS,
   TERRAIN_FABRICATION_SITE_SELECT_OPTIONS,
   TERRAIN_FORMULA_SELECT_OPTIONS,
-  TERRAIN_OPERATOR_SELECT_OPTIONS,
   TERRAIN_PRODUCT_SELECT_OPTIONS,
   renderTerrainSelectOptionExtras,
 } from '../../lib/terrainEssaiSelectOptions'
-import { hasPositionCode, normalizePositionCodes, togglePositionCode } from '../../lib/positionCodes'
-
-function createModelPayload(reference = '') {
-  return {
-    id: `PMT-${Date.now()}`,
-    code: 'PMT',
-    status: 'draft',
-    reference: reference || `2025-SP-PMT${String(Date.now()).slice(-4)}`,
-    values: createDefaultPmtDraft(),
-    updated_at: new Date().toISOString(),
-  }
-}
-
-function Badge({ children, className = '' }) {
-  return (
-    <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold ${className}`}>
-      {children}
-    </span>
-  )
-}
+import { normalizePositionCodes } from '../../lib/positionCodes'
 
 function cleanModelReference(value) {
   let text = String(value || '').trim()
@@ -74,6 +64,24 @@ const TONE_CLASS = {
   neutral: 'border-l-4 border-l-transparent bg-bg',
 }
 
+function conclusionLabel(value) {
+  if (value === 'conforme') return 'Conforme'
+  if (value === 'non_conforme') return 'Non conforme'
+  if (value === 'non_applicable') return 'Non applicable'
+  if (value === 'provisoire') return 'Synthèse provisoire'
+  return 'Non évaluée'
+}
+
+function criterionDetail(criterion, judgement) {
+  if (!criterion?.actif) return 'Non applicable'
+  const state = conclusionLabel(judgement?.etat)
+  const threshold = criterion.pmt_min_mm || criterion.pmt_moyenne_min_mm || criterion.seuil_pmt_mm || criterion.nombre || ''
+  const reached = judgement?.atteints == null ? '' : ` · ${judgement.atteints} mesures atteignent le seuil`
+  const share = judgement?.proportion == null ? '' : ` · ${formatResult(judgement.proportion, '%')}`
+  const origin = [criterion.source, criterion.reference].filter(Boolean).join(' · ')
+  return [state, threshold ? `seuil ${threshold}` : 'seuil absent', reached, share, origin].filter(Boolean).join(' · ')
+}
+
 function formatResult(value, unit) {
   if (value == null || value === '') return ''
   const numeric = Number(value)
@@ -83,29 +91,36 @@ function formatResult(value, unit) {
   return `${value}${unit ? ` ${unit}` : ''}`
 }
 
-function computePmtConformiteValue(summary, criteriaPmtMin) {
-  const avg = parsePmtNumericValue(summary?.profondeur_macrotexture_generale_mm)
-  const min = parsePmtNumericValue(criteriaPmtMin)
-  if (avg == null || min == null) return 'pour_info'
-  return avg >= min ? 'conforme' : 'non_conforme'
-}
+const ACQUISITION_OPTIONS = [
+  { id: PMT_ACQUISITION.DIAMETERS, label: 'Diamètres individuels' },
+  { id: PMT_ACQUISITION.MEAN, label: 'Diamètre moyen saisi' },
+  { id: PMT_ACQUISITION.DIRECT, label: 'PMT saisie' },
+]
 
-function isPmtProfondeurNonConforme(profondeurMm, criteriaPmtMin) {
-  const v = parsePmtNumericValue(profondeurMm)
-  const min = parsePmtNumericValue(criteriaPmtMin)
-  if (v == null || min == null) return false
-  return v < min
-}
-
-function Row({ label, value, tone = 'manual' }) {
+function Row({ label, value, tone = 'manual', plain = false }) {
   const toneClass = TONE_CLASS[tone] || TONE_CLASS.manual
   return (
-    <div className={`rounded-lg px-3 py-2 ${toneClass}`}>
-      <span className="block text-[10px] font-medium uppercase tracking-wide text-text-muted">{label}</span>
-      <span className={`mt-1 block text-[13px] font-medium ${value ? 'text-text' : 'font-normal italic text-text-muted'}`}>
+    <div className={plain ? 'flex flex-col gap-1' : `rounded-lg px-3 py-2 ${toneClass}`}>
+      <span className={plain ? 'text-[12px] text-text-muted' : 'block text-[10px] font-medium uppercase tracking-wide text-text-muted'}>{label}</span>
+      <span className={plain
+        ? `text-sm ${value ? 'text-text' : 'italic text-text-muted'}`
+        : `mt-1 block text-[13px] font-medium ${value ? 'text-text' : 'font-normal italic text-text-muted'}`}>
         {value || '—'}
       </span>
     </div>
+  )
+}
+
+function sourceOptions(current) {
+  const known = PMT_CRITERION_SOURCES.some((item) => item.value === current)
+  return (
+    <>
+      <option value="">À préciser</option>
+      {current && !known ? <option value={current}>{current}</option> : null}
+      {PMT_CRITERION_SOURCES.map((item) => (
+        <option key={item.value} value={item.value}>{item.label}</option>
+      ))}
+    </>
   )
 }
 
@@ -145,22 +160,25 @@ function NumericInput({ value, onChange, readOnly, className = '' }) {
   )
 }
 
-function PositionSelector({ value, onChange, readOnly }) {
+function PositionSelect({ value, onChange, readOnly }) {
   const codes = normalizePositionCodes(value)
+  const current = codes.length === 1 ? codes[0] : ''
   return (
-    <div className="flex items-center justify-center gap-2">
-      {['G', 'A', 'D'].map((code) => (
-        <label key={code} className="inline-flex items-center gap-1 text-xs">
-          <input
-            type="checkbox"
-            disabled={readOnly}
-            checked={hasPositionCode(codes, code)}
-            onChange={() => onChange(togglePositionCode(codes, code))}
-          />
-          <span>{code}</span>
-        </label>
-      ))}
-    </div>
+    <select
+      value={codes.length > 1 ? codes.join('+') : current}
+      disabled={readOnly}
+      onChange={(event) => {
+        const next = event.target.value
+        onChange(next === 'G' || next === 'A' || next === 'D' ? [next] : [])
+      }}
+      className="w-full rounded-lg border border-border bg-white px-2 py-1.5 text-sm outline-none focus:border-[#003170] disabled:opacity-70"
+    >
+      <option value="">—</option>
+      {codes.length > 1 ? <option value={codes.join('+')}>{codes.join(' / ')}</option> : null}
+      <option value="G">G</option>
+      <option value="A">A</option>
+      <option value="D">D</option>
+    </select>
   )
 }
 
@@ -179,21 +197,37 @@ function StructureCard({ title, description, right, children }) {
   )
 }
 
-function FieldBox({ label, tone = 'manual', children, full = false }) {
+function FieldBox({ label, tone = 'manual', children, full = false, plain = false, hint = '', span = '' }) {
+  const spanClass = span || (full ? 'md:col-span-2' : '')
   return (
-    <div className={`${full ? 'md:col-span-2' : ''} rounded-lg px-3 py-2 ${TONE_CLASS[tone] || TONE_CLASS.manual}`}>
-      <label className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-text-muted">{label}</label>
+    <div className={plain
+      ? `${spanClass} flex flex-col gap-1`
+      : `${spanClass} rounded-lg px-3 py-2 ${TONE_CLASS[tone] || TONE_CLASS.manual}`}>
+      <label className={plain ? 'text-[12px] text-text-muted' : 'mb-1 block text-[10px] font-medium uppercase tracking-wide text-text-muted'}>{label}</label>
       {children}
+      {hint ? <span className="text-[11px] text-text-muted">{hint}</span> : null}
     </div>
   )
 }
 
+function proposedHint(meta, key) {
+  const heritage = Array.isArray(meta?.valeurs_heritees) ? meta.valeurs_heritees : []
+  return heritage.includes(key) ? 'Proposé par la préparation' : ''
+}
+
 export default function ModelePMTPage() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const params = useParams()
   const [searchParams] = useSearchParams()
-  const [revision, setRevision] = useState(0)
+  const feuilleUid = String(params.uid || '').trim()
+  const { data: users = [] } = useQuery({
+    queryKey: ['admin-users', 'pmt-operateurs'],
+    queryFn: () => adminApi.users.list(),
+    enabled: Boolean(feuilleUid),
+    retry: false,
+  })
   const [result, setResult] = useState(null)
-  const [selectedModelId, setSelectedModelId] = useState('')
   const [selectedEssaiRef, setSelectedEssaiRef] = useState('')
   const [selectedEssaiId, setSelectedEssaiId] = useState('')
   const [pmtValidationMeta, setPmtValidationMeta] = useState({
@@ -204,33 +238,43 @@ export default function ModelePMTPage() {
     lifecycle_status: '',
     working_revision: 1,
   })
-  const [pmtEssaiOptions, setPmtEssaiOptions] = useState([])
   const autoOpenDone = useRef(false)
+  const [saving, setSaving] = useState(false)
   const [reference, setReference] = useState('')
+  const [sheetRecord, setSheetRecord] = useState(null)
   const [draft, setDraft] = useState(createDefaultPmtDraft())
-  const [importRef, setImportRef] = useState('')
   const [savedSnapshot, setSavedSnapshot] = useState('')
 
-  const models = useMemo(() => listModelDefinitionsPMT(), [revision])
-  const selectedModel = useMemo(
-    () => models.find((row) => String(row.id) === String(selectedModelId)) || models[0] || null,
-    [models, selectedModelId]
-  )
   const isModelLocked = Boolean(pmtValidationMeta.lifecycle_locked) || isRecordLocked(pmtValidationMeta, getPmtValidationInfo(pmtValidationMeta))
+  const [extraDiameterColumns, setExtraDiameterColumns] = useState(0)
   const liveSummary = useMemo(
-    () => summarizePmtRows(draft?.points_rows || [], draft?.meta?.criteria_pmt_min),
+    () => summarizePmtRows(draft?.points_rows || [], draft?.meta?.criteres, {
+      surfaces: draft?.preparation?.surfaces,
+      commonVolume: draft?.meta?.volume_materiau_mm3,
+    }),
     [draft]
   )
+  const criteriaSignals = useMemo(
+    () => pmtCriteriaSignals(draft?.meta, draft?.preparation?.surfaces),
+    [draft]
+  )
+  const sheetCriteria = useMemo(() => {
+    const base = emptyPmtCriteria()
+    const current = draft?.meta?.criteres && typeof draft.meta.criteres === 'object' ? draft.meta.criteres : {}
+    return {
+      individuel: { ...base.individuel, ...(current.individuel || {}) },
+      moyenne: { ...base.moyenne, ...(current.moyenne || {}) },
+      statistique: { ...base.statistique, ...(current.statistique || {}) },
+    }
+  }, [draft])
+  const historicalThreshold = String(draft?.meta?.criteria_pmt_min || '').trim()
   const currentSnapshot = useMemo(() => JSON.stringify({
     reference: String(reference || ''),
     draft: draft || {},
   }), [reference, draft])
   const hasUnsavedChanges = Boolean(savedSnapshot) && currentSnapshot !== savedSnapshot
   const summary = presentStoredSummary(draft?.resume, liveSummary, !hasUnsavedChanges)
-  const computedConformite = useMemo(
-    () => computePmtConformiteValue(summary, draft?.meta?.criteria_pmt_min),
-    [summary, draft?.meta?.criteria_pmt_min]
-  )
+  const computedConformite = liveSummary?.conformite || 'non_evaluee'
   const validationInfo = useMemo(
     () => getPmtValidationInfo(pmtValidationMeta),
     [pmtValidationMeta],
@@ -257,242 +301,212 @@ export default function ModelePMTPage() {
   }
 
   async function reloadPmt() {
-    if (!selectedEssaiId) return
-    const data = await pmtEssaisApi.get(selectedEssaiId)
+    const id = String(feuilleUid || selectedEssaiId || '').trim()
+    if (!id) return
+    const data = await feuillesTerrainApi.get(id)
     applyLoadedPmtEssai(data)
   }
 
-  const blankSheet = searchParams.get('vierge') === '1'
-
   useEffect(() => {
-    if (blankSheet) return
-    if (models.length > 0) return
-    const seeded = upsertModelDefinitionPMT(createModelPayload('2025-SP-PMT0001'))
-    setSelectedModelId(String(seeded.id))
-    setReference(cleanModelReference(seeded.reference))
-    setDraft(normalizePmtRuntimeValues(seeded.values || createDefaultPmtDraft()))
-    setResult({ type: 'ok', message: 'Feuille PMT initiale créée.' })
-    setRevision((v) => v + 1)
-  }, [models.length, blankSheet])
-
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const rows = await pmtEssaisApi.list({ limit: 400 })
-        if (cancelled) return
-        const mapped = (Array.isArray(rows) ? rows : [])
-          .map((row) => {
-            const essaiId = String(row?.id || '').trim()
-            const reference = String(row?.reference || '').trim()
-            return {
-              essaiId,
-              reference,
-            }
-          })
-          .filter((item) => item.essaiId && item.reference)
-        setPmtEssaiOptions(mapped)
-        if (!blankSheet && !String(selectedEssaiRef || '').trim() && mapped.length > 0) {
-          setSelectedEssaiRef(String(mapped[0].reference))
-        }
-      } catch {
-        if (!cancelled) setPmtEssaiOptions([])
-      }
-    })()
-    return () => { cancelled = true }
+    clearObsoletePmtLocalDrafts()
   }, [])
 
   useEffect(() => {
-    if (blankSheet) {
-      const nextDraft = createDefaultPmtDraft()
-      setReference('')
-      setDraft(nextDraft)
-      setSelectedEssaiRef('')
-      setSelectedEssaiId('')
-      setPmtValidationMeta({ statut: '', validationComment: '', correctionReasons: [] })
-      setSavedSnapshot(JSON.stringify({ reference: '', draft: nextDraft }))
-      return
-    }
-    if (!selectedModel) return
-    setSelectedModelId(String(selectedModel.id))
-    setReference(cleanModelReference(selectedModel.reference))
-    const nextDraft = normalizePmtRuntimeValues(selectedModel.values || createDefaultPmtDraft())
-    const nextReference = cleanModelReference(selectedModel.reference)
+    if (feuilleUid && feuilleUid !== 'new') return
+    const nextDraft = createDefaultPmtDraft()
+    setReference('')
     setDraft(nextDraft)
-    setSelectedEssaiRef(String(nextReference || ''))
+    setSelectedEssaiRef('')
     setSelectedEssaiId('')
     setPmtValidationMeta({ statut: '', validationComment: '', correctionReasons: [] })
-    setSavedSnapshot(JSON.stringify({ reference: String(nextReference || ''), draft: nextDraft }))
-  }, [selectedModel?.id, blankSheet])
+    setSavedSnapshot(JSON.stringify({ reference: '', draft: nextDraft }))
+  }, [feuilleUid])
 
   useEffect(() => {
-    if (autoOpenDone.current || !pmtEssaiOptions.length) return
-    const urlEssaiId = String(searchParams.get('essai_id') || searchParams.get('pmt_essai_id') || '').trim()
-    if (!urlEssaiId) return
-    const match = pmtEssaiOptions.find((o) => String(o.essaiId) === urlEssaiId)
-    if (!match) return
-    autoOpenDone.current = true
-    setSelectedEssaiRef(match.reference)
+    const legacyId = String(searchParams.get('essai_id') || searchParams.get('pmt_essai_id') || '').trim()
+    if (!feuilleUid && legacyId) {
+      setResult({
+        type: 'err',
+        message: 'Cet identifiant n’est pas une feuille terrain PMT. Ouvrez la feuille depuis l’intervention.',
+      })
+    }
+  }, [feuilleUid, searchParams])
+
+  useEffect(() => {
+    if (!feuilleUid || feuilleUid === 'new') {
+      setSheetRecord(null)
+      return undefined
+    }
+    let cancelled = false
     ;(async () => {
       try {
-        const data = await pmtEssaisApi.getByReference(match.reference)
-        const importedDraft = hydratePmtDraft(data?.runtime_values || {})
-        const nextMeta = {
-          ...(importedDraft?.meta || {}),
-          demande_id: data?.demande_id || importedDraft?.meta?.demande_id || '',
-          intervention_id: data?.intervention_id || importedDraft?.meta?.intervention_id || '',
-          campaign_id: data?.campaign_id || importedDraft?.meta?.campaign_id || '',
+        const data = await feuillesTerrainApi.get(feuilleUid)
+        if (cancelled) return
+        if (String(data?.code_feuille || '').trim().toUpperCase() !== 'PMT') {
+          setResult({ type: 'err', message: 'Cet identifiant n’est pas une feuille PMT.' })
+          return
         }
-        const hydratedDraft = hydratePmtDraft({ ...importedDraft, meta: nextMeta })
-        const loadedId = String(data?.id || '').trim()
-        const nextRef = cleanModelReference(match.reference)
-        setSelectedEssaiId(loadedId)
+        const payload = data?.payload && typeof data.payload === 'object' ? data.payload : {}
+        const hydratedDraft = hydratePmtDraft({
+          ...payload,
+          meta: {
+            ...(payload.meta && typeof payload.meta === 'object' ? payload.meta : {}),
+            demande_id: data?.demande_id || payload?.meta?.demande_id || '',
+            intervention_id: data?.intervention_id || payload?.meta?.intervention_id || '',
+            campaign_id: data?.campagne_id || data?.campaign_id || payload?.meta?.campaign_id || '',
+          },
+        })
+        const nextRef = cleanModelReference(data?.reference || '')
+        setSelectedEssaiId(String(data?.uid || feuilleUid))
+        setSelectedEssaiRef(nextRef)
         applyLoadedPmtEssai(data)
         setReference(nextRef)
+        setSheetRecord(data)
         setDraft(hydratedDraft)
         setSavedSnapshot(JSON.stringify({ reference: String(nextRef || ''), draft: hydratedDraft }))
-        setResult({ type: 'ok', message: `Essai PMT chargé: ${nextRef}` })
+        setResult({ type: 'ok', message: `Feuille PMT chargée: ${nextRef || feuilleUid}` })
       } catch (e) {
-        setResult({ type: 'err', message: e?.message || 'Ouverture essai PMT impossible.' })
+        if (!cancelled) setResult({ type: 'err', message: e?.message || 'Ouverture de la feuille PMT impossible.' })
       }
     })()
-  }, [pmtEssaiOptions, searchParams])
+    return () => { cancelled = true }
+  }, [feuilleUid])
 
-  function refresh(preferredModelId = '') {
-    setRevision((v) => v + 1)
-    if (preferredModelId) setSelectedModelId(String(preferredModelId))
-  }
-
-  function handleSaveModel() {
-    if (!selectedEssaiId) {
-      setResult({ type: 'err', message: 'Ouvrez un essai PMT depuis le sélecteur avant d’enregistrer.' })
-      return
-    }
-    if (!hasUnsavedChanges) {
+  async function handleSaveModel() {
+    if (saving) return false
+    const id = String(feuilleUid || selectedEssaiId || '').trim()
+    const interventionId = searchParams.get('intervention_id') || draft?.meta?.intervention_id || ''
+    if (id && id !== 'new' && !hasUnsavedChanges) {
       setResult({ type: 'ok', message: 'Feuille PMT inchangée. Le résultat historique est conservé.' })
-      return
+      return true
     }
     const normalized = normalizePmtRuntimeValues(draft)
-    void (async () => {
-      try {
-        await pmtEssaisApi.putRuntimeValues(selectedEssaiId, { runtime_values: normalized })
-        setSavedSnapshot(JSON.stringify({ reference: String(cleanModelReference(reference) || ''), draft: normalized }))
-        setResult({ type: 'ok', message: `Feuille PMT enregistrée: ${reference || selectedEssaiRef}` })
-      } catch (e) {
-        setResult({ type: 'err', message: e?.message || 'Enregistrement PMT impossible.' })
-      }
-    })()
-  }
-
-  async function handleOpenModel() {
-    const ref = String(selectedEssaiRef || '').trim()
-    if (!ref) return
-    if (hasUnsavedChanges) {
-      const proceed = window.confirm('Des changements ne sont pas enregistrés. Voulez-vous changer de feuille sans sauvegarder ?')
-      if (!proceed) return
-    }
+    setSaving(true)
     try {
-      const data = await pmtEssaisApi.getByReference(ref)
-      const importedDraft = hydratePmtDraft(data?.runtime_values || {})
-      const nextMeta = {
-        ...(importedDraft?.meta || {}),
-        demande_id: data?.demande_id || importedDraft?.meta?.demande_id || '',
-        intervention_id: data?.intervention_id || importedDraft?.meta?.intervention_id || '',
-        campaign_id: data?.campaign_id || importedDraft?.meta?.campaign_id || '',
-      }
-      const hydratedDraft = hydratePmtDraft({ ...importedDraft, meta: nextMeta })
-      const loadedId = String(data?.id || '').trim()
-      const nextRef = cleanModelReference(ref)
-      setSelectedEssaiId(loadedId)
-      applyLoadedPmtEssai(data)
-      setReference(nextRef)
-      setDraft(hydratedDraft)
-      setSavedSnapshot(JSON.stringify({ reference: String(nextRef || ''), draft: hydratedDraft }))
-      setResult({ type: 'ok', message: `Essai PMT chargé: ${nextRef || ref}` })
+        const persisted = await persistTerrainFeuille({
+          uid: id,
+          interventionId,
+          code: 'PMT',
+          label: 'Profondeur de macrotexture',
+          payload: normalized,
+          dateFeuille: normalized?.meta?.date_essai || '',
+          operateur: normalized?.meta?.operateur || '',
+        })
+        const nextReference = persisted.reference || reference
+        setSelectedEssaiId(String(persisted.feuilleUid))
+        if (nextReference) setReference(cleanModelReference(nextReference))
+        setSavedSnapshot(JSON.stringify({ reference: String(cleanModelReference(nextReference) || ''), draft: normalized }))
+        if (persisted.created) {
+          const query = new URLSearchParams(searchParams)
+          query.delete('vierge')
+          query.delete('essai_id')
+          query.delete('pmt_essai_id')
+          navigate(`/modeles/pmt/${encodeURIComponent(persisted.feuilleUid)}${query.toString() ? `?${query}` : ''}`, { replace: true })
+        }
+        setResult({ type: 'ok', message: `Feuille PMT enregistrée: ${nextReference || persisted.feuilleUid}` })
+        return true
     } catch (e) {
-      setResult({ type: 'err', message: e?.message || 'Ouverture essai PMT impossible.' })
+      setResult({ type: 'err', message: e?.message || 'Enregistrement PMT impossible.' })
+      return false
+    } finally {
+      setSaving(false)
     }
   }
 
-  async function handleImportReference() {
-    if (!String(importRef || '').trim()) {
-      setResult({ type: 'err', message: 'Indique une référence à importer.' })
-      return
-    }
-    const ref = importRef.trim()
-    try {
-      const data = await pmtEssaisApi.getByReference(ref)
-      if (!data?.runtime_values || typeof data.runtime_values !== 'object') {
-        throw new Error('Réponse vide')
+  function patchCriterion(key, patch) {
+    setDraft((prev) => {
+      const base = emptyPmtCriteria()
+      const current = prev?.meta?.criteres && typeof prev.meta.criteres === 'object' ? prev.meta.criteres : {}
+      const next = {
+        ...current,
+        individuel: { ...base.individuel, ...(current.individuel || {}) },
+        moyenne: { ...base.moyenne, ...(current.moyenne || {}) },
+        statistique: { ...base.statistique, ...(current.statistique || {}) },
       }
-      const importedDraft = normalizePmtRuntimeValues(data.runtime_values)
-      const nextMeta = {
-        ...(importedDraft?.meta || {}),
-        demande_id: data?.demande_id || importedDraft?.meta?.demande_id || '',
-        intervention_id: data?.intervention_id || importedDraft?.meta?.intervention_id || '',
-        campaign_id: data?.campaign_id || importedDraft?.meta?.campaign_id || '',
-      }
-      setDraft(normalizePmtRuntimeValues({ ...importedDraft, meta: nextMeta }))
-      setResult({ type: 'ok', message: `Données chargées depuis ${ref} (essai #${data.id}).` })
-    } catch (e) {
-      setResult({ type: 'err', message: e?.message || 'Import impossible (référence ou serveur).' })
-    }
+      const numericKeys = new Set(['pmt_min_mm', 'pmt_moyenne_min_mm', 'seuil_pmt_mm', 'proportion_min_pct'])
+      const sanitized = { ...patch }
+      Object.entries(sanitized).forEach(([field, fieldValue]) => {
+        if (numericKeys.has(field)) sanitized[field] = sanitizePmtNumberFieldInput(fieldValue)
+      })
+      next[key] = { ...next[key], ...sanitized }
+      return normalizePmtRuntimeValues({
+        ...prev,
+        meta: { ...(prev?.meta || {}), criteres: next },
+      })
+    })
   }
 
   function handleMetaChange(key, value) {
+    if (key === 'acquisition_pmt') {
+      setDraft((prev) => ({
+        ...prev,
+        meta: { ...(prev?.meta || {}), acquisition_pmt: value },
+      }))
+      return
+    }
     const numericMetaKeys = new Set(['volume_materiau_mm3', 'criteria_pmt_min', 'epaisseur_couche_cm'])
     const nextValue = numericMetaKeys.has(key) ? sanitizePmtNumberFieldInput(value) : value
-    setDraft((prev) => {
-      const meta = { ...(prev?.meta || {}), [key]: nextValue }
-      let points_rows = Array.isArray(prev?.points_rows) ? [...prev.points_rows] : []
-      if (key === 'volume_materiau_mm3') {
-        points_rows = points_rows.map((row) => {
-          const pmt = computePmtFromDiameterAndVolume(row?.diametre_moyen_tache_mm, nextValue)
-          if (pmt == null) return row
-          return { ...row, profondeur_macrotexture_mm: pmt }
-        })
-      }
-      return normalizePmtRuntimeValues({ ...prev, meta, points_rows })
-    })
+    setDraft((prev) => normalizePmtRuntimeValues({
+      ...prev,
+      meta: {
+        ...(prev?.meta || {}),
+        [key]: nextValue,
+        valeurs_heritees: (Array.isArray(prev?.meta?.valeurs_heritees) ? prev.meta.valeurs_heritees : []).filter((item) => item !== key),
+      },
+    }))
   }
 
   function handleRowChange(index, key, value) {
     setDraft((prev) => {
-      const meta = { ...(prev?.meta || {}) }
       const rows = Array.isArray(prev?.points_rows) ? [...prev.points_rows] : []
-      const cell =
-        key === 'diametre_moyen_tache_mm' || key === 'profondeur_macrotexture_mm'
-          ? sanitizePmtNumberFieldInput(value)
-          : key === 'position_codes'
-            ? normalizePositionCodes(value)
-          : value
-      const row = { ...(rows[index] || {}), [key]: cell }
-      const vMeta = meta?.volume_materiau_mm3
-      const vNum = parsePmtNumericValue(vMeta)
-
+      const row = { ...(rows[index] || {}) }
+      const historical = inferPmtAcquisition(row) === PMT_ACQUISITION.HISTORICAL
+      let measure = false
       if (key === 'diametre_moyen_tache_mm') {
-        const pmt = computePmtFromDiameterAndVolume(row.diametre_moyen_tache_mm, vMeta)
-        if (pmt != null) row.profondeur_macrotexture_mm = pmt
-      } else if (key === 'profondeur_macrotexture_mm') {
-        if (vNum != null && vNum > 0) {
-          const d = computeDiameterFromPmtAndVolume(row.profondeur_macrotexture_mm, vMeta)
-          if (d != null) row.diametre_moyen_tache_mm = d
-        } else {
-          const vol = computeVolumeFromDiameterAndPmt(row.diametre_moyen_tache_mm, row.profondeur_macrotexture_mm)
-          if (vol != null) meta.volume_materiau_mm3 = String(vol)
+        if (!historical) {
+          row.acquisition = PMT_ACQUISITION.MEAN
+          row.diametre_moyen_saisi_mm = sanitizePmtNumberFieldInput(value)
+          measure = true
         }
+      } else if (key === 'profondeur_macrotexture_mm') {
+        if (!historical) {
+          row.acquisition = PMT_ACQUISITION.DIRECT
+          row.pmt_saisie_mm = sanitizePmtNumberFieldInput(value)
+          measure = true
+        }
+      } else if (key === 'position_codes') {
+        row.position_codes = normalizePositionCodes(value)
+      } else if (key === 'volume_specifique_mm3') {
+        row.volume_specifique_mm3 = sanitizePmtNumberFieldInput(value)
+        measure = !historical
+      } else if (key === 'diametres_mm') {
+        if (!historical) {
+          row.acquisition = PMT_ACQUISITION.DIAMETERS
+          row.diametres_mm = Array.isArray(value) ? value : []
+          measure = true
+        }
+      } else if (key === 'observations') {
+        row.observations = value
+        row.observation = value
+      } else {
+        row[key] = value
       }
-
-      rows[index] = row
-      return normalizePmtRuntimeValues({ ...prev, meta, points_rows: rows })
+      rows[index] = measure ? integratePmtPoint(row, prev?.meta?.volume_materiau_mm3) : row
+      return normalizePmtRuntimeValues({ ...prev, points_rows: rows })
     })
   }
 
   function handleAddRow() {
-    setDraft((prev) => normalizePmtRuntimeValues({
-      ...prev,
-      points_rows: [...(Array.isArray(prev?.points_rows) ? prev.points_rows : []), { id: Date.now(), point: '', profil: '', position_codes: [], diametre_moyen_tache_mm: '', profondeur_macrotexture_mm: '', observations: '' }],
-    }))
+    setDraft((prev) => {
+      const rows = Array.isArray(prev?.points_rows) ? prev.points_rows : []
+      return normalizePmtRuntimeValues({
+        ...prev,
+        points_rows: [...rows, {
+          ...emptyForecastPmtRow(rows.length),
+          id: Date.now(),
+        }],
+      })
+    })
   }
 
   function handleRemoveRow(index) {
@@ -505,19 +519,25 @@ export default function ModelePMTPage() {
   function handleOpenRapport() {
     const params = new URLSearchParams()
     params.set('mode', 'work')
-    if (selectedEssaiId) params.set('pmt_essai_id', String(selectedEssaiId))
+    const feuilleId = String(feuilleUid || selectedEssaiId || '').trim()
+    if (feuilleId) {
+      params.set('source_kind', 'feuille_terrain')
+      params.set('source_uid', feuilleId)
+      params.set('feuille_uid', feuilleId)
+    }
     params.set('source_ref', String(reference || selectedEssaiRef || ''))
     if (draft?.meta?.demande_id) params.set('demande_id', String(draft.meta.demande_id))
     if (draft?.meta?.intervention_id) params.set('intervention_id', String(draft.meta.intervention_id))
     if (draft?.meta?.campaign_id || draft?.meta?.campagne_id) {
       params.set('campaign_id', String(draft?.meta?.campaign_id || draft?.meta?.campagne_id))
     }
+    params.set('return_to', `${location.pathname}${location.search}`)
     navigate(`/rapports/pmt/view?${params.toString()}`)
   }
 
   function goBack() {
-    const returnTo = searchParams.get('return_to')
-    navigate(returnTo || '/tools')
+    const parentPath = draft?.meta?.intervention_id ? `/interventions/${draft.meta.intervention_id}` : ''
+    navigate(businessReturnPath(searchParams, { parentPath }))
   }
 
   function navTarget(path, id) {
@@ -541,6 +561,63 @@ export default function ModelePMTPage() {
     )
   }
 
+  const sheetMode = draft?.meta?.acquisition_pmt || PMT_ACQUISITION.DIAMETERS
+  const showIndividualDiameters = sheetMode === PMT_ACQUISITION.DIAMETERS
+  const showMeanColumn = sheetMode === PMT_ACQUISITION.DIAMETERS || sheetMode === PMT_ACQUISITION.MEAN
+  const meanEditable = sheetMode === PMT_ACQUISITION.MEAN
+  const pmtEditable = sheetMode === PMT_ACQUISITION.DIRECT
+  const storedDiameterCount = (draft?.points_rows || []).reduce((max, row) => (
+    Math.max(max, Array.isArray(row?.diametres_mm) ? row.diametres_mm.length : 0)
+  ), 0)
+  const diameterColumns = showIndividualDiameters ? Math.max(4, extraDiameterColumns, storedDiameterCount) : 0
+  const showSpecificVolume = sheetMode !== PMT_ACQUISITION.DIRECT && (
+    (draft?.points_rows || []).some((row) => String(row?.volume_specifique_mm3 ?? '').trim() !== '')
+  )
+  const measureColumnCount = 6 + diameterColumns + (showMeanColumn ? 1 : 0) + (showSpecificVolume ? 1 : 0)
+  const operatorOptions = (Array.isArray(users) ? users : [])
+    .filter((user) => user?.is_active !== false)
+    .map((user) => user.display_name || user.email)
+    .filter(Boolean)
+  const operatorNames = Array.isArray(draft?.meta?.operateurs) && draft.meta.operateurs.length
+    ? draft.meta.operateurs.map((item) => String(item || '').trim()).filter(Boolean)
+    : String(draft?.meta?.operateur || sheetRecord?.operateur || '').split(',').map((item) => item.trim()).filter(Boolean)
+  const operatorIdentityRows = operatorIdentities(operatorNames, users, draft?.meta?.operateur_identites)
+  const plan = Array.isArray(draft?.preparation?.surfaces) ? draft.preparation.surfaces[0] : null
+  const dateEssaiStockee = String(draft?.meta?.date_essai || '')
+  const dateDebutPrevue = String(draft?.preparation?.date_prevue || '').match(/\d{4}-\d{2}-\d{2}/)?.[0] || ''
+  const evaluation = evaluationContext({ dateEssai: dateEssaiStockee, datePrevue: dateDebutPrevue })
+  const equipmentInterventionId = Number(searchParams.get('intervention_id') || draft?.meta?.intervention_id || draft?.intervention_id) || null
+  const equipmentDemandeId = Number(draft?.meta?.demande_id) || null
+  const competenceEmails = operatorIdentityRows.map((item) => item.email).filter(Boolean)
+  const { data: competence } = useQuery({
+    queryKey: ['competency-situation', 'PMT', evaluation.onDate, evaluation.evaluationScope, competenceEmails.join('|')],
+    queryFn: () => qualiteApi.competencySituation.get({
+      method: 'PMT',
+      onDate: evaluation.onDate,
+      evaluationScope: evaluation.evaluationScope,
+      emails: competenceEmails,
+    }),
+    enabled: Boolean(feuilleUid),
+  })
+  const { data: equipmentCandidates = [] } = useQuery({
+    queryKey: ['equipment-candidates', 'macrotexture', '', null, equipmentInterventionId, equipmentDemandeId, evaluation.onDate || '', evaluation.evaluationScope || ''],
+    queryFn: () => qualiteApi.equipmentCandidates.list('macrotexture', {
+      interventionId: equipmentInterventionId,
+      demandeId: equipmentDemandeId,
+      onDate: evaluation.onDate,
+      evaluationScope: evaluation.evaluationScope,
+    }),
+    enabled: Boolean(equipmentInterventionId || equipmentDemandeId),
+    staleTime: 60 * 1000,
+  })
+  const competenceNotes = competenceLines(competence, operatorIdentityRows)
+  const dateEssaiAffichee = dateEssaiStockee || dateDebutPrevue
+  const sectionAffiche = String(draft?.meta?.section_controlee || draft?.meta?.emplacement || plan?.identification || '')
+  const formuleAffiche = String(draft?.meta?.numero_formule || plan?.reference_formulation || '')
+  const produitAffiche = String(draft?.meta?.produit_controle || plan?.nature_revetement || plan?.type_enrobe || '')
+  const coucheAffiche = String(draft?.meta?.couche || plan?.couche || '')
+  const miseEnOeuvreAffiche = String(draft?.meta?.date_mise_en_oeuvre || plan?.date_mise_en_oeuvre || '')
+
   return (
     <WorksheetPageShell>
       <WorksheetTopbar
@@ -549,47 +626,45 @@ export default function ModelePMTPage() {
         eyebrow="Feuille essai"
         title="Feuille PMT"
         subtitle={cleanModelReference(reference) || selectedEssaiRef || 'PMT'}
+        identity={feuilleHeaderIdentity(sheetRecord)}
       >
-        <Button variant="primary" size="sm" onClick={handleSaveModel} disabled={isModelLocked}>Enregistrer</Button>
-        <Button variant="secondary" size="sm" onClick={handleOpenRapport}>Imprimer / Rapport</Button>
+        {renderContextButton('Demande', '/demandes', draft?.meta?.demande_id)}
+        {renderContextButton('Intervention', '/interventions', draft?.meta?.intervention_id)}
+        {renderContextButton('Campagne', '/campagnes', draft?.meta?.campagne_id || draft?.meta?.campaign_id)}
       </WorksheetTopbar>
 
       <WorksheetSubbar>
-        <div className="flex min-w-[420px] flex-1 items-center gap-2">
-          <select
-            className="h-10 w-full rounded-lg border border-border bg-bg px-3 text-sm outline-none focus:border-nge"
-            value={selectedEssaiRef}
-            onChange={(event) => setSelectedEssaiRef(event.target.value)}
-          >
-            {pmtEssaiOptions.map((item) => (
-              <option key={`essai-${item.essaiId}`} value={item.reference}>
-                {item.reference}
-              </option>
-            ))}
-          </select>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={handleOpenModel}
-            disabled={!selectedEssaiRef}
-          >
-            Ouvrir
-          </Button>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {renderContextButton('Demande', '/demandes', draft?.meta?.demande_id)}
-          {renderContextButton('Intervention', '/interventions', draft?.meta?.intervention_id)}
-          {renderContextButton('Campagne', '/campagnes', draft?.meta?.campagne_id || draft?.meta?.campaign_id)}
+        <EssaiQuickSwitcher
+          identity={feuilleUid && feuilleUid !== 'new' ? `feuille:${feuilleUid}` : ''}
+          code="PMT"
+          chantier={sheetRecord?.affaire_chantier || sheetRecord?.chantier || ''}
+          dirty={hasUnsavedChanges}
+          onSave={handleSaveModel}
+        />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <EssaiLifecycleBar
+            placement="bar"
+            validation={validationInfo}
+            lifecycle={pmtValidationMeta}
+            reportId={selectedEssaiId ? `PMT:${selectedEssaiId}` : ''}
+            onReload={reloadPmt}
+            beforeSubmit={async () => {
+              const warnings = submissionWarnings(draft?.meta?.equipement_utilise, equipmentCandidates, competence, operatorIdentityRows)
+              if (!warnings.length) return true
+              return window.confirm(`${warnings.join('\n')}\n\nSoumettre quand même à validation ?`)
+            }}
+          />
+          <Button variant="primary" size="sm" onClick={() => { void handleSaveModel() }} disabled={isModelLocked || saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</Button>
+          <Button variant="secondary" size="sm" onClick={handleOpenRapport}>Imprimer / Rapport</Button>
         </div>
       </WorksheetSubbar>
 
       <WorksheetMain>
-      <EssaiLifecycleBar
-        validation={validationInfo}
-        lifecycle={pmtValidationMeta}
-        reportId={selectedEssaiId ? `PMT:${selectedEssaiId}` : ''}
-        onReload={reloadPmt}
-      />
+      {draft?.preparation?.code === 'PMT' ? (
+        <p className="text-[12px] text-text-muted">
+          Préparation de la feuille. Les critères prévus ne sont pas encore évalués.
+        </p>
+      ) : null}
       <EssaiCorrectionBanner
         validation={validationInfo}
         essaiLabel="essai PMT"
@@ -599,31 +674,69 @@ export default function ModelePMTPage() {
 
       <div className="flex flex-col gap-4">
           <StructureCard title="Identification" description="Données de réalisation de l’essai ou de l’intervention.">
-            <div className="mb-4 flex flex-wrap items-center gap-2 text-[10px] text-text-muted">
-              <Badge className="border-[#b7e2c4] bg-[#f1fbf4] text-[#477d55]">Saisie manuelle / import</Badge>
-              <Badge className="border-[#f1d2a4] bg-[#fff8ec] text-[#8a5c11]">Donnée hiérarchique</Badge>
-            </div>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <Row label="Norme" value={String(draft?.meta?.norme || '').trim() || 'NF EN 13036-1'} tone="manual" />
-              <FieldBox label="Date essai"><Input type="date" value={String(draft?.meta?.date_essai || '')} onChange={(event) => handleMetaChange('date_essai', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              <FieldBox label="Opérateur" tone="manual">
-                <Select
-                  value={draft?.meta?.operateur || ''}
-                  onChange={(value) => handleMetaChange('operateur', value)}
+              <div className="flex flex-col gap-1">
+                <span className="text-[12px] text-text-muted">Norme</span>
+                <span className="text-sm text-text">{String(draft?.meta?.norme || '').trim() || 'NF EN 13036-1'}</span>
+              </div>
+              <FieldBox plain label="Date essai" hint={proposedHint(draft?.meta, 'date_essai')}>
+                <Input
+                  type={/^\d{4}-\d{2}-\d{2}$/.test(dateEssaiAffichee) || !dateEssaiAffichee ? 'date' : 'text'}
+                  value={dateEssaiAffichee}
+                  onChange={(event) => handleMetaChange('date_essai', event.target.value)}
                   readOnly={isModelLocked}
-                >
-                  <option value="">Sélectionner un opérateur</option>
-                  {renderTerrainSelectOptionExtras(TERRAIN_OPERATOR_SELECT_OPTIONS, draft?.meta?.operateur)}
-                </Select>
+                />
               </FieldBox>
-              <FieldBox label="Conditions météo"><Input value={String(draft?.meta?.conditions_meteo || '')} onChange={(event) => handleMetaChange('conditions_meteo', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              <FieldBox label="Section contrôlée" tone="hierarchy" full><Input value={String(draft?.meta?.section_controlee || '')} onChange={(event) => handleMetaChange('section_controlee', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Opérateurs" hint={proposedHint(draft?.meta, 'operateur')}>
+                <PersonMultiSelect
+                  options={operatorOptions}
+                  value={operatorNames}
+                  disabled={isModelLocked}
+                  onChange={(names) => {
+                    setDraft((prev) => normalizePmtRuntimeValues({
+                      ...prev,
+                      meta: {
+                        ...(prev?.meta || {}),
+                        operateurs: names,
+                        operateur: names.join(', '),
+                        operateur_identites: operatorIdentities(names, users, prev?.meta?.operateur_identites),
+                        valeurs_heritees: (Array.isArray(prev?.meta?.valeurs_heritees) ? prev.meta.valeurs_heritees : []).filter((item) => item !== 'operateur'),
+                      },
+                    }))
+                  }}
+                />
+                <OperatorCompetenceNote lines={competenceNotes} />
+              </FieldBox>
+              <FieldBox plain label="Matériel utilisé" hint={proposedHint(draft?.meta, 'equipement_utilise')}>
+                <EquipmentMultiSelect
+                  role="macrotexture"
+                  value={draft?.meta?.equipement_utilise || null}
+                  interventionId={equipmentInterventionId}
+                  demandeId={equipmentDemandeId}
+                  onDate={evaluation.onDate}
+                  evaluationScope={evaluation.evaluationScope}
+                  disabled={isModelLocked}
+                  placeholder="Ajouter un kit ou un matériel du parc"
+                  onChange={(next) => {
+                    setDraft((prev) => normalizePmtRuntimeValues({
+                      ...prev,
+                      meta: {
+                        ...(prev?.meta || {}),
+                        equipement_utilise: next,
+                        valeurs_heritees: (Array.isArray(prev?.meta?.valeurs_heritees) ? prev.meta.valeurs_heritees : []).filter((item) => item !== 'equipement_utilise'),
+                      },
+                    }))
+                  }}
+                />
+              </FieldBox>
+              <FieldBox plain label="Conditions météo"><Input value={String(draft?.meta?.conditions_meteo || '')} onChange={(event) => handleMetaChange('conditions_meteo', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Section contrôlée" full hint={proposedHint(draft?.meta, 'section_controlee')}><Input value={sectionAffiche} onChange={(event) => handleMetaChange('section_controlee', event.target.value)} readOnly={isModelLocked} /></FieldBox>
             </div>
           </StructureCard>
 
           <StructureCard title="Produit / chantier" description="Informations utiles pour relier l’essai au produit contrôlé et à la mise en œuvre.">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <FieldBox label="Lieu de fabrication" tone="manual">
+              <FieldBox plain label="Lieu de fabrication">
                 <Select
                   value={draft?.meta?.lieu_fabrication || ''}
                   onChange={(value) => handleMetaChange('lieu_fabrication', value)}
@@ -633,173 +746,346 @@ export default function ModelePMTPage() {
                   {renderTerrainSelectOptionExtras(TERRAIN_FABRICATION_SITE_SELECT_OPTIONS, draft?.meta?.lieu_fabrication)}
                 </Select>
               </FieldBox>
-              <FieldBox label="Numéro formule" tone="manual">
+              <FieldBox plain label="Numéro formule" hint={proposedHint(draft?.meta, 'numero_formule')}>
                 <Select
-                  value={draft?.meta?.numero_formule || ''}
+                  value={formuleAffiche}
                   onChange={(value) => handleMetaChange('numero_formule', value)}
                   readOnly={isModelLocked}
                 >
                   <option value="">Sélectionner une formule</option>
-                  {renderTerrainSelectOptionExtras(TERRAIN_FORMULA_SELECT_OPTIONS, draft?.meta?.numero_formule)}
+                  {renderTerrainSelectOptionExtras(TERRAIN_FORMULA_SELECT_OPTIONS, formuleAffiche)}
                 </Select>
               </FieldBox>
-              <FieldBox label="Produit contrôlé" tone="manual">
+              <FieldBox plain label="Produit contrôlé" hint={proposedHint(draft?.meta, 'produit_controle')}>
                 <Select
-                  value={draft?.meta?.produit_controle || ''}
+                  value={produitAffiche}
                   onChange={(value) => handleMetaChange('produit_controle', value)}
                   readOnly={isModelLocked}
                 >
                   <option value="">Sélectionner une FTP</option>
-                  {renderTerrainSelectOptionExtras(TERRAIN_PRODUCT_SELECT_OPTIONS, draft?.meta?.produit_controle)}
+                  {renderTerrainSelectOptionExtras(TERRAIN_PRODUCT_SELECT_OPTIONS, produitAffiche)}
                 </Select>
               </FieldBox>
-              <FieldBox label="Couche"><Input value={String(draft?.meta?.couche || '')} onChange={(event) => handleMetaChange('couche', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              <FieldBox label="Épaisseur couche (cm)"><Input value={String(draft?.meta?.epaisseur_couche_cm || '')} onChange={(event) => handleMetaChange('epaisseur_couche_cm', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              <FieldBox label="Date mise en œuvre"><Input type="date" value={String(draft?.meta?.date_mise_en_oeuvre || '')} onChange={(event) => handleMetaChange('date_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Couche" hint={proposedHint(draft?.meta, 'couche')}><Input value={coucheAffiche} onChange={(event) => handleMetaChange('couche', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Épaisseur couche (cm)"><Input value={String(draft?.meta?.epaisseur_couche_cm || '')} onChange={(event) => handleMetaChange('epaisseur_couche_cm', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Date mise en œuvre" hint={proposedHint(draft?.meta, 'date_mise_en_oeuvre')}><Input type={/^\d{4}-\d{2}-\d{2}$/.test(miseEnOeuvreAffiche) || !miseEnOeuvreAffiche ? 'date' : 'text'} value={miseEnOeuvreAffiche} onChange={(event) => handleMetaChange('date_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Atelier mise en œuvre"><Input value={String(draft?.meta?.atelier_mise_en_oeuvre || '')} onChange={(event) => handleMetaChange('atelier_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              {plan?.plan_uid ? (
+                <a className="self-end text-[12px] text-[#1d4e89] underline" href={`/plans-implantation/${plan.plan_uid}?mode=consultation`}>
+                  Plan d'implantation{plan.plan_reference ? ` ${plan.plan_reference}` : ''}
+                </a>
+              ) : null}
             </div>
           </StructureCard>
 
-          <StructureCard title="Matériel" description="Données pratiques de mesure et matériel utilisé.">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <FieldBox label="Volume de matériau utilisé (mm³)">
+          <StructureCard title="Points de mesure PMT">
+            <div className="mb-4 flex flex-wrap items-end gap-8">
+              <label className="flex min-w-[16rem] flex-1 flex-col gap-1">
+                <span className="text-sm text-text">Mode d'acquisition</span>
+                <Select
+                  value={sheetMode}
+                  onChange={(value) => handleMetaChange('acquisition_pmt', value)}
+                  readOnly={isModelLocked}
+                >
+                  {ACQUISITION_OPTIONS.map((item) => (
+                    <option key={item.id} value={item.id}>{item.label}</option>
+                  ))}
+                </Select>
+              </label>
+              <label className="flex w-56 flex-col gap-1">
+                <span className="text-sm text-text">Volume (mm³)</span>
                 <NumericInput
                   value={draft?.meta?.volume_materiau_mm3}
                   onChange={(event) => handleMetaChange('volume_materiau_mm3', event.target.value)}
                   readOnly={isModelLocked}
+                  className="min-w-0"
                 />
-              </FieldBox>
-              <FieldBox label="Atelier mise en œuvre"><Input value={String(draft?.meta?.atelier_mise_en_oeuvre || '')} onChange={(event) => handleMetaChange('atelier_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              </label>
             </div>
-          </StructureCard>
-
-          <StructureCard title="Critères / conclusion" description="Synthèse calculée, objectifs et conclusion du contrôle.">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-              <div className="md:col-span-4">
-                <FieldBox label="Source des critères :" tone="hierarchy">
-                  <Select
-                    value={draft?.meta?.criteria_source || ''}
-                    onChange={(value) => handleMetaChange('criteria_source', value)}
-                    readOnly={isModelLocked}
-                  >
-                    <option value="">Sélectionner une source</option>
-                    {renderTerrainSelectOptionExtras(TERRAIN_CRITERIA_SOURCE_SELECT_OPTIONS, draft?.meta?.criteria_source)}
-                  </Select>
-                </FieldBox>
-              </div>
-              <div className="md:col-span-8">
-                <FieldBox label="Définition des critères / objectifs :">
-                  <div className="grid grid-cols-[auto_minmax(0,180px)_1fr] items-center gap-2">
-                    <span className="whitespace-nowrap text-xs font-semibold text-text-muted">PMT ≥</span>
-                    <NumericInput
-                      value={draft?.meta?.criteria_pmt_min}
-                      onChange={(event) => handleMetaChange('criteria_pmt_min', event.target.value)}
-                      readOnly={isModelLocked}
-                    />
-                    <Input
-                      value={String(draft?.meta?.criteria_definition || '')}
-                      onChange={(event) => handleMetaChange('criteria_definition', event.target.value)}
-                      readOnly={isModelLocked}
-                    />
-                  </div>
-                </FieldBox>
-              </div>
-              <div className="md:col-span-12">
-                <FieldBox label="Conclusion" tone="manual" full>
-                  <div className="grid min-w-0 grid-cols-1 gap-2 md:grid-cols-[220px_minmax(0,1fr)]">
-                    <Select value={computedConformite} onChange={() => {}} readOnly>
-                      <option value="conforme">✓ Conforme</option>
-                      <option value="non_conforme">✕ Non conforme</option>
-                      <option value="pour_info">ℹ Pour info</option>
-                    </Select>
-                    <Input
-                      value={String(draft?.meta?.conclusion_courte || '')}
-                      onChange={(event) => handleMetaChange('conclusion_courte', event.target.value)}
-                      readOnly={isModelLocked}
-                      placeholder="Complément éventuel"
-                      className="min-w-0 w-full"
-                    />
-                  </div>
-                </FieldBox>
-              </div>
-              <div className="md:col-span-12">
-                <FieldBox label="Commentaires" tone="manual" full>
-                  <Textarea
-                    value={String(draft?.meta?.commentaires || '')}
-                    onChange={(value) => handleMetaChange('commentaires', value)}
-                    rows={3}
-                    readOnly={isModelLocked}
-                  />
-                </FieldBox>
-              </div>
-            </div>
-          </StructureCard>
-
-          <StructureCard
-            title="Points de mesure PMT"
-            description={`${(draft?.points_rows || []).length} point(s) saisi(s).`}
-            right={<Button variant="secondary" size="sm" onClick={handleAddRow} disabled={isModelLocked}>+ Ajouter une ligne</Button>}
-          >
-            <div className="mb-3 grid grid-cols-1 gap-3 md:grid-cols-4">
-              <Row label="Profondeur macrotexture générale" value={formatResult(summary?.profondeur_macrotexture_generale_mm, 'mm')} tone="manual" />
-              <Row label="PMT mini" value={formatResult(summary?.min_pmt_mm, 'mm')} tone="manual" />
-              <Row label="PMT maxi" value={formatResult(summary?.max_pmt_mm, 'mm')} tone="manual" />
-              <Row label="Valeurs conformes" value={formatResult(summary?.pourcentage_valeurs_conformes, '%')} tone="manual" />
-            </div>
-            {(draft?.points_rows || []).length ? (
-              <div className="overflow-x-auto rounded border border-border">
-                <table className="w-full min-w-[980px] text-xs">
-                  <thead className="bg-bg">
-                    <tr>
-                      <th className="px-2 py-2 text-left border-b border-border">N° essai</th>
-                      <th className="px-2 py-2 text-left border-b border-border">Profil</th>
-                      <th className="px-2 py-2 text-center border-b border-border">Position (G/A/D)</th>
-                      <th className="px-2 py-2 text-right border-b border-border">Diamètre moyen de la tache (mm)</th>
-                      <th className="px-2 py-2 text-right border-b border-border">Profondeur de macrotexture (mm)</th>
-                      <th className="px-2 py-2 text-left border-b border-border">Observation</th>
-                      <th className="px-2 py-2 text-center border-b border-border">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(draft?.points_rows || []).map((row, index) => {
-                      const pmtNonConforme = isPmtProfondeurNonConforme(
-                        row?.profondeur_macrotexture_mm,
-                        draft?.meta?.criteria_pmt_min
-                      )
-                      return (
-                        <tr key={row?.id || index} className="border-b border-border last:border-b-0 odd:bg-surface even:bg-bg/40">
-                          <td className="px-2 py-1.5"><Input value={String(row?.point || '')} onChange={(event) => handleRowChange(index, 'point', event.target.value)} readOnly={isModelLocked} /></td>
-                          <td className="px-2 py-1.5"><Input value={String(row?.profil || '')} onChange={(event) => handleRowChange(index, 'profil', event.target.value)} readOnly={isModelLocked} /></td>
-                          <td className="px-2 py-1.5 min-w-[140px]">
-                            <PositionSelector value={row?.position_codes} onChange={(value) => handleRowChange(index, 'position_codes', value)} readOnly={isModelLocked} />
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[720px] text-sm">
+                <thead>
+                  <tr className="text-xs text-text-muted">
+                    <th className="px-2 py-2 text-left font-medium">N°</th>
+                    <th className="px-2 py-2 text-left font-medium">Profil</th>
+                    <th className="w-24 px-2 py-2 text-left font-medium">G/A/D</th>
+                    {showIndividualDiameters ? Array.from({ length: diameterColumns }, (_, diameterIndex) => (
+                      <th key={`d-${diameterIndex}`} className="w-20 px-1 py-2 text-center font-medium">
+                        D{diameterIndex + 1}
+                        {diameterIndex === diameterColumns - 1 && !isModelLocked ? (
+                          <button type="button" className="ml-1 text-[#003170]" onClick={() => setExtraDiameterColumns(diameterColumns + 1)} aria-label="Ajouter un diamètre">+</button>
+                        ) : null}
+                      </th>
+                    )) : null}
+                    {showMeanColumn ? <th className="w-24 px-2 py-2 text-center font-medium">Ø moy.</th> : null}
+                    <th className="w-24 px-2 py-2 text-center font-medium">PMT</th>
+                    {showSpecificVolume ? <th className="w-24 px-2 py-2 text-center font-medium">Vol.</th> : null}
+                    <th className="px-2 py-2 text-left font-medium">Observation</th>
+                    <th className="w-10 px-2 py-2" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {(draft?.points_rows || []).length ? (draft?.points_rows || []).map((row, index) => {
+                    const historical = inferPmtAcquisition(row) === PMT_ACQUISITION.HISTORICAL
+                    const diameters = Array.isArray(row?.diametres_mm) ? row.diametres_mm : []
+                    const calculatedMean = row?.diametre_moyen_calcule_mm || (historical ? row?.diametre_moyen_tache_mm : '')
+                    return (
+                      <tr key={row?.id || index} className="border-t border-border">
+                        <td className="px-2 py-1.5 align-middle">
+                          <Input value={String(row?.point || '')} onChange={(event) => handleRowChange(index, 'point', event.target.value)} readOnly={isModelLocked} className="min-w-[4.5rem]" />
+                        </td>
+                        <td className="px-2 py-1.5 align-middle">
+                          <Input value={String(row?.profil || '')} onChange={(event) => handleRowChange(index, 'profil', event.target.value)} readOnly={isModelLocked} />
+                        </td>
+                        <td className="px-2 py-1.5 align-middle">
+                          <PositionSelect value={row?.position_codes} onChange={(value) => handleRowChange(index, 'position_codes', value)} readOnly={isModelLocked} />
+                        </td>
+                        {showIndividualDiameters ? Array.from({ length: diameterColumns }, (_, diameterIndex) => (
+                          <td key={`${row?.id || index}-d-${diameterIndex}`} className="px-1 py-1.5 align-middle">
+                            {historical ? (
+                              <span className="block text-center tabular-nums">{formatResult(diameters[diameterIndex]) || '—'}</span>
+                            ) : (
+                              <NumericInput
+                                value={diameters[diameterIndex] ?? ''}
+                                readOnly={isModelLocked}
+                                className="min-w-0 px-2 text-center"
+                                onChange={(event) => {
+                                  const next = Array.from({ length: Math.max(diameters.length, diameterIndex + 1) }, (_, slot) => diameters[slot] ?? '')
+                                  next[diameterIndex] = sanitizePmtNumberFieldInput(event.target.value)
+                                  handleRowChange(index, 'diametres_mm', next)
+                                }}
+                              />
+                            )}
                           </td>
-                          <td className="px-2 py-1.5">
-                            <NumericInput
-                              value={row?.diametre_moyen_tache_mm}
-                              onChange={(event) => handleRowChange(index, 'diametre_moyen_tache_mm', event.target.value)}
-                              readOnly={isModelLocked}
-                            />
+                        )) : null}
+                        {showMeanColumn ? (
+                          <td className="px-2 py-1.5 align-middle">
+                            {meanEditable && !historical ? (
+                              <NumericInput
+                                value={row?.diametre_moyen_saisi_mm}
+                                onChange={(event) => handleRowChange(index, 'diametre_moyen_tache_mm', event.target.value)}
+                                readOnly={isModelLocked}
+                                className="min-w-0 text-center"
+                              />
+                            ) : (
+                              <span className="block text-center tabular-nums">{formatResult(showIndividualDiameters ? calculatedMean : (row?.diametre_moyen_saisi_mm || row?.diametre_moyen_tache_mm)) || '—'}</span>
+                            )}
                           </td>
-                          <td className="px-2 py-1.5">
+                        ) : null}
+                        <td className="px-2 py-1.5 align-middle">
+                          {pmtEditable && !historical ? (
                             <NumericInput
-                              value={row?.profondeur_macrotexture_mm}
+                              value={row?.pmt_saisie_mm}
                               onChange={(event) => handleRowChange(index, 'profondeur_macrotexture_mm', event.target.value)}
                               readOnly={isModelLocked}
-                              className={pmtNonConforme ? 'border-[#e11d48] bg-[#fff1f2] text-[#9f1239] font-semibold' : ''}
+                              className="min-w-0 text-center"
+                            />
+                          ) : (
+                            <span className="block text-center tabular-nums">{formatResult(row?.profondeur_macrotexture_mm) || '—'}</span>
+                          )}
+                        </td>
+                        {showSpecificVolume ? (
+                          <td className="px-2 py-1.5 align-middle">
+                            <NumericInput
+                              value={row?.volume_specifique_mm3}
+                              title="Volume spécifique de ce point (mm³)"
+                              onChange={(event) => handleRowChange(index, 'volume_specifique_mm3', event.target.value)}
+                              readOnly={isModelLocked || historical}
+                              className="min-w-0 text-center"
                             />
                           </td>
-                          <td className="px-2 py-1.5"><Input value={String(row?.observations || '')} onChange={(event) => handleRowChange(index, 'observations', event.target.value)} readOnly={isModelLocked} /></td>
-                          <td className="px-2 py-1.5 text-center"><Button variant="danger" size="sm" onClick={() => handleRemoveRow(index)} disabled={isModelLocked}>Supprimer</Button></td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
+                        ) : null}
+                        <td className="px-2 py-1.5 align-middle">
+                          <Input value={String(row?.observations || '')} onChange={(event) => handleRowChange(index, 'observations', event.target.value)} readOnly={isModelLocked} />
+                        </td>
+                        <td className="px-2 py-1.5 text-center align-middle">
+                          <button type="button" className="text-red-500 disabled:opacity-40" onClick={() => handleRemoveRow(index)} disabled={isModelLocked} aria-label="Supprimer">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                              <path d="M4 7h16M9 7V5h6v2M8 7l1 12h6l1-12" />
+                            </svg>
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  }) : (
+                    <tr>
+                      <td colSpan={measureColumnCount} className="px-3 py-6 text-center text-sm text-text-muted">Aucun point.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="mt-3">
+              <button type="button" className="text-sm font-medium text-[#003170] disabled:opacity-40" onClick={handleAddRow} disabled={isModelLocked}>+ Ajouter un point</button>
+            </div>
+            <div className="mt-4 flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
+              <span className="whitespace-nowrap"><span className="text-text-muted">Mesures exploitables</span> {liveSummary?.points ? String(liveSummary.points) : '—'}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">Profondeur macrotexture générale</span> {formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.profondeur_macrotexture_generale_mm, 'mm') || '—'}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">PMT mini</span> {formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.min_pmt_mm, 'mm') || '—'}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">PMT maxi</span> {formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.max_pmt_mm, 'mm') || '—'}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">Écart-type expérimental</span> {liveSummary?.synthese_unique
+                ? (liveSummary?.ecart_type_mm == null ? (liveSummary?.points ? 'Absent, n < 2' : '—') : formatResult(liveSummary.ecart_type_mm, 'mm'))
+                : 'Par surface'}</span>
+            </div>
+            {!liveSummary?.synthese_unique ? (
+              <div className="mt-2 space-y-1 text-xs text-slate-600">
+                {(liveSummary?.par_surface || []).filter((surface) => surface.mesures > 0).map((surface) => (
+                  <div key={surface.id}>
+                    Surface {surface.id}
+                    {' '}· {surface.mesures} mesures
+                    {' '}· moyenne {formatResult(surface.moyenne, 'mm') || '—'}
+                    {' '}· mini {formatResult(surface.minimum, 'mm') || '—'}
+                    {' '}· maxi {formatResult(surface.maximum, 'mm') || '—'}
+                    {' '}· écart-type {surface.ecart_type == null ? 'absent, n < 2' : formatResult(surface.ecart_type, 'mm')}
+                  </div>
+                ))}
               </div>
-            ) : (
-              <div className="rounded-lg border border-dashed border-border bg-bg px-4 py-8 text-center text-sm text-text-muted">
-                Aucun point saisi. Ajoute une ligne ou importe une feuille PMT existante.
+            ) : null}
+            {liveSummary?.recommandation_54 ? (
+              <p className="mt-2 text-xs text-slate-600">Recommandation NF EN 13036-1 §5.4 : moins de quatre mesures ponctuelles sur une surface. Cette indication n'empêche pas la conclusion contractuelle.</p>
+            ) : null}
+            {liveSummary?.synthese_unique && liveSummary?.ecart_type_convention ? (
+              <p className="mt-2 text-xs text-slate-500">Écart-type expérimental, diviseur n − 1.</p>
+            ) : null}
+            {draft?.meta?.statistiques_historiques ? (
+              <p className="mt-2 text-xs text-slate-600">
+                Statistiques historiques conservées :
+                {' '}moyenne {String(draft.meta.statistiques_historiques.pmt_moyenne_mm ?? '')}
+                {' '}mm, mini {String(draft.meta.statistiques_historiques.pmt_min_mm ?? '')}
+                {' '}mm, maxi {String(draft.meta.statistiques_historiques.pmt_max_mm ?? '')}
+                {' '}mm, écart-type {String(draft.meta.statistiques_historiques.pmt_ecart_type_mm ?? '')}
+                {' '}mm. Le résumé affiché reste celui enregistré tant que les profondeurs ne sont pas modifiées.
+              </p>
+            ) : null}
+          </StructureCard>
+
+          <StructureCard title="Critères / conclusion" description="Objectifs et conclusion du contrôle.">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-sm">
+                <thead>
+                  <tr className="text-xs text-text-muted">
+                    <th className="px-2 py-2 text-left font-medium">Activation</th>
+                    <th className="px-2 py-2 text-left font-medium">Désignation</th>
+                    <th className="px-2 py-2 text-left font-medium">Seuil</th>
+                    <th className="px-2 py-2 text-left font-medium">Proportion</th>
+                    <th className="px-2 py-2 text-left font-medium">Source</th>
+                    <th className="px-2 py-2 text-left font-medium">Référence documentaire</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="border-t border-border">
+                    <td className="px-2 py-1.5 align-middle">
+                      <input type="checkbox" checked={Boolean(sheetCriteria.individuel.actif)} disabled={isModelLocked} aria-label="Activer le seuil individuel" onChange={(event) => patchCriterion('individuel', { actif: event.target.checked })} />
+                    </td>
+                    <td className="px-2 py-1.5 align-middle">Seuil individuel minimal</td>
+                    <td className="px-2 py-1.5 align-middle">
+                      <Input
+                        value={sheetCriteria.individuel.pmt_min_mm}
+                        placeholder={historicalThreshold ? `Historique ${historicalThreshold}` : 'mm'}
+                        onChange={(event) => patchCriterion('individuel', { pmt_min_mm: event.target.value })}
+                        readOnly={isModelLocked}
+                        className="min-w-[5.5rem]"
+                      />
+                    </td>
+                    <td className="px-2 py-1.5 align-middle text-text-muted">—</td>
+                    <td className="px-2 py-1.5 align-middle">
+                      <Select value={sheetCriteria.individuel.source} onChange={(value) => patchCriterion('individuel', { source: value })} readOnly={isModelLocked}>
+                        {sourceOptions(sheetCriteria.individuel.source)}
+                      </Select>
+                    </td>
+                    <td className="px-2 py-1.5 align-middle">
+                      <Input value={sheetCriteria.individuel.reference} onChange={(event) => patchCriterion('individuel', { reference: event.target.value })} readOnly={isModelLocked} />
+                    </td>
+                  </tr>
+                  <tr className="border-t border-border">
+                    <td className="px-2 py-1.5 align-middle">
+                      <input type="checkbox" checked={Boolean(sheetCriteria.moyenne.actif)} disabled={isModelLocked} aria-label="Activer la moyenne minimale" onChange={(event) => patchCriterion('moyenne', { actif: event.target.checked })} />
+                    </td>
+                    <td className="px-2 py-1.5 align-middle">PMT moyenne minimale</td>
+                    <td className="px-2 py-1.5 align-middle">
+                      <Input value={sheetCriteria.moyenne.pmt_moyenne_min_mm} placeholder="mm" onChange={(event) => patchCriterion('moyenne', { pmt_moyenne_min_mm: event.target.value })} readOnly={isModelLocked} className="min-w-[5.5rem]" />
+                    </td>
+                    <td className="px-2 py-1.5 align-middle text-text-muted">—</td>
+                    <td className="px-2 py-1.5 align-middle">
+                      <Select value={sheetCriteria.moyenne.source} onChange={(value) => patchCriterion('moyenne', { source: value })} readOnly={isModelLocked}>
+                        {sourceOptions(sheetCriteria.moyenne.source)}
+                      </Select>
+                    </td>
+                    <td className="px-2 py-1.5 align-middle">
+                      <Input value={sheetCriteria.moyenne.reference} onChange={(event) => patchCriterion('moyenne', { reference: event.target.value })} readOnly={isModelLocked} />
+                    </td>
+                  </tr>
+                  <tr className="border-t border-border">
+                    <td className="px-2 py-1.5 align-middle">
+                      <input type="checkbox" checked={Boolean(sheetCriteria.statistique.actif)} disabled={isModelLocked} aria-label="Activer le critère statistique" onChange={(event) => patchCriterion('statistique', { actif: event.target.checked })} />
+                    </td>
+                    <td className="px-2 py-1.5 align-middle">Critère statistique</td>
+                    <td className="px-2 py-1.5 align-middle">
+                      <Input value={sheetCriteria.statistique.seuil_pmt_mm} placeholder="mm" onChange={(event) => patchCriterion('statistique', { seuil_pmt_mm: event.target.value })} readOnly={isModelLocked} className="min-w-[5.5rem]" />
+                    </td>
+                    <td className="px-2 py-1.5 align-middle">
+                      <Input value={sheetCriteria.statistique.proportion_min_pct} placeholder="%" onChange={(event) => patchCriterion('statistique', { proportion_min_pct: event.target.value })} readOnly={isModelLocked} className="min-w-[5.5rem]" />
+                    </td>
+                    <td className="px-2 py-1.5 align-middle">
+                      <Select value={sheetCriteria.statistique.source} onChange={(value) => patchCriterion('statistique', { source: value })} readOnly={isModelLocked}>
+                        {sourceOptions(sheetCriteria.statistique.source)}
+                      </Select>
+                    </td>
+                    <td className="px-2 py-1.5 align-middle">
+                      <Input value={sheetCriteria.statistique.reference} onChange={(event) => patchCriterion('statistique', { reference: event.target.value })} readOnly={isModelLocked} />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="mt-3 space-y-1 text-xs text-slate-700">
+                <div>Individuel · {criterionDetail(liveSummary?.criteres?.individuel, liveSummary?.evaluation?.individuel)}</div>
+                <div>Moyenne · {criterionDetail(liveSummary?.criteres?.moyenne, liveSummary?.evaluation?.moyenne)}</div>
+                <div>Proportion · {criterionDetail(liveSummary?.criteres?.statistique, liveSummary?.evaluation?.statistique)}{liveSummary?.criteres?.statistique?.actif && liveSummary?.criteres?.statistique?.proportion_min_pct ? ` · minimum ${liveSummary.criteres.statistique.proportion_min_pct} %` : ''}</div>
+                {liveSummary?.criteres?.nombre_min_mesures ? (
+                  <div>Nombre minimal contractuel · {criterionDetail(liveSummary.criteres.nombre_min_mesures, liveSummary.evaluation?.nombre_min_mesures)}</div>
+                ) : null}
               </div>
-            )}
+              {criteriaSignals.length ? (
+                <div className="mt-3 text-xs text-amber-800">
+                  {criteriaSignals.map((signal) => <p key={signal.code}>{signal.message}</p>)}
+                </div>
+              ) : null}
+              <div className="mt-3 flex flex-col gap-3">
+              <FieldBox plain label="Définition complémentaire">
+                <Input
+                  value={String(draft?.meta?.criteria_definition || '')}
+                  onChange={(event) => handleMetaChange('criteria_definition', event.target.value)}
+                  readOnly={isModelLocked}
+                />
+              </FieldBox>
+              <FieldBox plain label="Conclusion">
+                <div className="grid min-w-0 grid-cols-1 gap-2 md:grid-cols-[220px_minmax(0,1fr)]">
+                  <Select value={computedConformite} onChange={() => {}} readOnly>
+                    <option value="non_evaluee">Non évaluée</option>
+                    <option value="provisoire">Synthèse provisoire</option>
+                    <option value="conforme">Conforme</option>
+                    <option value="non_conforme">Non conforme</option>
+                    <option value="non_applicable">Non applicable</option>
+                  </Select>
+                  <Input
+                    value={String(draft?.meta?.conclusion_courte || '')}
+                    onChange={(event) => handleMetaChange('conclusion_courte', event.target.value)}
+                    readOnly={isModelLocked}
+                    placeholder="Complément éventuel"
+                    className="min-w-0 w-full"
+                  />
+                </div>
+              </FieldBox>
+              <FieldBox plain label="Commentaires">
+                <Textarea
+                  value={String(draft?.meta?.commentaires || '')}
+                  onChange={(value) => handleMetaChange('commentaires', value)}
+                  rows={3}
+                  readOnly={isModelLocked}
+                />
+              </FieldBox>
+              </div>
           </StructureCard>
       </div>
 
