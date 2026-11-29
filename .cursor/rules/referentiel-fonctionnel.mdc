@@ -1,0 +1,22 @@
+---
+description: Consulter le référentiel fonctionnel avant tout développement du cycle opérationnel RaLab5
+alwaysApply: true
+---
+
+# Référentiel fonctionnel RaLab5
+
+Avant un développement du cycle opérationnel (affaire, passation, demande, campagne, intervention, préparation, prélèvement, réception, échantillon, essai, feuille, rapport, validation), lire `docs/architecture/REFERENTIEL_FONCTIONNEL_RALAB5.md`.
+
+- Les décisions D01 à D10 priment sur le code existant. D10 est permanente : toute méthode nouvelle ou existante utilise les mécanismes transversaux. Le PMT n'est pas une exception. Une architecture historique différente ne justifie pas de la conserver. Une exception exige une nécessité technique démontrée et une validation explicite.
+- La consultation d'un objet métier ne crée jamais un autre objet métier. Cette règle est permanente pour toutes les méthodes présentes et futures. Ouvrir une intervention n'est pas une création d'essai. Les observations d'import sont une provenance, pas une file de création. Une méthode de terrain n'est jamais créée dans `core.essais`.
+- Les rapports utilisent l'architecture commune. Chaque page porte le cadre de signature du cycle de validation de la révision consultée, dans les proportions d'origine et dans la partie inférieure droite du document. Le retour respecte l'origine. La prévisualisation reste disponible avant approbation. L'impression et l'export PDF officiels sont interdits avant l'état `Validé technique` ou `Émis` de la révision consultée.
+- L'origine des données est une information de traçabilité. Elle n'est jamais un statut opérationnel. Les essais importés suivent les mêmes règles de réalisation, de validation, d'impression, d'émission et de révision que les essais créés manuellement. Le statut opérationnel d'un essai réalisé est `Terminé`. Il est indépendant du cycle de validation. `Brouillon` ne se confond pas avec `Planifié`, `Programmé`, `En cours` ou `Validé technique`.
+- Réutiliser les mécanismes transversaux. Ne pas créer une architecture par méthode d'essai.
+- Identifier les composants et services existants avant d'en ajouter.
+- Signaler une contradiction entre le code et le référentiel. Ne pas modifier une règle métier sans autorisation.
+- Les données de test et les imports historiques ne définissent pas l'architecture.
+- Ne pas développer ici le Planning, l'Implantation, QSSE, la métrologie, les moteurs PL/PLD/WES ni les importateurs : ces périmètres sont différés.
+- Ne pas déclarer un scénario validé sans la vérification prévue, en particulier la recette manuelle de l'utilisateur.
+- Ne supprimer aucun champ, aucune action et aucune fonctionnalité existante sans demande explicite ou validation préalable du responsable du projet. Cette règle est permanente.
+
+Exemple : ouvrir une feuille PLD existante ne crée pas une nouvelle feuille et n'ouvre pas la dernière feuille du même code.
