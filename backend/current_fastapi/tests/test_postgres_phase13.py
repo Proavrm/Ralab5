@@ -21,7 +21,6 @@ from tests.test_postgres_operational import (
 from tests.test_postgres_phase7c import _login_headers
 
 ETUDES = SQLITE.parent / "etudes.db"
-QSSE = SQLITE.parent / "qsse.db"
 
 
 def _sqlite_rows(path, sql: str, params=()):
@@ -97,12 +96,19 @@ def test_dashboard_indicators_match_and_do_not_write(monkeypatch):
         "essais_inexistants": _same_count(
             "SELECT COUNT(*) FROM essais WHERE resultat_principal = 2099.77"
         ),
-        "fnc": _same_count(
-            "SELECT COUNT(*) FROM qsse_records WHERE register_code = 'FNC' AND record_kind = 'event'",
-            path=QSSE,
-            schema="qsse",
-        ),
     }
+    fnc_events = int(_pg_rows(
+        "SELECT COUNT(*) FROM qsse_records WHERE register_code = 'FNC' AND record_kind = 'event'",
+        schema="qsse",
+    )[0][0])
+    fnc_casses = int(_pg_rows(
+        """
+        SELECT COUNT(*) FROM qsse_records
+        WHERE register_code = 'FNC' AND record_kind = 'event'
+          AND btrim(coalesce(sheet_name, '')) = 'Casses réseaux'
+        """,
+        schema="qsse",
+    )[0][0])
     assert indicators["affaires_en_cours"] >= 0
     assert indicators["essais_inexistants"] == 0
 
@@ -153,7 +159,10 @@ def test_dashboard_indicators_match_and_do_not_write(monkeypatch):
             )
             assert status == 200 and len(alerts) == sqlite_alerts, raw[:300]
             status, analysis, raw = _http("GET", "/api/qualite/qsse/analysis-stats", headers=headers)
-            assert status == 200 and analysis["fnc"]["total"] == indicators["fnc"], raw[:400]
+            assert status == 200, raw[:400]
+            assert analysis["casses"]["total"] == fnc_casses
+            assert analysis["fnc"]["total"] == fnc_events - fnc_casses
+            assert analysis["fnc"]["total"] + analysis["casses"]["total"] == fnc_events
             status, planning, raw = _http("GET", "/api/planning/demandes", headers=headers)
             assert status == 200, raw[:400]
             assert Counter(item["urg"] for item in planning) == sqlite_urg
