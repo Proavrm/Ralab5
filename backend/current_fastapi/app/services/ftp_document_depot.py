@@ -119,22 +119,44 @@ def spool(root: Path, stream, filename: str) -> dict:
         temporary.unlink(missing_ok=True)
         raise FtpDocumentError("Fichier invalide ou endommagé.")
     digest = hasher.hexdigest()
-    part = _incoming(root, f"{digest}.part")
-    os.replace(temporary, part)
     return {
         "nom_original": original,
         "empreinte_sha256": digest,
         "type_mime": spec["mime"],
         "taille_octets": size,
         "stockage_chemin": relative_original(digest),
+        "temporaire": temporary.name,
     }
+
+
+def _private_name(name: str) -> str:
+    text = Path(str(name or "")).name
+    if not text.endswith(".upload") or "/" in text or "\\" in text or text != Path(text).name:
+        raise FtpDocumentError("Fichier temporaire invalide.")
+    return text
+
+
+def claim_part(root: Path, digest: str, temporaire: str) -> None:
+    """Renomme le fichier privé vers l'empreinte. À appeler sous le verrou."""
+    source = _incoming(root, _private_name(temporaire))
+    if not source.is_file():
+        raise FtpDocumentError("Fichier temporaire absent.")
+    part = _incoming(root, f"{digest}.part")
+    owner = _incoming(root, f"{digest}.owner")
+    try:
+        os.replace(source, part)
+        owner.write_text(Path(temporaire).stem, encoding="ascii")
+    except OSError as exc:
+        raise FtpStorageError("Échec d'écriture physique.") from exc
 
 
 def place(root: Path, digest: str) -> Path:
     final = absolute_original(root, relative_original(digest))
     part = _incoming(root, f"{digest}.part")
+    owner = _incoming(root, f"{digest}.owner")
     if final.is_file():
         part.unlink(missing_ok=True)
+        owner.unlink(missing_ok=True)
         return final
     if not part.is_file():
         raise FtpDocumentError("Fichier original absent.")
@@ -143,16 +165,27 @@ def place(root: Path, digest: str) -> Path:
         os.replace(part, final)
     except OSError as exc:
         raise FtpStorageError("Échec d'écriture physique.") from exc
+    owner.unlink(missing_ok=True)
     return final
 
 
-def discard_unreferenced(connection, root: Path, digest: str) -> None:
+def discard_unreferenced(connection, root: Path, digest: str, temporaire: str = "") -> None:
     row = connection.execute(
         "SELECT 1 FROM referentiel.revision_documentaire WHERE empreinte_sha256 = %s",
         (digest,),
     ).fetchone()
-    if row is None:
-        _incoming(root, f"{digest}.part").unlink(missing_ok=True)
+    token = Path(temporaire).stem if temporaire else ""
+    if temporaire:
+        _incoming(root, _private_name(temporaire)).unlink(missing_ok=True)
+    if row is not None:
+        return
+    owner = _incoming(root, f"{digest}.owner")
+    current = owner.read_text(encoding="ascii").strip() if owner.is_file() else ""
+    if current and token and current != token:
+        return
+    _incoming(root, f"{digest}.part").unlink(missing_ok=True)
+    if not current or current == token:
+        owner.unlink(missing_ok=True)
 
 
 def _unique(exc: Exception) -> bool:
@@ -333,7 +366,7 @@ def _emitter(connection, revision_id: int, metadata: dict) -> None:
     )
 
 
-def register(connection, stored: dict, author: str, metadata: dict | None = None) -> dict:
+def register(connection, stored: dict, author: str, metadata: dict | None = None, root: Path | None = None) -> dict:
     metadata = metadata or {}
     author = _optional_text(author)
     if not author:
@@ -370,6 +403,8 @@ def register(connection, stored: dict, author: str, metadata: dict | None = None
         issue = "revision"
     connection.execute("SAVEPOINT ftp_depot")
     try:
+        if root is not None:
+            claim_part(root, digest, stored.get("temporaire") or "")
         if issue == "cree":
             document_id = connection.execute(
                 """
@@ -451,18 +486,33 @@ def register(connection, stored: dict, author: str, metadata: dict | None = None
 def complete_deposit(connection, root: Path, stream, filename: str, author: str, metadata: dict | None = None) -> dict:
     stored = spool(root, stream, filename)
     try:
-        result = register(connection, stored, author, metadata)
+        result = register(connection, stored, author, metadata, root)
         connection.commit()
     except Exception:
         connection.rollback()
-        discard_unreferenced(connection, root, stored["empreinte_sha256"])
+        discard_unreferenced(connection, root, stored["empreinte_sha256"], stored.get("temporaire") or "")
         raise
-    try:
-        place(root, stored["empreinte_sha256"])
-        result["fichier_present"] = True
-    except FtpDocumentError:
-        result["fichier_present"] = False
-        raise
+    if result.get("issue") == "connu":
+        final = absolute_original(root, stored["stockage_chemin"])
+        source = _incoming(root, _private_name(stored.get("temporaire") or ""))
+        if final.is_file():
+            source.unlink(missing_ok=True)
+        elif source.is_file():
+            final.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.replace(source, final)
+            except OSError as exc:
+                raise FtpStorageError("Échec d'écriture physique.") from exc
+        else:
+            place(root, stored["empreinte_sha256"])
+        result["fichier_present"] = final.is_file()
+    else:
+        try:
+            place(root, stored["empreinte_sha256"])
+            result["fichier_present"] = True
+        except FtpDocumentError:
+            result["fichier_present"] = False
+            raise
     public = dict(result)
     public.pop("stockage_chemin", None)
     return public
@@ -557,8 +607,15 @@ def reconcile(connection, root: Path) -> dict:
                 "SELECT empreinte_sha256 FROM referentiel.revision_documentaire"
             ).fetchall()
         }
-        for path in incoming.glob("*.part"):
+        for path in list(incoming.glob("*.part")):
             if path.stem not in known:
+                path.unlink()
+                removed.append(path.name)
+        for path in list(incoming.glob("*.upload")):
+            path.unlink()
+            removed.append(path.name)
+        for path in list(incoming.glob("*.owner")):
+            if not (incoming / f"{path.stem}.part").is_file():
                 path.unlink()
                 removed.append(path.name)
     return {"orphelins_retires": removed, "fichiers_absents": missing, "reprises": repaired}

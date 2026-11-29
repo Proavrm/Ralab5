@@ -131,15 +131,46 @@ def test_rollback_removes_the_unreferenced_part(database_url, root):
     content = _pdf(b"annule")
     with psycopg.connect(_native(database_url)) as connection:
         stored = depot.spool(root, io.BytesIO(content), "annule.pdf")
-        depot.register(connection, stored, "marco@nge.fr", {})
+        depot.register(connection, stored, "marco@nge.fr", {}, root)
         connection.rollback()
-        depot.discard_unreferenced(connection, root, stored["empreinte_sha256"])
+        depot.discard_unreferenced(connection, root, stored["empreinte_sha256"], stored["temporaire"])
         left = connection.execute(
             "SELECT count(*) FROM referentiel.revision_documentaire WHERE empreinte_sha256 = %s",
             (stored["empreinte_sha256"],),
         ).fetchone()[0]
     assert left == 0
-    assert not (root / "referentiel" / "ftp" / "incoming" / f"{stored['empreinte_sha256']}.part").exists()
+    incoming = root / "referentiel" / "ftp" / "incoming"
+    assert not (incoming / f"{stored['empreinte_sha256']}.part").exists()
+    assert not (incoming / stored["temporaire"]).exists()
+
+
+def test_each_deposit_keeps_a_private_file_until_the_lock(root):
+    content = _pdf(b"prive")
+    first = depot.spool(root, io.BytesIO(content), "un.pdf")
+    second = depot.spool(root, io.BytesIO(content), "deux.pdf")
+    digest = first["empreinte_sha256"]
+    assert first["temporaire"] != second["temporaire"]
+    assert first["temporaire"].endswith(".upload")
+    incoming = root / "referentiel" / "ftp" / "incoming"
+    assert (incoming / first["temporaire"]).is_file()
+    assert (incoming / second["temporaire"]).is_file()
+    assert not (incoming / f"{digest}.part").exists()
+
+
+def test_discard_does_not_delete_a_part_owned_by_another_attempt(database_url, root):
+    content = _pdf(b"proprietaire")
+    first = depot.spool(root, io.BytesIO(content), "un.pdf")
+    second = depot.spool(root, io.BytesIO(content), "deux.pdf")
+    depot.claim_part(root, first["empreinte_sha256"], first["temporaire"])
+    owner = root / "referentiel" / "ftp" / "incoming" / f"{first['empreinte_sha256']}.owner"
+    owner.write_text(Path(second["temporaire"]).stem, encoding="ascii")
+    with psycopg.connect(_native(database_url)) as connection:
+        depot.discard_unreferenced(connection, root, first["empreinte_sha256"], first["temporaire"])
+    part = root / "referentiel" / "ftp" / "incoming" / f"{first['empreinte_sha256']}.part"
+    assert part.is_file()
+    with psycopg.connect(_native(database_url)) as connection:
+        depot.discard_unreferenced(connection, root, second["empreinte_sha256"], second["temporaire"])
+    assert not part.exists()
 
 
 def test_physical_write_failure_keeps_the_part_for_repair(database_url, root, monkeypatch):
