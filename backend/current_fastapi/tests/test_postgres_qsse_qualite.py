@@ -408,7 +408,7 @@ def test_fastapi_writes_roll_back(monkeypatch, tmp_path):
             )
             assert status == 201, raw
             equipment_id = created["uid"]
-            status, operation, raw = _http(
+            status, refused, raw = _http(
                 "POST", f"/api/qualite/equipment/{equipment_id}/metrology", headers=headers,
                 body=json.dumps({
                     "control_type": "Vérification", "status": "Valide",
@@ -416,7 +416,17 @@ def test_fastapi_writes_roll_back(monkeypatch, tmp_path):
                 }).encode(),
                 content_type="application/json",
             )
-            assert status == 201, raw
+            assert status == 400, raw
+            assert "document" in json.dumps(refused).lower() or "document" in raw.lower()
+            created_operation = MetrologyRepository().create(MetrologyCreateSchema(
+                equipment_id=equipment_id,
+                control_type="Vérification",
+                status="Valide",
+                performed_on="2026-11-11",
+                valid_until="2027-11-11",
+                reference="ZZ-HTTP",
+            ))
+            operation = {"uid": created_operation.uid}
             boundary = "----ralabbeta"
             payload = (
                 f"--{boundary}\r\n"
