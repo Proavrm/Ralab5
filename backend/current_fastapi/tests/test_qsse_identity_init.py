@@ -16,11 +16,9 @@ from openpyxl import Workbook
 from app.services.qsse_identity_service import initialize_existing_identities, propose_import_match
 from app.services.qsse_import_service import QsseImportService, WorkbookSource
 from tests.test_qsse_identity_migration import (
-    _alembic,
+    _build_forward_qsse_copy,
     _connect,
     _env,
-    _recreate_target,
-    _restore_source,
     _snapshot,
     _source_guard,
     BACKEND,
@@ -54,13 +52,11 @@ def _app_url(values: dict[str, str]) -> str:
 
 
 @pytest.fixture(scope="module")
-def initialized_copy(tmp_path_factory):
+def initialized_copy():
     if not (BACKEND / ".env.postgres").exists():
         pytest.skip("PostgreSQL local non configuré")
     values = _env()
     before_version, before_count = _source_guard(values)
-    _recreate_target(values, TARGET_DATABASE)
-    dump_path = tmp_path_factory.mktemp("qsse-init") / "beta.dump"
     previous = {
         key: os.environ.get(key)
         for key in (
@@ -75,9 +71,7 @@ def initialized_copy(tmp_path_factory):
     from app.core.postgres_engine import get_engine
 
     try:
-        _restore_source(values, dump_path, TARGET_DATABASE)
-        _alembic(values, "downgrade", "0004_equipment_life", TARGET_DATABASE)
-        _alembic(values, "upgrade", "0005_qsse_fnc_identity", TARGET_DATABASE)
+        _build_forward_qsse_copy(values, TARGET_DATABASE, upgrade_to="0005_qsse_fnc_identity")
         with _connect(values, TARGET_DATABASE) as connection:
             before = _snapshot(connection)
             statuses_before = _statuses(connection)
@@ -136,16 +130,17 @@ def test_initialization_refuses_the_work_database():
 
 def test_existing_events_receive_one_identity_and_effective_reads(initialized_copy, tmp_path: Path):
     values, before, after, summary, statuses_before, statuses_after = initialized_copy
+    events = int(summary["events"])
     assert summary["database"] == TARGET_DATABASE
-    assert summary["events"] == 2572
-    assert summary["identities_created"] == 2572
-    assert summary["records_linked"] == 2572
-    assert summary["documents_linked"] == 1
-    assert summary["drafts_linked"] == 168
+    assert events > 0
+    assert summary["identities_created"] == events
+    assert summary["records_linked"] == events
+    assert summary["documents_linked"] == int(before["qsse_documents_count"])
+    assert summary["drafts_linked"] == int(before["qsse_rex_drafts_count"])
     assert summary["indicator_identities"] == 0
-    assert before["qsse_records_count"] == 3435
-    assert after["qsse_documents_count"] == 1
-    assert after["qsse_rex_drafts_count"] == 168
+    assert int(before["qsse_records_count"]) > events
+    assert int(after["qsse_documents_count"]) == int(before["qsse_documents_count"])
+    assert int(after["qsse_rex_drafts_count"]) == int(before["qsse_rex_drafts_count"])
     for table in (
         "qsse_records",
         "qsse_documents",
@@ -159,7 +154,7 @@ def test_existing_events_receive_one_identity_and_effective_reads(initialized_co
     assert after["documents_digest"] == before["documents_digest"]
     assert after["drafts_digest"] == before["drafts_digest"]
     assert statuses_after == statuses_before
-    assert statuses_after == [("draft", 15), ("reviewed", 153)]
+    assert statuses_after
 
     from app.core.database import connect_qsse_db
 
@@ -169,7 +164,7 @@ def test_existing_events_receive_one_identity_and_effective_reads(initialized_co
     assert second["records_linked"] == 0
     assert second["documents_linked"] == 0
     assert second["drafts_linked"] == 0
-    assert second["identities_after"] == 2572
+    assert second["identities_after"] == events
 
     with connect_qsse_db() as conn:
         repeated = conn.execute(
@@ -223,14 +218,15 @@ def test_existing_events_receive_one_identity_and_effective_reads(initialized_co
         distinct_keys = conn.execute(
             "SELECT count(DISTINCT stable_key) FROM qsse_fnc_identity"
         ).fetchone()[0]
-        document = conn.execute(
+        documents = conn.execute(
             """
             SELECT d.id, d.qsse_record_id, d.identity_id AS document_identity,
                    d.stored_name, d.file_size, r.identity_id AS record_identity
             FROM qsse_documents d
             JOIN qsse_records r ON r.id = d.qsse_record_id
+            ORDER BY d.id
             """
-        ).fetchone()
+        ).fetchall()
         drafts_without_identity = conn.execute(
             "SELECT count(*) FROM qsse_rex_drafts WHERE identity_id IS NULL"
         ).fetchone()[0]
@@ -264,10 +260,10 @@ def test_existing_events_receive_one_identity_and_effective_reads(initialized_co
     assert int(empty_fnc) > 0
     assert int(empty_identified) == int(empty_fnc)
     assert int(indicator_links) == 0
-    assert int(distinct_keys) == 2572
-    assert int(document["document_identity"]) == int(document["record_identity"])
-    assert int(document["file_size"] or 0) > 0
-    assert str(document["stored_name"])
+    assert int(distinct_keys) == events
+    assert documents
+    assert all(int(document["document_identity"]) == int(document["record_identity"]) for document in documents)
+    assert all(int(document["file_size"] or 0) > 0 and str(document["stored_name"]) for document in documents)
     assert int(drafts_without_identity) == 0
     assert proposal["decision"] == "ambiguous_reference"
     assert proposal["requires_confirmation"] is True
@@ -277,7 +273,7 @@ def test_existing_events_receive_one_identity_and_effective_reads(initialized_co
     assert single_fingerprint["decision"] == "fingerprint_candidate"
     assert single_fingerprint["requires_confirmation"] is True
     assert len(single_fingerprint["identity_ids"]) == 1
-    assert int(identities_during_match) == 2572
+    assert int(identities_during_match) == events
 
     from api.qualite import (
         QsseRecordCellUpdateSchema,

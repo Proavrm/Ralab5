@@ -19,11 +19,9 @@ from app.services.qsse_rex_case_service import (
     update_case,
 )
 from tests.test_qsse_identity_migration import (
-    _alembic,
+    _build_forward_qsse_copy,
     _connect,
     _env,
-    _recreate_target,
-    _restore_source,
     _source_guard,
     BACKEND,
     SOURCE_DATABASE,
@@ -50,13 +48,11 @@ def _drafts(connection):
 
 
 @pytest.fixture(scope="module")
-def rex_copy(tmp_path_factory):
+def rex_copy():
     if not (BACKEND / ".env.postgres").exists():
         pytest.skip("PostgreSQL local non configuré")
     values = _env()
     before_version, before_count = _source_guard(values)
-    _recreate_target(values, TARGET_DATABASE)
-    dump_path = tmp_path_factory.mktemp("qsse-rex") / "beta.dump"
     previous = {
         key: os.environ.get(key)
         for key in (
@@ -71,9 +67,7 @@ def rex_copy(tmp_path_factory):
     from app.core.postgres_engine import get_engine
 
     try:
-        _restore_source(values, dump_path, TARGET_DATABASE)
-        _alembic(values, "downgrade", "0004_equipment_life", TARGET_DATABASE)
-        _alembic(values, "upgrade", "0008_qsse_statistical_year", TARGET_DATABASE)
+        _build_forward_qsse_copy(values, TARGET_DATABASE, upgrade_to="0008_qsse_statistical_year")
         os.environ["RALAB_DB_ENGINE"] = "postgres"
         os.environ["RALAB_DB_PURPOSE"] = "test"
         os.environ["RALAB_TEST_DATABASE_URL"] = _app_url(values)

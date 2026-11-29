@@ -202,6 +202,77 @@ def _alembic(values: dict[str, str], command: str, revision: str, database: str 
         raise RuntimeError(((completed.stdout or "") + (completed.stderr or ""))[-4000:])
 
 
+def _qsse_columns(connection, table: str) -> list[str]:
+    return [
+        str(row[0])
+        for row in connection.execute(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'qsse' AND table_name = %s
+            ORDER BY ordinal_position
+            """,
+            (table,),
+        ).fetchall()
+    ]
+
+
+def _copy_qsse_business_tables(values: dict[str, str], database: str) -> None:
+    """Copie les lignes QSSE antérieures à l'identité, sans écrire dans ralab5_beta."""
+    database = _checked_database(database)
+    with _connect(values, SOURCE_DATABASE) as source, _connect(values, database) as target:
+        if source.execute("SELECT current_database()").fetchone()[0] != SOURCE_DATABASE:
+            raise RuntimeError("Lecture QSSE hors de la base de travail.")
+        if target.execute("SELECT current_database()").fetchone()[0] != database:
+            raise RuntimeError("Copie QSSE hors de la base jetable.")
+        source.execute("SET default_transaction_read_only = on")
+        target.execute("SET session_replication_role = replica")
+        try:
+            ordered = ["qsse_import_runs", *[table for table in BUSINESS_TABLES if table != "qsse_import_runs"]]
+            _copy_qsse_tables(source, target, ordered)
+        finally:
+            target.execute("SET session_replication_role = origin")
+
+
+def _copy_qsse_tables(source, target, tables: list[str]) -> None:
+    for table in tables:
+        available = set(_qsse_columns(source, table))
+        columns = [name for name in _qsse_columns(target, table) if name in available]
+        if not columns:
+            raise RuntimeError(f"Colonnes QSSE absentes pour {table}.")
+        quoted = ", ".join(f'"{name}"' for name in columns)
+        select_sql = f"COPY (SELECT {quoted} FROM qsse.{table} ORDER BY id) TO STDOUT (FORMAT BINARY)"
+        insert_sql = f"COPY qsse.{table} ({quoted}) FROM STDIN (FORMAT BINARY)"
+        with source.cursor() as reader, target.cursor() as writer:
+            with reader.copy(select_sql) as outgoing, writer.copy(insert_sql) as incoming:
+                for chunk in outgoing:
+                    incoming.write(chunk)
+        sequence = target.execute(
+            "SELECT pg_get_serial_sequence(%s, 'id')",
+            (f"qsse.{table}",),
+        ).fetchone()[0]
+        if sequence:
+            target.execute(
+                f"SELECT setval(%s, COALESCE((SELECT MAX(id) FROM qsse.{table}), 1), true)",
+                (sequence,),
+            )
+
+
+def _build_forward_qsse_copy(values: dict[str, str], database: str, *, upgrade_to: str) -> None:
+    """Crée une base jetable et la migre vers l'avant jusqu'à la révision demandée."""
+    database = _checked_database(database)
+    _recreate_target(values, database)
+    _alembic(values, "upgrade", "0004_equipment_life", database)
+    _copy_qsse_business_tables(values, database)
+    if upgrade_to != "0004_equipment_life":
+        _alembic(values, "upgrade", upgrade_to, database)
+    with _connect(values, database) as connection:
+        version = str(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0])
+        copied = int(connection.execute("SELECT count(*) FROM qsse.qsse_records").fetchone()[0])
+    if version != upgrade_to or copied == 0:
+        raise RuntimeError(f"Copie QSSE inutilisable: version={version}, lignes={copied}.")
+
+
 def _source_guard(values: dict[str, str]) -> tuple[str, int]:
     with _connect(values, SOURCE_DATABASE) as connection:
         version = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
@@ -210,16 +281,13 @@ def _source_guard(values: dict[str, str]) -> tuple[str, int]:
 
 
 @pytest.fixture(scope="module")
-def migrated_copy(tmp_path_factory):
+def migrated_copy():
     if not (BACKEND / ".env.postgres").exists():
         pytest.skip("PostgreSQL local non configuré")
     values = _env()
     before_version, before_count = _source_guard(values)
-    _recreate_target(values)
-    dump_path = tmp_path_factory.mktemp("qsse0005") / "beta.dump"
     try:
-        _restore_source(values, dump_path)
-        _alembic(values, "downgrade", "0004_equipment_life")
+        _build_forward_qsse_copy(values, TARGET_DATABASE, upgrade_to="0004_equipment_life")
         with _connect(values, TARGET_DATABASE) as connection:
             before = _snapshot(connection)
         _alembic(values, "upgrade", "0005_qsse_fnc_identity")
