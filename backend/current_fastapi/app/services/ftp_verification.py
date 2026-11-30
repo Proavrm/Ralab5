@@ -1,0 +1,685 @@
+"""Vérification humaine et publication explicite d'une extraction FTP.
+
+Ouvrir une extraction ne publie rien. Une correspondance proposée reste
+à l'état proposé. Une information absente peut rester absente.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+
+from app.services.ftp_catalogue_store import add_parameter, add_synonym, proposals_for
+from app.services.ftp_document_depot import FtpDocumentError
+from app.services.ftp_extraction import list_extractions
+
+LC2_CODES = {"lc2", "lc²", "lc2 nge"}
+
+
+def _execute(connection, sql: str, params=None):
+    if hasattr(connection, "exec_driver_sql"):
+        return connection.exec_driver_sql(sql, params or ())
+    return connection.execute(sql, params or ())
+
+
+def _one(connection, sql: str, params=None):
+    row = _execute(connection, sql, params).fetchone()
+    return None if row is None else row[0]
+
+
+def _rollback(connection) -> None:
+    if hasattr(connection, "rollback"):
+        connection.rollback()
+
+
+def _is_lc2(name: str) -> bool:
+    folded = str(name or "").strip().casefold().replace(" ", "")
+    return folded in LC2_CODES or "lc²" in str(name or "").casefold() or folded in {"lc2", "lc²"}
+
+
+def _sections(interpretation: dict) -> dict:
+    products = interpretation.get("produits") or []
+    results = []
+    for index, item in enumerate(interpretation.get("resultats") or []):
+        known = item.get("resolution") == "connu" and item.get("parametre_code")
+        results.append({
+            "cle": f"resultats[{index}]",
+            "original": item,
+            "corrige": {},
+            "resolution": "connu" if known else "attente",
+            "parametre_code": item.get("parametre_code") or "",
+            "propositions": [] if known else proposals_for(item.get("libelle") or item.get("parametre_code")),
+            "motif": "",
+            "auteur": "",
+            "corrige_le": "",
+        })
+    series = []
+    for index, item in enumerate(interpretation.get("series") or []):
+        points = []
+        for point_index, point in enumerate(item.get("points") or []):
+            known = point.get("resolution") == "connu" and point.get("parametre_code")
+            points.append({
+                "cle": f"series[{index}].points[{point_index}]",
+                "original": point,
+                "corrige": {},
+                "resolution": "connu" if known else "attente",
+                "parametre_code": point.get("parametre_code") or "",
+                "propositions": [] if known else proposals_for(point.get("libelle") or ""),
+                "motif": "",
+            })
+        series.append({"cle": f"series[{index}]", "original": item, "points": points, "resolution": "connu"})
+    actors = []
+    for product in products:
+        for role, key in (("fabricant", "fabricant"), ("fournisseur", "fournisseur")):
+            if product.get(key):
+                actors.append({"role": role, "nom": product[key], "action": "attente", "organisation_id": None})
+        for site in product.get("sites") or []:
+            actors.append({"role": "site", "nom": site, "action": "attente", "organisation_id": None, "site_id": None})
+    for name in interpretation.get("organisations_emettrices") or []:
+        actors.append({"role": "emetteur", "nom": name, "action": "attente", "organisation_id": None})
+    for lab in interpretation.get("laboratoires_essais") or []:
+        actors.append({"role": "laboratoire_essais", "nom": lab.get("nom") or "", "action": "attente", "laboratoire_id": None, "externe": None})
+    family_names = [product.get("famille_code") or "" for product in products]
+    extracted = next((item for item in family_names if item), "")
+    return {
+        "identification": {
+            "designation": products[0]["designation"] if products else "",
+            "reference": products[0].get("reference") if products else "",
+        },
+        "famille": {
+            "extrait": extracted,
+            "famille_code": "",
+            "categorie_code": "",
+            "statut": "attente",
+            "propositions": proposals_for(extracted),
+        },
+        "produit": {"action": "", "produit_id": None, "nom": products[0]["designation"] if products else "", "origine_recyclee": False},
+        "acteurs": actors,
+        "formulations": [
+            formulation
+            for product in products
+            for formulation in product.get("formulations") or []
+        ],
+        "domaines_emploi": [domain for product in products for domain in product.get("domaines_emploi") or []],
+        "resultats": results,
+        "series": series,
+        "contradictions": interpretation.get("contradictions") or [],
+        "avertissements": interpretation.get("avertissements") or [],
+        "auteurs": interpretation.get("auteurs") or [],
+        "produits": products,
+    }
+
+
+def open_verification(connection, revision_id: int, extraction_id: int | None = None) -> dict:
+    extractions = list_extractions(connection, revision_id)
+    if not extractions:
+        raise FtpDocumentError("Aucune extraction enregistrée pour cette révision.")
+    selected = None
+    if extraction_id is not None:
+        selected = next((item for item in extractions if item["extraction_id"] == int(extraction_id)), None)
+        if selected is None:
+            raise FtpDocumentError("Extraction introuvable.")
+    else:
+        selected = extractions[-1]
+    draft = _execute(
+        connection,
+        """
+        SELECT auteur, enregistre_le, contenu
+        FROM referentiel.verification_brouillon
+        WHERE extraction_id = %s
+        """,
+        (int(selected["extraction_id"]),),
+    ).fetchone()
+    contenu = draft[2] if draft else _sections(selected.get("interpretation") or {})
+    if isinstance(contenu, str):
+        contenu = json.loads(contenu)
+    return {
+        "revision_id": int(revision_id),
+        "extraction": selected,
+        "extractions": [
+            {"id": item["extraction_id"], "statut": item["statut"], "importe_le": item["importe_le"]}
+            for item in extractions
+        ],
+        "brouillon": None if draft is None else {
+            "auteur": draft[0],
+            "enregistre_le": draft[1].isoformat() if draft[1] is not None else "",
+        },
+        "contenu": contenu,
+        "publie": False,
+    }
+
+
+def save_draft(connection, revision_id: int, extraction_id: int, auteur: str, contenu: dict) -> dict:
+    author = str(auteur or "").strip()
+    if not author:
+        raise FtpDocumentError("Auteur de la correction absent.")
+    if not isinstance(contenu, dict):
+        raise FtpDocumentError("Le brouillon doit être un objet.")
+    exists = _one(
+        connection,
+        "SELECT id FROM referentiel.extraction WHERE id = %s AND revision_id = %s",
+        (int(extraction_id), int(revision_id)),
+    )
+    if exists is None:
+        raise FtpDocumentError("Extraction introuvable.")
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.verification_brouillon (extraction_id, revision_id, auteur, contenu)
+        VALUES (%s, %s, %s, %s::jsonb)
+        ON CONFLICT (extraction_id) DO UPDATE
+        SET auteur = EXCLUDED.auteur,
+            enregistre_le = now(),
+            contenu = EXCLUDED.contenu
+        """,
+        (int(extraction_id), int(revision_id), author, json.dumps(contenu, ensure_ascii=False)),
+    )
+    connection.commit()
+    return open_verification(connection, revision_id, extraction_id)
+
+
+def _merged(item: dict) -> dict:
+    value = dict(item.get("original") or {})
+    value.update(item.get("corrige") or {})
+    return value
+
+
+def _require_ready(item: dict, label: str) -> None:
+    resolution = item.get("resolution") or "attente"
+    if resolution == "attente":
+        raise FtpDocumentError(f"{label} est encore en attente.")
+    if resolution == "ecarte" and not str(item.get("motif") or "").strip():
+        raise FtpDocumentError(f"{label} écarté sans motif.")
+    if resolution == "cree" and not isinstance(item.get("nouveau_parametre"), dict):
+        raise FtpDocumentError(f"{label} n'a pas de paramètre à créer.")
+    if resolution in {"connu", "associe", "synonyme"} and not str(item.get("parametre_code") or "").strip():
+        raise FtpDocumentError(f"{label} n'est pas associé à un paramètre.")
+
+
+def _parameter_id(connection, item: dict, auteur: str) -> int | None:
+    resolution = item.get("resolution")
+    if resolution == "ecarte":
+        code = str(item.get("parametre_code") or "").strip()
+        if not code:
+            return None
+    elif resolution == "cree":
+        created = add_parameter(connection, item["nouveau_parametre"])
+        code = created["code"]
+        item["parametre_code"] = code
+    elif resolution == "synonyme":
+        code = str(item["parametre_code"]).strip()
+        synonym = item.get("synonyme") or {}
+        add_synonym(
+            connection,
+            code,
+            synonym.get("libelle") or _merged(item).get("libelle") or "",
+            synonym.get("famille") or "",
+            synonym.get("categorie") or "",
+            synonym.get("methode") or _merged(item).get("methode") or "",
+        )
+    else:
+        code = str(item.get("parametre_code") or "").strip()
+    if not code:
+        return None
+    found = _one(connection, "SELECT id FROM referentiel.parametre WHERE code = %s", (code,))
+    if found is None:
+        raise FtpDocumentError(f"Paramètre introuvable : {code}.")
+    return int(found)
+
+
+def _context(value: dict) -> str:
+    conditions = value.get("conditions") or []
+    if not conditions:
+        return ""
+    raw = json.dumps(conditions, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _insert_result(connection, version_id: int, revision_id: int, parameter_id: int, item: dict, auteur: str, serie_id=None) -> int:
+    value = _merged(item)
+    presence = value.get("presence") or "inconnue"
+    kind = value.get("type_donnee") or "numerique"
+    if kind == "serie":
+        kind = "numerique"
+    operator = value.get("operateur")
+    if presence != "connue":
+        operator = None
+    status = "ecartee" if item.get("resolution") == "ecarte" else "verifiee"
+    now = datetime.now(timezone.utc)
+    row = _execute(
+        connection,
+        """
+        INSERT INTO referentiel.resultat (
+            version_id, parametre_id, revision_id, serie_id, nature_valeur, type_donnee,
+            operateur, presence, statut, valeur_numerique, valeur_min, valeur_max,
+            valeur_texte, valeur_bool, empreinte_contexte, parametre_code_fige,
+            parametre_libelle_fige, unite_symbole_fige, methode_figee, norme_figee,
+            validee_par, date_validation
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            version_id, parameter_id, revision_id, serie_id,
+            value.get("nature") or "information",
+            kind,
+            operator,
+            presence,
+            status,
+            value.get("valeur") if presence == "connue" and kind == "numerique" else None,
+            value.get("valeur_min") if presence == "connue" and kind == "intervalle" else None,
+            value.get("valeur_max") if presence == "connue" and kind == "intervalle" else None,
+            value.get("valeur_texte") if presence == "connue" and kind in {"texte", "classification"} else None,
+            value.get("valeur_bool") if presence == "connue" and kind == "booleen" else None,
+            _context(value),
+            str(item.get("parametre_code") or value.get("parametre_code") or ""),
+            str(value.get("libelle") or item.get("parametre_code") or ""),
+            str(value.get("unite_originale") or ""),
+            str(value.get("methode") or ""),
+            str(value.get("norme") or ""),
+            auteur,
+            now,
+        ),
+    ).fetchone()
+    result_id = int(row[0])
+    for condition in value.get("conditions") or []:
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.resultat_condition
+                (resultat_id, code_fige, libelle_fige, valeur_texte)
+            VALUES (%s, %s, %s, %s)
+            """,
+            (result_id, str(condition.get("libelle") or "condition"), str(condition.get("libelle") or ""), str(condition.get("valeur") or "")),
+        )
+    return result_id
+
+
+def _organisation(connection, actor: dict) -> int | None:
+    name = str(actor.get("nom") or "").strip()
+    if not name:
+        return None
+    action = actor.get("action") or "attente"
+    if action == "attente":
+        raise FtpDocumentError(f"L'organisation {name} est encore en attente.")
+    found = _execute(
+        connection,
+        "SELECT id FROM referentiel.organisation WHERE lower(nom) = lower(%s)",
+        (name,),
+    ).fetchone()
+    if found is None and action != "creer":
+        raise FtpDocumentError(f"Organisation introuvable : {name}.")
+    if found is None:
+        found = _execute(
+            connection,
+            "INSERT INTO referentiel.organisation (nom) VALUES (%s) RETURNING id",
+            (name,),
+        ).fetchone()
+    organisation_id = int(found[0])
+    role = actor.get("role")
+    if role in {"fabricant", "fournisseur", "producteur", "distributeur"}:
+        stored = "producteur" if role == "fabricant" else role
+        if stored == "fabricant":
+            stored = "fabricant"
+        if role == "fabricant":
+            stored = "fabricant"
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.organisation_role (organisation_id, role)
+            VALUES (%s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            (organisation_id, "fabricant" if role == "fabricant" else stored),
+        )
+    return organisation_id
+
+
+def _laboratory(connection, actor: dict) -> tuple[int | None, int | None]:
+    name = str(actor.get("nom") or "").strip()
+    if not name:
+        return None, None
+    if (actor.get("action") or "attente") == "attente":
+        raise FtpDocumentError(f"Le laboratoire {name} est encore en attente.")
+    if _is_lc2(name):
+        row = _execute(
+            connection,
+            """
+            SELECT id FROM core.laboratoires
+            WHERE lower(replace(code, '²', '2')) = 'lc2'
+               OR lower(replace(nom, '²', '2')) = 'lc2'
+            ORDER BY id
+            LIMIT 1
+            """,
+        ).fetchone()
+        if row is None:
+            raise FtpDocumentError("Le LC² reste à intégrer dans core.laboratoires. Aucune identité temporaire n'est créée.")
+        return int(row[0]), None
+    internal = _execute(
+        connection,
+        "SELECT id FROM core.laboratoires WHERE lower(nom) = lower(%s) OR lower(code) = lower(%s)",
+        (name, name),
+    ).fetchone()
+    if internal is not None:
+        return int(internal[0]), None
+    if actor.get("action") != "creer":
+        raise FtpDocumentError(f"Laboratoire introuvable : {name}.")
+    created = _execute(
+        connection,
+        "INSERT INTO referentiel.laboratoire_externe (nom) VALUES (%s) RETURNING id",
+        (name,),
+    ).fetchone()
+    return None, int(created[0])
+
+
+def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> dict:
+    author = str(auteur or "").strip()
+    if not author:
+        raise FtpDocumentError("Auteur de la publication absent.")
+    opened = open_verification(connection, revision_id, extraction_id)
+    if opened["brouillon"] is None:
+        raise FtpDocumentError("Aucun brouillon de vérification.")
+    contenu = opened["contenu"]
+    family = contenu.get("famille") or {}
+    if family.get("statut") != "valide" or not family.get("categorie_code") or not family.get("famille_code"):
+        raise FtpDocumentError("La famille et la catégorie doivent être validées avant publication.")
+    product_choice = contenu.get("produit") or {}
+    if product_choice.get("action") not in {"creer", "rattacher"}:
+        raise FtpDocumentError("Le produit doit être créé ou rattaché explicitement.")
+    for item in contenu.get("resultats") or []:
+        _require_ready(item, item.get("cle") or "Résultat")
+    for series in contenu.get("series") or []:
+        for point in series.get("points") or []:
+            _require_ready(point, point.get("cle") or "Point de série")
+    try:
+        category_id = _one(
+            connection,
+            """
+            SELECT c.id
+            FROM referentiel.categorie c
+            JOIN referentiel.famille f ON f.id = c.famille_id
+            WHERE f.code = %s AND c.code = %s
+            """,
+            (family["famille_code"], family["categorie_code"]),
+        )
+        if category_id is None:
+            raise FtpDocumentError("Catégorie introuvable.")
+        if product_choice["action"] == "rattacher":
+            product_id = int(product_choice.get("produit_id") or 0)
+            if _one(connection, "SELECT id FROM referentiel.produit WHERE id = %s", (product_id,)) is None:
+                raise FtpDocumentError("Produit introuvable.")
+        else:
+            name = str(product_choice.get("nom") or contenu.get("identification", {}).get("designation") or "").strip()
+            if not name:
+                raise FtpDocumentError("Nom de produit absent.")
+            product_id = int(_execute(
+                connection,
+                """
+                INSERT INTO referentiel.produit (categorie_id, nom, origine_recyclee)
+                VALUES (%s, %s, %s)
+                RETURNING id
+                """,
+                (category_id, name, bool(product_choice.get("origine_recyclee"))),
+            ).fetchone()[0])
+        formulation_id = None
+        formulations = contenu.get("formulations") or []
+        if formulations:
+            label = str(formulations[0].get("designation") or "").strip()
+            if label:
+                created = _execute(
+                    connection,
+                    """
+                    INSERT INTO referentiel.formulation (produit_id, nom)
+                    VALUES (%s, %s)
+                    ON CONFLICT (produit_id, nom) DO NOTHING
+                    RETURNING id
+                    """,
+                    (product_id, label),
+                ).fetchone()
+                formulation_id = int(created[0]) if created else int(_one(
+                    connection,
+                    "SELECT id FROM referentiel.formulation WHERE produit_id = %s AND nom = %s",
+                    (product_id, label),
+                ))
+        for actor in contenu.get("acteurs") or []:
+            if not str(actor.get("nom") or "").strip():
+                continue
+            if actor.get("action") == "ecarter":
+                continue
+            if actor.get("role") in {"laboratoire_essais", "laboratoire_formulateur"}:
+                internal, external = _laboratory(connection, actor)
+                if actor.get("role") == "laboratoire_essais":
+                    _execute(
+                        connection,
+                        """
+                        INSERT INTO referentiel.laboratoire_intervention
+                            (portee, revision_id, laboratoire_id, laboratoire_externe_id)
+                        VALUES ('document', %s, %s, %s)
+                        """,
+                        (int(revision_id), internal, external),
+                    )
+                actor["_interne"] = internal
+                actor["_externe"] = external
+            elif actor.get("role") == "site":
+                organisation_id = _organisation(connection, {**actor, "role": "fabricant"})
+                site_id = _one(
+                    connection,
+                    "SELECT id FROM referentiel.site WHERE organisation_id = %s AND lower(nom) = lower(%s)",
+                    (organisation_id, actor["nom"]),
+                )
+                if site_id is None and actor.get("action") == "creer":
+                    site_id = int(_execute(
+                        connection,
+                        "INSERT INTO referentiel.site (organisation_id, nom) VALUES (%s, %s) RETURNING id",
+                        (organisation_id, actor["nom"]),
+                    ).fetchone()[0])
+                if site_id is None:
+                    raise FtpDocumentError(f"Site introuvable : {actor['nom']}.")
+                _execute(
+                    connection,
+                    """
+                    INSERT INTO referentiel.produit_site (produit_id, site_id)
+                    VALUES (%s, %s)
+                    ON CONFLICT DO NOTHING
+                    """,
+                    (product_id, site_id),
+                )
+            else:
+                organisation_id = _organisation(connection, actor)
+                if actor.get("role") in {"fabricant", "fournisseur"}:
+                    role = "fabricant" if actor["role"] == "fabricant" else "fournisseur"
+                    _execute(
+                        connection,
+                        """
+                        INSERT INTO referentiel.produit_organisation (produit_id, organisation_id, role)
+                        VALUES (%s, %s, %s)
+                        ON CONFLICT DO NOTHING
+                        """,
+                        (product_id, organisation_id, role),
+                    )
+        numero = int(_one(
+            connection,
+            "SELECT COALESCE(MAX(numero), 0) + 1 FROM referentiel.version_technique WHERE produit_id = %s",
+            (product_id,),
+        ))
+        version_id = int(_execute(
+            connection,
+            """
+            INSERT INTO referentiel.version_technique (produit_id, formulation_id, numero, statut)
+            VALUES (%s, %s, %s, 'brouillon')
+            RETURNING id
+            """,
+            (product_id, formulation_id, numero),
+        ).fetchone()[0])
+        now = datetime.now(timezone.utc)
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.version_validateur (version_id, personne_email, valide_le)
+            VALUES (%s, %s, %s)
+            """,
+            (version_id, author, now),
+        )
+        for item in contenu.get("resultats") or []:
+            parameter_id = _parameter_id(connection, item, author)
+            if parameter_id is None:
+                continue
+            _insert_result(connection, version_id, int(revision_id), parameter_id, item, author)
+        for series_item in contenu.get("series") or []:
+            original = series_item.get("original") or {}
+            serie_id = int(_execute(
+                connection,
+                """
+                INSERT INTO referentiel.serie (version_id, famille_serie, libelle, methode_figee, norme_figee)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    version_id,
+                    original.get("famille_serie") or "autre",
+                    original.get("libelle") or "",
+                    original.get("methode") or "",
+                    original.get("norme") or "",
+                ),
+            ).fetchone()[0])
+            axes = {}
+            for order, axis in enumerate(original.get("axes") or [], start=1):
+                axis_id = int(_execute(
+                    connection,
+                    """
+                    INSERT INTO referentiel.serie_axe (serie_id, ordre, nom, unite_symbole_fige)
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (serie_id, order, axis.get("nom") or f"axe{order}", axis.get("unite") or ""),
+                ).fetchone()[0])
+                axes[axis.get("nom")] = axis_id
+            for point in series_item.get("points") or []:
+                parameter_id = _parameter_id(connection, point, author)
+                if parameter_id is None:
+                    continue
+                result_id = _insert_result(connection, version_id, int(revision_id), parameter_id, point, author, serie_id)
+                for name, coordinate in (_merged(point).get("coordonnees") or {}).items():
+                    if name not in axes:
+                        continue
+                    numeric = coordinate if isinstance(coordinate, (int, float)) else None
+                    text = None if numeric is not None else str(coordinate)
+                    _execute(
+                        connection,
+                        """
+                        INSERT INTO referentiel.resultat_coordonnee
+                            (resultat_id, axe_id, valeur_numerique, valeur_texte)
+                        VALUES (%s, %s, %s, %s)
+                        """,
+                        (result_id, axes[name], numeric, text),
+                    )
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.revision_version (revision_id, version_id)
+            VALUES (%s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            (int(revision_id), version_id),
+        )
+        _execute(
+            connection,
+            """
+            UPDATE referentiel.version_technique
+            SET statut = 'publiee', publiee_par = %s, date_publication = %s, date_validation = %s
+            WHERE id = %s
+            """,
+            (author, now, now, version_id),
+        )
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.evenement (version_id, revision_id, type_evenement, auteur, detail)
+            VALUES (%s, %s, 'publication', %s, %s)
+            """,
+            (version_id, int(revision_id), author, "Publication explicite de la vérification."),
+        )
+        connection.commit()
+    except Exception:
+        _rollback(connection)
+        raise
+    return {"produit_id": product_id, "version_id": version_id, "publie": True}
+
+
+def list_products(connection) -> list[dict]:
+    rows = _execute(
+        connection,
+        """
+        SELECT p.id, p.nom, p.statut, p.origine_recyclee, f.code, f.libelle, c.code, c.libelle,
+               v.numero, v.statut
+        FROM referentiel.produit p
+        JOIN referentiel.categorie c ON c.id = p.categorie_id
+        JOIN referentiel.famille f ON f.id = c.famille_id
+        LEFT JOIN LATERAL (
+            SELECT numero, statut
+            FROM referentiel.version_technique
+            WHERE produit_id = p.id
+            ORDER BY numero DESC
+            LIMIT 1
+        ) v ON true
+        ORDER BY p.nom
+        """,
+    ).fetchall()
+    return [
+        {
+            "id": int(row[0]),
+            "nom": row[1],
+            "statut": row[2],
+            "origine_recyclee": bool(row[3]),
+            "famille_code": row[4],
+            "famille_libelle": row[5],
+            "categorie_code": row[6],
+            "categorie_libelle": row[7],
+            "version": row[8],
+            "version_statut": row[9],
+        }
+        for row in rows
+    ]
+
+
+def list_organisations(connection) -> dict:
+    organisations = _execute(
+        connection,
+        """
+        SELECT o.id, o.nom, o.actif, COALESCE(r.role, '')
+        FROM referentiel.organisation o
+        LEFT JOIN referentiel.organisation_role r ON r.organisation_id = o.id
+        ORDER BY o.nom, r.role
+        """,
+    ).fetchall()
+    grouped: dict[int, dict] = {}
+    for row in organisations:
+        item = grouped.setdefault(int(row[0]), {"id": int(row[0]), "nom": row[1], "actif": bool(row[2]), "roles": []})
+        if row[3]:
+            item["roles"].append(row[3])
+    sites = _execute(
+        connection,
+        """
+        SELECT s.id, s.nom, o.nom
+        FROM referentiel.site s
+        JOIN referentiel.organisation o ON o.id = s.organisation_id
+        ORDER BY o.nom, s.nom
+        """,
+    ).fetchall()
+    laboratories = _execute(
+        connection,
+        """
+        SELECT id, code, nom, true FROM core.laboratoires
+        UNION ALL
+        SELECT id, COALESCE(code, ''), nom, false FROM referentiel.laboratoire_externe
+        ORDER BY 3
+        """,
+    ).fetchall()
+    return {
+        "organisations": list(grouped.values()),
+        "sites": [{"id": int(row[0]), "nom": row[1], "organisation": row[2]} for row in sites],
+        "laboratoires": [
+            {"id": int(row[0]), "code": row[1] or "", "nom": row[2], "interne": bool(row[3])}
+            for row in laboratories
+        ],
+    }

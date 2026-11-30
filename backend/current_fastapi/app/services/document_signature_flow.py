@@ -13,8 +13,16 @@ from app.services.document_signatures import (
     RESPONSIBILITIES,
     applicable_signatures,
     content_hashes,
+    missing_prior_signature,
+    official_operator_emails,
     public_signature,
+    reset_matches_proxy_identity,
     signer_in_scope,
+)
+from app.services.preview_signature_store import (
+    read_preview_pin,
+    register_preview_pin_failure,
+    store_preview_pin,
 )
 from app.services.essai_lifecycle import (
     KIND_ESSAI,
@@ -29,6 +37,7 @@ from app.services.essai_lifecycle import (
     lifecycle_status_from_row,
     list_events,
     load_subject,
+    normalize_presentation_model,
     validate_subject,
 )
 from app.services.signature_pin import (
@@ -92,10 +101,11 @@ def _signature_records(conn: Any, kind: str, subject_id: int) -> list[dict]:
 
 def attach_document_signatures(conn: Any, kind: str, subject_id: int, payload: dict) -> dict:
     hashes = content_hashes(payload)
-    grouped = applicable_signatures(_signature_records(conn, kind, subject_id), hashes)
+    records = _signature_records(conn, kind, subject_id)
     redacteur = payload.get("redacteur") if isinstance(payload.get("redacteur"), dict) else {}
     payload["document_signatures"] = {
-        "applicable": grouped,
+        "applicable": applicable_signatures(records, hashes),
+        "preview_applicable": applicable_signatures(records, hashes, preview=True),
         "redacteur": {
             "email": _clean(redacteur.get("email")).lower(),
             "display_name": _clean(redacteur.get("display_name")),
@@ -129,8 +139,15 @@ def _profile_signature(email: str, display_name: str) -> dict:
     }
 
 
-def verify_signature_pin(email: str, pin: str) -> None:
-    record = _SECURITY.read_signature_pin(email)
+def _preview_pin(actor_email: str, subject_email: str) -> bool:
+    actor = _clean(actor_email).lower()
+    subject = _clean(subject_email).lower()
+    return bool(actor and subject and actor != subject)
+
+
+def verify_signature_pin(email: str, pin: str, *, preview_actor: str = "") -> None:
+    preview = _preview_pin(preview_actor, email)
+    record = read_preview_pin(preview_actor, email) if preview else _SECURITY.read_signature_pin(email)
     digest = _row_value(record, "signature_pin_hash")
     salt = _row_value(record, "signature_pin_salt")
     if not digest or not salt:
@@ -138,11 +155,17 @@ def verify_signature_pin(email: str, pin: str) -> None:
     if lock_is_active(_row_value(record, "signature_pin_locked_until")):
         raise HTTPException(status_code=429, detail="Trop de tentatives. Réessayez plus tard.")
     if pin_matches(pin, salt, digest):
-        _SECURITY.register_signature_pin_failure(email, 0, None)
+        if preview:
+            register_preview_pin_failure(preview_actor, email, 0, None)
+        else:
+            _SECURITY.register_signature_pin_failure(email, 0, None)
         return
     failures = int(_row_value(record, "signature_pin_failed_count") or 0) + 1
     locked = lock_deadline() if failures >= PIN_MAX_FAILURES else None
-    _SECURITY.register_signature_pin_failure(email, failures, locked)
+    if preview:
+        register_preview_pin_failure(preview_actor, email, failures, locked)
+    else:
+        _SECURITY.register_signature_pin_failure(email, failures, locked)
     if locked:
         raise HTTPException(status_code=429, detail="Trop de tentatives. Réessayez plus tard.")
     raise HTTPException(status_code=403, detail="Code PIN incorrect.")
@@ -156,27 +179,38 @@ def configure_signature_pin(
     confirmation: str,
     current_pin: str = "",
     reset: bool = False,
+    preview_actor: str = "",
+    auth_mode: str = "",
+    proxy_identity: str = "",
 ) -> dict:
     if _clean(identity_email).lower() != _clean(email).lower():
         raise HTTPException(status_code=403, detail="La confirmation d'identité ne correspond pas à la session.")
     if not pin_is_acceptable(pin) or normalize_pin(pin) != normalize_pin(confirmation):
         raise HTTPException(status_code=400, detail="Le PIN doit être confirmé et contenir 4 à 8 chiffres.")
-    existing = _SECURITY.read_signature_pin(email)
+    preview = _preview_pin(preview_actor, email)
+    if reset and not preview and not reset_matches_proxy_identity(auth_mode=auth_mode, proxy_identity=proxy_identity, email=email):
+        raise HTTPException(status_code=403, detail="La réinitialisation exige que l'identité du proxy soit celle du compte.")
+    existing = read_preview_pin(preview_actor, email) if preview else _SECURITY.read_signature_pin(email)
     has_pin = bool(_row_value(existing, "signature_pin_hash"))
     if has_pin and not reset:
-        verify_signature_pin(email, current_pin)
+        verify_signature_pin(email, current_pin, preview_actor=preview_actor)
     if has_pin and reset and lock_is_active(_row_value(existing, "signature_pin_locked_until")):
         raise HTTPException(status_code=429, detail="Trop de tentatives. Réessayez plus tard.")
     salt, digest = hash_pin(pin)
-    _SECURITY.store_signature_pin(email, salt, digest, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
-    return {"ok": True, "configured": True}
+    if preview:
+        store_preview_pin(preview_actor, email, salt, digest)
+    else:
+        _SECURITY.store_signature_pin(email, salt, digest, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+    return {"ok": True, "configured": True, "preview": preview}
 
 
-def pin_status(email: str) -> dict:
-    record = _SECURITY.read_signature_pin(email)
+def pin_status(email: str, *, preview_actor: str = "") -> dict:
+    preview = _preview_pin(preview_actor, email)
+    record = read_preview_pin(preview_actor, email) if preview else _SECURITY.read_signature_pin(email)
     profile = _profile_signature(email, "")
     return {
         "configured": bool(_row_value(record, "signature_pin_hash")),
+        "preview": preview,
         "signature_display_name": profile["signature_display_name"],
         "signature_role_title": profile["signature_role_title"],
         "signature_image_data": profile["signature_image_data"],
@@ -212,6 +246,7 @@ def sign_document(
     full_control: bool,
     pin: str,
     resolved: dict,
+    preview_actor: str = "",
 ) -> dict:
     if responsibility not in RESPONSIBILITIES:
         raise HTTPException(status_code=400, detail="Responsabilité de signature inconnue.")
@@ -223,14 +258,21 @@ def sign_document(
     from app.services.essai_lifecycle import assert_lifecycle_permission
 
     assert_lifecycle_permission(resolved, kind, action)
-    verify_signature_pin(actor_email, pin)
+    preview = _preview_pin(preview_actor, actor_email)
+    verify_signature_pin(actor_email, pin, preview_actor=preview_actor)
     payload = _payload_from_row(kind, row)
-    if responsibility == "redaction":
-        expected = _clean((payload.get("redacteur") or {}).get("email") if isinstance(payload.get("redacteur"), dict) else "").lower()
-        if not expected or expected != _clean(actor_email).lower():
-            raise HTTPException(status_code=403, detail="Seul le rédacteur désigné peut signer la rédaction.")
+    redacteur_email = _clean((payload.get("redacteur") or {}).get("email") if isinstance(payload.get("redacteur"), dict) else "").lower()
+    if responsibility == "redaction" and (not redacteur_email or redacteur_email != _clean(actor_email).lower()):
+        raise HTTPException(status_code=403, detail="Seul le rédacteur désigné peut signer la rédaction.")
+    if responsibility == "realisation" and _clean(actor_email).lower() not in official_operator_emails(payload):
+        raise HTTPException(status_code=403, detail="Seul un opérateur réel identifié peut signer sa propre participation.")
     hashes = content_hashes(payload)
-    existing = applicable_signatures(_signature_records(conn, kind, subject_id), hashes).get(responsibility) or []
+    records = _signature_records(conn, kind, subject_id)
+    applicable = applicable_signatures(records, hashes, preview=preview)
+    blocked = missing_prior_signature(responsibility, applicable, redacteur_email)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
+    existing = applicable.get(responsibility) or []
     if any(_clean(item.get("email")).lower() == _clean(actor_email).lower() for item in existing):
         raise HTTPException(status_code=409, detail="Cette signature est déjà enregistrée pour le contenu actuel.")
     profile = _profile_signature(actor_email, actor_label)
@@ -242,6 +284,8 @@ def sign_document(
         "hashes": hashes,
         "declaration": DECLARATIONS[responsibility],
         "visa_kind": "visa_graphique",
+        "preview": preview,
+        "preview_actor": _clean(preview_actor).lower() if preview else "",
         **profile,
     }
     status = lifecycle_status_from_row(kind, row) or STATUS_BROUILLON
@@ -264,13 +308,25 @@ def sign_document(
     signature["event_id"] = event_id
     attach_document_signatures(conn, kind, subject_id, payload)
     _write_payload(conn, kind, row, payload)
-    if responsibility == "realisation" and kind == KIND_FEUILLE and "statut" in _table_columns(conn, "feuilles_terrain"):
+    if (
+        responsibility == "realisation"
+        and not preview
+        and kind == KIND_FEUILLE
+        and "statut" in _table_columns(conn, "feuilles_terrain")
+    ):
         conn.execute(
             "UPDATE feuilles_terrain SET statut = ? WHERE id = ? AND COALESCE(lifecycle_status, '') NOT IN ('Validé technique', 'Émis')",
             ("Terminé", int(row["id"])),
         )
-    result = {"ok": True, "responsibility": responsibility, "signature": public_signature(signature)}
-    if responsibility == "validation":
+    result = {
+        "ok": True,
+        "preview": preview,
+        "persisted": not preview,
+        "responsibility": responsibility,
+        "signature": public_signature(signature),
+        "message": "Acte de test enregistré. Il ne devient pas une signature officielle." if preview else "",
+    }
+    if responsibility == "validation" and not preview:
         validated = validate_subject(
             conn,
             kind,
@@ -282,3 +338,56 @@ def sign_document(
         result["revision_no"] = validated.get("revision_no")
         result["status"] = validated.get("status")
     return result
+
+
+def remember_presentation_model(conn: Any, kind: str, subject_id: int, model: str) -> str:
+    """Phase de comparaison : le modèle affiché ne modifie pas le contenu signé."""
+    del conn, kind, subject_id
+    chosen = normalize_presentation_model(model)
+    if chosen not in {"actuel", "concept03"}:
+        raise HTTPException(status_code=400, detail="Modèle de rapport inconnu.")
+    return chosen
+
+
+def record_preview_circuit(
+    conn: Any,
+    kind: str,
+    subject_id: int,
+    *,
+    session_email: str,
+    preview_actor: str,
+    action: str,
+    requested_status: str = "",
+) -> dict:
+    """Trace un essai de circuit sans changer le statut ni créer de révision officielle."""
+    row = load_subject(conn, kind, subject_id, for_update=True)
+    status = lifecycle_status_from_row(kind, row) or STATUS_BROUILLON
+    _insert_event(
+        conn,
+        kind=kind,
+        subject_id=int(subject_id),
+        event_type="preview_circuit",
+        from_status=status,
+        to_status=status,
+        reason="Acte de prévisualisation",
+        reason_codes=[],
+        actor_email=_clean(session_email).lower(),
+        actor_label=_clean(session_email).lower(),
+        previous_revision_id=row.get("current_immutable_revision_id"),
+        new_revision_id=None,
+        working_revision=int(row.get("working_revision") or 1),
+        details={
+            "preview": True,
+            "preview_actor": _clean(preview_actor).lower(),
+            "action": _clean(action),
+            "requested_status": _clean(requested_status),
+        },
+    )
+    return {
+        "ok": True,
+        "preview": True,
+        "persisted": False,
+        "status": status,
+        "action": _clean(action),
+        "message": "Acte de test enregistré. Le circuit officiel et les signatures officielles restent inchangés.",
+    }

@@ -1324,4 +1324,18 @@ export const ftpDocumentApi = {
     }
     return res.blob()
   },
+  products: () => api.get('/referentiel-ftp/produits'),
+  organisations: () => api.get('/referentiel-ftp/organisations'),
+  addFamily: (body) => api.post('/referentiel-ftp/familles', body),
+  addCategory: (body) => api.post('/referentiel-ftp/categories', body),
+  addParameter: (body) => api.post('/referentiel-ftp/parametres', body),
+  addSynonym: (code, body) => api.post(`/referentiel-ftp/parametres/${encodeURIComponent(code)}/synonymes`, body),
+  addUnit: (code, body) => api.post(`/referentiel-ftp/parametres/${encodeURIComponent(code)}/unites`, body),
+  deactivateParameter: (code) => api.post(`/referentiel-ftp/parametres/${encodeURIComponent(code)}/desactiver`, {}),
+  verification: (revisionId, extractionId) => {
+    const query = extractionId ? `?extraction_id=${encodeURIComponent(extractionId)}` : ''
+    return api.get(`/referentiel-ftp/revisions/${revisionId}/verification${query}`)
+  },
+  saveVerification: (revisionId, body) => api.put(`/referentiel-ftp/revisions/${revisionId}/verification`, body),
+  publishVerification: (revisionId, extractionId) => api.post(`/referentiel-ftp/revisions/${revisionId}/verification/publier`, { extraction_id: extractionId }),
 }

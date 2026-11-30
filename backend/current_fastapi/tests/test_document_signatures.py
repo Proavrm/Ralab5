@@ -8,8 +8,12 @@ from app.services.document_signatures import (
     applicable_signatures,
     content_hashes,
     invalidated_responsibilities,
+    missing_prior_signature,
+    official_operator_emails,
+    reset_matches_proxy_identity,
     signer_in_scope,
 )
+from app.services.preview_signature_store import clear_preview_pins, read_preview_pin, store_preview_pin
 from app.services.signature_pin import hash_pin, pin_is_acceptable, pin_matches
 
 
@@ -56,6 +60,75 @@ def test_later_profile_is_not_part_of_the_stored_signature():
     shown = applicable_signatures([stored], stored["hashes"])["validation"][0]
     assert shown["signature_display_name"] == "Ancien nom"
     assert shown["signature_image_data"].startswith("data:image/")
+
+
+def test_preview_signature_does_not_count_as_official():
+    hashes = content_hashes({"points_rows": [{"point": "1"}]})
+    trial = {"responsibility": "realisation", "email": "tech@nge.fr", "hashes": hashes, "preview": True}
+    official = applicable_signatures([trial], hashes)
+    assert official["realisation"] == []
+    assert applicable_signatures([trial], hashes, preview=True)["realisation"]
+
+
+def test_signature_order_requires_realisation_then_redaction():
+    assert missing_prior_signature("redaction", {"realisation": []})
+    assert not missing_prior_signature("redaction", {"realisation": [{"email": "tech@nge.fr"}]})
+    assert missing_prior_signature("validation", {"realisation": [{"email": "tech@nge.fr"}], "redaction": []}, "red@nge.fr")
+    applicable = {
+        "realisation": [{"email": "tech@nge.fr"}],
+        "redaction": [{"email": "red@nge.fr"}],
+    }
+    assert not missing_prior_signature("validation", applicable, "red@nge.fr")
+    assert missing_prior_signature("validation", applicable, "")
+
+
+def test_model_change_renews_redaction_and_keeps_realisation():
+    before = content_hashes({"presentation_model": "actuel", "points_rows": [{"point": "1"}]})
+    after = content_hashes({"presentation_model": "concept03", "points_rows": [{"point": "1"}]})
+    changed = invalidated_responsibilities(before, after)
+    assert "realisation" not in changed
+    assert changed == {"redaction", "validation"}
+
+
+def test_revision_keeps_the_model_stored_on_the_working_copy():
+    from app.services.essai_lifecycle import merge_lifecycle_payload_fields, resolved_presentation_model
+
+    assert resolved_presentation_model("", {"presentation_model": "concept03"}) == "concept03"
+    assert resolved_presentation_model("actuel", {"presentation_model": "concept03"}) == "actuel"
+    assert resolved_presentation_model("", {}) == ""
+    kept = merge_lifecycle_payload_fields({"points_rows": []}, {"presentation_model": "concept03", "points_rows": []})
+    assert kept["presentation_model"] == "concept03"
+    replaced = merge_lifecycle_payload_fields(
+        {"presentation_model": "actuel", "points_rows": []},
+        {"presentation_model": "concept03"},
+    )
+    assert replaced["presentation_model"] == "actuel"
+
+
+def test_historical_name_and_external_are_not_official_operators():
+    payload = {"meta": {"operateur_identites": [
+        {"display_name": "Sylvain LHOPITAL", "email": "", "source": "historique"},
+        {"display_name": "Entreprise X", "email": "", "source": "externe"},
+        {"display_name": "Ada", "email": "ada@nge.fr", "source": "officiel"},
+        {"display_name": "Berthe", "email": "berthe@nge.fr"},
+        {"display_name": "Doublon", "email": "ada@nge.fr", "source": "officiel"},
+    ]}}
+    assert official_operator_emails(payload) == {"ada@nge.fr", "berthe@nge.fr"}
+
+
+def test_proxy_reset_must_match_the_existing_identity():
+    assert reset_matches_proxy_identity(auth_mode="proxy", proxy_identity="ada@nge.fr", email="ada@nge.fr")
+    assert not reset_matches_proxy_identity(auth_mode="proxy", proxy_identity="autre@nge.fr", email="ada@nge.fr")
+    assert reset_matches_proxy_identity(auth_mode="passwordless", proxy_identity="", email="ada@nge.fr")
+    assert reset_matches_proxy_identity(auth_mode="access_key", proxy_identity="", email="ada@nge.fr")
+
+
+def test_preview_pin_stays_outside_the_real_account():
+    clear_preview_pins()
+    store_preview_pin("admin@nge.fr", "ada@nge.fr", "sel", "empreinte")
+    assert read_preview_pin("admin@nge.fr", "ada@nge.fr")["signature_pin_hash"] == "empreinte"
+    assert read_preview_pin("ada@nge.fr", "ada@nge.fr") is None
+    clear_preview_pins()
 
 
 def test_signature_flow_on_an_isolated_sheet(monkeypatch):

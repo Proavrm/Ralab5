@@ -165,6 +165,7 @@ LIFECYCLE_PAYLOAD_KEYS = (
     "technician_replied_at",
     "technician_replied_by",
     "validation_history",
+    "presentation_model",
 )
 
 
@@ -836,7 +837,7 @@ def _insert_revision(
     validated_at = _now()
     report_meta = {
         "status": status,
-        "template": _clean(snapshot.get("presentation_model")) or _clean((snapshot.get("payload") or {}).get("model_version") if isinstance(snapshot.get("payload"), dict) else ""),
+        "template": _clean(snapshot.get("presentation_model")) or _clean((snapshot.get("payload") or {}).get("presentation_model") if isinstance(snapshot.get("payload"), dict) else "") or _clean((snapshot.get("payload") or {}).get("model_version") if isinstance(snapshot.get("payload"), dict) else ""),
         "archived_pdf": False,
         "document_id": None,
     }
@@ -903,6 +904,11 @@ def normalize_presentation_model(value: object) -> str:
     return ""
 
 
+def resolved_presentation_model(requested: object, payload: dict | None) -> str:
+    source = payload if isinstance(payload, dict) else {}
+    return normalize_presentation_model(requested) or normalize_presentation_model(source.get("presentation_model"))
+
+
 def validate_subject(
     conn: Any,
     kind: str,
@@ -921,13 +927,19 @@ def validate_subject(
     if is_locked_status(from_status) and from_status == to_status:
         raise HTTPException(status_code=409, detail="Cet essai est déjà validé.")
     snapshot = build_snapshot(conn, kind, row)
-    model = normalize_presentation_model(presentation_model)
+    row_payload = _payload_from_row(kind, row)
+    model = resolved_presentation_model(presentation_model, row_payload)
     if model:
         context = dict(snapshot.get("context") or {})
         context["presentation_model"] = model
         snapshot["context"] = context
         snapshot["presentation_model"] = model
-    payload = _sync_payload_status(_payload_from_row(kind, row), to_status, comment=comment)
+        inner = snapshot.get("payload")
+        if isinstance(inner, dict):
+            snapshot["payload"] = {**inner, "presentation_model": model}
+    payload = _sync_payload_status(row_payload, to_status, comment=comment)
+    if model:
+        payload["presentation_model"] = model
     _append_json_history(payload, actor=actor_label, action="technical_validation", status=to_status, comment=comment, reasons=None)
     parent_id = row.get("current_immutable_revision_id")
     revision = _insert_revision(

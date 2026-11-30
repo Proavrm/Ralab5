@@ -591,9 +591,19 @@ def list_documents(connection) -> list[dict]:
 
 def list_families(connection) -> list[dict]:
     rows = connection.execute(
-        "SELECT code, libelle FROM referentiel.famille ORDER BY libelle, code"
+        """
+        SELECT f.code, f.libelle, c.code, c.libelle
+        FROM referentiel.famille f
+        LEFT JOIN referentiel.categorie c ON c.famille_id = f.id
+        ORDER BY f.libelle, c.libelle, f.code
+        """
     ).fetchall()
-    return [{"code": row[0], "libelle": row[1]} for row in rows]
+    grouped: dict[str, dict] = {}
+    for code, libelle, category_code, category_label in rows:
+        family = grouped.setdefault(code, {"code": code, "libelle": libelle, "categories": []})
+        if category_code:
+            family["categories"].append({"code": category_code, "libelle": category_label})
+    return list(grouped.values())
 
 
 def list_parameters(connection) -> list[dict]:

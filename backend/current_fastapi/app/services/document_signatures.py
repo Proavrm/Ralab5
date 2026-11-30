@@ -118,10 +118,57 @@ def public_signature(record: dict) -> dict:
     }
 
 
-def applicable_signatures(records: list[dict], hashes: dict) -> dict[str, list[dict]]:
+def official_operator_emails(payload: dict | None) -> set[str]:
+    """Opérateurs réels déjà identifiés. Un nom historique ou un externe ne devient pas un compte."""
+    source = payload if isinstance(payload, dict) else {}
+    meta = source.get("meta") if isinstance(source.get("meta"), dict) else {}
+    rows: list[Any] = []
+    for candidate in (meta.get("operateur_identites"), source.get("operateur_identites")):
+        if isinstance(candidate, list):
+            rows.extend(candidate)
+    emails: set[str] = set()
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        email = str(item.get("email") or "").strip().lower()
+        origin = str(item.get("source") or "").strip().lower()
+        if origin == "externe" or not email:
+            continue
+        if origin in {"", "officiel"}:
+            emails.add(email)
+    return emails
+
+
+def missing_prior_signature(responsibility: str, applicable: dict | None, redacteur_email: str = "") -> str:
+    """Ordre du circuit officiel. Une liste vide signifie que l'acte peut être signé."""
+    current = applicable if isinstance(applicable, dict) else {}
+    if responsibility == "redaction" and not current.get("realisation"):
+        return "La signature de rédaction exige au moins une signature de réalisation applicable."
+    if responsibility == "validation":
+        if not current.get("realisation"):
+            return "La validation exige une signature de réalisation applicable."
+        expected = str(redacteur_email or "").strip().lower()
+        if not expected:
+            return "Désignez d'abord le rédacteur."
+        signed = current.get("redaction") or []
+        if not any(str(item.get("email") or "").strip().lower() == expected for item in signed):
+            return "La validation exige la signature applicable du rédacteur désigné."
+    return ""
+
+
+def reset_matches_proxy_identity(*, auth_mode: str, proxy_identity: str, email: str) -> bool:
+    """Le mode proxy relit l'identité déjà fournie. Les autres modes n'ont pas de second secret."""
+    if str(auth_mode or "").strip().lower() != "proxy":
+        return True
+    return str(proxy_identity or "").strip().lower() == str(email or "").strip().lower()
+
+
+def applicable_signatures(records: list[dict], hashes: dict, *, preview: bool = False) -> dict[str, list[dict]]:
     grouped = {key: [] for key in RESPONSIBILITIES}
     seen = set()
     for record in records:
+        if bool(record.get("preview")) != preview:
+            continue
         if not signature_applies(record, hashes):
             continue
         identity = (record.get("responsibility"), str(record.get("email") or "").lower())

@@ -14,7 +14,6 @@ from app.services.ftp_document_depot import (
     list_documents,
     list_families,
     list_history,
-    list_parameters,
     read_original,
     reconcile,
     storage_root,
@@ -59,11 +58,12 @@ def get_families(current=Depends(get_current_user)):
 
 
 @router.get("/parametres")
-def get_parameters(current=Depends(get_current_user)):
+def get_parameters(q: str = Query(""), famille: str = Query(""), actif: str = Query(""), current=Depends(get_current_user)):
     ensure_ftp(authorizations_for_user(current), "view")
     connection = open_domain("core")
     try:
-        return {"parametres": list_parameters(connection)}
+        from app.services.ftp_catalogue_store import list_catalogue
+        return list_catalogue(connection, q, famille, actif)
     finally:
         connection.close()
 
@@ -271,3 +271,177 @@ def get_extraction(extraction_id: int, current=Depends(get_current_user)):
         connection.close()
     ensure_ftp(resolved, "view", confidentialite)
     return item
+
+
+@router.get("/produits")
+def get_products(current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import list_products
+        return {"produits": list_products(connection)}
+    finally:
+        connection.close()
+
+
+@router.get("/organisations")
+def get_organisations(current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import list_organisations
+        return list_organisations(connection)
+    finally:
+        connection.close()
+
+
+@router.post("/familles")
+def post_family(body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "create")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_catalogue_store import add_family
+        created = add_family(connection, body.get("code"), body.get("libelle"))
+        connection.commit()
+        return created
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/categories")
+def post_category(body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "create")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_catalogue_store import add_category
+        created = add_category(connection, body.get("famille_code"), body.get("code"), body.get("libelle"))
+        connection.commit()
+        return created
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/parametres")
+def post_parameter(body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "create")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_catalogue_store import add_parameter
+        created = add_parameter(connection, body)
+        connection.commit()
+        return created
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/parametres/{code}/synonymes")
+def post_synonym(code: str, body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "update")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_catalogue_store import add_synonym
+        created = add_synonym(
+            connection, code, body.get("libelle"), body.get("famille_code") or "",
+            body.get("categorie_code") or "", body.get("methode") or "",
+        )
+        connection.commit()
+        return created
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/parametres/{code}/unites")
+def post_unit(code: str, body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "update")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_catalogue_store import add_unit
+        created = add_unit(connection, code, body.get("symbole"), body.get("grandeur") or "", bool(body.get("reference")))
+        connection.commit()
+        return created
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/parametres/{code}/desactiver")
+def post_deactivate(code: str, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "update")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_catalogue_store import deactivate_parameter
+        updated = deactivate_parameter(connection, code)
+        connection.commit()
+        return updated
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.get("/revisions/{revision_id}/verification")
+def get_verification(revision_id: int, extraction_id: int | None = Query(None), current=Depends(get_current_user)):
+    resolved = authorizations_for_user(current)
+    ensure_ftp(resolved, "view")
+    connection = open_domain("core")
+    try:
+        confidentialite = _revision_confidentialite(connection, revision_id)
+        ensure_ftp(resolved, "view", confidentialite)
+        from app.services.ftp_verification import open_verification
+        return open_verification(connection, revision_id, extraction_id)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.put("/revisions/{revision_id}/verification")
+def put_verification(revision_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    resolved = authorizations_for_user(current)
+    ensure_ftp(resolved, "update")
+    connection = open_domain("core")
+    try:
+        confidentialite = _revision_confidentialite(connection, revision_id)
+        ensure_ftp(resolved, "update", confidentialite)
+        from app.services.ftp_verification import save_draft
+        return save_draft(
+            connection, revision_id, int(body.get("extraction_id")),
+            str(current.get("sub") or ""), body.get("contenu") or {},
+        )
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/revisions/{revision_id}/verification/publier")
+def post_publish(revision_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    resolved = authorizations_for_user(current)
+    ensure_ftp(resolved, "validate")
+    connection = open_domain("core")
+    try:
+        confidentialite = _revision_confidentialite(connection, revision_id)
+        ensure_ftp(resolved, "validate", confidentialite)
+        from app.services.ftp_verification import publish
+        return publish(connection, revision_id, int(body.get("extraction_id")), str(current.get("sub") or ""))
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
