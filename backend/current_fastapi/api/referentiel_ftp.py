@@ -430,6 +430,24 @@ def put_verification(revision_id: int, body: dict = Body(...), current=Depends(g
         connection.close()
 
 
+@router.post("/revisions/{revision_id}/verification/reinterpretation")
+def post_reinterpret(revision_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    resolved = authorizations_for_user(current)
+    ensure_ftp(resolved, "view")
+    connection = open_domain("core")
+    try:
+        confidentialite = _revision_confidentialite(connection, revision_id)
+        ensure_ftp(resolved, "view", confidentialite)
+        from app.services.ftp_verification import open_verification, refresh_correspondences
+        opened = open_verification(connection, revision_id, int(body.get("extraction_id")))
+        source = body.get("contenu") if isinstance(body.get("contenu"), dict) else opened["contenu"]
+        return {"contenu": refresh_correspondences(source)}
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
 @router.post("/revisions/{revision_id}/verification/publier")
 def post_publish(revision_id: int, body: dict = Body(...), current=Depends(get_current_user)):
     resolved = authorizations_for_user(current)

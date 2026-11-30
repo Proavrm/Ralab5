@@ -184,6 +184,47 @@ def _merged(item: dict) -> dict:
     return value
 
 
+def _human_correction(item: dict) -> bool:
+    corrected = item.get("corrige") or {}
+    return any(corrected.get(key) not in (None, "", {}, []) for key in ("valeur", "valeur_texte", "valeur_min", "valeur_max", "coordonnees"))
+
+
+def refresh_correspondences(contenu: dict) -> dict:
+    """Recalcule les propositions d'un brouillon sans toucher au JSON source."""
+    from app.services.ftp_catalogue import is_documentary_label
+    from app.services.ftp_catalogue_store import proposals_for
+
+    fresh = json.loads(json.dumps(contenu, ensure_ascii=False))
+    for item in fresh.get("resultats") or []:
+        if (item.get("resolution") or "attente") != "attente" or _human_correction(item):
+            continue
+        label = (item.get("original") or {}).get("libelle") or ""
+        if is_documentary_label(label):
+            continue
+        item["propositions"] = [proposal for proposal in proposals_for(label) if proposal.get("code")]
+    return fresh
+
+
+def needs_confirmation(item: dict) -> bool:
+    resolution = item.get("resolution") or "attente"
+    if resolution != "attente":
+        return False
+    original = item.get("original") or {}
+    if original.get("presence") in {"absente", "inconnue"} and original.get("nature") not in {"exigence", "minimale", "maximale"}:
+        return False
+    return True
+
+
+_SERIES_CONFIRMATION = {
+    "granulometrie": "La courbe granulométrique reste à confirmer.",
+    "composition": "La composition reste à confirmer.",
+    "pcg": "La série PCG reste à confirmer.",
+    "ornierage": "La série d'orniérage reste à confirmer.",
+    "module": "La série de module reste à confirmer.",
+    "fatigue": "La série de fatigue reste à confirmer.",
+}
+
+
 def _require_ready(item: dict, label: str) -> None:
     resolution = item.get("resolution") or "attente"
     if resolution == "documentaire":
@@ -391,10 +432,21 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
     if product_choice.get("action") not in {"creer", "rattacher"}:
         raise FtpDocumentError("Le produit doit être créé ou rattaché explicitement.")
     for item in contenu.get("resultats") or []:
-        _require_ready(item, item.get("cle") or "Résultat")
+        if needs_confirmation(item):
+            _require_ready(item, item.get("cle") or "Résultat")
+        elif (item.get("resolution") or "attente") != "attente":
+            _require_ready(item, item.get("cle") or "Résultat")
     for series in contenu.get("series") or []:
+        family = (series.get("original") or {}).get("famille_serie") or ""
+        pending = False
         for point in series.get("points") or []:
-            _require_ready(point, point.get("cle") or "Point de série")
+            if needs_confirmation(point):
+                pending = True
+                continue
+            if (point.get("resolution") or "attente") != "attente":
+                _require_ready(point, point.get("cle") or "Point de série")
+        if pending:
+            raise FtpDocumentError(_SERIES_CONFIRMATION.get(family) or "Une série reste à confirmer.")
     try:
         category_id = _one(
             connection,

@@ -5,7 +5,17 @@ modifient ni le libellé, ni l'unité, ni les résultats déjà figés.
 """
 from __future__ import annotations
 
-from app.services.ftp_catalogue import CORRESPONDANCES, NOTE, ORIGINE_RECYCLEE, PARAMETRES, PROPOSITION
+from app.services.ftp_catalogue import (
+    CORRESPONDANCES,
+    NOTE,
+    ORIGINE_RECYCLEE,
+    PARAMETRES,
+    PROPOSITION,
+    fold_label,
+    label_keys,
+    synonym_label,
+    synonym_method,
+)
 from app.services.ftp_document_depot import FtpDocumentError
 
 TYPES = {"numerique", "texte", "classification", "booleen", "intervalle", "serie"}
@@ -136,10 +146,10 @@ def seed_reference(connection) -> dict:
                 connection,
                 """
                 INSERT INTO referentiel.parametre_synonyme (parametre_id, libelle, methode)
-                VALUES (%s, %s, '')
+                VALUES (%s, %s, %s)
                 ON CONFLICT (parametre_id, libelle, famille_id, categorie_id, methode) DO NOTHING
                 """,
-                (parameter_id, synonym),
+                (parameter_id, synonym_label(synonym), synonym_method(synonym)),
             )
     return {"familles": families, "categories": categories, "parametres": parameters, "note": NOTE}
 
@@ -404,15 +414,18 @@ def list_catalogue(connection, query: str = "", famille: str = "", actif: str = 
 
 
 def proposals_for(label: str) -> list[dict]:
-    text = str(label or "").strip().casefold()
-    if not text:
+    keys = set(label_keys(label))
+    if not keys:
         return []
     found = []
     for item in PARAMETRES:
-        names = {item["libelle"].casefold(), item["code"].casefold(), *(synonym.casefold() for synonym in item["synonymes"])}
-        if text in names:
+        names = set()
+        for name in (item["libelle"], item["code"], *(synonym_label(synonym) for synonym in item["synonymes"])):
+            names.update(label_keys(name))
+        if keys & names:
             found.append({"code": item["code"], "libelle": item["libelle"], "statut": "propose"})
+    folded = fold_label(label)
     for item in CORRESPONDANCES:
-        if text == item["extrait"]:
+        if folded == fold_label(item["extrait"]):
             found.append({"famille": item["famille"], "categorie": item["categorie"], "statut": "propose"})
     return found

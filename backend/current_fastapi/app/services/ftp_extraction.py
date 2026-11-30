@@ -6,6 +6,7 @@ import json
 
 from psycopg.types.json import Json
 
+from app.services.ftp_catalogue import is_documentary_label, label_keys, unit_known
 from app.services.ftp_contract import (
     ABSENT_VALUE_FIELDS,
     AXIS_KEYS,
@@ -293,12 +294,12 @@ def _catalogue(connection) -> tuple[dict, dict, set[str], set[str]]:
     ).fetchall()
     for parametre_id, code, libelle, synonyme, famille in rows:
         item = by_code.setdefault(code, {"id": int(parametre_id), "code": code, "libelle": libelle, "familles": set(), "labels": set()})
-        item["labels"].add(libelle.casefold())
-        if synonyme:
-            item["labels"].add(synonyme.casefold())
-            by_label.setdefault(synonyme.casefold(), set()).add(int(parametre_id))
-        by_label.setdefault(libelle.casefold(), set()).add(int(parametre_id))
-        by_label.setdefault(code.casefold(), set()).add(int(parametre_id))
+        for name in (libelle, code, synonyme):
+            if not name:
+                continue
+            item["labels"].add(name.casefold())
+            for key in label_keys(name):
+                by_label.setdefault(key, set()).add(int(parametre_id))
         if famille:
             item["familles"].add(famille)
     units = {row[0].casefold() for row in connection.execute("SELECT symbole FROM referentiel.unite").fetchall() if row[0]}
@@ -306,30 +307,40 @@ def _catalogue(connection) -> tuple[dict, dict, set[str], set[str]]:
     return by_code, by_label, units, families
 
 
-def _resolve(raw: dict, catalogue, famille_code: str, warnings: list[str], path: str, report: _Report, produit: str, parametre: str) -> dict:
+def _remember(warnings: list[str], message: str) -> None:
+    if message not in warnings:
+        warnings.append(message)
+
+
+def _resolve(raw: dict, catalogue, famille_code: str, warnings: list[str], path: str, report: _Report, produit: str, parametre: str, *, coordinate: bool = False) -> dict:
     by_code, by_label, units, _families = catalogue
     code = _text(raw.get("parametre_code"), path + ".parametre_code", "Code paramètre", report, produit=produit, parametre=parametre) if "parametre_code" in raw else ""
     label = _text(raw.get("libelle"), path + ".libelle", "Libellé paramètre", report, produit=produit, parametre=parametre) if "libelle" in raw else ""
     if "parametre_code" in raw and "libelle" in raw and not code and not label:
         report.fail(path, "Paramètre sans libellé.", produit, parametre)
+    if coordinate:
+        return {"parametre_id": None, "parametre_code": "", "libelle": label, "resolution": "inconnu"}
     found = by_code.get(code) if code else None
     resolution = "connu" if found else "inconnu"
     if found is None and label:
-        matches = by_label.get(label.casefold(), set())
+        matches = set()
+        for key in label_keys(label):
+            matches |= by_label.get(key, set())
         if len(matches) == 1:
             found = next(item for item in by_code.values() if item["id"] in matches)
             resolution = "connu"
         elif len(matches) > 1:
             resolution = "ambigu"
-            warnings.append(f"Libellé ambigu : {label}.")
-    if found is None and resolution != "ambigu" and (code or label):
-        warnings.append(f"Paramètre non catalogué : {label or code}.")
+            _remember(warnings, f"Libellé ambigu : {label}.")
+    documentary = is_documentary_label(label)
+    if found is None and resolution != "ambigu" and (code or label) and not documentary:
+        _remember(warnings, f"Paramètre non catalogué : {label or code}.")
     if found is not None and found["familles"] and famille_code and famille_code not in found["familles"]:
         resolution = "hors_famille"
-        warnings.append(f"Paramètre hors famille : {found['code']}.")
+        _remember(warnings, f"Paramètre hors famille : {found['code']}.")
     unit = _text(raw.get("unite_originale"), path + ".unite_originale", "Unité", report, produit=produit, parametre=parametre) if "unite_originale" in raw else ""
-    if unit and unit.casefold() not in units:
-        warnings.append(f"Unité non cataloguée : {unit}.")
+    if unit and not unit_known(unit, units):
+        _remember(warnings, f"Unité non cataloguée : {unit}.")
     return {
         "parametre_id": None if found is None or resolution == "hors_famille" else found["id"],
         "parametre_code": found["code"] if found and resolution != "ambigu" else code,
@@ -479,7 +490,7 @@ def control(connection, revision_id: int, payload: dict) -> dict:
     products, formulations = _products(raw, report)
     for product in products:
         if product["famille_code"] and product["famille_code"] not in catalogue[3]:
-            warnings.append(f"Famille non cataloguée : {product['famille_code']}.")
+            _remember(warnings, f"Famille non cataloguée : {product['famille_code']}.")
     results = []
     result_items = raw.get("resultats")
     if "resultats" in raw and not isinstance(result_items, list):
@@ -545,7 +556,7 @@ def control(connection, revision_id: int, payload: dict) -> dict:
                 if coordinates is None or value is None:
                     continue
                 points.append({
-                    **_resolve(prepared, catalogue, family, warnings, point_path, report, produit, parametre),
+                    **_resolve(prepared, catalogue, family, warnings, point_path, report, produit, parametre, coordinate=True),
                     **value,
                     "produit_temp_id": prepared["produit_temp_id"],
                     "formulation_temp_id": prepared["formulation_temp_id"],
@@ -602,7 +613,7 @@ def control(connection, revision_id: int, payload: dict) -> dict:
     if document is not None and "famille_code" in document:
         detected_family = _nullable_text(document["famille_code"], "document.famille_code", "Famille détectée", report)
         if detected_family and detected_family not in catalogue[3]:
-            warnings.append(f"Famille non cataloguée : {detected_family}.")
+            _remember(warnings, f"Famille non cataloguée : {detected_family}.")
     report.raise_if_any()
     interpretation = {
         "produits": products,

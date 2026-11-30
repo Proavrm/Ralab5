@@ -12,7 +12,22 @@ Aucune conversion n'est déclarée ici.
 """
 from __future__ import annotations
 
+import re
+import unicodedata
+
 NOTE = "Catalogue initial non exhaustif. Aucun seuil normatif n'est défini."
+
+_DOCUMENTARY = (
+    re.compile(r"^date( d)? etude$"),
+    re.compile(r"^norme produit$"),
+    re.compile(r"^niveau$"),
+    re.compile(r"^n(umero|o)? dossier$"),
+    re.compile(r"^n(umero|o)? etude$"),
+    re.compile(r"^poste client$"),
+    re.compile(r"^n(umero|o)? automate$"),
+)
+_TEMPERATURE = re.compile(r"\s+a\s+\d+(?:\s+\d+)?\s+c$")
+_SUPERSCRIPTS = str.maketrans({"²": "2", "³": "3", "µ": "u", "μ": "u"})
 
 ORIGINE_RECYCLEE = {
     "code": "origine_recyclee",
@@ -111,19 +126,74 @@ def _p(code, libelle, type_donnee, unite, grandeur, familles, categories=(), syn
     }
 
 
+def synonym_label(synonym) -> str:
+    if isinstance(synonym, (tuple, list)):
+        return str(synonym[0])
+    return str(synonym)
+
+
+def synonym_method(synonym) -> str:
+    if isinstance(synonym, (tuple, list)) and len(synonym) > 1:
+        return str(synonym[1])
+    return ""
+
+
+def fold_label(value: str) -> str:
+    text = unicodedata.normalize("NFD", str(value or ""))
+    text = "".join(character for character in text if unicodedata.category(character) != "Mn")
+    text = text.replace("°", " ").replace("º", " ").lower()
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+
+
+def label_keys(label: str) -> list[str]:
+    folded = fold_label(label)
+    stripped = _TEMPERATURE.sub("", folded).strip()
+    keys = []
+    for item in (folded, stripped):
+        if item and item not in keys:
+            keys.append(item)
+    return keys
+
+
+def is_documentary_label(label: str) -> bool:
+    folded = fold_label(label)
+    return any(pattern.search(folded) for pattern in _DOCUMENTARY)
+
+
+def unit_key(symbol: str) -> str:
+    return str(symbol or "").strip().casefold().translate(_SUPERSCRIPTS).replace(" ", "")
+
+
+def unit_known(symbol: str, units: set[str]) -> bool:
+    text = str(symbol or "").strip()
+    if not text or text in {"-", "—", "s.u.", "su"}:
+        return True
+    key = unit_key(text)
+    known = {unit_key(item) for item in units if item}
+    if key in known or key.replace("°", "") in {item.replace("°", "") for item in known}:
+        return True
+    return key.startswith("%") and "%" in known
+
+
 PARAMETRES = (
     _p("granulometrie", "Granulométrie", "serie", "%", "repartition_granulaire",
        ("bitumineux", "granulats", "sols", "materiaux_traites", "materiaux_alternatifs", "produits_routiers"),
        synonymes=("courbe granulométrique", "analyse granulométrique")),
     _p("teneur_liant", "Teneur en liant", "numerique", "%", "teneur_massique",
-       ("bitumineux",), ("enrobes", "agregats_enrobes"), ("teneur en bitume",)),
+       ("bitumineux",), ("enrobes", "agregats_enrobes"),
+       ("teneur en bitume", "Liant total", "TL min", "TL min (corrigée par α)")),
     _p("teneur_agregats_enrobes", "Teneur en agrégats d'enrobés", "numerique", "%", "teneur_massique_ae",
        ("bitumineux",), ("enrobes", "agregats_enrobes"), ("taux d'agrégats d'enrobés",)),
-    _p("module_richesse", "Module de richesse", "numerique", "", "module_richesse", ("bitumineux",), ("enrobes",)),
+    _p("module_richesse", "Module de richesse", "numerique", "", "module_richesse",
+       ("bitumineux",), ("enrobes",), ("Module de richesse K",)),
     _p("masse_volumique_reelle", "Masse volumique réelle", "numerique", "Mg/m3", "masse_volumique_reelle",
-       ("bitumineux", "granulats", "materiaux_alternatifs")),
+       ("bitumineux", "granulats", "materiaux_alternatifs"), synonymes=("MVRg",)),
+    _p("masse_volumique_reelle_enrobe", "Masse volumique réelle de l'enrobé", "numerique", "Mg/m3", "masse_volumique_reelle_enrobe",
+       ("bitumineux",), ("enrobes",), (("MVRe", ""), ("MVRe volumétrique", "Volumétrique"), ("MVRe calculée", "Calcul"))),
     _p("masse_volumique_apparente", "Masse volumique apparente", "numerique", "Mg/m3", "masse_volumique_apparente",
-       ("bitumineux", "granulats", "betons", "materiaux_alternatifs")),
+       ("bitumineux", "granulats", "betons", "materiaux_alternatifs"), synonymes=("MVA",)),
+    _p("surface_specifique", "Surface spécifique", "numerique", "m²/kg", "surface_specifique",
+       ("bitumineux",), ("enrobes",), ("Surface spécifique",)),
     _p("masse_volumique", "Masse volumique", "numerique", "Mg/m3", "masse_volumique",
        ("bitumineux", "liants_hydrauliques", "adjuvants"), ("bitumes", "bitumes_modifies", "emulsions")),
     _p("teneur_vides", "Teneur en vides", "numerique", "%", "teneur_vides", ("bitumineux",), ("enrobes",), ("vides",)),
@@ -131,14 +201,16 @@ PARAMETRES = (
     _p("resistance_ornierage", "Résistance à l'orniérage", "numerique", "%", "ornierage",
        ("bitumineux",), ("enrobes",), ("profondeur d'ornière",)),
     _p("sensibilite_eau_itsr", "Sensibilité à l'eau ITSR", "numerique", "%", "itsr", ("bitumineux",), ("enrobes",), ("ITSR",)),
+    _p("resistance_traction_indirecte", "Résistance à la traction indirecte", "numerique", "kPa", "resistance_traction_indirecte",
+       ("bitumineux",), ("enrobes",), ("ITS", "ITS_D", "ITS_W")),
     _p("rapport_immersion_compression", "Rapport immersion-compression", "numerique", "", "rapport_immersion_compression",
-       ("bitumineux",), ("enrobes",), ("r/R",)),
+       ("bitumineux",), ("enrobes",), ("r/R", "i/C")),
     _p("module_rigidite", "Module de rigidité", "numerique", "MPa", "module_rigidite",
        ("bitumineux",), ("enrobes",), ("module complexe",)),
     _p("module_elasticite", "Module d'élasticité", "numerique", "MPa", "module_elasticite",
        ("betons", "materiaux_traites", "metaux"), synonymes=("module élastique",)),
     _p("deformation_fatigue_e6", "Déformation de fatigue ε6", "numerique", "µdef", "deformation_fatigue",
-       ("bitumineux",), ("enrobes",), ("epsilon 6",)),
+       ("bitumineux",), ("enrobes",), ("epsilon 6", "ε6")),
     _p("pente_fatigue", "Pente de fatigue", "numerique", "", "pente_fatigue", ("bitumineux",), ("enrobes",)),
     _p("temperature_fabrication", "Température de fabrication", "numerique", "°C", "temperature",
        ("bitumineux",), ("enrobes",)),
