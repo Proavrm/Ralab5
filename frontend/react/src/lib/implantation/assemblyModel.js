@@ -3,14 +3,57 @@
  * Le document original, le référentiel, la représentation, le calque, le groupe,
  * la transformation géométrique et le zoom d’affichage restent distincts.
  *
- * Contrat prévu, non créé en base :
- * referentiel_spatial, representation, representation_group, representation_layer.
- * source_path désigne le fichier existant. Retirer un calque ne le supprime pas.
+ * Proposition de contrat, non figée et non créée en base.
+ * L’identité documentaire stable est demande_documents.id, avec sa version,
+ * le numéro de page et l’identifiant de demande. Le chemin physique se résout
+ * depuis cette référence ; il n’identifie pas le document à lui seul.
+ * Une représentation porte des révisions. Un calque porte un recadrage natif,
+ * un verrou d’édition et une seule matrice affine. Le verrou n’est pas une
+ * qualité de calage. Les repères homologues, la qualité et la traçabilité
+ * (acteur, instant, action, révision) sont prévus pour une étape ultérieure.
  * plans_implantation n’est pas remplacé. Aucune migration à cette étape.
  */
 
+const MIN_DETERMINANT = 1e-6
+
 export function identityTransform(cx = 0, cy = 0) {
   return { tx: 0, ty: 0, rotation: 0, scale: 1, cx, cy }
+}
+
+export function transformAxes(transform) {
+  const namedX = Number(transform?.sx)
+  const namedY = Number(transform?.sy)
+  const uniform = Number(transform?.scale)
+  const fallback = Number.isFinite(uniform) ? uniform : 1
+  return {
+    sx: Number.isFinite(namedX) ? namedX : fallback,
+    sy: Number.isFinite(namedY) ? namedY : (Number.isFinite(namedX) ? namedX : fallback),
+    shear: Number.isFinite(Number(transform?.shear)) ? Number(transform.shear) : 0,
+  }
+}
+
+export function hasNonUniformScale(transform) {
+  const { sx, sy, shear } = transformAxes(transform)
+  return Math.abs(sx - sy) > 1e-6 || Math.abs(shear) > 1e-6
+}
+
+export function normalizeTransform(transform) {
+  const { sx, sy, shear } = transformAxes(transform)
+  const next = {
+    tx: Number(transform?.tx) || 0,
+    ty: Number(transform?.ty) || 0,
+    rotation: Number(transform?.rotation) || 0,
+    cx: Number(transform?.cx) || 0,
+    cy: Number(transform?.cy) || 0,
+  }
+  if (Math.abs(sx - sy) <= 1e-9 && Math.abs(shear) <= 1e-9) {
+    next.scale = sx
+    return next
+  }
+  next.sx = sx
+  next.sy = sy
+  next.shear = shear
+  return next
 }
 
 export function createAssembly() {
@@ -29,15 +72,15 @@ function nextId(assembly, prefix) {
   return { seq, id: `${prefix}-${seq}` }
 }
 
-export function similarityMatrix(transform) {
-  const scale = Number(transform?.scale) || 1
+export function layerMatrix(transform) {
+  const { sx, sy, shear } = transformAxes(transform)
   const radians = ((Number(transform?.rotation) || 0) * Math.PI) / 180
   const cos = Math.cos(radians)
   const sin = Math.sin(radians)
-  const a = scale * cos
-  const b = scale * sin
-  const c = -scale * sin
-  const d = scale * cos
+  const a = cos * sx
+  const b = sin * sx
+  const c = cos * shear - sin * sy
+  const d = sin * shear + cos * sy
   const cx = Number(transform?.cx) || 0
   const cy = Number(transform?.cy) || 0
   const tx = Number(transform?.tx) || 0
@@ -50,6 +93,40 @@ export function similarityMatrix(transform) {
     e: tx + cx - a * cx - c * cy,
     f: ty + cy - b * cx - d * cy,
   }
+}
+
+export function similarityMatrix(transform) {
+  return layerMatrix(transform)
+}
+
+export function isStableMatrix(matrix) {
+  if (!matrix) return false
+  const det = matrix.a * matrix.d - matrix.b * matrix.c
+  return Number.isFinite(det) && Math.abs(det) >= MIN_DETERMINANT
+}
+
+export function encodeAffine(matrix, center) {
+  if (!isStableMatrix(matrix)) return null
+  const sx = Math.hypot(matrix.a, matrix.b)
+  if (sx < 1e-8) return null
+  const rotation = (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI
+  const radians = (rotation * Math.PI) / 180
+  const cos = Math.cos(radians)
+  const sin = Math.sin(radians)
+  const shear = cos * matrix.c + sin * matrix.d
+  const sy = -sin * matrix.c + cos * matrix.d
+  const cx = Number(center?.cx) || 0
+  const cy = Number(center?.cy) || 0
+  return normalizeTransform({
+    tx: matrix.e - cx + matrix.a * cx + matrix.c * cy,
+    ty: matrix.f - cy + matrix.b * cx + matrix.d * cy,
+    rotation,
+    sx,
+    sy,
+    shear,
+    cx,
+    cy,
+  })
 }
 
 export function multiplyMatrix(left, right) {
@@ -118,6 +195,16 @@ export function groupById(assembly, groupId) {
   return assembly.groups.find((group) => group.id === groupId) || null
 }
 
+export function isLayerLocked(assembly, layer) {
+  if (!layer || layer.locked) return true
+  const group = groupById(assembly, layer.groupId)
+  return Boolean(group?.locked)
+}
+
+export function isGroupLocked(group) {
+  return Boolean(group?.locked)
+}
+
 export function worldMatrix(layer, group) {
   const local = similarityMatrix(layer.transform)
   if (!group) return local
@@ -142,7 +229,12 @@ export function addLayer(assembly, source) {
     opacity: 1,
     order: assembly.layers.length,
     groupId: null,
+    locked: false,
+    crop: null,
     src: source.src,
+    sourceDocumentId: source.documentId ?? null,
+    sourceVersion: source.version || '',
+    demandeId: source.demandeId ?? null,
     sourcePath: source.sourcePath || '',
     sourceName: source.sourceName || source.name || 'Document',
     contentWidth: 0,
@@ -182,11 +274,32 @@ export function updateLayer(assembly, layerId, patch) {
   }
 }
 
+function applyTransformPatch(transform, patch) {
+  if (Object.prototype.hasOwnProperty.call(patch, 'scale')) {
+    const scale = Number(patch.scale)
+    return normalizeTransform({
+      ...transform,
+      ...patch,
+      scale,
+      sx: scale,
+      sy: scale,
+      shear: 0,
+    })
+  }
+  return normalizeTransform({ ...transform, ...patch })
+}
+
+function withTransform(layer, patch) {
+  const next = applyTransformPatch(layer.transform, patch)
+  if (!isStableMatrix(layerMatrix(next))) return layer
+  return { ...layer, transform: next }
+}
+
 export function updateLayerTransform(assembly, layerId, patch) {
   return {
     ...assembly,
     layers: assembly.layers.map((layer) => (
-      layer.id === layerId ? { ...layer, transform: { ...layer.transform, ...patch } } : layer
+      layer.id === layerId && !isLayerLocked(assembly, layer) ? withTransform(layer, patch) : layer
     )),
   }
 }
@@ -195,9 +308,9 @@ export function setLayerCenter(assembly, layerId, cx, cy) {
   return {
     ...assembly,
     layers: assembly.layers.map((layer) => {
-      if (layer.id !== layerId) return layer
-      const matrix = worldMatrix(layer, null)
-      return { ...layer, transform: decomposeSimilarity(matrix, { cx, cy }) }
+      if (layer.id !== layerId || isLayerLocked(assembly, layer)) return layer
+      const encoded = encodeAffine(layerMatrix(layer.transform), { cx, cy })
+      return encoded ? { ...layer, transform: encoded } : layer
     }),
   }
 }
@@ -206,11 +319,64 @@ export function resetLayerTransform(assembly, layerId) {
   return {
     ...assembly,
     layers: assembly.layers.map((layer) => (
-      layer.id === layerId
+      layer.id === layerId && !isLayerLocked(assembly, layer)
         ? { ...layer, transform: identityTransform(layer.contentWidth / 2, layer.contentHeight / 2) }
         : layer
     )),
   }
+}
+
+export function effectiveCrop(layer) {
+  const width = Number(layer?.contentWidth) || 0
+  const height = Number(layer?.contentHeight) || 0
+  if (!layer?.crop || !width || !height) return { x: 0, y: 0, width, height }
+  return clampCrop(layer.crop, width, height)
+}
+
+export function clampCrop(crop, width, height) {
+  const boundsWidth = Number(width) || 0
+  const boundsHeight = Number(height) || 0
+  let nextWidth = Math.max(1, Number(crop?.width) || 0)
+  let nextHeight = Math.max(1, Number(crop?.height) || 0)
+  let x = Number(crop?.x) || 0
+  let y = Number(crop?.y) || 0
+  if (boundsWidth) {
+    nextWidth = Math.min(nextWidth, boundsWidth)
+    x = Math.min(Math.max(0, x), boundsWidth - nextWidth)
+  }
+  if (boundsHeight) {
+    nextHeight = Math.min(nextHeight, boundsHeight)
+    y = Math.min(Math.max(0, y), boundsHeight - nextHeight)
+  }
+  return { x, y, width: nextWidth, height: nextHeight }
+}
+
+export function setLayerCrop(assembly, layerId, crop) {
+  let changed = false
+  const layers = assembly.layers.map((layer) => {
+    if (layer.id !== layerId || isLayerLocked(assembly, layer)) return layer
+    const next = clampCrop(crop, layer.contentWidth, layer.contentHeight)
+    const full = layer.contentWidth > 0
+      && next.x === 0
+      && next.y === 0
+      && next.width === layer.contentWidth
+      && next.height === layer.contentHeight
+    const stored = full ? null : next
+    const same = JSON.stringify(layer.crop) === JSON.stringify(stored)
+    if (same) return layer
+    changed = true
+    return { ...layer, crop: stored }
+  })
+  return changed ? { ...assembly, layers } : assembly
+}
+
+export function resetLayerCrop(assembly, layerId) {
+  return setLayerCrop(assembly, layerId, {
+    x: 0,
+    y: 0,
+    width: assembly.layers.find((layer) => layer.id === layerId)?.contentWidth || 0,
+    height: assembly.layers.find((layer) => layer.id === layerId)?.contentHeight || 0,
+  })
 }
 
 export function removeLayer(assembly, layerId) {
@@ -264,7 +430,9 @@ export function translateLayers(assembly, layerIds, dx, dy) {
   return {
     ...assembly,
     layers: assembly.layers.map((layer) => (
-      ids.has(layer.id) ? { ...layer, transform: translateTransform(layer.transform, dx, dy) } : layer
+      ids.has(layer.id) && !isLayerLocked(assembly, layer)
+        ? { ...layer, transform: translateTransform(layer.transform, dx, dy) }
+        : layer
     )),
   }
 }
@@ -274,9 +442,46 @@ export function translateGroups(assembly, groupIds, dx, dy) {
   return {
     ...assembly,
     groups: assembly.groups.map((group) => (
-      ids.has(group.id) ? { ...group, transform: translateTransform(group.transform, dx, dy) } : group
+      ids.has(group.id) && !isGroupLocked(group)
+        ? { ...group, transform: translateTransform(group.transform, dx, dy) }
+        : group
     )),
   }
+}
+
+export function nudgeSelection(assembly, { dx = 0, dy = 0, rotation = 0, scaleDelta = 0 } = {}) {
+  if (assembly.selection.kind === 'group') {
+    return assembly.selection.ids.reduce((next, id) => {
+      const group = groupById(next, id)
+      if (!group || isGroupLocked(group)) return next
+      return updateGroupTransform(next, id, {
+        tx: group.transform.tx + dx,
+        ty: group.transform.ty + dy,
+        rotation: (group.transform.rotation || 0) + rotation,
+        ...scaledPatch(group.transform, scaleDelta),
+      })
+    }, assembly)
+  }
+  if (assembly.selection.kind !== 'layer') return assembly
+  return assembly.selection.ids.reduce((next, id) => {
+    const layer = next.layers.find((item) => item.id === id)
+    if (!layer || isLayerLocked(next, layer)) return next
+    return updateLayerTransform(next, id, {
+      tx: layer.transform.tx + dx,
+      ty: layer.transform.ty + dy,
+      rotation: (layer.transform.rotation || 0) + rotation,
+      ...scaledPatch(layer.transform, scaleDelta),
+    })
+  }, assembly)
+}
+
+function scaledPatch(transform, scaleDelta) {
+  if (!scaleDelta) return {}
+  const { sx, sy, shear } = transformAxes(transform)
+  if (Math.abs(shear) > 1e-6 || Math.abs(sx - sy) > 1e-6) {
+    return { sx: sx + scaleDelta, sy: sy + scaleDelta, shear }
+  }
+  return { scale: (Number(transform.scale) || sx) + scaleDelta }
 }
 
 export function moveFromPointer(assembly, originLayerId, dx, dy) {
@@ -298,43 +503,47 @@ export function createGroup(assembly, name) {
     const point = transformPoint(similarityMatrix(layer.transform), layer.transform.cx, layer.transform.cy)
     return { x: sum.x + point.x, y: sum.y + point.y }
   }, { x: 0, y: 0 })
+  const eligible = new Set(members.filter((layer) => !layer.groupId && !layer.locked).map((layer) => layer.id))
+  if (!eligible.size) return assembly
   const group = {
     id: issued.id,
     name: name || 'Groupe',
     visible: true,
+    locked: false,
     transform: identityTransform(center.x / members.length, center.y / members.length),
   }
   return {
     ...freed,
     seq: issued.seq,
     groups: [...freed.groups, group],
-    layers: freed.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, groupId: group.id } : layer)),
+    layers: freed.layers.map((layer) => (eligible.has(layer.id) ? { ...layer, groupId: group.id } : layer)),
     selection: { kind: 'group', ids: [group.id] },
   }
 }
 
 function bakeLayer(layer, group) {
   if (!group) return layer
-  const world = worldMatrix(layer, group)
-  return {
-    ...layer,
-    groupId: null,
-    transform: decomposeSimilarity(world, { cx: layer.transform.cx, cy: layer.transform.cy }),
-  }
+  const encoded = encodeAffine(worldMatrix(layer, group), { cx: layer.transform.cx, cy: layer.transform.cy })
+  if (!encoded) return layer
+  return { ...layer, groupId: null, transform: encoded }
 }
 
 export function removeLayersFromGroup(assembly, layerIds) {
   const ids = new Set(layerIds)
   return {
     ...assembly,
-    layers: assembly.layers.map((layer) => (
-      ids.has(layer.id) ? bakeLayer(layer, groupById(assembly, layer.groupId)) : layer
-    )),
+    layers: assembly.layers.map((layer) => {
+      if (!ids.has(layer.id)) return layer
+      const group = groupById(assembly, layer.groupId)
+      if (!group || group.locked || layer.locked) return layer
+      return bakeLayer(layer, group)
+    }),
   }
 }
 
 export function dissolveGroup(assembly, groupId) {
   const group = groupById(assembly, groupId)
+  if (!group || group.locked) return assembly
   return {
     ...assembly,
     groups: assembly.groups.filter((item) => item.id !== groupId),
@@ -347,21 +556,21 @@ export function dissolveGroup(assembly, groupId) {
 
 export function addLayersToGroup(assembly, groupId, layerIds) {
   const group = groupById(assembly, groupId)
-  if (!group) return assembly
-  const inverse = inverseMatrix(similarityMatrix(group.transform))
+  if (!group || group.locked) return assembly
+  const inverse = inverseMatrix(layerMatrix(group.transform))
   if (!inverse) return assembly
   const ids = new Set(layerIds)
   return {
     ...assembly,
     layers: assembly.layers.map((layer) => {
-      if (!ids.has(layer.id) || layer.groupId === groupId) return layer
-      const freed = bakeLayer(layer, groupById(assembly, layer.groupId))
-      const local = multiplyMatrix(inverse, similarityMatrix(freed.transform))
-      return {
-        ...freed,
-        groupId,
-        transform: decomposeSimilarity(local, { cx: freed.transform.cx, cy: freed.transform.cy }),
-      }
+      if (!ids.has(layer.id) || layer.groupId === groupId || layer.locked) return layer
+      const previous = groupById(assembly, layer.groupId)
+      if (previous?.locked) return layer
+      const freed = bakeLayer(layer, previous)
+      const local = multiplyMatrix(inverse, layerMatrix(freed.transform))
+      const encoded = encodeAffine(local, { cx: freed.transform.cx, cy: freed.transform.cy })
+      if (!encoded) return layer
+      return { ...freed, groupId, transform: encoded }
     }),
   }
 }
@@ -377,8 +586,9 @@ export function setGroupCenter(assembly, groupId, cx, cy) {
   return {
     ...assembly,
     groups: assembly.groups.map((group) => {
-      if (group.id !== groupId) return group
-      return { ...group, transform: decomposeSimilarity(similarityMatrix(group.transform), { cx, cy }) }
+      if (group.id !== groupId || isGroupLocked(group)) return group
+      const encoded = encodeAffine(layerMatrix(group.transform), { cx, cy })
+      return encoded ? { ...group, transform: encoded } : group
     }),
   }
 }
@@ -386,9 +596,11 @@ export function setGroupCenter(assembly, groupId, cx, cy) {
 export function updateGroupTransform(assembly, groupId, patch) {
   return {
     ...assembly,
-    groups: assembly.groups.map((group) => (
-      group.id === groupId ? { ...group, transform: { ...group.transform, ...patch } } : group
-    )),
+    groups: assembly.groups.map((group) => {
+      if (group.id !== groupId || isGroupLocked(group)) return group
+      const next = applyTransformPatch(group.transform, patch)
+      return isStableMatrix(layerMatrix(next)) ? { ...group, transform: next } : group
+    }),
   }
 }
 
@@ -401,7 +613,13 @@ export function assemblyBounds(assembly) {
   let maxY = -Infinity
   for (const layer of visible) {
     const matrix = worldMatrix(layer, groupById(assembly, layer.groupId))
-    for (const [x, y] of [[0, 0], [layer.contentWidth, 0], [layer.contentWidth, layer.contentHeight], [0, layer.contentHeight]]) {
+    const crop = effectiveCrop(layer)
+    for (const [x, y] of [
+      [crop.x, crop.y],
+      [crop.x + crop.width, crop.y],
+      [crop.x + crop.width, crop.y + crop.height],
+      [crop.x, crop.y + crop.height],
+    ]) {
       const point = transformPoint(matrix, x, y)
       minX = Math.min(minX, point.x)
       minY = Math.min(minY, point.y)
@@ -421,4 +639,74 @@ export function visibleLayers(assembly) {
   return [...assembly.layers]
     .filter((layer) => layer.visible && groupVisible(assembly, layer))
     .sort((a, b) => a.order - b.order)
+}
+
+export function screenToLocal({ clientX, clientY, containerLeft, containerTop, view, matrix }) {
+  const inverse = inverseMatrix(matrix)
+  if (!inverse || !view?.scale) return null
+  const worldX = (clientX - containerLeft - view.x) / view.scale
+  const worldY = (clientY - containerTop - view.y) / view.scale
+  return transformPoint(inverse, worldX, worldY)
+}
+
+function editableSignature(assembly) {
+  const layers = (assembly.layers || []).map((layer) => {
+    const { contentWidth, contentHeight, ...rest } = layer
+    return rest
+  })
+  return JSON.stringify({ layers, groups: assembly.groups || [] })
+}
+
+export function captureAssembly(assembly) {
+  return structuredClone({
+    seq: assembly.seq,
+    referential: assembly.referential,
+    representation: assembly.representation,
+    layers: assembly.layers,
+    groups: assembly.groups,
+    selection: assembly.selection,
+  })
+}
+
+export function createEditHistory(assembly) {
+  return { past: [], future: [], baseline: editableSignature(assembly) }
+}
+
+export function isAssemblyDirty(history, assembly) {
+  return editableSignature(assembly) !== history.baseline
+}
+
+export function pushEdit(history, before, after) {
+  if (editableSignature(before) === editableSignature(after)) return history
+  return {
+    ...history,
+    past: [...history.past, captureAssembly(before)].slice(-80),
+    future: [],
+  }
+}
+
+export function undoEdit(history, current) {
+  if (!history.past.length) return { history, assembly: current }
+  const previous = history.past[history.past.length - 1]
+  return {
+    history: {
+      ...history,
+      past: history.past.slice(0, -1),
+      future: [captureAssembly(current), ...history.future],
+    },
+    assembly: { ...current, ...previous },
+  }
+}
+
+export function redoEdit(history, current) {
+  if (!history.future.length) return { history, assembly: current }
+  const next = history.future[0]
+  return {
+    history: {
+      ...history,
+      past: [...history.past, captureAssembly(current)].slice(-80),
+      future: history.future.slice(1),
+    },
+    assembly: { ...current, ...next },
+  }
 }

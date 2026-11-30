@@ -1,5 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import AdaptiveImage from '@/components/implantation/AdaptiveImage'
 import PdfPageView from '@/components/implantation/PdfPageView'
+import { clampCrop, screenToLocal } from '@/lib/implantation/assemblyModel'
 import { centerTranslation, fitScale, nextZoom, zoomAtPoint, zoomPercent } from '@/lib/implantation/graphicView'
 
 const GraphicViewport = forwardRef(function GraphicViewport({
@@ -18,6 +20,9 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   contentBounds = null,
   onLayerPointerDown,
   onLayerContentSize,
+  cropLayerId = '',
+  cropRect = null,
+  onCropRect,
 }, ref) {
   const containerRef = useRef(null)
   const viewRef = useRef({ scale: 1, x: 0, y: 0 })
@@ -236,6 +241,45 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   const showAssembly = assemblyMode && layers.length > 0
   const cursor = tool === 'pan' ? 'cursor-grab' : tool === 'move' ? 'cursor-move' : 'cursor-default'
 
+  function localPoint(event, matrix) {
+    const node = containerRef.current
+    if (!node || !matrix) return null
+    const rect = node.getBoundingClientRect()
+    return screenToLocal({
+      clientX: event.clientX,
+      clientY: event.clientY,
+      containerLeft: rect.left,
+      containerTop: rect.top,
+      view: viewRef.current,
+      matrix,
+    })
+  }
+
+  function beginCrop(event, layer) {
+    const local = localPoint(event, layer.matrix)
+    if (!local || !layer.contentWidth || !layer.contentHeight) return
+    const current = cropRect || { x: 0, y: 0, width: layer.contentWidth, height: layer.contentHeight }
+    const handle = event.target?.dataset?.handle || (pointInRect(current, local) ? 'move' : 'new')
+    const origin = { x: local.x, y: local.y }
+    const start = { ...current }
+    function move(nextEvent) {
+      const point = localPoint(nextEvent, layer.matrix)
+      if (!point) return
+      let next = start
+      if (handle === 'new') next = rectFromPoints(origin, point)
+      else if (handle === 'move') {
+        next = { ...start, x: start.x + point.x - origin.x, y: start.y + point.y - origin.y }
+      } else next = resizeRect(start, handle, point)
+      onCropRect?.(clampCrop(next, layer.contentWidth, layer.contentHeight))
+    }
+    function up() {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
   return (
     <div
       ref={containerRef}
@@ -299,7 +343,11 @@ const GraphicViewport = forwardRef(function GraphicViewport({
               </span>
             </button>
           ))}
-          {showAssembly ? layers.map((layer) => (
+          {showAssembly ? layers.map((layer) => {
+            const activeCrop = layer.id === cropLayerId && cropRect ? cropRect : layer.crop
+            const cropVisible = activeCrop && layer.contentWidth && layer.contentHeight
+              && (activeCrop.x > 0 || activeCrop.y > 0 || activeCrop.width < layer.contentWidth || activeCrop.height < layer.contentHeight)
+            return (
             <div
               key={layer.id}
               data-layer={layer.id}
@@ -314,28 +362,41 @@ const GraphicViewport = forwardRef(function GraphicViewport({
               onPointerDown={(event) => {
                 if (tool === 'pan') return
                 event.stopPropagation()
+                if (tool === 'crop' && layer.id === cropLayerId && layer.matrix) {
+                  beginCrop(event, layer)
+                  return
+                }
                 onLayerPointerDown?.(layer.id, event)
               }}
             >
-              {layer.kind === 'pdf' ? (
-                <PdfPageView
-                  url={layer.src}
-                  pageNumber={layer.pageNumber || 1}
-                  onError={setError}
-                  onRendered={({ width, height }) => onLayerContentSize?.(layer.id, width, height)}
-                />
-              ) : (
-                <img
-                  src={layer.src}
-                  alt=""
-                  draggable={false}
-                  className="block max-w-none select-none"
-                  onLoad={(event) => onLayerContentSize?.(layer.id, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)}
-                  onError={() => setError('L’image n’a pas pu être affichée.')}
-                />
-              )}
+              <div
+                style={cropVisible ? {
+                  clipPath: `inset(${activeCrop.y}px ${layer.contentWidth - activeCrop.x - activeCrop.width}px ${layer.contentHeight - activeCrop.y - activeCrop.height}px ${activeCrop.x}px)`,
+                } : undefined}
+              >
+                {layer.kind === 'pdf' ? (
+                  <PdfPageView
+                    url={layer.src}
+                    pageNumber={layer.pageNumber || 1}
+                    onError={setError}
+                    onRendered={({ width, height }) => onLayerContentSize?.(layer.id, width, height)}
+                  />
+                ) : (
+                  <AdaptiveImage
+                    src={layer.src}
+                    viewScale={view.scale}
+                    geometryScale={layer.geometryScale || 1}
+                    onNaturalSize={(width, height) => onLayerContentSize?.(layer.id, width, height)}
+                    onError={() => setError('L’image n’a pas pu être affichée.')}
+                  />
+                )}
+              </div>
+              {tool === 'crop' && layer.id === cropLayerId && activeCrop ? (
+                <CropFrame rect={activeCrop} viewScale={view.scale} geometryScale={layer.geometryScale || 1} />
+              ) : null}
             </div>
-          )) : null}
+            )
+          }) : null}
         </div>
       ) : null}
       {overview && !assemblyMode && kind === 'image' && src && visible ? (
@@ -405,5 +466,76 @@ const GraphicViewport = forwardRef(function GraphicViewport({
     </div>
   )
 })
+
+function pointInRect(rect, point) {
+  return point.x >= rect.x && point.y >= rect.y && point.x <= rect.x + rect.width && point.y <= rect.y + rect.height
+}
+
+function rectFromPoints(start, end) {
+  return {
+    x: Math.min(start.x, end.x),
+    y: Math.min(start.y, end.y),
+    width: Math.abs(end.x - start.x),
+    height: Math.abs(end.y - start.y),
+  }
+}
+
+function resizeRect(rect, handle, point) {
+  let { x, y, width, height } = rect
+  const right = x + width
+  const bottom = y + height
+  if (handle.includes('e')) width = point.x - x
+  if (handle.includes('s')) height = point.y - y
+  if (handle.includes('w')) {
+    x = point.x
+    width = right - point.x
+  }
+  if (handle.includes('n')) {
+    y = point.y
+    height = bottom - point.y
+  }
+  if (width < 0) {
+    x += width
+    width = -width
+  }
+  if (height < 0) {
+    y += height
+    height = -height
+  }
+  return { x, y, width: Math.max(1, width), height: Math.max(1, height) }
+}
+
+function CropFrame({ rect, viewScale, geometryScale }) {
+  const size = Math.max(6, 12 / Math.max(viewScale * geometryScale, 0.05))
+  const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
+  return (
+    <div
+      data-handle="move"
+      className="absolute border-2 border-nge-yellow bg-nge-yellow/10"
+      style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
+    >
+      {handles.map((name) => (
+        <span
+          key={name}
+          data-handle={name}
+          className="absolute border border-nge bg-white"
+          style={cropHandleStyle(name, size)}
+        />
+      ))}
+    </div>
+  )
+}
+
+function cropHandleStyle(name, size) {
+  const horizontal = name.includes('w') ? 0 : name.includes('e') ? 100 : 50
+  const vertical = name.includes('n') ? 0 : name.includes('s') ? 100 : 50
+  return {
+    width: size,
+    height: size,
+    left: `${horizontal}%`,
+    top: `${vertical}%`,
+    transform: 'translate(-50%, -50%)',
+  }
+}
 
 export default GraphicViewport

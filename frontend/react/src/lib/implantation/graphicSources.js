@@ -109,7 +109,11 @@ export function mergeGraphicSources({ documents = [], planFiles = [] } = {}) {
       documentDate: document?.document_date || '',
       comment: document?.comment || '',
       demandeId: document?.demande_id ?? null,
+      documentId: document?.uid ?? null,
     })
+    if (document?.uid != null) row.documentId = document.uid
+    if (document?.version) row.documentVersion = document.version
+    if (document?.demande_id != null) row.demandeId = document.demande_id
   }
 
   return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name, 'fr'))
