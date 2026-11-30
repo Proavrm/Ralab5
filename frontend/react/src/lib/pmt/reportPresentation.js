@@ -148,6 +148,34 @@ function laboratoryCode(meta, feuille) {
   return match ? match[1].toUpperCase() : ''
 }
 
+function comparableVolume(value) {
+  const raw = text(value).replace(/\s/g, '').replace(',', '.')
+  if (!raw) return ''
+  const number = Number(raw)
+  return Number.isFinite(number) ? String(number) : raw
+}
+
+export function presentPmtVolumes(rows, commonVolume = '') {
+  const shared = comparableVolume(commonVolume)
+  const effective = (Array.isArray(rows) ? rows : [])
+    .map((row) => comparableVolume(row?.volume) || shared)
+    .filter(Boolean)
+  const unique = [...new Set(effective)]
+  const identical = unique.length <= 1
+  return {
+    showInTable: !identical,
+    headerVolume: identical ? (unique[0] || shared) : '',
+  }
+}
+
+export function pmtPreparationNoticeVisible({ prepared = false, conformity = '', status = '' } = {}) {
+  if (!prepared) return false
+  const normalized = text(status)
+  if (normalized === 'Validé technique' || normalized === 'Émis') return false
+  const state = text(conformity)
+  return state === '' || state === 'non_evaluee'
+}
+
 export function presentPmtReport(payload, feuille) {
   const meta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {}
   const resume = payload?.resume && typeof payload.resume === 'object' ? payload.resume : {}
@@ -161,6 +189,7 @@ export function presentPmtReport(payload, feuille) {
     volume: storedVolume(row),
     observation: row?.observation || row?.observations || '',
   }))
+  const volumes = presentPmtVolumes(rows, meta.volume_materiau_mm3)
   const affaireNge = text(meta.affaire_nge_raw) || text(meta.affaire_nge) || text(feuille?.affaire_reference) || text(feuille?.affaire_ref)
   const operators = operatorNames(meta, payload, feuille)
   return {
@@ -206,7 +235,8 @@ export function presentPmtReport(payload, feuille) {
     reference: text(feuille?.reference),
     provisional: text(resume?.conformite) === 'provisoire' || text(resume?.portee) === 'provisoire',
     rows,
-    volumeMm3: meta.volume_materiau_mm3 ?? '',
+    volumeMm3: volumes.headerVolume,
+    showPointVolumes: volumes.showInTable,
     historical: historicalStatistics(meta),
     documentSignatures: payload?.document_signatures && typeof payload.document_signatures === 'object' ? payload.document_signatures : null,
     storedSummary: {

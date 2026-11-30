@@ -1,9 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { adminApi } from '@/services/api'
 import { reportImplantationPages } from '@/lib/concept03Annex'
 import Concept03AnnexPage from '@/components/rapports/Concept03AnnexPage'
 import { concept03ReportPageHtml, splitRowsByFit } from '@/lib/concept03Document'
+import { publishReportPresentation } from '@/lib/reportViewBridge'
 import { formatStoredNumber } from '@/lib/pmt/reportPresentation'
 import '@/styles/rapport-concept03.css'
 
@@ -17,6 +18,7 @@ export default function RapportConcept03Pmt({
   revisionLabel = '',
   validatedAt = '',
   unvalidated = false,
+  planOrientation = 'portrait',
 }) {
   const rows = report?.rows || []
   const rootRef = useRef(null)
@@ -77,26 +79,26 @@ export default function RapportConcept03Pmt({
     provisional: report?.provisional,
     complement: report?.complement || '',
     comments: report?.comments || '',
+    commonVolume: report?.volumeMm3 || '',
+    showPointVolumes: Boolean(report?.showPointVolumes),
     validatorName: signature.name || '',
     validatedAt,
     documentSignatures: report?.documentSignatures || null,
     unvalidated,
     }
   }, [report, revisionLabel, validatedAt, unvalidated, signature.name, laboratoryName, laboratory?.address])
-  const [chunks, setChunks] = useState([rows])
-  const [orientation, setOrientation] = useState('portrait')
+  const [chunks, setChunks] = useState(() => [{ rows, mode: 'final' }])
+  const orientation = planOrientation === 'landscape' ? 'landscape' : 'portrait'
   const suppliedPlans = report?.implantationPages
-  const planPages = suppliedPlans
-    ? reportImplantationPages(suppliedPlans)
-    : reportImplantationPages().map((page) => ({ ...page, orientation }))
+  const planPages = reportImplantationPages(suppliedPlans).map((page) => ({ ...page, orientation }))
 
   useLayoutEffect(() => {
     const host = measureRef.current
     if (!host) return
-    const measured = splitRowsByFit(rows, (chunk, index, final) => {
+    const measured = splitRowsByFit(rows, (chunk, index, mode) => {
       const page = document.createElement('section')
       page.className = 'page report'
-      page.innerHTML = concept03ReportPageHtml(model, chunk, index, final, 999, [{ point: 'P999' }])
+      page.innerHTML = concept03ReportPageHtml(model, chunk, index, mode, 999, [{ point: 'P999' }])
       host.appendChild(page)
       const foot = page.querySelector('.footer')
       const bottom = page.getBoundingClientRect().bottom - parseFloat(getComputedStyle(page).paddingBottom)
@@ -105,32 +107,45 @@ export default function RapportConcept03Pmt({
       return ok
     })
     setChunks((current) => {
-      const same = current.length === measured.length && current.every((chunk, index) => chunk.length === measured[index].length)
+      const same = current.length === measured.length && current.every((chunk, index) => {
+        const left = chunk.rows || []
+        const right = measured[index].rows || []
+        return left.length === right.length && chunk.mode === measured[index].mode
+      })
       return same ? current : measured
     })
   }, [rows, model])
 
-  const pages = chunks.length ? chunks : [[]]
-  const signaturePage = pages.length
-  const documentTotal = signaturePage + planPages.length
+  const pages = chunks.length ? chunks : [{ rows: [], mode: 'final' }]
+  const signatureIndex = pages.findIndex((chunk) => ['final', 'rest', 'signatures', 'afterStats'].includes(chunk.mode))
+  const signaturePage = (signatureIndex >= 0 ? signatureIndex : pages.length - 1) + 1
+  const documentTotal = pages.length + planPages.length
+
+  useEffect(() => {
+    publishReportPresentation({
+      pages: documentTotal,
+      model: 'concept03',
+      orientation,
+    })
+  }, [documentTotal, orientation])
 
   return (
     <div className="concept03" ref={rootRef}>
-      <div className="toolbar">
-        <span>Plan d’implantation</span>
-        <button type="button" onClick={() => setOrientation('portrait')}>Portrait</button>
-        <button type="button" onClick={() => setOrientation('landscape')}>Paysage</button>
-      </div>
       <div className="concept03-measure" ref={measureRef} />
-      {pages.map((chunk, index) => (
-        <section
-          className="page report"
-          key={`concept03-${index}`}
-          dangerouslySetInnerHTML={{
-            __html: concept03ReportPageHtml(model, chunk, index, index === signaturePage - 1, documentTotal, pages[index + 1], signaturePage),
-          }}
-        />
-      ))}
+      {pages.map((chunk, index) => {
+        const chunkRows = chunk.rows || []
+        const nextRows = pages[index + 1]?.rows || []
+        return (
+          <section
+            className="page report"
+            data-report-sheet=""
+            key={`concept03-${index}`}
+            dangerouslySetInnerHTML={{
+              __html: concept03ReportPageHtml(model, chunkRows, index, chunk.mode || 'open', documentTotal, nextRows, signaturePage),
+            }}
+          />
+        )
+      })}
       {planPages.map((plan, index) => (
         <Concept03AnnexPage
           key={`plan-${index}`}
@@ -146,7 +161,7 @@ export default function RapportConcept03Pmt({
           affaireRst={model.affaireRst}
           demande={model.demande}
           signaturesPage={String(signaturePage)}
-          pageNumber={String(signaturePage + index + 1)}
+          pageNumber={String(pages.length + index + 1)}
           pageCount={String(documentTotal)}
           planSrc={plan.planSrc || ''}
           validatorName={(model.documentSignatures?.applicable?.validation || [])[0]?.signature_display_name || model.validatorName || ''}

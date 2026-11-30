@@ -8,6 +8,20 @@
 .rapport-work-block:has(.concept03){overflow:visible;border:0;border-radius:0;box-shadow:none;background:transparent}
 .rapport-paper-frame:has(.concept03),.rapport-de-paper-stack:has(.concept03){max-width:none;width:100%;padding:0;background:transparent}
 .concept03-measure{position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;width:210mm}
+@media print {
+  body:has(.concept03) { min-height: 0 !important; width: auto !important; }
+  body:has(.concept03 .annex.landscape:last-child) { page: planLandscape; }
+  .concept03-measure { display: none !important; }
+  .concept03-annex-host { display: contents !important; }
+  .app-shell:has(.concept03),
+  .app-main:has(.concept03),
+  .rapport-page-shell:has(.concept03),
+  .rapport-page-shell-inner:has(.concept03),
+  .rapport-work-block:has(.concept03),
+  .rapport-paper-frame:has(.concept03),
+  .rapport-de-paper-stack:has(.concept03) { display: contents; }
+  .concept03 .page:last-child { break-after: avoid; page-break-after: avoid; }
+}
 .concept03 .conclusion.is-plain{background:transparent;border-left-color:transparent}
 .concept03 .conclusion.is-plain strong{color:#203249}
 .concept03 .conclusion.is-provisional{background:#fff8e8;border-left-color:#8a6a12}
@@ -22,4 +36,42 @@
 .concept03 .report .fields.paired .field{display:grid;grid-template-columns:max-content minmax(18mm,1fr);column-gap:1.5mm;align-items:start}
 .concept03 .report .fields.paired .field b{display:block}
 .concept03 .report .fields.paired .field span{display:block;min-width:18mm;min-height:6mm;overflow-wrap:anywhere;white-space:normal}
+
+.concept03 .report .head,
+.concept03 .report .heading{height:15.5mm}
+.concept03 .report .heading{padding-top:.6mm;padding-bottom:.4mm}
+.concept03 .report .heading strong{font-size:13pt;line-height:1.05}
+.concept03 .report .heading > span,
+.concept03 .report .heading .norm-title{font-size:7pt;line-height:1.1}
+.concept03 .report .head-ref{top:1.2mm;font-size:9pt}
+.concept03 .report .identity{margin-top:1mm;padding:.6mm 3mm}
+.concept03 .report .lab-address{margin-top:0}
+.concept03 .report .sections{margin-top:1.4mm}
+.concept03 .report .sections h2{display:flex;justify-content:space-between;align-items:baseline;gap:3mm;margin:1.4mm 0 1mm;padding:.7mm 2.2mm;font-size:8pt;line-height:1.2}
+.concept03 .report .volume-inline{margin-left:auto;font-size:7.5pt;font-weight:600;color:#203249}
+.concept03 .report .sections .fields{row-gap:.15mm}
+.concept03 .report .fields.visual-trio{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:.3mm;gap:.2mm 3mm}
+.concept03 .report .fields.visual-trio .field span{min-height:5mm;white-space:normal;overflow-wrap:anywhere}
+.concept03 .report .field span,
+.concept03 .report .fields.paired .field span{min-height:5mm}
+.concept03 .report .sections th,
+.concept03 .report .sections td{padding-top:.15mm;padding-bottom:.15mm;line-height:1.05}
+.concept03 .report .sections table:not(:last-of-type) tbody td{height:4.6mm}
+.concept03 .report tbody td{height:5.5mm}
+.concept03 .report th.center,
+.concept03 .report td.center{text-align:center}
+.concept03 .report .stats{margin-top:1.6mm;padding:1mm 2.5mm}
+.concept03 .report .stats .stat span{font-size:10.5pt;line-height:1.05;min-height:0}
+.concept03 .report .stat b{font-size:6.5pt;line-height:1.05}
+.concept03 .report .conclusion{min-height:12mm;padding:1mm 2.5mm}
+.concept03 .report .obs{min-height:7mm;margin:.6mm 0}
+.concept03 .report .signatures h2{margin-top:.4mm}
+.concept03 .report .siggrid{grid-template-rows:auto auto auto auto minmax(8mm,auto);align-items:stretch}
+.concept03 .report .signatures .sig{display:grid;grid-template-rows:subgrid;grid-row:span 5;min-height:0;padding:.5mm 2.5mm .6mm}
+.concept03 .report .sig p{display:grid;grid-template-columns:14mm minmax(0,1fr);column-gap:1.2mm;margin:.15mm 0 0;line-height:1.15;font-size:8pt}
+.concept03 .report .sig p b{font-weight:600;color:#62748d}
+.concept03 .report .visa{position:static;display:flex;justify-content:flex-end;align-items:flex-end;min-height:8mm;right:auto;bottom:auto}
+.concept03 .report .visa img{display:block;max-height:12mm;max-width:42mm;object-fit:contain}
+.concept03 .report .sign-note{margin:.3mm 0 .2mm;line-height:1.15}
+.concept03 .report .footer{margin-top:1.2mm;padding-top:.8mm}
 

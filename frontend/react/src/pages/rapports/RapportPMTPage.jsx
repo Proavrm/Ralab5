@@ -115,11 +115,13 @@ export default function RapportPMTPage() {
             <section className="rapport-section rapport-section-results">
               <div className="rapport-section-title-row">
                 <h2>3/ <span>RESULTATS DES ESSAIS</span></h2>
+                {report.showPointVolumes ? null : (
                 <div>
                   <span>Volume de matériau utilisé :</span>
                   <strong>{formatStoredNumber(report.volumeMm3)}</strong>
                   {report.volumeMm3 != null && String(report.volumeMm3).trim() !== '' ? <span> mm³</span> : null}
                 </div>
+                )}
               </div>
               <table className="rapport-results-table">
                 <colgroup>
@@ -138,6 +140,7 @@ export default function RapportPMTPage() {
                     <th>G</th>
                     <th>A</th>
                     <th>D</th>
+                    {report.showPointVolumes ? <th>Volume<br />(mm³)</th> : null}
                     <th>Diamètre moyen de la tache<br />(mm)</th>
                     <th>Profondeurs de macrotexture<br />(mm)</th>
                   </tr>
@@ -151,6 +154,7 @@ export default function RapportPMTPage() {
                         <td>{hasPositionCode(row.positionCodes, 'G') ? 'X' : ''}</td>
                         <td>{hasPositionCode(row.positionCodes, 'A') ? 'X' : ''}</td>
                         <td>{hasPositionCode(row.positionCodes, 'D') ? 'X' : ''}</td>
+                        {report.showPointVolumes ? <td>{formatStoredNumber(row.volume)}</td> : null}
                         <td>{formatStoredNumber(row.diameter)}</td>
                         <td>{formatStoredNumber(row.depth)}</td>
                       </tr>
@@ -158,16 +162,6 @@ export default function RapportPMTPage() {
                   })}
                 </tbody>
               </table>
-              {rows.some((row) => row.volume != null && String(row.volume).trim() !== '') ? (
-                <div className="rapport-criteria-grid">
-                  {rows.filter((row) => row.volume != null && String(row.volume).trim() !== '').map((row, index) => (
-                    <div key={`volume-${row.point || index}`}>
-                      <span>{`Volume du point ${row.point || index + 1} :`}</span>
-                      <strong>{`${formatStoredNumber(row.volume)} mm³`}</strong>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
               {showStatistics ? (
                 <>
                   {report.historical ? (

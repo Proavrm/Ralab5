@@ -32,6 +32,7 @@ import {
 } from '@/lib/pmt/engine'
 import { normalizePmtRuntimeValues } from '../../lib/pmt/normalize'
 import { presentStoredSummary } from '@/lib/storedResults'
+import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
 
 function hydratePmtDraft(values) {
   const source = values && typeof values === 'object' ? values : {}
@@ -675,7 +676,11 @@ export default function ModelePMTPage() {
       </WorksheetSubbar>
 
       <WorksheetMain>
-      {draft?.preparation?.code === 'PMT' ? (
+      {pmtPreparationNoticeVisible({
+        prepared: draft?.preparation?.code === 'PMT',
+        conformity: computedConformite,
+        status: validationInfo.status,
+      }) ? (
         <p className="text-[12px] text-text-muted">
           Préparation de la feuille. Les critères prévus ne sont pas encore évalués.
         </p>
