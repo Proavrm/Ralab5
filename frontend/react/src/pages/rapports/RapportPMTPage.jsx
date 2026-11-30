@@ -1,5 +1,6 @@
 import RapportTerrainShell, { valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
 import RapportConcept03Pmt from '@/components/rapports/RapportConcept03Pmt'
+import Concept03AnnexPage from '@/components/rapports/Concept03AnnexPage'
 import { reportModelChoices } from '@/lib/reportModels'
 import { hasPositionCode } from '@/lib/positionCodes'
 import {
@@ -27,10 +28,35 @@ export default function RapportPMTPage() {
       resolveSiteTitle={({ payload, feuille }) => presentPmtReport(payload, feuille).siteTitle}
       conclusionFromPayload={pmtConclusion}
       modelChoices={reportModelChoices('PMT')}
-      annexPreviewHref="/rapports/annexe-implantation?code=PMT"
       splitDocument={({ payload, feuille }) => paginatePmtRows(presentPmtReport(payload, feuille).rows)}
+      renderAnnex={({ payload, feuille, signature, orientation, revisionNo, resultPageCount, pageNumber, pageCount }) => {
+        const annexReport = presentPmtReport(payload, feuille)
+        const annexIndice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
+          ? String(Number(revisionNo)).padStart(2, '0')
+          : ''
+        const validator = (annexReport.documentSignatures?.applicable?.validation || [])[0] || {}
+        return (
+          <Concept03AnnexPage
+            orientation={orientation}
+            essaiCode="PMT"
+            reference={annexReport.reference}
+            revisionLabel={annexIndice}
+            affaire={annexReport.affaireNge}
+            chantier={annexReport.chantier}
+            testDate={annexReport.general.testDate}
+            affaireRst={annexReport.affaireRst}
+            demande={annexReport.demande}
+            signaturesPage={String(resultPageCount || 1)}
+            pageNumber={String(pageNumber)}
+            pageCount={String(pageCount)}
+            planSrc=""
+            validatorName={validator.signature_display_name || signature?.name || ''}
+            validatorRole={validator.signature_role_title || signature?.functionName || ''}
+          />
+        )
+      }}
     >
-      {({ payload, feuille, page, presentationModel, signature, revisionNo, validatedAt, unvalidated }) => {
+      {({ payload, feuille, page, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation }) => {
         const report = presentPmtReport(payload, feuille)
         if (presentationModel === 'concept03') {
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
@@ -43,6 +69,7 @@ export default function RapportPMTPage() {
               revisionLabel={indice}
               validatedAt={validatedAt}
               unvalidated={unvalidated}
+              planOrientation={planOrientation}
             />
           )
         }
@@ -116,11 +143,11 @@ export default function RapportPMTPage() {
               <div className="rapport-section-title-row">
                 <h2>3/ <span>RESULTATS DES ESSAIS</span></h2>
                 {report.showPointVolumes ? null : (
-                <div>
-                  <span>Volume de matériau utilisé :</span>
-                  <strong>{formatStoredNumber(report.volumeMm3)}</strong>
-                  {report.volumeMm3 != null && String(report.volumeMm3).trim() !== '' ? <span> mm³</span> : null}
-                </div>
+                  <div>
+                    <span>Volume de matériau utilisé :</span>
+                    <strong>{formatStoredNumber(report.volumeMm3)}</strong>
+                    {report.volumeMm3 != null && String(report.volumeMm3).trim() !== '' ? <span> mm³</span> : null}
+                  </div>
                 )}
               </div>
               <table className="rapport-results-table">

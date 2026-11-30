@@ -8,6 +8,13 @@ const CHOICES = Object.freeze({
   ]),
 })
 
+export function reportModelLabel(value) {
+  const token = String(value || '').trim().toLowerCase().replace(/[\s_-]/g, '')
+  if (token === REPORT_MODEL_CONCEPT03) return 'Concept 03'
+  if (token === REPORT_MODEL_ACTUEL || token === 'modeleactuel') return 'Modèle actuel'
+  return ''
+}
+
 export function reportModelChoices(code) {
   return CHOICES[String(code || '').trim().toUpperCase()] || Object.freeze([
     Object.freeze({ id: REPORT_MODEL_ACTUEL, label: 'Modèle actuel' }),
@@ -23,4 +30,27 @@ export function normalizeReportModel(value, code = 'PMT') {
 
 export function reportModelStorageKey(reportId) {
   return `ralab5.reportModel.${String(reportId || '').trim()}`
+}
+
+export function resolveReportModel({ locked = false, stored = '', working = '', requested = '', code = 'PMT' } = {}) {
+  if (locked) return normalizeReportModel(stored, code)
+  const saved = String(working || '').trim()
+  return normalizeReportModel(saved || requested, code)
+}
+
+export function storedPresentationModel(revision) {
+  if (!revision || typeof revision !== 'object') return ''
+  const snapshot = revision.payload && typeof revision.payload === 'object' ? revision.payload : {}
+  const inner = snapshot.payload && typeof snapshot.payload === 'object' ? snapshot.payload : {}
+  const context = revision.context && typeof revision.context === 'object' ? revision.context : {}
+  const snapshotContext = snapshot.context && typeof snapshot.context === 'object' ? snapshot.context : {}
+  const report = revision.report && typeof revision.report === 'object' ? revision.report : {}
+  return String(
+    context.presentation_model
+    || snapshotContext.presentation_model
+    || snapshot.presentation_model
+    || inner.presentation_model
+    || report.template
+    || '',
+  ).trim()
 }

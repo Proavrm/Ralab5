@@ -15,7 +15,11 @@ export default function RapportToolbar({
     model = "",
     onModelChange = null,
     modelLocked = false,
-    annexPreviewHref = "",
+    context = "consultation",
+    hideValidate = false,
+    planOrientation = "",
+    onPlanOrientationChange = null,
+    printHint = "",
 }) {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -73,21 +77,21 @@ export default function RapportToolbar({
                     </select>
                 </label>
             ) : null}
-            {origin ? (
+            {context !== "validation" && origin ? (
                 <button type="button" onClick={handleReturn}>Retour</button>
             ) : null}
-            {feuilleTarget ? (
+            {context !== "validation" && feuilleTarget ? (
                 <button type="button" onClick={handleOpenFeuille}>Feuille essai</button>
             ) : null}
             <button
                 type="button"
                 onClick={handlePrint}
                 disabled={printDisabled || !distributionAllowed}
-                title={!distributionAllowed
+                title={printHint || (!distributionAllowed
                     ? "Impression indisponible avant l'approbation technique du rapport consulté"
                     : (printDisabled
                     ? "Aucun document à imprimer"
-                    : (dossierPrint ? "Imprime le résumé et toutes les annexes d’essais" : "Imprimer"))}
+                    : (dossierPrint ? "Imprime le résumé et toutes les annexes d’essais" : "Imprimer")))}
             >
                 Imprimer
             </button>
@@ -95,22 +99,40 @@ export default function RapportToolbar({
                 type="button"
                 onClick={handlePrint}
                 disabled={printDisabled || !distributionAllowed}
-                title={!distributionAllowed
+                title={printHint || (!distributionAllowed
                     ? "Export PDF indisponible avant l'approbation technique du rapport consulté"
                     : (printDisabled
                     ? "Aucun document à exporter"
                     : (dossierPrint
                     ? "Ouvre la boîte d’impression du navigateur — résumé TV + annexes, sans menu RaLab"
-                    : "Export PDF via dialogue d’impression du navigateur"))}
+                    : "Export PDF via dialogue d’impression du navigateur")))}
             >
                 Exporter PDF
             </button>
-            <button type="button" disabled title="Bientôt disponible">Envoyer en relecture</button>
-            <button type="button" onClick={handleValidate} className="rapport-toolbar-btn-primary">Valider</button>
-            {annexPreviewHref ? (
-                <button type="button" onClick={() => navigate(annexPreviewHref)}>Prévisualiser le plan</button>
+            {context !== "validation" && !hideValidate ? (
+                <button type="button" onClick={handleValidate} className="rapport-toolbar-btn-primary">Valider</button>
             ) : null}
-            <button type="button" disabled title="Bientôt disponible">Préparer mail</button>
+            {onPlanOrientationChange ? (
+                <span className="rapport-toolbar-orientation" role="group" aria-label="Orientation du plan d'implantation">
+                    <button
+                        type="button"
+                        className={planOrientation !== "landscape" ? "is-selected" : ""}
+                        aria-pressed={planOrientation !== "landscape"}
+                        onClick={() => onPlanOrientationChange("portrait")}
+                    >
+                        Portrait
+                    </button>
+                    <button
+                        type="button"
+                        className={planOrientation === "landscape" ? "is-selected" : ""}
+                        aria-pressed={planOrientation === "landscape"}
+                        onClick={() => onPlanOrientationChange("landscape")}
+                    >
+                        Paysage
+                    </button>
+                </span>
+            ) : null}
+            {printHint ? <span className="rapport-toolbar-note">{printHint}</span> : null}
         </div>
     );
 }

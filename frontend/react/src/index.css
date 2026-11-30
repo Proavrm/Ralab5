@@ -68,6 +68,17 @@
     padding-top: var(--app-main-pt);
   }
 
+  .app-main:has(.vrp-page) {
+    overflow: hidden;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .app-shell[data-density='compact'] .app-main:has(.vrp-page) {
+    zoom: 1;
+  }
+
   /* Densité compacte : réduit le “zoom perçu” sur petits écrans / laptops. */
   .app-shell[data-density='compact'] .app-main {
     zoom: 0.9;
@@ -199,9 +210,17 @@
     display: none !important;
   }
 
-  .app-main {
+  .app-main,
+  .app-shell[data-density='compact'] .app-main {
     padding: 0 !important;
     overflow: visible !important;
+    zoom: 1 !important;
+  }
+
+  .rapport-revision-banner,
+  .no-print-banner,
+  .vrp-preview-revision {
+    display: none !important;
   }
 
   .labels-print-page {

@@ -1179,6 +1179,8 @@ export const rapportsValidationApi = {
     api.post(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/signatures`, body),
   designateRedacteur: (reportId, body) =>
     api.put(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/redacteur`, body),
+  rememberModel: (reportId, model) =>
+    api.put(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/modele`, { model }),
   signataires: (reportId) =>
     api.get(`/rapports/validation/${encodeURIComponent(String(reportId || ''))}/signataires`),
   validate: (reportId, body) =>

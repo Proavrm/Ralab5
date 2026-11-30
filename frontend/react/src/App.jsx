@@ -13,6 +13,7 @@ import InterventionsRequalificationWorkbench from '@/pages/InterventionsRequalif
 import RapportDEPage from "./pages/rapports/RapportDEPage";
 import RapportSCPage from "./pages/rapports/RapportSCPage";
 import RapportPMTPage from "./pages/rapports/RapportPMTPage";
+import RapportAnnexePreviewPage from "./pages/rapports/RapportAnnexePreviewPage";
 import RapportSOPage from "./pages/rapports/RapportSOPage";
 import RapportVisiteChantierPage from "./pages/rapports/RapportVisiteChantierPage";
 import RapportSituationItinerairePage from "./pages/rapports/RapportSituationItinerairePage";
@@ -366,6 +367,7 @@ export default function App() {
                 <Route path="/rapports/df/:essaiId" element={<P><RapportDfPage /></P>} />
                 <Route path="/rapports/adh/view" element={<P><TerrainEssaiRapportPage code="ADH" /></P>} />
                 <Route path="/rapports/aco/view" element={<P><TerrainEssaiRapportPage code="ACO" /></P>} />
+                <Route path="/rapports/annexe-implantation" element={<P><RapportAnnexePreviewPage /></P>} />
                 <Route path="/rapports/pmt/view" element={<RapportPMTPage />} />
                 <Route path="/rapports/pmt/:essaiId" element={<RapportPMTPage />} />
                 <Route path="/rapports/sc/view" element={<RapportSCPage />} />

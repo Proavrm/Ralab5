@@ -69,6 +69,24 @@
     background: #f3f4f6;
 }
 
+.rapport-toolbar-orientation {
+    display: inline-flex;
+    gap: 6px;
+}
+
+.rapport-toolbar button.is-selected {
+    border-color: #003170;
+    background: #003170;
+    color: #ffffff;
+}
+
+.rapport-toolbar-note {
+    color: #62748d;
+    font-size: 11px;
+    line-height: 1.3;
+    align-self: center;
+}
+
 .rapport-page {
     position: relative;
     margin: 0 auto;
@@ -834,6 +852,10 @@
     box-shadow: 0 10px 34px rgba(0, 49, 112, 0.08);
 }
 
+.rapport-work-block:has(.page.annex) {
+    overflow: visible;
+}
+
 .rapport-work-block-header {
     display: flex;
     align-items: flex-start;
@@ -1119,6 +1141,8 @@
     }
 
     .rapport-work-block {
+        overflow: visible !important;
+        height: auto !important;
         border: 0;
         border-radius: 0;
         box-shadow: none;
@@ -1127,9 +1151,24 @@
 
     .rapport-paper-frame {
         display: block;
+        overflow: visible !important;
         width: auto;
         padding: 0;
         background: #ffffff;
+    }
+
+    .rapport-page:last-child {
+        page-break-after: auto;
+        break-after: auto;
+    }
+
+    @page rapport-historique {
+        size: 210mm 297mm;
+        margin: 0;
+    }
+
+    body:not(.rapport-fmt-active) .rapport-page {
+        page: rapport-historique;
     }
 
     body.rapport-print-locked .rapport-page,

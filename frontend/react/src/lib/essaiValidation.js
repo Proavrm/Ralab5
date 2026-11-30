@@ -163,6 +163,24 @@ export function getPmtValidationInfo(essai) {
     })
 }
 
+const CLOSED_CORRECTION_STATUSES = new Set(['Validé technique', 'Émis'])
+
+export function correctionCircuitIsOpen(validation) {
+    if (!validation) return false
+    const status = normalizeValidationStatus(validation.status)
+    if (CLOSED_CORRECTION_STATUSES.has(status)) return false
+    return status === CORRECTION_REQUESTED_STATUS
+}
+
+export function canChooseReportModel(authorizations, { designatedRedacteur = '', actorEmail = '' } = {}) {
+    if (!authorizations) return false
+    if (authorizations.full_control) return true
+    if (canAuthorizationsAction(authorizations, 'validate')) return true
+    const actor = String(actorEmail || '').trim().toLowerCase()
+    const redactor = String(designatedRedacteur || '').trim().toLowerCase()
+    return Boolean(actor && redactor && actor === redactor && canAuthorizationsAction(authorizations, 'update'))
+}
+
 export function canAuthorizationsAction(authorizations, actionCode, modules = ['laboratoire', 'affaires_rst']) {
     if (!authorizations) return false
     if (authorizations.full_control) return true

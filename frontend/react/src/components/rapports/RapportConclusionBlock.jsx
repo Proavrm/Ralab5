@@ -9,6 +9,14 @@ function valueOrEmpty(value) {
     return value;
 }
 
+function VisaValue({ visa }) {
+    const value = String(visa || "").trim();
+    if (value.startsWith("data:image/")) {
+        return <img alt="" src={value} style={{ maxHeight: "12mm", maxWidth: "42mm", objectFit: "contain" }} />;
+    }
+    return value;
+}
+
 export function RapportSignatureBlock({
     name = "",
     functionName = "",
@@ -26,7 +34,7 @@ export function RapportSignatureBlock({
             </div>
             <div className="rapport-signature-row rapport-signature-visa">
                 <span>Visa</span>
-                <strong>{valueOrEmpty(visa)}</strong>
+                <strong><VisaValue visa={visa} /></strong>
             </div>
         </div>
     );

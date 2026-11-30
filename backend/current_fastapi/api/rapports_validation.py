@@ -14,7 +14,7 @@ from app.core.database import get_db_path
 from app.services.dossier_emails_service import collect_dossier_emails
 from app.services.essai_codes_catalog import LABO_ESSAI_TYPES, TERRAIN_ESSAI_TEMPLATES
 from app.repositories.security_repository import SecurityRepository
-from app.services.document_signature_flow import designate_redacteur, record_preview_circuit, sign_document
+from app.services.document_signature_flow import designate_redacteur, record_preview_circuit, remember_presentation_model, sign_document
 from app.services.essai_lifecycle import (
     KIND_ESSAI,
     KIND_FEUILLE,
@@ -75,6 +75,12 @@ def _conn() -> sqlite3.Connection:
 
 def _clean(value: Any) -> str:
     return "" if value is None else str(value).strip()
+
+
+def _person_label(value: Any) -> str:
+    if isinstance(value, dict):
+        return _clean(value.get("display_name") or value.get("nom") or value.get("name") or value.get("email"))
+    return _clean(value)
 
 
 def _parse_json_dict(raw: Any) -> dict[str, Any]:
@@ -886,7 +892,7 @@ def list_validation_reports(
                     "type": code,
                     "title": title,
                     "status": _row_lifecycle_status(row, payload, terrain_validation["status"]),
-                    "author": _clean(payload.get("author") or payload.get("redacteur")),
+                    "author": _person_label(payload.get("redacteur")) or _person_label(payload.get("author")),
                     "date": _clean(payload.get("date_rapport") or row["updated_at"] or row["created_at"]),
                     "pages": _sc_report_pages(conn, uid, payload, sc_point_uid, ref)
                     if code == "SC"
@@ -1104,6 +1110,11 @@ class RedacteurBody(BaseModel):
     email: str
 
 
+class ReportModelBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    model: str
+
+
 def _session_signer(current: dict) -> tuple[str, str, str, dict]:
     email = _clean(current.get("sub")).lower()
     user = SecurityRepository().get_user_by_email(email) if email else None
@@ -1197,6 +1208,24 @@ def assign_report_redacteur(report_id: str, body: RedacteurBody, current=Depends
             redacteur_name=_clean(chosen["display_name"]),
         )
     return {"ok": True, "redacteur": redacteur}
+
+
+@router.put("/{report_id}/modele")
+def remember_report_model(report_id: str, body: ReportModelBody, current=Depends(get_current_user)):
+    kind, subject_id = _require_subject(report_id)
+    _email, _label, service_code, resolved = _session_signer(current)
+    with _conn() as conn:
+        from app.services.document_signature_flow import document_lab_code
+        from app.services.document_signatures import signer_in_scope
+        from app.services.essai_lifecycle import assert_lifecycle_permission, load_subject
+
+        row = load_subject(conn, kind, subject_id)
+        lab = document_lab_code(conn, kind, row)
+        if not signer_in_scope(_clean(resolved.get("scope_code")), service_code, lab, full_control=bool(resolved.get("full_control"))):
+            raise HTTPException(status_code=403, detail="Ce document est hors de votre périmètre.")
+        assert_lifecycle_permission(resolved, kind, "submit")
+        model = remember_presentation_model(conn, kind, subject_id, body.model)
+    return {"ok": True, "presentation_model": model}
 
 
 @router.get("/{report_id}/revisions")

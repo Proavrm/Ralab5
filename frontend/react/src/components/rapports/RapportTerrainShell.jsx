@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useParams, useSearchParams } from 'react-router-dom'
 import RapportConclusionBlock, { RapportSignatureReserve } from '@/components/rapports/RapportConclusionBlock'
 import RapportFooter from '@/components/rapports/RapportFooter'
@@ -7,10 +8,14 @@ import RapportToolbar from '@/components/rapports/RapportToolbar'
 import RapportPageShell from '@/components/rapports/RapportPageShell'
 import RapportPrintMeta from '@/components/rapports/RapportPrintMeta'
 import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
-import { feuillesTerrainApi } from '@/services/api'
+import { authApi, feuillesTerrainApi } from '@/services/api'
 import { reportNavigationTargets } from '@/lib/detailNavigation'
 import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
-import { normalizeReportModel, reportModelStorageKey } from '@/lib/reportModels'
+import { reportModelStorageKey, resolveReportModel } from '@/lib/reportModels'
+import { publishReportPresentation } from '@/lib/reportViewBridge'
+import { suppliedPlanOrientation } from '@/lib/concept03Annex'
+import { canChooseReportModel } from '@/lib/essaiValidation'
+import { readRapportEmbedParams } from '@/lib/rapportEmbedParams'
 import RapportHistoricalUnavailable from '@/components/rapports/RapportHistoricalUnavailable'
 import {
   buildValidationReportId,
@@ -57,7 +62,7 @@ export default function RapportTerrainShell({
   resolveSiteTitle,
   splitDocument,
   modelChoices = [],
-  annexPreviewHref = '',
+  renderAnnex = null,
   children,
 }) {
   const params = useParams()
@@ -186,22 +191,66 @@ export default function RapportTerrainShell({
     status: feuille?.lifecycle_status || payload?.rapport_status || payload?.validation_status,
     validatedBy: feuille?.validated_by,
   }
-  const signature = officialReportSignature(approvalContext)
-  const distributionAllowed = consultedReportIsApproved(approvalContext)
-  const storedModel = historicalState.revision?.context?.presentation_model
-    || historicalState.revision?.report?.template
-  const modelLocked = Boolean(historicalState.historical)
+  const signature = officialReportSignature({
+    ...approvalContext,
+    signatures: payload?.document_signatures,
+  })
+  const embeddedValidation = readRapportEmbedParams(searchParams).isEmbed
+  const comparisonPrint = modelChoices.length > 1
+  const distributionAllowed = comparisonPrint || consultedReportIsApproved(approvalContext) || embeddedValidation
+  const requestedPlan = searchParams.get('plan')
+  const suppliedPlan = suppliedPlanOrientation(payload?.implantation_pages || payload?.implantationPages)
+  const planOrientation = requestedPlan === 'landscape' || requestedPlan === 'portrait'
+    ? requestedPlan
+    : (suppliedPlan || 'portrait')
+  const annexCount = typeof renderAnnex === 'function' ? 1 : 0
+  const sheetCount = pages.length + annexCount
+  const authorizationsQuery = useQuery({
+    queryKey: ['my-authorizations'],
+    queryFn: () => authApi.authorizations(),
+    retry: false,
+  })
+  let actorEmail = ''
+  if (typeof window !== 'undefined') {
+    try {
+      actorEmail = String(JSON.parse(window.localStorage.getItem('ralab_user') || 'null')?.email || '')
+    } catch {
+      actorEmail = ''
+    }
+  }
+  const designatedRedacteur = payload?.redacteur?.email || payload?.document_signatures?.redacteur?.email || ''
+  const modelChoiceAllowed = embeddedValidation || canChooseReportModel(authorizationsQuery.data, {
+    actorEmail,
+    designatedRedacteur,
+  })
   const requestedModel = searchParams.get('modele')
     || (typeof window !== 'undefined' ? window.localStorage.getItem(reportModelStorageKey(reportId)) : '')
-  const presentationModel = normalizeReportModel(modelLocked ? storedModel : requestedModel, normalizedCode)
+  const presentationModel = resolveReportModel({
+    requested: requestedModel,
+    code: normalizedCode,
+  })
   function changePresentationModel(next) {
-    if (modelLocked) return
-    const model = normalizeReportModel(next, normalizedCode)
+    if (!modelChoiceAllowed) return
+    const model = resolveReportModel({ requested: next, code: normalizedCode })
+    window.localStorage.setItem(reportModelStorageKey(reportId), model)
     const params = new URLSearchParams(searchParams)
     params.set('modele', model)
     setSearchParams(params, { replace: true })
-    window.localStorage.setItem(reportModelStorageKey(reportId), model)
   }
+  function changePlanOrientation(next) {
+    const params = new URLSearchParams(searchParams)
+    params.set('plan', next === 'landscape' ? 'landscape' : 'portrait')
+    setSearchParams(params, { replace: true })
+  }
+  useEffect(() => {
+    if (loading || presentationModel === 'concept03' || !annexCount) return undefined
+    publishReportPresentation({
+      pages: sheetCount,
+      model: presentationModel,
+      orientation: planOrientation,
+    })
+    return undefined
+  }, [loading, presentationModel, annexCount, sheetCount, planOrientation])
   const unvalidated = !historicalState.historical && isUnvalidatedStatus(approvalContext.status)
   if (!loading && isMissingHistoricalRevision(historicalState)) {
     return (
@@ -222,11 +271,15 @@ export default function RapportTerrainShell({
           modelChoices={modelChoices}
           model={presentationModel}
           onModelChange={changePresentationModel}
-          modelLocked={modelLocked}
-          annexPreviewHref={annexPreviewHref}
+          modelLocked={!modelChoiceAllowed}
+          context={embeddedValidation ? 'validation' : 'consultation'}
+          hideValidate={String(approvalContext.status || '').trim() === 'Émis'}
+          planOrientation={normalizedCode === 'PMT' ? planOrientation : ''}
+          onPlanOrientationChange={normalizedCode === 'PMT' ? changePlanOrientation : null}
           returnTarget={returnTarget}
           feuilleTarget={feuilleTarget}
           distributionAllowed={distributionAllowed}
+          printHint={comparisonPrint ? "Essai d'impression : aucun changement de statut, de validation ou d'émission." : ''}
         />
       )}
     >
@@ -244,6 +297,7 @@ export default function RapportTerrainShell({
               revisionNo: historicalState.historical ? historicalState.revisionNo : feuille?.working_revision,
               validatedAt: formatRevisionDateFr(historicalState.revision?.validated_at),
               unvalidated,
+              planOrientation,
               page: null,
               pageIndex: 0,
               pageCount: 1,
@@ -264,11 +318,13 @@ export default function RapportTerrainShell({
               historical: historicalState.historical,
               page,
               pageIndex,
-              pageCount: pages.length,
+              pageCount: sheetCount,
+              planOrientation,
             })
             : children
           return (
             <main
+              data-report-sheet=""
               className="rapport-page rapport-page-a4 rapport-de-page"
               id={pages.length > 1
                 ? `rapport-${normalizedCode.toLowerCase()}-printable-${pageIndex + 1}`
@@ -294,8 +350,8 @@ export default function RapportTerrainShell({
                   subtitle={subtitle}
                   standardLabel={standardLabel}
                 />
-                {pages.length > 1 ? (
-                  <div className="text-right text-[11px] text-text-muted">{`Page ${pageIndex + 1}/${pages.length}`}</div>
+                {sheetCount > 1 ? (
+                  <div className="text-right text-[11px] text-text-muted">{`Page ${pageIndex + 1}/${sheetCount}`}</div>
                 ) : null}
                 {body}
                 {isLastPage ? (
@@ -326,6 +382,20 @@ export default function RapportTerrainShell({
             </main>
           )
         })}
+        {typeof renderAnnex === 'function' ? (
+          <div className="concept03 concept03-annex-host">
+            {renderAnnex({
+              feuille,
+              payload,
+              signature,
+              orientation: planOrientation,
+              revisionNo: historicalState.historical ? historicalState.revisionNo : feuille?.working_revision,
+              resultPageCount: pages.length,
+              pageNumber: pages.length + 1,
+              pageCount: sheetCount,
+            })}
+          </div>
+        ) : null}
       </div>
       )}
     </RapportPageShell>

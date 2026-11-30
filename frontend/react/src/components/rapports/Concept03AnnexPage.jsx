@@ -33,7 +33,7 @@ export default function Concept03AnnexPage({
   const methodLine = shown(essaiCode) ? `Rapport d’essai • ${essaiCode}` : 'Rapport d’essai'
 
   return (
-    <section className={annexPageClass(orientation)}>
+    <section className={annexPageClass(orientation)} data-report-sheet="">
       <div className="head">
         <img className="logo" alt="NGE" src="/assets/logos/nge-logo.png" />
         <div className="heading">

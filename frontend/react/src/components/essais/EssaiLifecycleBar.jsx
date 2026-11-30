@@ -23,6 +23,7 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
   const canSubmit = !locked && ['Brouillon', 'En cours', 'Programmé', 'Terminé'].includes(status)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [signers, setSigners] = useState([])
   const [redacteur, setRedacteur] = useState('')
   const [pendingAct, setPendingAct] = useState('')
@@ -64,12 +65,13 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
     setBusy(true)
     setError('')
     try {
-      await rapportsValidationApi.sign(reportId, {
+      const response = await rapportsValidationApi.sign(reportId, {
         responsibility: pendingAct,
         pin,
         identity_email: actor.email || '',
       })
       setPendingAct('')
+      if (response?.preview) setNotice(response.message || 'Acte de test enregistré. Il ne devient pas une signature officielle.')
       if (typeof onReload === 'function') await onReload()
     } catch (err) {
       setError(err?.message || 'Signature refusée.')
@@ -91,6 +93,10 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
         action: 'submit',
         status: 'À valider',
       })
+      if (response?.preview) {
+        setNotice(response.message || 'Acte de test enregistré. Le circuit officiel n’est pas modifié.')
+        return
+      }
       if (response?.persisted === false) {
         setError("Impossible de soumettre à la validation.")
         return
@@ -159,6 +165,7 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
           onCancel={() => setPendingAct('')}
           onConfirm={confirmSignature}
         />
+        {notice ? <span className="text-[12px] text-[#1d4e89]">{notice}</span> : null}
         {error ? <span className="text-[12px] text-[#a32d2d]">{error}</span> : null}
       </div>
     )
@@ -188,6 +195,7 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
           Consultation et impression disponibles. Toute modification exige un déverrouillage justifié.
         </p>
       ) : null}
+      {notice ? <p className="mt-2 text-[12px] text-[#1d4e89]">{notice}</p> : null}
       {error ? <p className="mt-2 text-[12px] text-[#a32d2d]">{error}</p> : null}
     </div>
   )

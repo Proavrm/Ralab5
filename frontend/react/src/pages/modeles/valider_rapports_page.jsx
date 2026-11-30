@@ -6,7 +6,12 @@ import Button from "@/components/ui/Button";
 import { useAuth } from "@/hooks/useAuth";
 import { buildEssaiTarget, isCorrectionRequested } from "@/lib/essaiValidation";
 import { authApi, rapportsValidationApi } from "@/services/api";
+import SignaturePinForm from "@/components/admin/SignaturePinForm";
+import { readProgrammingReturn } from "@/lib/sessionPreview";
 import { isTechnicallyApprovedStatus } from "@/lib/rapportOfficialActions";
+import { reportModelLabel } from "@/lib/reportModels";
+import { readablePerson } from "@/lib/readablePerson";
+import { REPORT_VIEW_MESSAGE } from "@/lib/reportViewBridge";
 
 const VALIDATION_PREVIEW_IFRAME_ID = "vrp-report-preview-frame";
 
@@ -157,13 +162,13 @@ function normalizeReport(rawReport) {
         client: rawReport.client || rawReport.client_name || "Client non renseigné",
         site: rawReport.site || rawReport.chantier || rawReport.location || "Site non renseigné",
         status: rawReport.status || rawReport.statut || STATUS.draft,
-        author: rawReport.author || rawReport.redacteur || rawReport.created_by || "",
+        author: readablePerson(rawReport.author || rawReport.redacteur || rawReport.created_by || ""),
         date: rawReport.date || rawReport.report_date || rawReport.date_rapport || rawReport.created_at || "",
         pages: Math.max(1, normalizeNumber(rawReport.pages || rawReport.page_count, 1)),
         warnings: Math.max(0, normalizeNumber(rawReport.warnings || rawReport.warning_count || rawReport.alertes, 0)),
         blockers: Math.max(0, normalizeNumber(rawReport.blockers || rawReport.blocking_count || rawReport.bloquants, 0)),
-        source: rawReport.source || rawReport.criteria_source || rawReport.source_criteres || "Source non renseignée",
-        model: rawReport.model || rawReport.model_version || rawReport.template_version || "Modèle non renseigné",
+        source: rawReport.source || rawReport.criteria_source || rawReport.source_criteres || "",
+        model: rawReport.model || rawReport.model_version || rawReport.template_version || "",
         previewUrl: rawReport.previewUrl || rawReport.preview_url || rawReport.pdf_url || rawReport.current_pdf_url || "",
         history,
         validationComment: resolveValidationComment(rawReport, history),
@@ -317,7 +322,6 @@ function getIssueActionLabel(report) {
 
 function appendValidationIframeParams(params) {
     params.set("embed", "1");
-    params.set("hide_toolbar", "1");
     return params;
 }
 
@@ -713,7 +717,7 @@ function StatusPill({ status }) {
     return <span className={classNames("vrp-status-pill", levelClass)}>{status}</span>;
 }
 
-function ReportRailCard({ report, selected, onClick }) {
+function ReportRailCard({ report, selected, onClick, pageCount = null }) {
     const validationLevel = getValidationLevel(report);
 
     return (
@@ -736,7 +740,7 @@ function ReportRailCard({ report, selected, onClick }) {
 
             <div className="vrp-rail-card-foot">
                 <StatusPill status={report.status} />
-                <span className="vrp-rail-pages">{report.pages} p.</span>
+                <span className="vrp-rail-pages">{pageCount || report.pages} p.</span>
             </div>
         </button>
     );
@@ -882,7 +886,7 @@ function QuickControls({ report }) {
         { label: "Version du modèle", state: "ok" },
         { label: "Résultats visibles", state: "ok" },
         { label: "Conclusion présente", state: "ok" },
-        { label: "Critère source", state: report.source && report.source !== "Source non renseignée" ? "ok" : "warning" },
+        { label: "Critère source", state: report.source ? "ok" : "warning" },
         { label: "Aucun blocage", state: report.blockers === 0 ? "ok" : "blocked" }
     ];
 
@@ -1037,11 +1041,21 @@ function TechnicalValidationModal({ open, onClose, onConfirm, loading, reportId,
                 <p className="vrp-small-muted">
                     Signataire : {signerName || "session en cours"}. Responsabilité : validation technique. Cette signature porte sur l&apos;intégralité du rapport, pages d&apos;implantation comprises. L&apos;émission reste une étape séparée. Le visa graphique n&apos;est pas une signature électronique qualifiée.
                 </p>
+                {readProgrammingReturn()?.user?.email ? (
+                    <p className="vrp-small-muted">Prévisualisation : cet acte reste un essai. Il ne verrouille pas le document et ne crée pas de visa officiel.</p>
+                ) : null}
                 {image ? <img alt="" src={image} className="max-h-16 max-w-[220px] object-contain" /> : null}
                 <label className="block text-sm">
                     Code PIN
                     <input type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={(event) => setPin(event.target.value)} className="mt-1 w-full rounded border px-2 py-1" />
                 </label>
+                <SignaturePinForm email={(() => {
+                    try {
+                        return JSON.parse(window.localStorage.getItem("ralab_user") || "null")?.email || "";
+                    } catch {
+                        return "";
+                    }
+                })()} />
                 {String(comment || "").trim() ? (
                     <p className="vrp-correction-target-copy" style={{ whiteSpace: "pre-wrap" }}>
                         {comment}
@@ -1265,8 +1279,17 @@ function ValidationTrail({ report }) {
     );
 }
 
-function ValidationPanel({ report, sessionUser, comment, setComment, onAction, onOpenCorrectionModal, onOpenIssueModal, onOpenValidationConfirm, onOpenEssaiFeuille, actionLoading, revisions = [], events = [], onSelectRevision = null }) {
+function selectedModelLabel(report, presentation) {
+    return reportModelLabel(presentation?.model)
+        || reportModelLabel(typeof window !== "undefined"
+            ? window.localStorage.getItem(`ralab5.reportModel.${report?.uid || report?.id || ""}`)
+            : "")
+        || "";
+}
+
+function ValidationPanel({ report, sessionUser, comment, setComment, onAction, onOpenCorrectionModal, onOpenIssueModal, onOpenValidationConfirm, onOpenEssaiFeuille, actionLoading, revisions = [], events = [], onSelectRevision = null, presentation = null }) {
     const canRunValidation = canValidateReport(report);
+    const showValidateAction = !["Validé technique", "Émis"].includes(normalizeReportStatus(report?.status));
     const canRunIssue = canIssueReport(report);
     const issueBlockedReason = getIssueBlockedReason(report);
     const issueActionLabel = getIssueActionLabel(report);
@@ -1381,10 +1404,10 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                     </div>
                     <div className="vrp-small-info-grid">
                         <InfoBox label="Type" value={report.type} />
-                        <InfoBox label="Pages" value={report.pages} />
-                        <InfoBox label="Auteur" value={report.author || "—"} />
-                        <InfoBox label="Source" value={report.source} />
-                        <InfoBox label="Modèle" value={report.model} />
+                        <InfoBox label="Pages" value={presentation?.pages || ""} />
+                        <InfoBox label="Rédacteur" value={readablePerson(report.author)} />
+                        <InfoBox label="Source des critères" value={report.source} />
+                        <InfoBox label="Modèle" value={selectedModelLabel(report, presentation)} />
                     </div>
                 </section>
 
@@ -1403,7 +1426,7 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                     />
                 </section>
 
-                {(report.correctionRequestedBy || report.technicianReply) ? (
+                {normalizeReportStatus(report.status) === "Correction demandée" && (report.correctionRequestedBy || report.technicianReply) ? (
                     <section className="vrp-panel-card">
                         <h3 className="vrp-panel-title">
                             <Icon name="edit" size={18} />
@@ -1547,15 +1570,17 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                         Révision
                     </button>
                 </div>
-                <button
-                    type="button"
-                    disabled={!canRunValidation || actionLoading}
-                    className={classNames("vrp-primary-action", (!canRunValidation || actionLoading) && "vrp-action-disabled")}
-                    onClick={onOpenValidationConfirm}
-                >
-                    <Icon name="shield" size={18} />
-                    Valider et signer
-                </button>
+                {showValidateAction ? (
+                    <button
+                        type="button"
+                        disabled={!canRunValidation || actionLoading}
+                        className={classNames("vrp-primary-action", (!canRunValidation || actionLoading) && "vrp-action-disabled")}
+                        onClick={onOpenValidationConfirm}
+                    >
+                        <Icon name="shield" size={18} />
+                        Valider et signer
+                    </button>
+                ) : null}
                 <button
                     type="button"
                     disabled={!canRunIssue || actionLoading}
@@ -1639,6 +1664,7 @@ export default function ValiderRapportsPage() {
     const [urlParams] = useSearchParams();
     const [reports, setReports] = useState([]);
     const [selectedReportId, setSelectedReportId] = useState("");
+    const [presentedReport, setPresentedReport] = useState(null);
     const [query, setQuery] = useState(() => String(urlParams.get("report") || urlParams.get("q") || "").trim());
     const [statusFilter, setStatusFilter] = useState(STATUS.all);
     const [typeFilter, setTypeFilter] = useState(STATUS.all);
@@ -1745,7 +1771,25 @@ export default function ValiderRapportsPage() {
 
     useEffect(() => {
         setComment("");
+        setPresentedReport(null);
     }, [selectedReportId]);
+
+    useEffect(() => {
+        function onMessage(event) {
+            if (event.origin !== window.location.origin) return;
+            const data = event.data;
+            if (!data || data.type !== REPORT_VIEW_MESSAGE) return;
+            const frame = document.getElementById(VALIDATION_PREVIEW_IFRAME_ID);
+            if (!frame || event.source !== frame.contentWindow) return;
+            setPresentedReport({
+                pages: Number(data.pages) > 0 ? Number(data.pages) : null,
+                model: String(data.model || ""),
+                orientation: String(data.orientation || ""),
+            });
+        }
+        window.addEventListener("message", onMessage);
+        return () => window.removeEventListener("message", onMessage);
+    }, []);
 
     useEffect(() => {
         const reportUid = selectedReport?.uid || selectedReport?.id;
@@ -1840,6 +1884,14 @@ export default function ValiderRapportsPage() {
                     identity_email: sessionUser?.email || "",
                 })
                 : await rapportsValidationApi.updateStatus(selectedReport.uid || selectedReport.id, payload);
+
+            if (response?.preview) {
+                if (action === "technical_validation") setValidationConfirmOpen(false);
+                if (action === "correction_requested") setCorrectionModalOpen(false);
+                if (action === "issue") setIssueModalOpen(false);
+                setSuccessMessage(response.message || "Acte de test enregistré. Le circuit officiel n'est pas modifié.");
+                return;
+            }
 
             if (response?.persisted === false) {
                 setErrorMessage("La décision n’a pas pu être enregistrée en base. Vérifiez que l’API backend est démarrée.");
@@ -1985,7 +2037,7 @@ export default function ValiderRapportsPage() {
     const selectedFeuilleTarget = selectedReport ? buildEssaiTarget(selectedReport) : "";
 
     return (
-        <div className="vrp-page -m-6">
+        <div className="vrp-page">
             <style>{styles}</style>
 
             <div className="vrp-shell" style={{ gridTemplateColumns: `72px ${leftExpanded ? "310px" : "0px"} minmax(0, 1fr) ${rightExpanded ? "390px" : "0px"}` }}>
@@ -2055,6 +2107,7 @@ export default function ValiderRapportsPage() {
                                 key={report.id}
                                 report={report}
                                 selected={report.id === selectedReportId}
+                                pageCount={report.id === selectedReportId ? presentedReport?.pages : null}
                                 onClick={() => selectReport(report.id)}
                             />
                         ))}
@@ -2134,6 +2187,7 @@ export default function ValiderRapportsPage() {
                             revisions={revisionPack.revisions}
                             events={revisionPack.events}
                             onSelectRevision={setPreviewRevisionNo}
+                            presentation={presentedReport}
                         />
                     )}
                 </aside>
@@ -2187,7 +2241,9 @@ const styles = `
     --vrp-nge: #003170;
     --vrp-nge-dark: #00224f;
     --vrp-nge-yellow: #ffcc00;
-    min-height: 100vh;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
     background:
         radial-gradient(circle at top right, rgba(255, 204, 0, 0.14), transparent 32%),
         linear-gradient(180deg, #f8fafc 0%, #f3f6fb 42%, #eef3fa 100%);
@@ -2197,7 +2253,8 @@ const styles = `
 
 .vrp-shell {
     display: grid;
-    height: 100vh;
+    height: 100%;
+    min-height: 0;
     min-width: 0;
     overflow: hidden;
     transition: grid-template-columns 0.22s ease;
@@ -2767,7 +2824,7 @@ const styles = `
 .vrp-reader-pdf {
     width: 100%;
     flex: 1 1 auto;
-    height: 100%;
+    min-height: 0;
     border: none;
     background: white;
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { rapportsValidationApi } from '@/services/api'
+import { correctionCircuitIsOpen } from '@/lib/essaiValidation'
 
 function formatWhen(value) {
     const text = String(value || '').trim()
@@ -21,8 +22,7 @@ export default function EssaiCorrectionBanner({
     const [doneMessage, setDoneMessage] = useState('')
 
     const isCorrection = Boolean(validation?.isCorrection)
-    const isCompletedCorrection = Boolean(validation?.isCompletedCorrection)
-    if (!isCorrection && !isCompletedCorrection && !validation?.hasNote) {
+    if (!correctionCircuitIsOpen(validation)) {
         return null
     }
     const reasons = Array.isArray(validation?.reasons) ? validation.reasons : []

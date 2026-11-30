@@ -101,6 +101,11 @@
     gap: 8px;
 }
 
+.rapport-de-paper-stack:has(.page.annex) {
+    max-width: none;
+    align-items: center;
+}
+
 .rapport-dossier-stack {
     gap: 16px;
     width: 210mm;
