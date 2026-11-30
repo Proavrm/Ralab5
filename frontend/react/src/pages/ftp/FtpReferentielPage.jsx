@@ -71,6 +71,8 @@ export default function FtpReferentielPage() {
   const [newCategory, setNewCategory] = useState('')
   const [categoryFamily, setCategoryFamily] = useState('')
   const [newParameter, setNewParameter] = useState({ libelle: '', unite: '', famille: '' })
+  const [manualOpen, setManualOpen] = useState(false)
+  const [manualName, setManualName] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -162,9 +164,22 @@ export default function FtpReferentielPage() {
       <FicheTopbar eyebrow="Référentiels techniques" title="Fiches techniques produits" backLabel="Retour" onBack={dossier ? () => setDossier(null) : null}>
         <Button size="sm" onClick={() => navigate('/ftp/contexte-neutre')}>Essayer le sélecteur</Button>
         <Button size="sm" disabled={!access.canCreate} onClick={() => { setRevisionTarget(''); setDepositOpen(true) }}>Déposer un document</Button>
+        <Button size="sm" disabled={!access.canCreate} onClick={() => setManualOpen((value) => !value)}>Créer une fiche manuelle</Button>
       </FicheTopbar>
       <FicheMain>
         {loadError ? <p className="text-sm text-red-700">{loadError}</p> : null}
+        {manualOpen && !dossier ? (
+          <form className="flex flex-wrap items-center gap-2" onSubmit={async (event) => {
+            event.preventDefault()
+            const created = await ftpDocumentApi.createManualSheet(manualName)
+            setManualName('')
+            setManualOpen(false)
+            setDossier(created.dossier)
+          }}>
+            <Input aria-label="Désignation de la fiche manuelle" value={manualName} placeholder="Désignation" onChange={(event) => setManualName(event.target.value)} />
+            <Button size="sm" type="submit" disabled={!access.canCreate}>Ouvrir la fiche</Button>
+          </form>
+        ) : null}
         {dossier ? (
           verifying
             ? <FtpVerificationPanel dossier={dossier} families={families} parameters={parameters} />

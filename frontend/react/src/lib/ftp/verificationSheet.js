@@ -152,7 +152,7 @@ export function verificationStatus(item) {
 }
 
 export function validateRow(item, parameters = []) {
-  if (isDocumentary(item?.original?.libelle) || isConditionRow(item)) {
+  if (item?.section === 'documentaire' || item?.section === 'condition' || isDocumentary(item?.original?.libelle) || isConditionRow(item)) {
     return { ...item, resolution: 'documentaire' }
   }
   const suggestion = parameterSuggestion(item, parameters)
@@ -191,16 +191,164 @@ function ensureGroup(groups, group) {
   return groups.get(group.id)
 }
 
+export function manualIdentity(author, source = '') {
+  return {
+    cle: `manuel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    origine_saisie: 'manuelle',
+    saisie: {
+      auteur: author || '',
+      saisi_le: new Date().toISOString(),
+      source: source || '',
+    },
+  }
+}
+
+export function addManualResult(contenu, fields) {
+  const entry = {
+    ...manualIdentity(fields.author, fields.source),
+    section: fields.section || 'melange',
+    groupe: fields.groupe || '',
+    resolution: 'attente',
+    parametre_code: '',
+    propositions: [],
+    motif: '',
+    corrige: {},
+    original: {
+      libelle: fields.libelle || '',
+      nature: fields.nature || 'information',
+      presence: fields.valeur === undefined || fields.valeur === '' ? 'inconnue' : 'connue',
+      valeur: fields.valeur === undefined || fields.valeur === '' ? null : fields.valeur,
+      unite_originale: fields.unite || '',
+      operateur: fields.nature === 'exigence' ? 'superieur_egal' : 'egal',
+      methode: fields.methode || '',
+      norme: '',
+    },
+  }
+  return { ...contenu, resultats: [...(contenu?.resultats || []), entry] }
+}
+
+export function reclassify(item, section, groupe = '') {
+  return { ...item, section, groupe }
+}
+
+export function discardEntry(item, motif = 'Écarté par l’opérateur') {
+  return { ...item, resolution: 'ecarte', motif }
+}
+
+function axesFor(family) {
+  if (family === 'granulometrie') return [{ nom: 'tamis', unite: 'mm' }]
+  if (family === 'composition') return [{ nom: 'constituant', unite: '' }, { nom: 'origine', unite: '' }]
+  if (family === 'pcg') return [{ nom: 'nombre_girations', unite: '' }]
+  if (family === 'ornierage') return [{ nom: 'nombre_cycles', unite: '' }]
+  if (family === 'module') return [{ nom: 'temperature', unite: '°C' }]
+  if (family === 'fatigue') return [{ nom: 'cycle', unite: '' }]
+  return [{ nom: 'x', unite: '' }]
+}
+
+export function addSeries(contenu, fields) {
+  const family = fields.famille || 'autre'
+  const series = {
+    ...manualIdentity(fields.author, fields.source),
+    resolution: 'attente',
+    original: {
+      famille_serie: family,
+      libelle: fields.libelle || 'Série',
+      methode: '',
+      norme: '',
+      axes: axesFor(family),
+    },
+    points: [],
+  }
+  return { ...contenu, series: [...(contenu?.series || []), series] }
+}
+
+export function addSeriesPoint(series, fields) {
+  const axis = series?.original?.axes?.[0]?.nom || 'x'
+  const point = {
+    ...manualIdentity(fields.author, fields.source),
+    resolution: 'attente',
+    parametre_code: '',
+    propositions: [],
+    motif: '',
+    corrige: {},
+    original: {
+      libelle: fields.libelle || series?.original?.libelle || 'Point',
+      nature: 'mesure',
+      presence: 'connue',
+      valeur: fields.valeur,
+      unite_originale: fields.unite || '',
+      operateur: 'egal',
+      coordonnees: { [axis]: fields.x ?? fields.libelle ?? '' },
+    },
+  }
+  return { ...series, points: [...(series?.points || []), point] }
+}
+
+export function removeSeriesPoint(series, cle) {
+  return {
+    ...series,
+    points: (series?.points || []).flatMap((point) => {
+      if (point.cle !== cle) return [point]
+      if (point.origine_saisie === 'manuelle') return []
+      return [discardEntry(point, 'Point retiré')]
+    }),
+  }
+}
+
+export function addConstituent(contenu, fields) {
+  const existing = (contenu?.series || []).find((series) => series?.original?.famille_serie === 'composition')
+  if (!existing) {
+    const created = addSeries(contenu, { ...fields, libelle: 'Constituants', famille: 'composition' })
+    const series = created.series[created.series.length - 1]
+    const withPoint = addSeriesPoint(series, { ...fields, x: fields.libelle })
+    return { ...created, series: created.series.map((item) => (item.cle === series.cle ? withPoint : item)) }
+  }
+  return {
+    ...contenu,
+    series: contenu.series.map((series) => (
+      series.cle === existing.cle ? addSeriesPoint(series, { ...fields, x: fields.libelle }) : series
+    )),
+  }
+}
+
+export function addActor(contenu, fields) {
+  return {
+    ...contenu,
+    acteurs: [...(contenu?.acteurs || []), {
+      ...manualIdentity(fields.author, fields.source),
+      role: fields.role || 'laboratoire_essais',
+      nom: fields.nom || fields.libelle || '',
+      action: 'attente',
+    }],
+  }
+}
+
 export function groupSheet(contenu) {
   const groups = new Map(PERFORMANCE_GROUPS.map((group) => [group.id, { ...group, rows: [], conditions: [], series: [] }]))
   const documentary = []
   const mixture = []
   for (const item of contenu?.resultats || []) {
-    if (isDocumentary(item?.original?.libelle)) {
+    const section = item?.section || ''
+    if (section === 'documentaire' || (!section && isDocumentary(item?.original?.libelle))) {
       documentary.push(item)
       continue
     }
-    const group = performanceGroup(item)
+    if (section === 'melange') {
+      mixture.push(item)
+      continue
+    }
+    if (section === 'condition') {
+      const forced = PERFORMANCE_GROUPS.find((group) => group.id === item.groupe) || performanceGroup(item)
+      const bucket = forced || { id: 'conditions', label: "Conditions d'essai" }
+      ensureGroup(groups, bucket).conditions.push(item)
+      continue
+    }
+    const forcedGroup = PERFORMANCE_GROUPS.find((group) => group.id === section)
+    if (forcedGroup) {
+      ensureGroup(groups, forcedGroup).rows.push(item)
+      continue
+    }
+    const group = section ? null : performanceGroup(item)
     if (group) {
       const bucket = ensureGroup(groups, group)
       if (isConditionRow(item)) bucket.conditions.push(item)
@@ -211,6 +359,7 @@ export function groupSheet(contenu) {
   }
   const constituents = []
   const composition = []
+  const autres = []
   for (const series of contenu?.series || []) {
     const family = series?.original?.famille_serie
     if (family === 'composition') constituents.push(series)
@@ -218,10 +367,10 @@ export function groupSheet(contenu) {
     else if (SERIES_GROUP[family]) {
       const definition = PERFORMANCE_GROUPS.find((group) => group.id === SERIES_GROUP[family])
       ensureGroup(groups, definition).series.push(series)
-    }
+    } else autres.push(series)
   }
   const performances = [...groups.values()].filter((group) => group.rows.length || group.conditions.length || group.series.length)
-  return { documentary, mixture, constituents, composition, performances }
+  return { documentary, mixture, constituents, composition, performances, autres }
 }
 
 export function pendingLabels(contenu) {

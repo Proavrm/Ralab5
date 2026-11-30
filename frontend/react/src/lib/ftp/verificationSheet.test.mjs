@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  addConstituent,
+  addManualResult,
+  addSeriesPoint,
+  discardEntry,
   granulometryLayout,
   groupSheet,
   isDocumentary,
   pendingLabels,
   performanceGroup,
+  reclassify,
+  removeSeriesPoint,
   retainValue,
   sourceReport,
   validateRow,
@@ -111,6 +117,38 @@ test('la courbe granulométrique est logarithmique et les autres séries ne le s
   const seriesPoint = { resolution: 'attente', original: { presence: 'connue', valeur: 17.1 } }
   assert.equal(validateSeriesPoint(seriesPoint, 'composition').resolution, 'documentaire')
   assert.equal(validateSeriesPoint({ ...seriesPoint, original: { presence: 'absente' } }, 'granulometrie').resolution, 'attente')
+})
+
+test('une saisie manuelle complète la fiche sans modifier l’information extraite', () => {
+  const extracted = { cle: 'resultats[0]', resolution: 'associe', parametre_code: 'itsr', original: { libelle: 'ITSR', nature: 'mesure', presence: 'connue', valeur: 83.5 } }
+  const contenu = { resultats: [extracted], series: [] }
+  const frozen = JSON.stringify(contenu)
+  const next = addManualResult(contenu, { author: 'marco@nge.fr', source: 'laboratoire', libelle: 'Compacité', nature: 'mesure', section: 'melange', valeur: '4', unite: '%' })
+  assert.equal(JSON.stringify(contenu), frozen)
+  assert.equal(next.resultats[0].resolution, 'associe')
+  assert.equal(next.resultats[1].origine_saisie, 'manuelle')
+  assert.equal(next.resultats[1].saisie.auteur, 'marco@nge.fr')
+  assert.equal(next.resultats[1].saisie.source, 'laboratoire')
+  assert.ok(next.resultats[1].saisie.saisi_le)
+  const moved = reclassify(extracted, 'documentaire')
+  assert.equal(extracted.resolution, 'associe')
+  assert.equal(groupSheet({ resultats: [moved], series: [] }).documentary[0].original.libelle, 'ITSR')
+  const discarded = discardEntry(extracted, 'Hors sujet')
+  assert.equal(extracted.resolution, 'associe')
+  assert.equal(discarded.resolution, 'ecarte')
+  assert.equal(discarded.original.valeur, 83.5)
+  const series = { cle: 's1', original: { famille_serie: 'granulometrie', libelle: 'Mélange', axes: [{ nom: 'tamis', unite: 'mm' }] }, points: [{ cle: 'p1', resolution: 'attente', original: { presence: 'connue', valeur: 100, coordonnees: { tamis: 10 } } }] }
+  const withPoint = addSeriesPoint(series, { author: 'marco@nge.fr', x: '2', valeur: '40', unite: '%' })
+  assert.equal(series.points.length, 1)
+  assert.equal(withPoint.points[1].origine_saisie, 'manuelle')
+  const removed = removeSeriesPoint(withPoint, withPoint.points[1].cle)
+  assert.equal(removed.points.length, 1)
+  const kept = removeSeriesPoint(series, 'p1')
+  assert.equal(kept.points[0].resolution, 'ecarte')
+  assert.equal(series.points[0].resolution, 'attente')
+  const constituents = addConstituent({ series: [] }, { author: 'marco@nge.fr', libelle: '0/2', valeur: '17', unite: '%' })
+  assert.equal(constituents.series[0].original.famille_serie, 'composition')
+  assert.equal(constituents.series[0].points[0].origine_saisie, 'manuelle')
 })
 
 test('modifier la valeur retenue annule la validation', () => {

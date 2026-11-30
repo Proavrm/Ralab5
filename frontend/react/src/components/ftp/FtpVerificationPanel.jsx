@@ -2,13 +2,22 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { SectionCard } from '@/components/layout/FicheLayout'
+import { useAuth } from '@/hooks/useAuth'
 import { useFtpAccess } from '@/lib/ftp/access'
 import {
+  addActor,
+  addConstituent,
+  addManualResult,
+  addSeries,
+  addSeriesPoint,
+  discardEntry,
   granulometryLayout,
   groupSheet,
   originalValue,
   parameterSuggestion,
   pendingLabels,
+  reclassify,
+  removeSeriesPoint,
   retainValue,
   retainedValue,
   sourceReport,
@@ -30,8 +39,23 @@ function codeFrom(label) {
   return String(label || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')
 }
 
+const SECTIONS = [
+  ['', 'Section proposée'],
+  ['documentaire', 'Identification'],
+  ['melange', 'Caractéristique technique'],
+  ['condition', "Condition d'essai"],
+  ['duriez', 'Duriez'],
+  ['itsr', 'ITSR'],
+  ['ornierage', "Résistance à l'orniérage"],
+  ['pcg', 'PCG'],
+  ['module', 'Module de rigidité'],
+  ['fatigue', 'Résistance à la fatigue'],
+]
+
 export default function FtpVerificationPanel({ dossier, families = [], parameters = [] }) {
   const access = useFtpAccess()
+  const { user } = useAuth()
+  const author = user?.email || ''
   const revisionId = dossier?.revision?.id
   const [state, setState] = useState(null)
   const [contenu, setContenu] = useState(null)
@@ -49,9 +73,15 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [enlarged, setEnlarged] = useState(false)
   const [productQuery, setProductQuery] = useState('')
   const [products, setProducts] = useState([])
+  const [catalogue, setCatalogue] = useState(parameters)
+  const manual = contenu?.origine === 'manuelle' || Number(dossier?.revision?.taille_octets || 0) === 0
 
   useEffect(() => {
-    if (!revisionId) return undefined
+    setCatalogue(parameters)
+  }, [parameters])
+
+  useEffect(() => {
+    if (!revisionId || Number(dossier?.revision?.taille_octets || 0) === 0) return undefined
     let cancelled = false
     let url = ''
     ftpDocumentApi.original(revisionId).then((blob) => {
@@ -123,12 +153,28 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
     const keys = new Set(rows.map((item) => item.cle))
     patch((current) => ({
       ...current,
-      resultats: (current.resultats || []).map((item) => (keys.has(item.cle) ? validateRow(item, parameters) : item)),
+      resultats: (current.resultats || []).map((item) => (keys.has(item.cle) ? validateRow(item, catalogue) : item)),
       series: (current.series || []).map((series) => ({
         ...series,
         points: (series.points || []).map((point) => (keys.has(point.cle) ? validateSeriesPoint(point, series.original?.famille_serie) : point)),
       })),
     }))
+  }
+
+  function addResult(fields) {
+    patch((current) => addManualResult(current, { ...fields, author }))
+  }
+
+  async function createParameter(libelle, unite) {
+    const created = await ftpDocumentApi.addParameter({
+      code: codeFrom(libelle),
+      libelle,
+      type_donnee: 'numerique',
+      unite,
+      familles: contenu?.famille?.famille_code ? [contenu.famille.famille_code] : [],
+    })
+    setCatalogue((current) => [...current, { code: created.code, libelle: created.libelle, actif: true, synonymes: [], unite }])
+    return created
   }
 
   async function recalculate() {
@@ -223,11 +269,18 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             {sheet.documentary.filter((item) => visibleRow(item, showAbsent)).map((item) => (
               <Fragment key={item.cle}>
                 <dt className="text-text-muted">{item.original?.libelle}</dt>
-                <dd>{originalValue(item)}</dd>
+                <dd>
+                  {originalValue(item)}
+                  <Provenance item={item} />
+                  <Select aria-label={`Section ${item.original?.libelle || item.cle}`} value={item.section || 'documentaire'} onChange={(event) => updateCle(item.cle, (current) => reclassify(current, event.target.value === 'documentaire' ? 'documentaire' : event.target.value))}>
+                    {SECTIONS.filter(([value]) => value).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </Select>
+                </dd>
               </Fragment>
             ))}
           </dl>
           <Button className="mt-2" size="sm" onClick={() => validateKeys(sheet.documentary)}>Valider l'identification</Button>
+          <QuickAdd title="Ajouter une information d'identification" onSubmit={(fields) => addResult({ ...fields, section: 'documentaire', nature: 'information' })} />
         </SectionCard>
 
         <SectionCard title="Identification du produit">
@@ -280,8 +333,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         </SectionCard>
         </div>
 
-        {(contenu.acteurs || []).some((item) => item.nom) ? (
-          <SectionCard title="Organisations et laboratoires">
+        <SectionCard title="Organisations et laboratoires">
             <table className="w-full text-sm">
               <tbody>
                 {(contenu.acteurs || []).filter((item) => item.nom).map((actor, index) => (
@@ -300,8 +352,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                 ))}
               </tbody>
             </table>
+            <QuickAdd title="Ajouter une organisation ou un laboratoire" withRole onSubmit={(fields) => patch((current) => addActor(current, { ...fields, author, nom: fields.libelle }))} />
           </SectionCard>
-        ) : null}
 
         {formulation ? (
           <SectionCard title="Formulation">
@@ -310,30 +362,41 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </SectionCard>
         ) : null}
 
-        {sheet.constituents.length ? (
-          <SectionCard title="Constituants">
-            {sheet.constituents.map((series) => <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={parameters} onChange={updateCle} onValidate={validateKeys} />)}
-          </SectionCard>
-        ) : null}
+        <SectionCard title="Constituants">
+          {sheet.constituents.map((series) => (
+            <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={catalogue} onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author, x: fields.libelle }) : item) }))} onRemovePoint={(cle) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle) : item) }))} />
+          ))}
+          <QuickAdd title="Ajouter un constituant" onSubmit={(fields) => patch((current) => addConstituent(current, { ...fields, author }))} />
+        </SectionCard>
 
-        {sheet.composition.length ? (
-          <SectionCard title="Composition">
-            {sheet.composition.map((series) => <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={parameters} granulometry onChange={updateCle} onValidate={validateKeys} />)}
-          </SectionCard>
-        ) : null}
+        <SectionCard title="Composition">
+          {sheet.composition.map((series) => (
+            <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={catalogue} granulometry onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author }) : item) }))} onRemovePoint={(cle) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle) : item) }))} />
+          ))}
+          {(sheet.autres || []).map((series) => (
+            <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={catalogue} onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author }) : item) }))} onRemovePoint={(cle) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle) : item) }))} />
+          ))}
+          <QuickAdd title="Ajouter une série de résultats" withFamily onSubmit={(fields) => patch((current) => addSeries(current, { ...fields, author, famille: fields.famille }))} />
+        </SectionCard>
 
         <SectionCard title="Caractéristiques du mélange">
           <ResultTable
             rows={sheet.mixture.filter((item) => visibleRow(item, showAbsent))}
-            parameters={parameters}
+            parameters={catalogue}
             editing={editing}
             details={details}
+            canCreate={access.canUpdate}
             onToggleEdit={(cle) => setEditing((current) => ({ ...current, [cle]: !current[cle] }))}
             onToggleDetail={(cle) => setDetails((current) => ({ ...current, [cle]: !current[cle] }))}
             onChange={updateCle}
+            onCreateParameter={createParameter}
             onValidate={(row) => validateKeys([row])}
             onValidateAll={() => validateKeys(sheet.mixture.filter((item) => visibleRow(item, showAbsent)))}
           />
+          <QuickAdd title="Ajouter une caractéristique technique" onSubmit={(fields) => addResult({ ...fields, section: 'melange', nature: 'mesure' })} />
+          <QuickAdd title="Ajouter une condition d'essai" withGroup onSubmit={(fields) => addResult({ ...fields, section: 'condition', nature: 'information', groupe: fields.groupe })} />
+          <QuickAdd title="Ajouter une mesure" withGroup onSubmit={(fields) => addResult({ ...fields, section: fields.groupe || 'melange', nature: 'mesure' })} />
+          <QuickAdd title="Ajouter une exigence" withGroup onSubmit={(fields) => addResult({ ...fields, section: fields.groupe || 'melange', nature: 'exigence' })} />
         </SectionCard>
 
         {sheet.performances.filter((group) => group.rows.some((item) => visibleRow(item, showAbsent)) || group.conditions.some((item) => visibleRow(item, showAbsent)) || group.series.some((series) => (series.points || []).some((point) => visibleRow(point, showAbsent)))).map((group) => (
@@ -345,16 +408,23 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             ) : null}
             <ResultTable
               rows={group.rows.filter((item) => visibleRow(item, showAbsent))}
-              parameters={parameters}
+              parameters={catalogue}
               editing={editing}
               details={details}
+              canCreate={access.canUpdate}
               onToggleEdit={(cle) => setEditing((current) => ({ ...current, [cle]: !current[cle] }))}
               onToggleDetail={(cle) => setDetails((current) => ({ ...current, [cle]: !current[cle] }))}
               onChange={updateCle}
+              onCreateParameter={createParameter}
               onValidate={(row) => validateKeys([row])}
               onValidateAll={() => validateKeys(group.rows.filter((item) => visibleRow(item, showAbsent)))}
             />
-            {group.series.map((series) => <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={parameters} onChange={updateCle} onValidate={validateKeys} />)}
+            <QuickAdd title="Ajouter une mesure" onSubmit={(fields) => addResult({ ...fields, section: group.id, nature: 'mesure' })} />
+            <QuickAdd title="Ajouter une exigence" onSubmit={(fields) => addResult({ ...fields, section: group.id, nature: 'exigence' })} />
+            <QuickAdd title="Ajouter une condition d'essai" onSubmit={(fields) => addResult({ ...fields, section: 'condition', groupe: group.id, nature: 'information' })} />
+            {group.series.map((series) => (
+              <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={catalogue} onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author }) : item) }))} onRemovePoint={(cle) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle) : item) }))} />
+            ))}
           </SectionCard>
         ))}
 
@@ -377,12 +447,12 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           {sources.historiques.map((item) => <p key={item.message} className="text-sm text-text-muted">{item.message}{item.count > 1 ? ` · ${item.count} occurrences` : ''}</p>)}
         </SectionCard>
       </div>
-      <PdfPane url={pdfUrl} width={pdfWidth} zoom={zoom} enlarged={enlarged} onWidth={setPdfWidth} onZoom={setZoom} onEnlarge={() => setEnlarged((value) => !value)} />
+      {manual ? null : <PdfPane url={pdfUrl} width={pdfWidth} zoom={zoom} enlarged={enlarged} onWidth={setPdfWidth} onZoom={setZoom} onEnlarge={() => setEnlarged((value) => !value)} />}
     </div>
   )
 }
 
-function ResultTable({ rows, parameters, editing, details, documentary = false, onToggleEdit, onToggleDetail, onChange, onValidate, onValidateAll }) {
+function ResultTable({ rows, parameters, editing, details, documentary = false, canCreate = false, onToggleEdit, onToggleDetail, onChange, onCreateParameter, onValidate, onValidateAll }) {
   if (!rows.length) return <p className="text-sm text-text-muted">Aucune valeur à afficher.</p>
   return (
     <div>
@@ -408,13 +478,25 @@ function ResultTable({ rows, parameters, editing, details, documentary = false, 
               <tr key={item.cle} className="border-b border-border align-top">
                 <td className="py-2 pr-2">
                   <p>{item.original?.libelle || item.cle}</p>
+                  <Provenance item={item} />
                   {documentary ? <p className="text-xs text-text-muted">Métadonnée documentaire</p> : null}
                   {!documentary && suggestion.code && !showSelect ? <p className="text-xs text-text-muted">Correspondance proposée : {suggestion.libelle}</p> : null}
                   {showSelect ? (
-                    <Select aria-label={`Paramètre ${item.original?.libelle || item.cle}`} value={item.parametre_code || ''} onChange={(event) => onChange(item.cle, (current) => ({ ...current, parametre_code: event.target.value, resolution: 'attente' }))}>
-                      <option value="">Paramètre du catalogue</option>
-                      {parameters.filter((parameter) => parameter.actif !== false).map((parameter) => <option key={parameter.code} value={parameter.code}>{parameter.libelle}</option>)}
-                    </Select>
+                    <>
+                      <Select aria-label={`Paramètre ${item.original?.libelle || item.cle}`} value={item.parametre_code || ''} onChange={(event) => onChange(item.cle, (current) => ({ ...current, parametre_code: event.target.value, resolution: 'attente' }))}>
+                        <option value="">Paramètre du catalogue</option>
+                        {parameters.filter((parameter) => parameter.actif !== false).map((parameter) => <option key={parameter.code} value={parameter.code}>{parameter.libelle}</option>)}
+                      </Select>
+                      {canCreate ? (
+                        <ParameterCreator
+                          label={item.original?.libelle || ''}
+                          onCreate={async (libelle, unite) => {
+                            const created = await onCreateParameter(libelle, unite)
+                            onChange(item.cle, (current) => ({ ...current, parametre_code: created.code, resolution: 'attente' }))
+                          }}
+                        />
+                      ) : null}
+                    </>
                   ) : null}
                   {!documentary ? <button type="button" className="text-xs text-nge" onClick={() => onToggleEdit(item.cle)}>{showSelect ? 'Fermer' : 'Modifier'}</button> : null}
                   <button type="button" className="ml-2 text-xs text-nge" onClick={() => onToggleDetail(item.cle)}>Détail</button>
@@ -434,6 +516,10 @@ function ResultTable({ rows, parameters, editing, details, documentary = false, 
                 <td className="py-2">
                   <p>{STATUS_LABEL[status]}</p>
                   <button type="button" className="text-xs text-nge" onClick={() => onValidate(item)}>Valider</button>
+                  <button type="button" className="ml-2 text-xs text-nge" onClick={() => onChange(item.cle, (current) => discardEntry(current))}>Écarter</button>
+                  <Select className="mt-1" aria-label={`Section ${item.original?.libelle || item.cle}`} value={item.section || ''} onChange={(event) => onChange(item.cle, (current) => reclassify(current, event.target.value))}>
+                    {SECTIONS.map(([value, label]) => <option key={value || 'proposee'} value={value}>{label}</option>)}
+                  </Select>
                 </td>
               </tr>
             )
@@ -459,7 +545,7 @@ function Detail({ item }) {
   )
 }
 
-function SeriesBlock({ series, showAbsent, parameters, granulometry = false, onChange, onValidate }) {
+function SeriesBlock({ series, showAbsent, parameters, granulometry = false, onChange, onValidate, onAddPoint, onRemovePoint }) {
   const points = (series.points || []).filter((item) => visibleRow(item, showAbsent))
   const axes = series.original?.axes || []
   const chart = granulometry ? granulometryLayout(points, axes[0]?.nom || 'tamis') : null
@@ -508,6 +594,8 @@ function SeriesBlock({ series, showAbsent, parameters, granulometry = false, onC
               <td className="py-1">
                 <p>{STATUS_LABEL[verificationStatus(point)]}</p>
                 <button type="button" className="text-xs text-nge" onClick={() => onValidate([point])}>Valider</button>
+                <button type="button" className="ml-2 text-xs text-nge" onClick={() => onRemovePoint?.(point.cle)}>Retirer</button>
+                <Provenance item={point} />
                 {parameterSuggestion(point, parameters).code ? <p className="text-xs text-text-muted">Correspondance proposée : {parameterSuggestion(point, parameters).libelle}</p> : null}
               </td>
             </tr>
@@ -516,7 +604,91 @@ function SeriesBlock({ series, showAbsent, parameters, granulometry = false, onC
       </table>
       </div>
       {!points.length ? <p className="text-xs text-text-muted">Points absents masqués.</p> : null}
+      <QuickAdd title="Ajouter un point" withCoordinate onSubmit={(fields) => onAddPoint?.(fields)} />
     </div>
+  )
+}
+
+function Provenance({ item }) {
+  if (item?.origine_saisie !== 'manuelle') return null
+  const when = item.saisie?.saisi_le ? new Date(item.saisie.saisi_le).toLocaleString('fr-FR') : ''
+  return <p className="text-xs text-text-muted">Saisie manuelle{item.saisie?.auteur ? ` · ${item.saisie.auteur}` : ''}{when ? ` · ${when}` : ''}{item.saisie?.source ? ` · ${item.saisie.source}` : ''}</p>
+}
+
+function ParameterCreator({ label, onCreate }) {
+  const [libelle, setLibelle] = useState(label)
+  const [unite, setUnite] = useState('')
+  return (
+    <div className="mt-1 grid gap-1">
+      <Input aria-label="Nouveau paramètre" value={libelle} onChange={(event) => setLibelle(event.target.value)} />
+      <Input aria-label="Unité du nouveau paramètre" value={unite} placeholder="Unité" onChange={(event) => setUnite(event.target.value)} />
+      <Button size="sm" onClick={() => libelle.trim() && onCreate(libelle.trim(), unite)}>Créer le paramètre</Button>
+    </div>
+  )
+}
+
+function QuickAdd({ title, onSubmit, withRole = false, withFamily = false, withGroup = false, withCoordinate = false }) {
+  const [open, setOpen] = useState(false)
+  const [libelle, setLibelle] = useState('')
+  const [valeur, setValeur] = useState('')
+  const [unite, setUnite] = useState('')
+  const [source, setSource] = useState('')
+  const [role, setRole] = useState('laboratoire_essais')
+  const [famille, setFamille] = useState('granulometrie')
+  const [groupe, setGroupe] = useState('')
+  const [x, setX] = useState('')
+  if (!open) return <Button className="mt-2" size="sm" onClick={() => setOpen(true)}>{title}</Button>
+  return (
+    <form className="mt-2 grid gap-2 md:grid-cols-2" onSubmit={(event) => {
+      event.preventDefault()
+      if (!libelle.trim()) return
+      onSubmit({ libelle: libelle.trim(), valeur, unite, source, role, famille, groupe, x })
+      setLibelle('')
+      setValeur('')
+      setUnite('')
+      setSource('')
+      setX('')
+      setOpen(false)
+    }}>
+      <Input aria-label={`${title} libellé`} value={libelle} placeholder="Libellé" onChange={(event) => setLibelle(event.target.value)} />
+      {withRole ? (
+        <Select aria-label="Rôle" value={role} onChange={(event) => setRole(event.target.value)}>
+          <option value="laboratoire_essais">Laboratoire d'essai</option>
+          <option value="laboratoire_formulateur">Laboratoire formulateur</option>
+          <option value="fabricant">Fabricant</option>
+          <option value="fournisseur">Fournisseur</option>
+          <option value="emetteur">Organisation émettrice</option>
+        </Select>
+      ) : null}
+      {withFamily ? (
+        <Select aria-label="Famille de série" value={famille} onChange={(event) => setFamille(event.target.value)}>
+          <option value="granulometrie">Granulométrie</option>
+          <option value="composition">Constituants</option>
+          <option value="pcg">PCG</option>
+          <option value="ornierage">Orniérage</option>
+          <option value="module">Module</option>
+          <option value="fatigue">Fatigue</option>
+          <option value="autre">Autre</option>
+        </Select>
+      ) : null}
+      {withGroup ? (
+        <Select aria-label="Groupe technique" value={groupe} onChange={(event) => setGroupe(event.target.value)}>
+          <option value="">Caractéristiques du mélange</option>
+          <option value="duriez">Duriez</option>
+          <option value="itsr">ITSR</option>
+          <option value="ornierage">Orniérage</option>
+          <option value="pcg">PCG</option>
+          <option value="module">Module</option>
+          <option value="fatigue">Fatigue</option>
+        </Select>
+      ) : null}
+      {withCoordinate ? <Input aria-label={`${title} abscisse`} value={x} placeholder="Abscisse" onChange={(event) => setX(event.target.value)} /> : null}
+      <Input aria-label={`${title} valeur`} value={valeur} placeholder="Valeur" onChange={(event) => setValeur(event.target.value)} />
+      <Input aria-label={`${title} unité`} value={unite} placeholder="Unité" onChange={(event) => setUnite(event.target.value)} />
+      <Input aria-label={`${title} source`} value={source} placeholder="Source éventuelle" onChange={(event) => setSource(event.target.value)} />
+      <Button size="sm" type="submit">Ajouter</Button>
+      <Button size="sm" onClick={() => setOpen(false)}>Annuler</Button>
+    </form>
   )
 }
 

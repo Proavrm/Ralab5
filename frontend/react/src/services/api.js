@@ -1341,5 +1341,6 @@ export const ftpDocumentApi = {
   },
   saveVerification: (revisionId, body) => api.put(`/referentiel-ftp/revisions/${revisionId}/verification`, body),
   reinterpretVerification: (revisionId, body) => api.post(`/referentiel-ftp/revisions/${revisionId}/verification/reinterpretation`, body),
+  createManualSheet: (designation) => api.post('/referentiel-ftp/fiches-manuelles', { designation }),
   publishVerification: (revisionId, extractionId) => api.post(`/referentiel-ftp/revisions/${revisionId}/verification/publier`, { extraction_id: extractionId }),
 }
