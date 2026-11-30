@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import AdaptiveImage from '@/components/implantation/AdaptiveImage'
 import PdfPageView from '@/components/implantation/PdfPageView'
 import { clampCrop, screenToLocal } from '@/lib/implantation/assemblyModel'
-import { centerTranslation, fitScale, nextZoom, zoomAtPoint, zoomPercent } from '@/lib/implantation/graphicView'
+import { centerTranslation, fitScale, nextZoom, scaleBarLength, zoomAtPoint, zoomPercent } from '@/lib/implantation/graphicView'
 
 const GraphicViewport = forwardRef(function GraphicViewport({
   kind = 'empty',
@@ -23,6 +23,8 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   cropLayerId = '',
   cropRect = null,
   onCropRect,
+  measures = [],
+  metricFactor = null,
 }, ref) {
   const containerRef = useRef(null)
   const viewRef = useRef({ scale: 1, x: 0, y: 0 })
@@ -366,7 +368,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
                   beginCrop(event, layer)
                   return
                 }
-                onLayerPointerDown?.(layer.id, event)
+                onLayerPointerDown?.(layer.id, event, layer.matrix ? localPoint(event, layer.matrix) : null)
               }}
             >
               <div
@@ -394,9 +396,54 @@ const GraphicViewport = forwardRef(function GraphicViewport({
               {tool === 'crop' && layer.id === cropLayerId && activeCrop ? (
                 <CropFrame rect={activeCrop} viewScale={view.scale} geometryScale={layer.geometryScale || 1} />
               ) : null}
+              {(layer.guides || []).map((guide) => (
+                <span
+                  key={`${guide.id}-${guide.tone}`}
+                  className="pointer-events-none absolute rounded-full border-2"
+                  style={{
+                    left: guide.x,
+                    top: guide.y,
+                    width: 10,
+                    height: 10,
+                    marginLeft: -5,
+                    marginTop: -5,
+                    borderColor: '#003170',
+                    background: guide.tone === 'target' ? '#003170' : '#ffcc00',
+                    transform: `scale(${1 / ((view.scale || 1) * (layer.geometryScale || 1))})`,
+                  }}
+                  title={guide.label}
+                />
+              ))}
             </div>
             )
           }) : null}
+          {measures.length ? (
+            <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width="1" height="1" aria-hidden="true">
+              <polyline
+                fill="none"
+                stroke="#003170"
+                strokeWidth={2 / (view.scale || 1)}
+                points={measures.map((point) => `${point.x},${point.y}`).join(' ')}
+              />
+            </svg>
+          ) : null}
+          {measures.map((point, index) => (
+            <span
+              key={`mesure-${index}`}
+              className="pointer-events-none absolute rounded-full border-2"
+              style={{
+                left: point.x,
+                top: point.y,
+                width: 10,
+                height: 10,
+                marginLeft: -5,
+                marginTop: -5,
+                borderColor: '#003170',
+                background: '#ffcc00',
+                transform: `scale(${1 / (view.scale || 1)})`,
+              }}
+            />
+          ))}
         </div>
       ) : null}
       {overview && !assemblyMode && kind === 'image' && src && visible ? (
@@ -463,9 +510,20 @@ const GraphicViewport = forwardRef(function GraphicViewport({
           />
         </button>
       ) : null}
+      {showSingle || showAssembly ? <ScaleBar viewScale={view.scale} metricFactor={metricFactor} /> : null}
     </div>
   )
 })
+
+function ScaleBar({ viewScale, metricFactor }) {
+  const bar = scaleBarLength(viewScale, { metersPerPixel: metricFactor })
+  return (
+    <div className="absolute bottom-3 left-3 z-10 rounded bg-white/95 px-2 py-1 text-[11px] text-text shadow" aria-label={`Barre d’échelle ${bar.label}`}>
+      <span className="block border-x-2 border-b-2 border-[#003170]" style={{ width: Math.max(24, bar.screenPx), height: 8 }} />
+      <span className="mt-0.5 block font-medium">{bar.label}</span>
+    </div>
+  )
+}
 
 function pointInRect(rect, point) {
   return point.x >= rect.x && point.y >= rect.y && point.x <= rect.x + rect.width && point.y <= rect.y + rect.height

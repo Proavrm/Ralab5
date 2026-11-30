@@ -46,6 +46,35 @@ export function previewPixelSize(naturalWidth, naturalHeight, displayScale) {
   }
 }
 
+const blobPromises = new Map()
+const bitmapPromises = new Map()
+
+export function previewCacheKey(src, width) {
+  return `${src}::${Math.round(Number(width) || 0)}`
+}
+
+export function sharedBlob(src, loader) {
+  const existing = blobPromises.get(src)
+  if (existing) return existing
+  const pending = Promise.resolve().then(loader)
+  blobPromises.set(src, pending)
+  pending.catch(() => {
+    if (blobPromises.get(src) === pending) blobPromises.delete(src)
+  })
+  return pending
+}
+
+export function sharedBitmap(key, loader) {
+  const existing = bitmapPromises.get(key)
+  if (existing) return existing
+  const pending = Promise.resolve().then(loader)
+  bitmapPromises.set(key, pending)
+  pending.catch(() => {
+    if (bitmapPromises.get(key) === pending) bitmapPromises.delete(key)
+  })
+  return pending
+}
+
 function readUint32(bytes, offset) {
   return ((bytes[offset] * 16777216) + (bytes[offset + 1] << 16) + (bytes[offset + 2] << 8) + bytes[offset + 3]) >>> 0
 }

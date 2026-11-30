@@ -12,7 +12,9 @@ import {
   isAssemblyDirty,
   layerMatrix,
   noteContentSize,
+  nextPositiveScale,
   nudgeSelection,
+  setLayerSelection,
   pushEdit,
   redoEdit,
   resetLayerCrop,
@@ -174,6 +176,36 @@ test('une saisie numérique ne dépend pas du zoom et l’historique annule un g
   const snapshot = JSON.stringify(history.past[0])
   assert.equal(snapshot.includes('data:image'), false)
   assert.equal(snapshot.includes(assembly.layers[0].src), true)
+})
+
+test('l’échelle diminue sous 1 sans inverser le calque ni le groupe', () => {
+  let assembly = prepared('PL1.png', 400, 200)
+  const id = assembly.layers[0].id
+  assembly = { ...assembly, selection: { kind: 'layer', ids: [id] } }
+  assembly = nudgeSelection(assembly, { scaleDelta: -0.4 })
+  assert.equal(assembly.layers[0].transform.scale, 0.6)
+  assembly = nudgeSelection(assembly, { scaleDelta: -1 })
+  assert.equal(assembly.layers[0].transform.scale, nextPositiveScale(0.6, -1))
+  assert.ok(assembly.layers[0].transform.scale > 0)
+  const matrix = layerMatrix(assembly.layers[0].transform)
+  assert.ok(matrix.a * matrix.d - matrix.b * matrix.c > 0)
+  assembly = setLayerSelection(assembly, [id])
+  assembly = createGroup(assembly, 'Plans')
+  assembly = nudgeSelection(assembly, { scaleDelta: -0.25 })
+  assert.ok(assembly.groups[0].transform.scale > 0)
+  assert.ok(assembly.groups[0].transform.scale < 1)
+})
+
+test('la case générale sélectionne ou retire tous les calques', () => {
+  let assembly = prepared('PL1.png', 100, 80)
+  assembly = addLayer(assembly, { documentKey: 'PL2.png', name: 'PL2', kind: 'image', src: 'Plans/2026-RA-023/PL2.png', family: 'plan' })
+  const ids = assembly.layers.map((layer) => layer.id)
+  assembly = setLayerSelection(assembly, ids)
+  assert.equal(assembly.selection.ids.length, 2)
+  assembly = setLayerSelection(assembly, [ids[0]])
+  assert.deepEqual(assembly.selection.ids, [ids[0]])
+  assembly = setLayerSelection(assembly, [])
+  assert.equal(assembly.selection.kind, 'none')
 })
 
 function hasShearOrStretch(transform) {

@@ -7,14 +7,27 @@
  * L’identité documentaire stable est demande_documents.id, avec sa version,
  * le numéro de page et l’identifiant de demande. Le chemin physique se résout
  * depuis cette référence ; il n’identifie pas le document à lui seul.
- * Une représentation porte des révisions. Un calque porte un recadrage natif,
- * un verrou d’édition et une seule matrice affine. Le verrou n’est pas une
- * qualité de calage. Les repères homologues, la qualité et la traçabilité
- * (acteur, instant, action, révision) sont prévus pour une étape ultérieure.
- * plans_implantation n’est pas remplacé. Aucune migration à cette étape.
+ * Une représentation porte des révisions. Plusieurs représentations publiables
+ * peuvent coexister sur un même référentiel. Un calque porte un recadrage
+ * natif, un verrou d’édition et une seule matrice affine.
+ * Le calage ajoute des paires de repères, l’origine de chaque cible, la
+ * méthode, les résidus, les contrôles indépendants, la calibration métrique
+ * locale et l’état de validité. Le verrou n’est pas cette validité.
+ * Un fichier seulement découvert sur disque ne reçoit pas d’identifiant
+ * documentaire inventé. plans_implantation n’est pas remplacé.
+ * Aucune migration à cette étape.
  */
 
 const MIN_DETERMINANT = 1e-6
+const MIN_POSITIVE_SCALE = 0.01
+
+export function nextPositiveScale(current, delta = 0) {
+  const base = Number(current)
+  const start = Number.isFinite(base) && base > 0 ? base : 1
+  const requested = start + (Number(delta) || 0)
+  if (requested > 0) return requested
+  return start <= MIN_POSITIVE_SCALE ? start : MIN_POSITIVE_SCALE
+}
 
 export function identityTransform(cx = 0, cy = 0) {
   return { tx: 0, ty: 0, rotation: 0, scale: 1, cx, cy }
@@ -56,6 +69,19 @@ export function normalizeTransform(transform) {
   return next
 }
 
+export function emptyCalage() {
+  return {
+    referenceLayerId: null,
+    mobileKind: 'layer',
+    mobileId: null,
+    method: 'similitude',
+    marks: [],
+    preview: null,
+    quality: { state: 'non_evaluee', tolerance: null, validated: false, demonstrative: false, report: null },
+    calibration: null,
+  }
+}
+
 export function createAssembly() {
   return {
     seq: 0,
@@ -64,6 +90,7 @@ export function createAssembly() {
     layers: [],
     groups: [],
     selection: { kind: 'none', ids: [] },
+    calage: emptyCalage(),
   }
 }
 
@@ -296,34 +323,31 @@ function withTransform(layer, patch) {
 }
 
 export function updateLayerTransform(assembly, layerId, patch) {
-  return {
-    ...assembly,
-    layers: assembly.layers.map((layer) => (
-      layer.id === layerId && !isLayerLocked(assembly, layer) ? withTransform(layer, patch) : layer
-    )),
-  }
+  const layers = assembly.layers.map((layer) => (
+    layer.id === layerId && !isLayerLocked(assembly, layer) ? withTransform(layer, patch) : layer
+  ))
+  if (layers.every((layer, index) => layer === assembly.layers[index])) return assembly
+  return markCalageStale({ ...assembly, layers }, { layerIds: [layerId] })
 }
 
 export function setLayerCenter(assembly, layerId, cx, cy) {
-  return {
-    ...assembly,
-    layers: assembly.layers.map((layer) => {
-      if (layer.id !== layerId || isLayerLocked(assembly, layer)) return layer
-      const encoded = encodeAffine(layerMatrix(layer.transform), { cx, cy })
-      return encoded ? { ...layer, transform: encoded } : layer
-    }),
-  }
+  const layers = assembly.layers.map((layer) => {
+    if (layer.id !== layerId || isLayerLocked(assembly, layer)) return layer
+    const encoded = encodeAffine(layerMatrix(layer.transform), { cx, cy })
+    return encoded ? { ...layer, transform: encoded } : layer
+  })
+  if (layers.every((layer, index) => layer === assembly.layers[index])) return assembly
+  return markCalageStale({ ...assembly, layers }, { layerIds: [layerId] })
 }
 
 export function resetLayerTransform(assembly, layerId) {
-  return {
-    ...assembly,
-    layers: assembly.layers.map((layer) => (
-      layer.id === layerId && !isLayerLocked(assembly, layer)
-        ? { ...layer, transform: identityTransform(layer.contentWidth / 2, layer.contentHeight / 2) }
-        : layer
-    )),
-  }
+  const layers = assembly.layers.map((layer) => (
+    layer.id === layerId && !isLayerLocked(assembly, layer)
+      ? { ...layer, transform: identityTransform(layer.contentWidth / 2, layer.contentHeight / 2) }
+      : layer
+  ))
+  if (layers.every((layer, index) => layer === assembly.layers[index])) return assembly
+  return markCalageStale({ ...assembly, layers }, { layerIds: [layerId] })
 }
 
 export function effectiveCrop(layer) {
@@ -421,32 +445,44 @@ export function selectGroup(assembly, groupId) {
   return { ...assembly, selection: { kind: 'group', ids: [groupId] } }
 }
 
+export function setLayerSelection(assembly, layerIds) {
+  const known = new Set(assembly.layers.map((layer) => layer.id))
+  const ids = []
+  const seen = new Set()
+  for (const id of layerIds || []) {
+    if (!known.has(id) || seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+  }
+  return { ...assembly, selection: { kind: ids.length ? 'layer' : 'none', ids } }
+}
+
 function translateTransform(transform, dx, dy) {
   return { ...transform, tx: transform.tx + dx, ty: transform.ty + dy }
 }
 
 export function translateLayers(assembly, layerIds, dx, dy) {
   const ids = new Set(layerIds)
-  return {
-    ...assembly,
-    layers: assembly.layers.map((layer) => (
-      ids.has(layer.id) && !isLayerLocked(assembly, layer)
-        ? { ...layer, transform: translateTransform(layer.transform, dx, dy) }
-        : layer
-    )),
-  }
+  let changed = false
+  const layers = assembly.layers.map((layer) => {
+    if (!ids.has(layer.id) || isLayerLocked(assembly, layer)) return layer
+    changed = true
+    return { ...layer, transform: translateTransform(layer.transform, dx, dy) }
+  })
+  if (!changed) return assembly
+  return markCalageStale({ ...assembly, layers }, { layerIds: [...ids] })
 }
 
 export function translateGroups(assembly, groupIds, dx, dy) {
   const ids = new Set(groupIds)
-  return {
-    ...assembly,
-    groups: assembly.groups.map((group) => (
-      ids.has(group.id) && !isGroupLocked(group)
-        ? { ...group, transform: translateTransform(group.transform, dx, dy) }
-        : group
-    )),
-  }
+  let changed = false
+  const groups = assembly.groups.map((group) => {
+    if (!ids.has(group.id) || isGroupLocked(group)) return group
+    changed = true
+    return { ...group, transform: translateTransform(group.transform, dx, dy) }
+  })
+  if (!changed) return assembly
+  return markCalageStale({ ...assembly, groups }, { groupIds: [...ids] })
 }
 
 export function nudgeSelection(assembly, { dx = 0, dy = 0, rotation = 0, scaleDelta = 0 } = {}) {
@@ -479,9 +515,15 @@ function scaledPatch(transform, scaleDelta) {
   if (!scaleDelta) return {}
   const { sx, sy, shear } = transformAxes(transform)
   if (Math.abs(shear) > 1e-6 || Math.abs(sx - sy) > 1e-6) {
-    return { sx: sx + scaleDelta, sy: sy + scaleDelta, shear }
+    return {
+      sx: nextPositiveScale(sx, scaleDelta),
+      sy: nextPositiveScale(sy, scaleDelta),
+      shear,
+    }
   }
-  return { scale: (Number(transform.scale) || sx) + scaleDelta }
+  const current = Number(transform.scale)
+  const base = Number.isFinite(current) && current > 0 ? current : sx
+  return { scale: nextPositiveScale(base, scaleDelta) }
 }
 
 export function moveFromPointer(assembly, originLayerId, dx, dy) {
@@ -583,25 +625,29 @@ export function updateGroup(assembly, groupId, patch) {
 }
 
 export function setGroupCenter(assembly, groupId, cx, cy) {
-  return {
-    ...assembly,
-    groups: assembly.groups.map((group) => {
-      if (group.id !== groupId || isGroupLocked(group)) return group
-      const encoded = encodeAffine(layerMatrix(group.transform), { cx, cy })
-      return encoded ? { ...group, transform: encoded } : group
-    }),
-  }
+  let changed = false
+  const groups = assembly.groups.map((group) => {
+    if (group.id !== groupId || isGroupLocked(group)) return group
+    const encoded = encodeAffine(layerMatrix(group.transform), { cx, cy })
+    if (!encoded) return group
+    changed = true
+    return { ...group, transform: encoded }
+  })
+  if (!changed) return assembly
+  return markCalageStale({ ...assembly, groups }, { groupIds: [groupId] })
 }
 
 export function updateGroupTransform(assembly, groupId, patch) {
-  return {
-    ...assembly,
-    groups: assembly.groups.map((group) => {
-      if (group.id !== groupId || isGroupLocked(group)) return group
-      const next = applyTransformPatch(group.transform, patch)
-      return isStableMatrix(layerMatrix(next)) ? { ...group, transform: next } : group
-    }),
-  }
+  let changed = false
+  const groups = assembly.groups.map((group) => {
+    if (group.id !== groupId || isGroupLocked(group)) return group
+    const next = applyTransformPatch(group.transform, patch)
+    if (!isStableMatrix(layerMatrix(next))) return group
+    changed = true
+    return { ...group, transform: next }
+  })
+  if (!changed) return assembly
+  return markCalageStale({ ...assembly, groups }, { groupIds: [groupId] })
 }
 
 export function assemblyBounds(assembly) {
@@ -654,7 +700,7 @@ function editableSignature(assembly) {
     const { contentWidth, contentHeight, ...rest } = layer
     return rest
   })
-  return JSON.stringify({ layers, groups: assembly.groups || [] })
+  return JSON.stringify({ layers, groups: assembly.groups || [], calage: assembly.calage || null })
 }
 
 export function captureAssembly(assembly) {
@@ -665,7 +711,42 @@ export function captureAssembly(assembly) {
     layers: assembly.layers,
     groups: assembly.groups,
     selection: assembly.selection,
+    calage: assembly.calage || emptyCalage(),
   })
+}
+
+export function markCalageStale(assembly, { layerIds = [], groupIds = [] } = {}) {
+  const calage = assembly.calage
+  if (!calage) return assembly
+  const layersTouched = new Set(layerIds)
+  const groupsTouched = new Set(groupIds)
+  let marksChanged = false
+  const marks = calage.marks.map((mark) => {
+    if (!mark.targetLayerId || !layersTouched.has(mark.targetLayerId) || mark.obsolete) return mark
+    marksChanged = true
+    return {
+      ...mark,
+      obsolete: true,
+      obsoleteReason: 'Le calque porteur de la cible a été modifié.',
+      residual: null,
+    }
+  })
+  const mobileMoved = (calage.mobileKind === 'layer' && layersTouched.has(calage.mobileId))
+    || (calage.mobileKind === 'group' && groupsTouched.has(calage.mobileId))
+  const state = calage.quality?.state
+  const qualityStale = mobileMoved && (state === 'calculee' || state === 'validee_manuellement')
+  if (!marksChanged && !qualityStale) return assembly
+  return {
+    ...assembly,
+    calage: {
+      ...calage,
+      marks: marksChanged ? marks : calage.marks,
+      preview: mobileMoved ? null : calage.preview,
+      quality: qualityStale
+        ? { ...calage.quality, state: 'obsolete', validated: false }
+        : calage.quality,
+    },
+  }
 }
 
 export function createEditHistory(assembly) {

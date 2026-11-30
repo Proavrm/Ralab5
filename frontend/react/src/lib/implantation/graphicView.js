@@ -46,3 +46,32 @@ export function screenDeltaToAssembly(dx, dy, viewScale) {
   const scale = Number(viewScale) || 1
   return { x: dx / scale, y: dy / scale }
 }
+
+export function scaleBarLength(viewScale, { metersPerPixel = null } = {}) {
+  const scale = Number(viewScale) || 1
+  const worldTarget = 120 / scale
+  const metric = Number(metersPerPixel) > 0
+  const raw = metric ? worldTarget * metersPerPixel : worldTarget
+  const length = niceLength(raw)
+  const worldLength = metric ? length / metersPerPixel : length
+  return {
+    worldLength,
+    screenPx: worldLength * scale,
+    label: `${formatLength(length)} ${metric ? 'm' : 'px'}`,
+    unit: metric ? 'm' : 'px',
+  }
+}
+
+function niceLength(value) {
+  if (!(value > 0) || !Number.isFinite(value)) return 1
+  const power = 10 ** Math.floor(Math.log10(value))
+  const fraction = value / power
+  const nice = fraction >= 5 ? 5 : fraction >= 2 ? 2 : 1
+  return nice * power
+}
+
+function formatLength(value) {
+  if (value >= 100) return String(Math.round(value))
+  if (value >= 10) return String(Math.round(value * 10) / 10)
+  return String(Math.round(value * 100) / 100)
+}

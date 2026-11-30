@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import CalagePanel from '@/components/implantation/CalagePanel'
 import GraphicViewport from '@/components/implantation/GraphicViewport'
 import ImplantationWorkspace from '@/components/implantation/ImplantationWorkspace'
 import { AffaireSelectControl, useImplantationAffaire } from '@/components/implantation/ImplantationFrame'
@@ -18,6 +19,8 @@ import {
   hasNonUniformScale,
   isAssemblyDirty,
   isLayerLocked,
+  layerMatrix,
+  multiplyMatrix,
   moveFromPointer,
   moveLayerOrder,
   noteContentSize,
@@ -30,6 +33,7 @@ import {
   resetLayerTransform,
   selectGroup,
   selectLayer,
+  setLayerSelection,
   setGroupCenter,
   setLayerCenter,
   setLayerCrop,
@@ -41,7 +45,22 @@ import {
   updateLayerTransform,
   visibleLayers,
   worldMatrix,
+  transformPoint,
 } from '@/lib/implantation/assemblyModel'
+import {
+  addCalageMark,
+  applyCalagePreview,
+  calculateCalage,
+  cancelCalagePreview,
+  checkMetricCalibration,
+  configureCalage,
+  metricLength,
+  removeCalageMark,
+  setCalageTolerance,
+  setMetricCalibration,
+  updateCalageMark,
+  validateCalageControl,
+} from '@/lib/implantation/assemblyCalage'
 import { familyLabel, mergeGraphicSources } from '@/lib/implantation/graphicSources'
 import { screenDeltaToAssembly } from '@/lib/implantation/graphicView'
 import { buildStorageImageUrl, normalizePlanImagePath } from '@/lib/planImagePaths'
@@ -81,6 +100,39 @@ function PanelTitle({ children, onCollapse, collapseLabel }) {
   )
 }
 
+function PositiveScaleField({ label, value, step = 0.001, onCommit }) {
+  const [draft, setDraft] = useState(String(value))
+  const focused = useRef(false)
+  useEffect(() => {
+    if (!focused.current) setDraft(String(value))
+  }, [value])
+  return (
+    <label className="flex items-center justify-between gap-2 text-[12px]">
+      <span className="text-text-muted">{label}</span>
+      <input
+        type="number"
+        min="0.01"
+        step={step}
+        value={draft}
+        onFocus={() => { focused.current = true }}
+        onBlur={() => {
+          focused.current = false
+          const number = Number(draft)
+          if (number > 0) onCommit(number)
+          else setDraft(String(value))
+        }}
+        onChange={(event) => {
+          const text = event.target.value
+          setDraft(text)
+          const number = Number(text)
+          if (number > 0) onCommit(number)
+        }}
+        className="w-24 rounded border border-border px-1.5 py-0.5 text-right text-text"
+      />
+    </label>
+  )
+}
+
 function Field({ label, value, onChange, step = 0.1, min, max }) {
   return (
     <label className="flex items-center justify-between gap-2 text-[12px]">
@@ -100,6 +152,30 @@ function Field({ label, value, onChange, step = 0.1, min, max }) {
 
 function roleLabel(role) {
   return role === 'reperage' ? 'Repérage' : 'Technique'
+}
+
+function measureStatus(points, assembly) {
+  if (!points.length) return 'Mesure : aucun point'
+  const last = points[points.length - 1]
+  const parts = [`X ${reading(last.x)} px`, `Y ${reading(last.y)} px`]
+  if (points.length >= 2) {
+    const previous = points[points.length - 2]
+    const graphic = Math.hypot(last.x - previous.x, last.y - previous.y)
+    const meters = metricLength(assembly, graphic)
+    parts.push(`distance ${reading(graphic)} px`)
+    if (meters != null) parts.push(`${reading(meters)} m`)
+  }
+  if (points.length >= 3) {
+    const origin = points[points.length - 3]
+    const vertex = points[points.length - 2]
+    const ux = origin.x - vertex.x
+    const uy = origin.y - vertex.y
+    const vx = last.x - vertex.x
+    const vy = last.y - vertex.y
+    const degrees = (Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy) * 180) / Math.PI
+    parts.push(`angle ${reading(degrees)} °`)
+  }
+  return parts.join(' · ')
 }
 
 function reading(value) {
@@ -127,6 +203,9 @@ export default function PlansCalagePage() {
   const [assembly, setAssembly] = useState(() => createAssembly())
   const [history, setHistory] = useState(() => createEditHistory(createAssembly()))
   const [tool, setTool] = useState('select')
+  const [pick, setPick] = useState(null)
+  const [measure, setMeasure] = useState([])
+  const [calageError, setCalageError] = useState('')
   const [pageDrafts, setPageDrafts] = useState({})
   const [steps, setSteps] = useState({ move: 1, rotation: 1, scale: 0.01 })
   const [advancedScale, setAdvancedScale] = useState(false)
@@ -203,6 +282,9 @@ export default function PlansCalagePage() {
     setAssembly(fresh)
     setHistory(nextHistory)
     setCropDraft(null)
+    setPick(null)
+    setMeasure([])
+    setCalageError('')
   }, [affaireUid])
 
   useEffect(() => {
@@ -265,6 +347,11 @@ export default function PlansCalagePage() {
       else if (event.altKey && event.key === 'ArrowRight') commit((current) => nudgeSelection(current, { rotation: step.rotation * factor }))
       else if (event.altKey && event.key === 'ArrowUp') commit((current) => nudgeSelection(current, { scaleDelta: step.scale * factor }))
       else if (event.altKey && event.key === 'ArrowDown') commit((current) => nudgeSelection(current, { scaleDelta: -step.scale * factor }))
+      else if (event.key === 'Escape') {
+        setMeasure([])
+        setPick(null)
+        return
+      }
       else if (event.key === 'ArrowLeft') commit((current) => nudgeSelection(current, { dx: -step.move * factor }))
       else if (event.key === 'ArrowRight') commit((current) => nudgeSelection(current, { dx: step.move * factor }))
       else if (event.key === 'ArrowUp') commit((current) => nudgeSelection(current, { dy: -step.move * factor }))
@@ -304,6 +391,7 @@ export default function PlansCalagePage() {
     setAssembly(result.assembly)
     setHistory(result.history)
     setCropDraft(null)
+    setPick(null)
   }
 
   function redo() {
@@ -313,6 +401,21 @@ export default function PlansCalagePage() {
     setAssembly(result.assembly)
     setHistory(result.history)
     setCropDraft(null)
+    setPick(null)
+  }
+
+  function rememberCalage(result) {
+    if (result.error) {
+      setCalageError(result.error.reason)
+      return
+    }
+    setCalageError('')
+    assemblyRef.current = result.assembly
+    setAssembly(result.assembly)
+  }
+
+  function calculatePreview() {
+    rememberCalage(calculateCalage(assemblyRef.current))
   }
 
   function selectAffaire(uid) {
@@ -339,14 +442,53 @@ export default function PlansCalagePage() {
     }))
   }
 
-  function onLayerPointerDown(layerId, event) {
+  function displayMatrix(current, layer) {
+    const preview = current.calage?.preview
+    const group = groupById(current, layer.groupId)
+    if (preview?.kind === 'layer' && preview.id === layer.id) {
+      return group ? multiplyMatrix(layerMatrix(group.transform), preview.matrix) : preview.matrix
+    }
+    if (preview?.kind === 'group' && layer.groupId === preview.id) {
+      return multiplyMatrix(preview.matrix, layerMatrix(layer.transform))
+    }
+    return worldMatrix(layer, group)
+  }
+
+  function onLayerPointerDown(layerId, event, local) {
     if (event.button !== 0) return
     const current = assemblyRef.current
     const layer = current.layers.find((item) => item.id === layerId)
+    if ((tool === 'repere' || tool === 'mesure') && local && layer) {
+      const point = transformPoint(displayMatrix(current, layer), local.x, local.y)
+      if (tool === 'mesure') {
+        setMeasure((points) => [...points, point].slice(-3))
+        return
+      }
+      const onMobile = current.calage.mobileKind === 'group' ? layer.groupId === current.calage.mobileId : layer.id === current.calage.mobileId
+      if (!pick || (onMobile && layer.id !== current.calage.referenceLayerId)) {
+        if (onMobile) setPick({ sourceLayerId: layer.id, sourceX: local.x, sourceY: local.y })
+        return
+      }
+      if (layer.id !== current.calage.referenceLayerId) return
+      commit((next) => addCalageMark(next, {
+        sourceLayerId: pick.sourceLayerId,
+        sourceX: pick.sourceX,
+        sourceY: pick.sourceY,
+        targetX: point.x,
+        targetY: point.y,
+        targetOrigin: 'calque',
+        targetLayerId: layer.id,
+        targetNativeX: local.x,
+        targetNativeY: local.y,
+        role: 'calcul',
+      }))
+      setPick(null)
+      return
+    }
     const groupSelected = current.selection.kind === 'group' && layer?.groupId && current.selection.ids.includes(layer.groupId)
     if (!(tool === 'move' && groupSelected)) {
-      const keep = tool === 'move' && current.selection.kind === 'layer' && current.selection.ids.includes(layerId) && !event.shiftKey
-      const next = keep ? current : selectLayer(current, layerId, { additive: event.shiftKey })
+      const keep = tool === 'move' && current.selection.kind === 'layer' && current.selection.ids.includes(layerId) && !event.shiftKey && !event.ctrlKey && !event.metaKey
+      const next = keep ? current : selectLayer(current, layerId, { additive: event.shiftKey || event.ctrlKey || event.metaKey })
       assemblyRef.current = next
       setAssembly(next)
     }
@@ -403,6 +545,10 @@ export default function PlansCalagePage() {
   }
 
   const transform = selectedGroup?.transform || activeLayer?.transform || (selectedLayers[0]?.transform ?? null)
+  const selectedLayerIds = assembly.selection.kind === 'layer'
+    ? assembly.selection.ids.filter((id) => assembly.layers.some((layer) => layer.id === id))
+    : []
+  const allLayersSelected = assembly.layers.length > 0 && selectedLayerIds.length === assembly.layers.length
   const selectionLabel = selectedGroup
     ? selectedGroup.name
     : selectedLayers.length > 1
@@ -410,8 +556,14 @@ export default function PlansCalagePage() {
       : activeLayer?.name || 'Aucune sélection'
 
   const viewportLayers = shown.map((layer) => {
-    const matrix = worldMatrix(layer, groupById(assembly, layer.groupId))
+    const matrix = displayMatrix(assembly, layer)
     const axes = transformAxes(layer.transform)
+    const guides = (assembly.calage?.marks || []).flatMap((mark) => {
+      const rows = []
+      if (mark.sourceLayerId === layer.id) rows.push({ id: mark.id, tone: 'source', x: mark.sourceX, y: mark.sourceY, label: mark.label })
+      if (mark.targetLayerId === layer.id && mark.targetNativeX != null) rows.push({ id: mark.id, tone: 'target', x: mark.targetNativeX, y: mark.targetNativeY, label: mark.label })
+      return rows
+    })
     return {
       id: layer.id,
       kind: layer.kind,
@@ -425,6 +577,7 @@ export default function PlansCalagePage() {
       contentHeight: layer.contentHeight,
       geometryScale: Math.max(Math.abs(axes.sx), Math.abs(axes.sy), 0.01),
       cssTransform: cssMatrix(matrix),
+      guides,
       selected: selectedLayers.some((item) => item.id === layer.id) || (selectedGroup && layer.groupId === selectedGroup.id),
     }
   })
@@ -459,6 +612,9 @@ export default function PlansCalagePage() {
           <BarButton title="Plein écran" onClick={() => viewportRef.current?.toggleFullscreen()}>Plein écran</BarButton>
           <span className="mx-1 h-4 w-px bg-border" />
           <BarButton pressed={tool === 'crop'} title="Recadrer le calque en coordonnées natives" onClick={() => setTool('crop')}>Recadrer</BarButton>
+          <BarButton pressed={tool === 'repere'} title="Créer une paire de repères homologues" onClick={() => { setTool('repere'); setRightTab('calage') }}>Repères</BarButton>
+          <BarButton pressed={tool === 'mesure'} title="Mesurer une distance, un angle ou des coordonnées" onClick={() => { setTool('mesure'); setRightTab('calage') }}>Mesurer</BarButton>
+          <BarButton title="Effacer les mesures temporaires" disabled={measure.length === 0} onClick={() => setMeasure([])}>Effacer</BarButton>
           <BarButton title="Annuler la dernière opération" disabled={!history.past.length} onClick={undo}>Annuler</BarButton>
           <BarButton title="Rétablir l’opération annulée" disabled={!history.future.length} onClick={redo}>Rétablir</BarButton>
         </>
@@ -503,7 +659,18 @@ export default function PlansCalagePage() {
             </div>
           </section>
           <section className="flex min-h-0 flex-1 flex-col border-t border-border">
-            <h2 className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Calques</h2>
+            <div className="flex items-center gap-2 px-3 py-2">
+              <input
+                ref={(node) => { if (node) node.indeterminate = selectedLayerIds.length > 0 && !allLayersSelected }}
+                type="checkbox"
+                checked={allLayersSelected}
+                aria-label="Tout sélectionner"
+                disabled={assembly.layers.length === 0}
+                onChange={() => setAssembly((current) => setLayerSelection(current, allLayersSelected ? [] : current.layers.map((layer) => layer.id)))}
+              />
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Calques</h2>
+              <span className="ml-auto text-[11px] text-text-muted">{selectedLayerIds.length} sélectionné{selectedLayerIds.length > 1 ? 's' : ''}</span>
+            </div>
             <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-2">
               {assembly.layers.length === 0 ? <p className="px-1 text-[12px] text-text-muted">Aucun calque constitué.</p> : null}
               <ul className="flex flex-col gap-1">
@@ -517,7 +684,13 @@ export default function PlansCalagePage() {
                       <button type="button" className={`w-8 shrink-0 text-[11px] font-semibold ${layer.locked || groupById(assembly, layer.groupId)?.locked ? 'text-nge' : 'text-text-muted'}`} title="Verrouiller l’édition. Ce verrou ne valide pas le calage." onClick={() => commit((current) => updateLayer(current, layer.id, { locked: !layer.locked }))}>
                         {layer.locked || groupById(assembly, layer.groupId)?.locked ? 'Bloqué' : 'Libre'}
                       </button>
-                      <button type="button" className="min-w-0 flex-1 text-left" onClick={(event) => setAssembly((current) => selectLayer(current, layer.id, { additive: event.shiftKey }))}>
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        aria-label={`Sélectionner ${layer.name}`}
+                        onChange={() => setAssembly((current) => selectLayer(current, layer.id, { additive: true }))}
+                      />
+                      <button type="button" className="min-w-0 flex-1 text-left" onClick={(event) => setAssembly((current) => selectLayer(current, layer.id, { additive: event.shiftKey || event.ctrlKey || event.metaKey }))}>
                         <span className="block truncate text-[13px] font-medium text-text">{layer.name}</span>
                         <span className="block truncate text-[11px] text-text-muted">{roleLabel(layer.role)}{layer.groupId ? ` · ${groupById(assembly, layer.groupId)?.name || 'Groupe'}` : ''}</span>
                       </button>
@@ -579,19 +752,86 @@ export default function PlansCalagePage() {
           cropLayerId={cropDraft?.layerId || ''}
           cropRect={cropDraft?.rect || null}
           onCropRect={(rect) => setCropDraft((current) => (current ? { ...current, rect } : current))}
+          measures={measure}
+          metricFactor={assembly.calage?.calibration?.factor > 0 ? assembly.calage.calibration.factor : null}
         />
       )}
       right={(
         <div className="flex min-h-0 flex-1 flex-col">
           <PanelTitle onCollapse={() => setRightOpen(false)} collapseLabel="Replier">
-            {rightTab === 'proprietes' ? 'Propriétés' : 'Informations'}
+            {rightTab === 'proprietes' ? 'Propriétés' : rightTab === 'calage' ? 'Calage' : 'Informations'}
           </PanelTitle>
           <div className="flex gap-1 border-b border-border px-2 py-1">
             <BarButton pressed={rightTab === 'proprietes'} onClick={() => setRightTab('proprietes')}>Propriétés</BarButton>
+            <BarButton pressed={rightTab === 'calage'} onClick={() => setRightTab('calage')}>Calage</BarButton>
             <BarButton pressed={rightTab === 'informations'} onClick={() => setRightTab('informations')}>Informations</BarButton>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-3 text-sm">
-            {rightTab === 'informations' ? (
+            {rightTab === 'calage' ? (
+              <CalagePanel
+                assembly={assembly}
+                layers={assembly.layers}
+                groups={assembly.groups}
+                pick={pick}
+                measure={measure}
+                error={calageError}
+                onConfigure={(patch) => commit((current) => configureCalage(current, patch))}
+                onRole={(id, role) => commit((current) => updateCalageMark(current, id, { role }))}
+                onActive={(id, active) => commit((current) => updateCalageMark(current, id, { active }))}
+                onMove={(id, patch) => commit((current) => updateCalageMark(current, id, patch))}
+                onRemove={(id) => commit((current) => removeCalageMark(current, id))}
+                onKnown={(values) => {
+                  if (!pick) return
+                  commit((current) => addCalageMark(current, {
+                    sourceLayerId: pick.sourceLayerId,
+                    sourceX: pick.sourceX,
+                    sourceY: pick.sourceY,
+                    targetX: Number(values.x),
+                    targetY: Number(values.y),
+                    targetOrigin: 'saisie',
+                    referentialLabel: values.label,
+                    role: 'calcul',
+                  }))
+                  setPick(null)
+                }}
+                onCalculate={calculatePreview}
+                onApply={() => { setCalageError(''); commit((current) => applyCalagePreview(current)) }}
+                onCancel={() => {
+                  const next = cancelCalagePreview(assemblyRef.current)
+                  assemblyRef.current = next
+                  setAssembly(next)
+                }}
+                onTolerance={(value) => commit((current) => setCalageTolerance(current, value))}
+                onValidate={() => commit((current) => {
+                  const result = validateCalageControl(current)
+                  if (result.error) {
+                    setCalageError(result.error.reason)
+                    return current
+                  }
+                  setCalageError('')
+                  return result.assembly
+                })}
+                onCalibrate={(input) => {
+                  const result = setMetricCalibration(assemblyRef.current, input)
+                  if (result.error) {
+                    setCalageError(result.error.reason)
+                    return
+                  }
+                  setCalageError('')
+                  commit(() => result.assembly)
+                }}
+                onCheck={(input) => {
+                  const result = checkMetricCalibration(assemblyRef.current, input)
+                  if (result.error) {
+                    setCalageError(result.error.reason)
+                    return
+                  }
+                  setCalageError('')
+                  commit(() => result.assembly)
+                }}
+                onClearMeasure={() => setMeasure([])}
+              />
+            ) : rightTab === 'informations' ? (
               <div className="flex flex-col gap-3">
                 <section>
                   <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Références de plans</h3>
@@ -698,7 +938,7 @@ export default function PlansCalagePage() {
                     <BarButton title="Pas vers le bas" disabled={selectionLocked} onClick={() => commit((current) => nudgeSelection(current, { dy: steps.move }))}>+Y</BarButton>
                   </div>
                   <Field label="Pas X/Y" value={steps.move} min={0.001} step={0.1} onChange={(value) => setSteps((current) => ({ ...current, move: value > 0 ? value : 1 }))} />
-                  <p className="text-[11px] text-text-muted">Pixels du référentiel de travail, distincts des pixels d’écran. Le référentiel n’est pas calibré.</p>
+                  <p className="text-[11px] text-text-muted">Pixels du référentiel de travail, distincts des pixels d’écran. {assembly.calage?.calibration ? 'Une calibration métrique locale est enregistrée. Le référentiel n’est pas géoréférencé.' : 'Le référentiel n’est pas calibré.'}</p>
                 </section>
                 <section className="flex flex-col gap-1.5">
                   <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Rotation et échelle</h3>
@@ -710,26 +950,26 @@ export default function PlansCalagePage() {
                   <Field label="Pas °" value={steps.rotation} min={0.001} step={0.1} onChange={(value) => setSteps((current) => ({ ...current, rotation: value > 0 ? value : 1 }))} />
                   {advancedScale || hasNonUniformScale(transform) ? (
                     <>
-                      <Field label="Échelle X" value={reading(axes.sx)} min={0.01} step={0.001} onChange={(value) => patchTransforms({ sx: value > 0 ? value : axes.sx, sy: axes.sy, shear: axes.shear })} />
-                      <Field label="Échelle Y" value={reading(axes.sy)} min={0.01} step={0.001} onChange={(value) => patchTransforms({ sx: axes.sx, sy: value > 0 ? value : axes.sy, shear: axes.shear })} />
-                      {Math.abs(axes.shear) > 1e-4 ? <p className="text-[12px] text-text">Cisaillement conservé : {reading(axes.shear)}. Le calage affine par repères n’est pas disponible.</p> : null}
+                      <PositiveScaleField label="Échelle X" value={reading(axes.sx)} onCommit={(value) => patchTransforms({ sx: value, sy: axes.sy, shear: axes.shear })} />
+                      <PositiveScaleField label="Échelle Y" value={reading(axes.sy)} onCommit={(value) => patchTransforms({ sx: axes.sx, sy: value, shear: axes.shear })} />
+                      {Math.abs(axes.shear) > 1e-4 ? <p className="text-[12px] text-text">Cisaillement conservé : {reading(axes.shear)}. La transformation affine se choisit explicitement dans Calage.</p> : null}
                       <p className="text-[12px] text-text">Échelle différenciée : les proportions du plan sont modifiées.</p>
                       <button type="button" className="self-start text-[12px] font-semibold text-nge" onClick={() => { setAdvancedScale(false); patchTransforms({ scale: axes.sx }) }}>Revenir à l’échelle uniforme</button>
                     </>
                   ) : (
                     <>
-                      <Field label="Échelle" value={reading(axes.sx)} min={0.01} step={0.001} onChange={(value) => patchTransforms({ scale: value > 0 ? value : 1 })} />
+                      <PositiveScaleField label="Échelle" value={reading(axes.sx)} onCommit={(value) => patchTransforms({ scale: value })} />
                       <button type="button" className="self-start text-[12px] font-semibold text-nge" onClick={() => setAdvancedScale(true)}>Échelle différenciée</button>
                     </>
                   )}
                   <div className="flex gap-1">
-                    <BarButton title="Diminuer l’échelle du pas" disabled={selectionLocked} onClick={() => commit((current) => nudgeSelection(current, { scaleDelta: -steps.scale }))}>−Éch.</BarButton>
-                    <BarButton title="Augmenter l’échelle du pas" disabled={selectionLocked} onClick={() => commit((current) => nudgeSelection(current, { scaleDelta: steps.scale }))}>+Éch.</BarButton>
+                    <BarButton title="Diminuer l’échelle du pas choisi, sans descendre à zéro ni inverser le plan" disabled={selectionLocked} onClick={() => commit((current) => nudgeSelection(current, { scaleDelta: -steps.scale }))}>−</BarButton>
+                    <BarButton title="Augmenter l’échelle du pas choisi" disabled={selectionLocked} onClick={() => commit((current) => nudgeSelection(current, { scaleDelta: steps.scale }))}>+</BarButton>
                   </div>
                   <Field label="Pas d’échelle" value={steps.scale} min={0.0001} step={0.001} onChange={(value) => setSteps((current) => ({ ...current, scale: value > 0 ? value : 0.01 }))} />
                   <Field label="Centre X" value={reading(transform.cx)} onChange={(value) => patchCenters(value, transform.cy)} />
                   <Field label="Centre Y" value={reading(transform.cy)} onChange={(value) => patchCenters(transform.cx, value)} />
-                  <p className="text-[11px] text-text-muted">L’échelle géométrique est distincte du zoom d’affichage. Flèches : translation. Alt+flèches : rotation et échelle. Maj augmente le pas.</p>
+                  <p className="text-[11px] text-text-muted">L’échelle reste strictement positive. Une valeur inférieure à 1 réduit le calque ou le groupe sans l’inverser. Elle est distincte du zoom d’affichage. Flèches : translation. Alt+flèches : rotation et échelle. Maj augmente le pas.</p>
                   <button type="button" className="self-start text-[12px] font-semibold text-nge disabled:text-text-muted/50" disabled={selectionLocked} onClick={resetSelection}>Réinitialiser</button>
                 </section>
                 {activeLayer ? (
@@ -756,7 +996,8 @@ export default function PlansCalagePage() {
       )}
       status={(
         <>
-          <span className="min-w-0 truncate">Référentiel de travail · non calibré · px</span>
+          <span className="min-w-0 truncate">{assembly.calage?.calibration ? `Calibration métrique locale · ${reading(assembly.calage.calibration.factor)} m/px · distincte du géoréférencement` : 'Référentiel graphique · non calibré · px'}</span>
+          <span className="min-w-0 truncate">{measureStatus(measure, assembly)}</span>
           <span className="min-w-0 truncate">{selectionLabel}</span>
           <span>Zoom {viewState.zoomPercent ?? 100} %</span>
           <span>{dirty ? 'Assemblage modifié · non enregistré' : 'Assemblage en mémoire · non publié'}</span>
