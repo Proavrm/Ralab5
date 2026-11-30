@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { createAssembly, createEditHistory, markPersisted } from '@/lib/implantation/assemblyModel'
 import {
   AUTOSAVE_DELAY_MS,
@@ -16,6 +17,8 @@ import {
   listAssemblages,
   openAssemblage,
   renameAssemblage,
+  AFFAIRE_AVAILABILITY_KEY,
+  publishAssemblage,
   saveAssemblage,
   saveAssemblageAs,
 } from '@/services/implantationApi'
@@ -54,6 +57,11 @@ export default function useImplantationPersistence({
   const [notice, setNotice] = useState('')
   const persistenceRef = useRef(persistence)
   const flight = useRef(false)
+  const rejectedSignature = useRef('')
+  const queryClient = useQueryClient()
+  function refreshAvailability() {
+    void queryClient.invalidateQueries({ queryKey: AFFAIRE_AVAILABILITY_KEY })
+  }
   const affaireRef = useRef(affaireUid)
   persistenceRef.current = persistence
   affaireRef.current = affaireUid
@@ -76,6 +84,7 @@ export default function useImplantationPersistence({
       status: 'saved',
       savedAt: document.saved_at,
       error: '',
+      publications: Array.isArray(document.publications) ? document.publications : [],
     })
     setNotice('')
   }
@@ -116,8 +125,13 @@ export default function useImplantationPersistence({
         },
       ))
       setNotice('')
+      rejectedSignature.current = ''
+      refreshAvailability()
       return true
     } catch (error) {
+      if (error instanceof ImplantationRequestError && error.status === 422) {
+        rejectedSignature.current = JSON.stringify(assemblyDocument(assemblyRef.current))
+      }
       fail(error)
       return false
     } finally {
@@ -133,6 +147,30 @@ export default function useImplantationPersistence({
     try {
       const result = await createAssemblage(affaireUid, { ...assemblyDocument(source), nom: name, origine: 'manuel' })
       adopt(result)
+      refreshAvailability()
+      return true
+    } catch (error) {
+      fail(error)
+      return false
+    } finally {
+      flight.current = false
+    }
+  }
+
+  async function publish() {
+    const meta = persistenceRef.current
+    if (!meta.id || flight.current || dirtyRef.current) return false
+    flight.current = true
+    applyPersistence({ ...meta, status: 'saving', error: '' })
+    try {
+      const result = await publishAssemblage(meta.id)
+      applyPersistence({
+        ...persistenceRef.current,
+        status: 'saved',
+        error: '',
+        publications: result.publications || [],
+      })
+      setNotice(`Révision n° ${result.publication?.numero || ''} publiée. Le brouillon reste modifiable.`)
       return true
     } catch (error) {
       fail(error)
@@ -151,6 +189,7 @@ export default function useImplantationPersistence({
     try {
       const result = await saveAssemblageAs(meta.id, { ...sent, nom: name, origine: 'manuel' })
       adopt(result)
+      refreshAvailability()
       return true
     } catch (error) {
       fail(error)
@@ -231,11 +270,13 @@ export default function useImplantationPersistence({
     }
   }, [affaireUid])
 
+  const signature = JSON.stringify(assemblyDocument(assemblyRef.current))
+
   useEffect(() => {
-    if (!shouldAutosave(persistence, dirty)) return undefined
+    if (!shouldAutosave(persistence, dirty, { signature, rejectedSignature: rejectedSignature.current })) return undefined
     const timer = window.setTimeout(() => { void saveRef.current('auto') }, AUTOSAVE_DELAY_MS)
     return () => window.clearTimeout(timer)
-  }, [dirty, persistence.id, persistence.status, persistence.writeVersion])
+  }, [dirty, persistence.id, persistence.status, persistence.writeVersion, signature])
 
   return {
     persistence,
@@ -245,6 +286,7 @@ export default function useImplantationPersistence({
     notice,
     statusLabel: statusText(persistence, dirty),
     save: () => save('manuel'),
+    publish,
     createNamed,
     saveCurrentAs,
     rename,

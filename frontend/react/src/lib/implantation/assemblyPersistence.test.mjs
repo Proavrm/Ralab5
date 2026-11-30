@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addCalage, addLayer, createAssembly, noteContentSize, updateLayerTransform } from './assemblyModel.js'
+import { addCalageMark, applyCalagePreview, calculateCalage, cancelCalagePreview, configureCalage } from './assemblyCalage.js'
+import { addCalage, addLayer, createAssembly, createEditHistory, isStableMatrix, layerMatrix, noteContentSize, pushEdit, redoEdit, undoEdit, updateLayerTransform } from './assemblyModel.js'
 import { AUTOSAVE_DELAY_MS, assemblyDocument, assemblyFromDocument, failureEvent, shouldAutosave, statusText } from './assemblyPersistence.js'
 
 test('le délai automatique est de huit secondes et ignore la vue', () => {
@@ -11,6 +12,8 @@ test('le délai automatique est de huit secondes et ignore la vue', () => {
   assert.equal(shouldAutosave({ id: 1, status: 'conflict' }, true), false)
   assert.equal(shouldAutosave({ id: 1, status: 'expired' }, true), false)
   assert.equal(shouldAutosave({ id: 1, status: 'saved' }, true), true)
+  assert.equal(shouldAutosave({ id: 1, status: 'error' }, true, { signature: 'a', rejectedSignature: 'a' }), false)
+  assert.equal(shouldAutosave({ id: 1, status: 'error' }, true, { signature: 'b', rejectedSignature: 'a' }), true)
 })
 
 test('les états restent distincts et confirmés par le serveur', () => {
@@ -58,4 +61,50 @@ test('quatre plans, plusieurs calages, matrices, groupes et calibration surviven
   assert.equal(restored.groups[0].locked, true)
   assert.equal(restored.calibration.factor, 0.25)
   assert.equal(restored.calage.preview, null)
+})
+
+test('rouvrir un assemblage puis ajouter un repère ne réutilise pas un identifiant', () => {
+  let assembly = createAssembly()
+  assembly = addLayer(assembly, { documentKey: 'PL1.png', name: 'PL1.png', kind: 'image', src: 'Plans/PL1.png', sourcePath: 'Plans/PL1.png', family: 'plan' })
+  assembly = noteContentSize(assembly, assembly.layers[0].id, 400, 200)
+  assembly = configureCalage(assembly, { mobileKind: 'layer', mobileId: assembly.layers[0].id, method: 'similitude', referenceLayerId: assembly.layers[0].id })
+  assembly = addCalageMark(assembly, { sourceLayerId: assembly.layers[0].id, sourceX: 0, sourceY: 0, targetX: 10, targetY: 0, role: 'calcul', targetOrigin: 'saisie' })
+  assembly = addCalageMark(assembly, { sourceLayerId: assembly.layers[0].id, sourceX: 20, sourceY: 0, targetX: 40, targetY: 0, role: 'controle', targetOrigin: 'saisie' })
+  const restored = assemblyFromDocument(assemblyDocument(assembly))
+  const extended = addCalageMark(restored, { sourceLayerId: restored.layers[0].id, sourceX: 5, sourceY: 5, targetX: 15, targetY: 5, role: 'calcul', targetOrigin: 'saisie' })
+  const keys = assemblyDocument(extended).calages.flatMap((calage) => calage.marks.map((mark) => mark.client_key))
+  assert.equal(new Set(keys).size, keys.length)
+  assert.equal(keys.length, 3)
+})
+
+test('calculer, annuler, appliquer, défaire et rouvrir conserve la matrice et les repères', () => {
+  let assembly = createAssembly()
+  assembly = addLayer(assembly, { documentKey: 'PL1.png', name: 'PL1.png', kind: 'image', src: 'Plans/PL1.png', sourcePath: 'Plans/PL1.png', family: 'plan' })
+  assembly = noteContentSize(assembly, assembly.layers[0].id, 400, 200)
+  assembly = configureCalage(assembly, { mobileKind: 'layer', mobileId: assembly.layers[0].id, method: 'similitude', referenceLayerId: assembly.layers[0].id })
+  assembly = addCalageMark(assembly, { sourceLayerId: assembly.layers[0].id, sourceX: 0, sourceY: 0, targetX: 8, targetY: 0, role: 'calcul', targetOrigin: 'saisie' })
+  assembly = addCalageMark(assembly, { sourceLayerId: assembly.layers[0].id, sourceX: 10, sourceY: 0, targetX: 28, targetY: 0, role: 'calcul', targetOrigin: 'saisie' })
+  let history = createEditHistory(assembly)
+  const first = calculateCalage(assembly)
+  assert.equal(first.error, null)
+  const cancelled = cancelCalagePreview(first.assembly)
+  assert.equal(cancelled.calage.preview, null)
+  const second = calculateCalage(cancelled)
+  const applied = applyCalagePreview(second.assembly)
+  history = pushEdit(history, second.assembly, applied)
+  const undone = undoEdit(history, applied)
+  const redone = redoEdit(undone.history, undone.assembly)
+  const matrix = layerMatrix(redone.assembly.layers[0].transform)
+  assert.equal(isStableMatrix(matrix), true)
+  const document = assemblyDocument(redone.assembly)
+  assert.equal(document.calages.some((item) => item.preview), false)
+  const restored = assemblyFromDocument(document)
+  const reopened = layerMatrix(restored.layers[0].transform)
+  for (const key of ['a', 'b', 'c', 'd', 'e', 'f']) {
+    assert.ok(Math.abs(matrix[key] - reopened[key]) < 1e-6)
+  }
+  assert.deepEqual(
+    restored.calage.marks.map((mark) => mark.role),
+    redone.assembly.calage.marks.map((mark) => mark.role),
+  )
 })

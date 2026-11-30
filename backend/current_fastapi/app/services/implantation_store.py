@@ -41,6 +41,41 @@ def list_assemblages(affaire_id: int) -> list[dict]:
     return [_summary(row) for row in rows]
 
 
+def list_affaire_disponibilite() -> list[dict]:
+    """Une lecture pour toutes les affaires : plan historique ou brouillon d'assemblage."""
+    with _session() as conn:
+        rows = conn.execute(
+            """
+            SELECT affaire_id,
+                   bool_or(source = 'plan') AS plan,
+                   bool_or(source = 'brouillon') AS brouillon
+            FROM (
+                SELECT demandes.affaire_rst_id AS affaire_id, 'plan' AS source
+                FROM plans_implantation
+                JOIN demandes ON demandes.id = plans_implantation.demande_id
+                WHERE demandes.affaire_rst_id IS NOT NULL
+                UNION ALL
+                SELECT representation.affaire_rst_id, 'brouillon'
+                FROM implantation.representation
+                JOIN implantation.revision
+                  ON revision.representation_id = representation.id
+                WHERE revision.etat = 'brouillon'
+            ) signals
+            WHERE affaire_id IS NOT NULL
+            GROUP BY affaire_id
+            ORDER BY affaire_id
+            """
+        ).fetchall()
+    return [
+        {
+            "affaire_id": int(row["affaire_id"]),
+            "plan": bool(row["plan"]),
+            "brouillon": bool(row["brouillon"]),
+        }
+        for row in rows
+    ]
+
+
 def create_assemblage(affaire_id: int, payload: dict, actor: str) -> dict:
     def work(conn):
         affaire = _affaire(conn, affaire_id)
@@ -107,6 +142,121 @@ def save_assemblage_as(assemblage_id: int, payload: dict, actor: str) -> dict:
         return _read(conn, representation_id)
 
     return _atomic(work)
+
+
+def publish_assemblage(assemblage_id: int, actor: str) -> dict:
+    """Fige le brouillon enregistré. Le brouillon reste ouvert pour la révision suivante."""
+    def work(conn):
+        current = _lock_draft(conn, assemblage_id)
+        count = conn.execute(
+            "SELECT count(*) AS n FROM implantation.calque WHERE revision_id = ?",
+            (current["revision_id"],),
+        ).fetchone()["n"]
+        if int(count) < 1:
+            raise ImplantationError(422, "Le plan publié doit contenir un calque.")
+        numero = conn.execute(
+            "SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM implantation.revision WHERE representation_id = ?",
+            (current["representation_id"],),
+        ).fetchone()["n"]
+        published_id = int(conn.execute(
+            """
+            INSERT INTO implantation.revision (
+                representation_id, numero, etat, write_version, saved_at, saved_by
+            ) VALUES (?, ?, 'publiee', 1, now(), ?)
+            RETURNING id
+            """,
+            (current["representation_id"], int(numero), actor),
+        ).fetchone()[0])
+        _clone_revision(conn, current["revision_id"], published_id)
+        document = _read(conn, assemblage_id)
+        document["publication"] = next(item for item in document["publications"] if item["id"] == published_id)
+        return document
+
+    return _atomic(work)
+
+
+def _clone_revision(conn, source_id: int, target_id: int) -> None:
+    conn.execute(
+        """
+        INSERT INTO implantation.groupe (
+            revision_id, representation_id, client_key, nom, visible, locked,
+            a, b, c, d, e, f, center_x, center_y
+        )
+        SELECT ?, representation_id, client_key, nom, visible, locked,
+               a, b, c, d, e, f, center_x, center_y
+        FROM implantation.groupe WHERE revision_id = ?
+        """,
+        (target_id, source_id),
+    )
+    conn.execute(
+        """
+        INSERT INTO implantation.calque (
+            revision_id, representation_id, client_key, nom, role, kind, ordre,
+            visible, opacity, locked, groupe_id, document_id, demande_id, document_version,
+            page_number, source_name, source_path, a, b, c, d, e, f, center_x, center_y,
+            crop_x, crop_y, crop_width, crop_height
+        )
+        SELECT ?, source.representation_id, source.client_key, source.nom, source.role, source.kind,
+               source.ordre, source.visible, source.opacity, source.locked, target_group.id,
+               source.document_id, source.demande_id, source.document_version, source.page_number,
+               source.source_name, source.source_path, source.a, source.b, source.c, source.d,
+               source.e, source.f, source.center_x, source.center_y, source.crop_x, source.crop_y,
+               source.crop_width, source.crop_height
+        FROM implantation.calque AS source
+        LEFT JOIN implantation.groupe AS source_group ON source_group.id = source.groupe_id
+        LEFT JOIN implantation.groupe AS target_group
+          ON target_group.revision_id = ? AND target_group.client_key = source_group.client_key
+        WHERE source.revision_id = ?
+        """,
+        (target_id, target_id, source_id),
+    )
+    conn.execute(
+        """
+        INSERT INTO implantation.calage (
+            revision_id, representation_id, client_key, reference_client_key, mobile_kind,
+            mobile_client_key, methode, etat, tolerance, validated, demonstrative, adjustment,
+            note, warning, rms_calcul, max_calcul, rms_controle, max_controle, unite
+        )
+        SELECT ?, representation_id, client_key, reference_client_key, mobile_kind,
+               mobile_client_key, methode, etat, tolerance, validated, demonstrative, adjustment,
+               note, warning, rms_calcul, max_calcul, rms_controle, max_controle, unite
+        FROM implantation.calage WHERE revision_id = ?
+        """,
+        (target_id, source_id),
+    )
+    conn.execute(
+        """
+        INSERT INTO implantation.repere (
+            calage_id, revision_id, client_key, label, source_client_key, source_x, source_y,
+            target_x, target_y, target_origin, target_client_key, target_native_x, target_native_y,
+            referential_label, role, active, obsolete, obsolete_reason,
+            residual_dx, residual_dy, residual_distance
+        )
+        SELECT target_calage.id, ?, source.client_key, source.label, source.source_client_key,
+               source.source_x, source.source_y, source.target_x, source.target_y, source.target_origin,
+               source.target_client_key, source.target_native_x, source.target_native_y,
+               source.referential_label, source.role, source.active, source.obsolete, source.obsolete_reason,
+               source.residual_dx, source.residual_dy, source.residual_distance
+        FROM implantation.repere AS source
+        JOIN implantation.calage AS source_calage ON source_calage.id = source.calage_id
+        JOIN implantation.calage AS target_calage
+          ON target_calage.revision_id = ? AND target_calage.client_key = source_calage.client_key
+        WHERE source.revision_id = ?
+        """,
+        (target_id, target_id, source_id),
+    )
+    conn.execute(
+        """
+        INSERT INTO implantation.revision_calibration (
+            revision_id, definition_id, referentiel_id, factor, ax, ay, bx, by,
+            graphic_distance, real_distance, origin, directional_caution
+        )
+        SELECT ?, definition_id, referentiel_id, factor, ax, ay, bx, by,
+               graphic_distance, real_distance, origin, directional_caution
+        FROM implantation.revision_calibration WHERE revision_id = ?
+        """,
+        (target_id, source_id),
+    )
 
 
 def rename_assemblage(assemblage_id: int, payload: dict, actor: str) -> dict:
@@ -593,7 +743,29 @@ def _read(conn, assemblage_id: int) -> dict:
         "groups": groups,
         "calages": calages,
         "calibration": calibration,
+        "publications": _publications(conn, int(head["id"])),
     }
+
+
+def _publications(conn, representation_id: int) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT id, numero, saved_at, saved_by
+        FROM implantation.revision
+        WHERE representation_id = ? AND etat = 'publiee'
+        ORDER BY numero
+        """,
+        (representation_id,),
+    ).fetchall()
+    return [
+        {
+            "id": int(row["id"]),
+            "numero": int(row["numero"]),
+            "saved_at": None if row["saved_at"] is None else row["saved_at"].isoformat(),
+            "saved_by": row["saved_by"] or "",
+        }
+        for row in rows
+    ]
 
 
 def _groups(rows: list) -> list[dict]:

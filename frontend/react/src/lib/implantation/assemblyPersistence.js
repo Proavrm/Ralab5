@@ -3,9 +3,10 @@ import { buildStorageImageUrl, normalizePlanImagePath } from '../planImagePaths.
 
 export const AUTOSAVE_DELAY_MS = 8000
 
-export function shouldAutosave(persistence, dirty) {
+export function shouldAutosave(persistence, dirty, { signature = '', rejectedSignature = '' } = {}) {
   if (!persistence?.id || !dirty) return false
-  return !['saving', 'conflict', 'expired'].includes(persistence.status)
+  if (['saving', 'conflict', 'expired'].includes(persistence.status)) return false
+  return !(persistence.status === 'error' && signature && signature === rejectedSignature)
 }
 
 export function failureEvent(status, message = '') {
@@ -32,7 +33,7 @@ export function formatSavedAt(value) {
 }
 
 export function initialPersistence() {
-  return { id: null, writeVersion: null, name: '', status: 'unsaved', savedAt: null, error: '' }
+  return { id: null, writeVersion: null, name: '', status: 'unsaved', savedAt: null, error: '', publications: [] }
 }
 
 export function persistenceReducer(state, event) {
@@ -116,10 +117,12 @@ export function assemblyFromDocument(document) {
     calibration,
   }))
   const active = calages[0] || hydrateCalage({ client_key: 'calage-1' })
-  const maxId = [...layers, ...groups, ...calages].reduce((max, item) => {
-    const match = String(item.id || '').match(/(\d+)$/)
-    return Math.max(max, match ? Number(match[1]) : 0)
-  }, 0)
+  const maxId = maxClientSeq([
+    ...layers.map((layer) => layer.id),
+    ...groups.map((group) => group.id),
+    ...calages.map((calage) => calage.id),
+    ...calages.flatMap((calage) => (calage.marks || []).map((mark) => mark.id)),
+  ])
   return {
     seq: maxId,
     referential: { label: document.referentiel_libelle || 'Référentiel de travail', calibrated: false, unit: 'px' },
@@ -132,6 +135,13 @@ export function assemblyFromDocument(document) {
     activeCalageId: active.id,
     calibration,
   }
+}
+
+function maxClientSeq(values) {
+  return values.reduce((max, value) => {
+    const match = String(value || '').match(/(\d+)$/)
+    return Math.max(max, match ? Number(match[1]) : 0)
+  }, 0)
 }
 
 function serializeLayer(layer) {

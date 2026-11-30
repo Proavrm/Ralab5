@@ -3,6 +3,15 @@ import AdaptiveImage from '@/components/implantation/AdaptiveImage'
 import PdfPageView from '@/components/implantation/PdfPageView'
 import { clampCrop, screenToLocal } from '@/lib/implantation/assemblyModel'
 import { centerTranslation, fitScale, nextZoom, scaleBarLength, zoomAtPoint, zoomPercent } from '@/lib/implantation/graphicView'
+import { angleArc, formatWorkingDistance, measureFigure, screenConstant } from '@/lib/implantation/measureDisplay'
+
+function layerFrame(layer, viewScale) {
+  const width = (layer.selected ? 3 : 2) / ((viewScale || 1) * (layer.geometryScale || 1))
+  if (layer.frame === 'reference') return `${width}px solid #1f8a4c`
+  if (layer.frame === 'mobile') return `${width}px solid #d4a000`
+  if (layer.selected || layer.showFrame) return `${width}px solid ${layer.selected ? '#ffcc00' : '#003170'}`
+  return '1px solid transparent'
+}
 
 const GraphicViewport = forwardRef(function GraphicViewport({
   kind = 'empty',
@@ -25,6 +34,11 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   onCropRect,
   measures = [],
   metricFactor = null,
+  calibrationFigure = null,
+  showNames = true,
+  instruction = '',
+  notice = '',
+  autoFit = false,
 }, ref) {
   const containerRef = useRef(null)
   const viewRef = useRef({ scale: 1, x: 0, y: 0 })
@@ -32,6 +46,8 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   const boundsRef = useRef(contentBounds)
   const assemblyMode = Array.isArray(layers)
   const assemblyActiveRef = useRef(false)
+  const autoFitDone = useRef(false)
+  const [hoverPoint, setHoverPoint] = useState(null)
   const [view, setView] = useState(viewRef.current)
   const [natural, setNatural] = useState(naturalRef.current)
   const [ready, setReady] = useState(false)
@@ -108,6 +124,13 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   }, [applyView, fitBounds])
 
   useEffect(() => {
+    if (!autoFit || autoFitDone.current || !boundsRef.current) return undefined
+    autoFitDone.current = true
+    fitBounds(boundsRef.current)
+    return undefined
+  }, [autoFit, contentBounds, fitBounds])
+
+  useEffect(() => {
     if (assemblyMode) return undefined
     setError('')
     setReady(false)
@@ -126,10 +149,12 @@ const GraphicViewport = forwardRef(function GraphicViewport({
     onStateRef.current?.({
       zoomPercent: zoomPercent(view.scale),
       scale: view.scale,
+      x: view.x,
+      y: view.y,
       overview,
       fullscreen,
     })
-  }, [view.scale, overview, fullscreen])
+  }, [view.scale, view.x, view.y, overview, fullscreen])
 
   useEffect(() => {
     const node = containerRef.current
@@ -190,6 +215,11 @@ const GraphicViewport = forwardRef(function GraphicViewport({
     toggleOverview() {
       setOverview((value) => !value)
     },
+    restore(next) {
+      if (!next || !Number.isFinite(next.scale) || next.scale <= 0) return
+      applyView({ scale: next.scale, x: Number(next.x) || 0, y: Number(next.y) || 0 })
+      setReady(true)
+    },
     async toggleFullscreen() {
       const target = fullscreenTarget?.current || containerRef.current
       if (!target) return
@@ -202,7 +232,9 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   }), [applyView, fit, fitBounds, fullscreenTarget])
 
   function onPointerDown(event) {
-    if (tool !== 'pan' || event.button !== 0) return
+    const middle = event.button === 1
+    if (middle) event.preventDefault()
+    if (!(middle || (tool === 'pan' && event.button === 0))) return
     if (event.target.closest('[data-marker]')) return
     const start = { x: event.clientX, y: event.clientY, ox: viewRef.current.x, oy: viewRef.current.y }
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -287,6 +319,23 @@ const GraphicViewport = forwardRef(function GraphicViewport({
       ref={containerRef}
       className={`relative h-full min-h-0 overflow-hidden bg-[#e7edf5] ${cursor}`}
       onPointerDown={onPointerDown}
+      onPointerMove={(event) => {
+        if (tool !== 'mesure' || !measures.length || measures.length >= 3) {
+          if (hoverPoint) setHoverPoint(null)
+          return
+        }
+        const node = containerRef.current
+        if (!node) return
+        const rect = node.getBoundingClientRect()
+        const current = viewRef.current
+        setHoverPoint({
+          x: (event.clientX - rect.left - current.x) / (current.scale || 1),
+          y: (event.clientY - rect.top - current.y) / (current.scale || 1),
+        })
+      }}
+      onPointerLeave={() => setHoverPoint(null)}
+      onMouseDown={(event) => { if (event.button === 1) event.preventDefault() }}
+      onAuxClick={(event) => event.preventDefault()}
     >
       {!showSingle && !showAssembly ? (
         <p className="absolute inset-0 grid place-items-center px-6 text-center text-sm text-text-muted">
@@ -294,6 +343,8 @@ const GraphicViewport = forwardRef(function GraphicViewport({
         </p>
       ) : null}
       {error ? <p className="absolute left-3 top-3 z-10 rounded bg-white px-2 py-1 text-sm text-red-700">{error}</p> : null}
+      {notice ? <p className="absolute left-3 top-3 z-20 max-w-[36rem] rounded bg-white px-3 py-2 text-[13px] font-semibold text-red-800 shadow">{notice}</p> : null}
+      {instruction ? <p className={`absolute left-1/2 z-20 -translate-x-1/2 rounded bg-[#003170] px-3 py-1.5 text-[13px] font-semibold text-white shadow ${notice ? 'top-16' : 'top-3'}`}>{instruction}</p> : null}
       {showSingle || showAssembly ? (
         <div
           className="absolute left-0 top-0"
@@ -359,10 +410,10 @@ const GraphicViewport = forwardRef(function GraphicViewport({
                 transformOrigin: '0 0',
                 opacity: layer.opacity,
                 zIndex: layer.order,
-                outline: layer.selected ? '2px solid #ffcc00' : '1px solid transparent',
+                outline: layerFrame(layer, view.scale),
               }}
               onPointerDown={(event) => {
-                if (tool === 'pan') return
+                if (event.button === 1 || tool === 'pan') return
                 event.stopPropagation()
                 if (tool === 'crop' && layer.id === cropLayerId && layer.matrix) {
                   beginCrop(event, layer)
@@ -400,54 +451,50 @@ const GraphicViewport = forwardRef(function GraphicViewport({
               {tool === 'crop' && layer.id === cropLayerId && activeCrop ? (
                 <CropFrame rect={activeCrop} viewScale={view.scale} geometryScale={layer.geometryScale || 1} />
               ) : null}
+              {showNames && layer.shortName ? (
+                <span
+                  className="pointer-events-none absolute left-1 top-1 z-10 whitespace-nowrap rounded px-1.5 py-0.5 text-[12px] font-semibold shadow"
+                  style={{
+                    transform: `scale(${1 / ((view.scale || 1) * (layer.geometryScale || 1))})`,
+                    transformOrigin: '0 0',
+                    background: layer.frame === 'reference' ? '#1f8a4c' : layer.frame === 'mobile' ? '#ffcc00' : '#003170',
+                    color: layer.frame === 'mobile' ? '#003170' : '#fff',
+                  }}
+                >
+                  {layer.shortName}{layer.roleLabel ? ` · ${layer.roleLabel}` : ''}
+                </span>
+              ) : null}
               {(layer.guides || []).map((guide) => (
                 <span
                   key={`${guide.id}-${guide.tone}`}
-                  className="pointer-events-none absolute rounded-full border-2"
+                  className="pointer-events-none absolute grid h-6 w-6 place-items-center rounded-full border-2 text-[11px] font-bold"
                   style={{
                     left: guide.x,
                     top: guide.y,
-                    width: 10,
-                    height: 10,
-                    marginLeft: -5,
-                    marginTop: -5,
-                    borderColor: '#003170',
-                    background: guide.tone === 'target' ? '#003170' : '#ffcc00',
+                    marginLeft: -12,
+                    marginTop: -12,
+                    borderColor: guide.tone === 'target' ? '#1f8a4c' : '#003170',
+                    borderStyle: guide.category === 'controle' ? 'dashed' : 'solid',
+                    borderRadius: guide.category === 'controle' ? 2 : 999,
+                    background: guide.tone === 'target' ? '#1f8a4c' : guide.tone === 'pending' ? '#fff' : guide.category === 'controle' ? '#fff' : '#ffcc00',
+                    color: guide.tone === 'target' ? '#fff' : '#003170',
                     transform: `scale(${1 / ((view.scale || 1) * (layer.geometryScale || 1))})`,
                   }}
                   title={guide.label}
-                />
+                >
+                  {guide.number || ''}
+                </span>
               ))}
             </div>
             )
           }) : null}
-          {measures.length ? (
-            <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width="1" height="1" aria-hidden="true">
-              <polyline
-                fill="none"
-                stroke="#003170"
-                strokeWidth={2 / (view.scale || 1)}
-                points={measures.map((point) => `${point.x},${point.y}`).join(' ')}
-              />
-            </svg>
-          ) : null}
-          {measures.map((point, index) => (
-            <span
-              key={`mesure-${index}`}
-              className="pointer-events-none absolute rounded-full border-2"
-              style={{
-                left: point.x,
-                top: point.y,
-                width: 10,
-                height: 10,
-                marginLeft: -5,
-                marginTop: -5,
-                borderColor: '#003170',
-                background: '#ffcc00',
-                transform: `scale(${1 / (view.scale || 1)})`,
-              }}
-            />
-          ))}
+          <MeasureOverlay
+            measures={measures}
+            hoverPoint={tool === 'mesure' ? hoverPoint : null}
+            viewScale={view.scale}
+            metricFactor={metricFactor}
+            calibration={calibrationFigure}
+          />
         </div>
       ) : null}
       {overview && !assemblyMode && kind === 'image' && src && visible ? (
@@ -518,6 +565,103 @@ const GraphicViewport = forwardRef(function GraphicViewport({
     </div>
   )
 })
+
+function MeasureOverlay({ measures, hoverPoint, viewScale, metricFactor, calibration }) {
+  const figure = measureFigure(measures, { cursor: hoverPoint })
+  const scale = viewScale || 1
+  const arc = figure.angle
+    ? angleArc(figure.angle.vertex, figure.angle.from, figure.angle.to, screenConstant(scale, 18))
+    : null
+  if (!figure.points.length && !(calibration?.factor > 0)) return null
+  return (
+    <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width="1" height="1" style={{ zIndex: 1000 }} aria-hidden="true">
+      {figure.segments.map((segment) => (
+        <g key={`${segment.from.id}-${segment.to.id}`}>
+          <line x1={segment.from.x} y1={segment.from.y} x2={segment.to.x} y2={segment.to.y} stroke="#003170" strokeWidth={2 / scale} />
+          {segment.distance ? (
+            <MeasureLabel
+              x={(segment.from.x + segment.to.x) / 2}
+              y={(segment.from.y + segment.to.y) / 2}
+              scale={scale}
+              text={formatWorkingDistance(figure.distance, metricFactor)}
+            />
+          ) : null}
+        </g>
+      ))}
+      {figure.preview ? (
+        <g>
+          <line
+            x1={figure.preview.from.x}
+            y1={figure.preview.from.y}
+            x2={figure.preview.to.x}
+            y2={figure.preview.to.y}
+            stroke="#003170"
+            strokeDasharray={`${6 / scale} ${4 / scale}`}
+            strokeWidth={2 / scale}
+          />
+          <MeasureLabel
+            x={(figure.preview.from.x + figure.preview.to.x) / 2}
+            y={(figure.preview.from.y + figure.preview.to.y) / 2}
+            scale={scale}
+            text={formatWorkingDistance(figure.preview.distance, metricFactor)}
+          />
+        </g>
+      ) : null}
+      {arc ? (
+        <g>
+          <path d={arc.d} fill="none" stroke="#003170" strokeWidth={1.5 / scale} />
+          <MeasureLabel x={arc.label.x} y={arc.label.y} scale={scale} text={`${Math.round(figure.angle.degrees * 10) / 10} °`} />
+        </g>
+      ) : null}
+      {figure.points.map((point) => (
+        <g key={point.id} transform={`translate(${point.x} ${point.y}) scale(${1 / scale})`}>
+          <line x1="-8" y1="0" x2="8" y2="0" stroke="#fff" strokeWidth="4" />
+          <line x1="0" y1="-8" x2="0" y2="8" stroke="#fff" strokeWidth="4" />
+          <line x1="-8" y1="0" x2="8" y2="0" stroke="#003170" strokeWidth="2" />
+          <line x1="0" y1="-8" x2="0" y2="8" stroke="#003170" strokeWidth="2" />
+          <text x="10" y="-8" fill="#003170" fontSize="12" fontWeight="700" fontFamily="Segoe UI, sans-serif">{point.id}</text>
+        </g>
+      ))}
+      {calibration?.factor > 0 ? <CalibrationMarks calibration={calibration} scale={scale} /> : null}
+    </svg>
+  )
+}
+
+function CalibrationMarks({ calibration, scale }) {
+  const a = { x: Number(calibration.ax) || 0, y: Number(calibration.ay) || 0 }
+  const b = { x: Number(calibration.bx) || 0, y: Number(calibration.by) || 0 }
+  return (
+    <g>
+      <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#ffcc00" strokeWidth={3 / scale} />
+      <Diamond x={a.x} y={a.y} scale={scale} label="A" />
+      <Diamond x={b.x} y={b.y} scale={scale} label="B" />
+      <MeasureLabel
+        x={(a.x + b.x) / 2}
+        y={(a.y + b.y) / 2}
+        scale={scale}
+        text={`${Math.round(Number(calibration.realDistance) * 100) / 100} m`}
+      />
+    </g>
+  )
+}
+
+function Diamond({ x, y, scale, label }) {
+  return (
+    <g transform={`translate(${x} ${y}) scale(${1 / scale})`}>
+      <polygon points="0,-9 9,0 0,9 -9,0" fill="#ffcc00" stroke="#003170" strokeWidth="2" />
+      <text x="12" y="-6" fill="#003170" fontSize="12" fontWeight="700" fontFamily="Segoe UI, sans-serif">{label}</text>
+    </g>
+  )
+}
+
+function MeasureLabel({ x, y, scale, text }) {
+  return (
+    <g transform={`translate(${x} ${y}) scale(${1 / scale})`}>
+      <rect x="6" y="-16" width={Math.max(42, String(text).length * 7)} height="16" rx="2" fill="#ffffff" stroke="#003170" />
+      <text x="10" y="-4" fill="#003170" fontSize="11" fontWeight="700" fontFamily="Segoe UI, sans-serif">{text}</text>
+    </g>
+  )
+}
 
 function ScaleBar({ viewScale, metricFactor }) {
   const bar = scaleBarLength(viewScale, { metersPerPixel: metricFactor })

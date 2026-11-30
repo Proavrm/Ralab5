@@ -36,6 +36,12 @@ async function call(method, path, body) {
   return response.json()
 }
 
+export const AFFAIRE_AVAILABILITY_KEY = ['implantation-affaire-disponibilite']
+
+export function listAffaireDisponibilite() {
+  return call('GET', '/implantation/disponibilite-affaires')
+}
+
 export function listAssemblages(affaireId) {
   return call('GET', `/implantation/affaires/${affaireId}/assemblages`)
 }
@@ -50,6 +56,10 @@ export function openAssemblage(assemblageId) {
 
 export function saveAssemblage(assemblageId, document) {
   return call('PUT', `/implantation/assemblages/${assemblageId}`, document)
+}
+
+export function publishAssemblage(assemblageId) {
+  return call('POST', `/implantation/assemblages/${assemblageId}/publier`)
 }
 
 export function saveAssemblageAs(assemblageId, document) {

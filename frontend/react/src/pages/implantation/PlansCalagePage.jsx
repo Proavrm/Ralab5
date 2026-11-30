@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { ArrowDown, ArrowUp, Eye, EyeOff, Folder, FolderPlus, Lock, LockOpen, Pencil, Ungroup, X } from 'lucide-react'
 import CalagePanel from '@/components/implantation/CalagePanel'
 import GraphicViewport from '@/components/implantation/GraphicViewport'
 import ImplantationWorkspace from '@/components/implantation/ImplantationWorkspace'
@@ -63,11 +64,38 @@ import {
   updateCalageMark,
   validateCalageControl,
 } from '@/lib/implantation/assemblyCalage'
+import {
+  calageInstruction,
+  calageMembership,
+  currentUserEmail,
+  lockMessage,
+  mobileLock,
+  readViewPreference,
+  shortLayerName,
+  writeViewPreference,
+} from '@/lib/implantation/atelierDisplay'
 import { familyLabel, mergeGraphicSources } from '@/lib/implantation/graphicSources'
 import { screenDeltaToAssembly } from '@/lib/implantation/graphicView'
 import { buildStorageImageUrl, normalizePlanImagePath } from '@/lib/planImagePaths'
 import useImplantationPersistence from '@/components/implantation/useImplantationPersistence'
 import { affairesApi, plansImplantationApi } from '@/services/api'
+
+function IconCommand({ title, onClick, disabled = false, active = false, inherited = false, children }) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      disabled={disabled}
+      onClick={onClick}
+      className={`grid h-6 w-6 shrink-0 place-items-center rounded text-[#003170] hover:bg-[#e7eef8] disabled:cursor-default disabled:hover:bg-transparent ${
+        inherited ? 'opacity-100 ring-1 ring-inset ring-[#003170]' : 'disabled:opacity-40'
+      } ${active ? 'bg-[#ffcc00]' : ''}`}
+    >
+      {children}
+    </button>
+  )
+}
 
 function BarButton({ children, pressed = false, disabled = false, title, onClick }) {
   return (
@@ -225,6 +253,12 @@ export default function PlansCalagePage() {
   const [advancedScale, setAdvancedScale] = useState(false)
   const [cropDraft, setCropDraft] = useState(null)
   const [viewState, setViewState] = useState({ zoomPercent: 100, scale: 1 })
+  const [showNames, setShowNames] = useState(true)
+  const [isolateCalage, setIsolateCalage] = useState(false)
+  const [splitCalage, setSplitCalage] = useState(false)
+  const [groupNameDraft, setGroupNameDraft] = useState(null)
+  const groupNameDraftRef = useRef(null)
+  groupNameDraftRef.current = groupNameDraft
   const [leftWidth, setLeftWidth] = useState(300)
   const [rightWidth, setRightWidth] = useState(320)
   const [leftOpen, setLeftOpen] = useState(true)
@@ -237,6 +271,11 @@ export default function PlansCalagePage() {
   const viewScaleRef = useRef(1)
   const stepsRef = useRef(steps)
   const fittedRef = useRef(false)
+  const viewIdRef = useRef(null)
+  const pickRef = useRef(null)
+  const measureRef = useRef(measure)
+  pickRef.current = pick
+  measureRef.current = measure
   const dirtyRef = useRef(false)
   assemblyRef.current = assembly
   historyRef.current = history
@@ -361,6 +400,16 @@ export default function PlansCalagePage() {
         else askName('Nom de l’assemblage', (name) => { void current.createNamed(name) })
         return
       }
+      if (event.key === 'Escape' && pickRef.current) {
+        event.preventDefault()
+        setPick(null)
+        return
+      }
+      if (event.key === 'Escape' && measureRef.current.length) {
+        event.preventDefault()
+        setMeasure((points) => points.slice(0, -1))
+        return
+      }
       if (editingField(event.target)) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
         event.preventDefault()
@@ -378,11 +427,6 @@ export default function PlansCalagePage() {
       else if (event.altKey && event.key === 'ArrowRight') commit((current) => nudgeSelection(current, { rotation: step.rotation * factor }))
       else if (event.altKey && event.key === 'ArrowUp') commit((current) => nudgeSelection(current, { scaleDelta: step.scale * factor }))
       else if (event.altKey && event.key === 'ArrowDown') commit((current) => nudgeSelection(current, { scaleDelta: -step.scale * factor }))
-      else if (event.key === 'Escape') {
-        setMeasure([])
-        setPick(null)
-        return
-      }
       else if (event.key === 'ArrowLeft') commit((current) => nudgeSelection(current, { dx: -step.move * factor }))
       else if (event.key === 'ArrowRight') commit((current) => nudgeSelection(current, { dx: step.move * factor }))
       else if (event.key === 'ArrowUp') commit((current) => nudgeSelection(current, { dy: -step.move * factor }))
@@ -395,14 +439,37 @@ export default function PlansCalagePage() {
   }, [])
 
   useEffect(() => {
+    const id = record.persistence.id || null
+    if (viewIdRef.current !== id) {
+      viewIdRef.current = id
+      fittedRef.current = false
+    }
+    if (splitCalage) {
+      fittedRef.current = false
+      return
+    }
     if (!assemblyBounds(assembly)) {
       fittedRef.current = false
       return
     }
     if (fittedRef.current) return
+    const saved = id ? readViewPreference(localStorage, currentUserEmail(), id) : null
+    if (saved) {
+      fittedRef.current = true
+      viewportRef.current?.restore(saved)
+      return
+    }
     fittedRef.current = true
     viewportRef.current?.fit()
-  }, [assembly])
+  }, [assembly, record.persistence.id, splitCalage])
+
+  useEffect(() => {
+    if (!record.persistence.id || !fittedRef.current) return undefined
+    const timer = window.setTimeout(() => {
+      writeViewPreference(localStorage, currentUserEmail(), record.persistence.id, viewState)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [record.persistence.id, viewState.scale, viewState.x, viewState.y])
 
   function commit(recipe) {
     const current = assemblyRef.current
@@ -495,6 +562,8 @@ export default function PlansCalagePage() {
         setMeasure((points) => [...points, point].slice(-3))
         return
       }
+      const locked = mobileLock(current)
+      if (locked) return
       const onMobile = current.calage.mobileKind === 'group' ? layer.groupId === current.calage.mobileId : layer.id === current.calage.mobileId
       if (!pick || (onMobile && layer.id !== current.calage.referenceLayerId)) {
         if (onMobile) setPick({ sourceLayerId: layer.id, sourceX: local.x, sourceY: local.y })
@@ -586,21 +655,36 @@ export default function PlansCalagePage() {
       ? `${selectedLayers.length} calques`
       : activeLayer?.name || 'Aucune sélection'
 
-  const viewportLayers = shown.map((layer) => {
+  const calageActive = tool === 'repere'
+  const lockText = lockMessage(mobileLock(assembly))
+  const metricCalibration = assembly.calibration?.factor > 0 ? assembly.calibration : (assembly.calage?.calibration?.factor > 0 ? assembly.calage.calibration : null)
+  const viewportLayers = shown.flatMap((layer) => {
+    const membership = calageMembership(layer, assembly.calage)
+    if (calageActive && isolateCalage && !membership.reference && !membership.mobile) return []
     const matrix = displayMatrix(assembly, layer)
     const axes = transformAxes(layer.transform)
-    const guides = (assembly.calage?.marks || []).flatMap((mark) => {
+    const guides = (assembly.calage?.marks || []).flatMap((mark, index) => {
+      const number = String(index + 1)
       const rows = []
-      if (mark.sourceLayerId === layer.id) rows.push({ id: mark.id, tone: 'source', x: mark.sourceX, y: mark.sourceY, label: mark.label })
-      if (mark.targetLayerId === layer.id && mark.targetNativeX != null) rows.push({ id: mark.id, tone: 'target', x: mark.targetNativeX, y: mark.targetNativeY, label: mark.label })
+      const category = mark.role === 'controle' ? 'controle' : 'calcul'
+      const roleName = category === 'controle' ? 'Contrôle' : 'Calcul'
+      if (mark.sourceLayerId === layer.id) rows.push({ id: mark.id, tone: 'source', category, x: mark.sourceX, y: mark.sourceY, label: `${roleName} source ${number}`, number })
+      if (mark.targetLayerId === layer.id && mark.targetNativeX != null) rows.push({ id: mark.id, tone: 'target', category, x: mark.targetNativeX, y: mark.targetNativeY, label: `${roleName} cible ${number}`, number })
       return rows
     })
-    return {
+    if (pick && pick.sourceLayerId === layer.id) {
+      guides.push({ id: 'pending', tone: 'pending', x: pick.sourceX, y: pick.sourceY, label: 'Source en cours', number: '…' })
+    }
+    const frame = membership.reference ? 'reference' : membership.mobile ? 'mobile' : ''
+      const roleLabel = !calageActive ? '' : membership.reference && membership.mobile
+      ? 'Référence et mobile'
+      : membership.reference ? 'Référence' : membership.mobile ? 'Mobile' : ''
+    return [{
       id: layer.id,
       kind: layer.kind,
       src: layer.src,
       pageNumber: layer.pageNumber,
-      opacity: layer.opacity,
+      opacity: calageActive && !membership.reference && !membership.mobile ? layer.opacity * 0.28 : layer.opacity,
       order: layer.order,
       matrix,
       crop: layer.crop,
@@ -611,12 +695,32 @@ export default function PlansCalagePage() {
       guides,
       sourceUnavailable: Boolean(layer.sourceUnavailable),
       selected: selectedLayers.some((item) => item.id === layer.id) || (selectedGroup && layer.groupId === selectedGroup.id),
-    }
+      shortName: shortLayerName(layer.name),
+      roleLabel,
+      frame,
+      showFrame: showNames,
+    }]
   })
+  const mobileLayers = viewportLayers.filter((layer) => layer.frame === 'mobile' || layer.roleLabel === 'Référence et mobile')
+  const referenceLayers = viewportLayers.filter((layer) => layer.frame === 'reference' || layer.roleLabel === 'Référence et mobile')
   const axes = transform ? transformAxes(transform) : null
   const selectionLocked = selectedGroup
     ? Boolean(selectedGroup.locked)
     : Boolean(activeLayer && isLayerLocked(assembly, activeLayer))
+
+  function finishGroupRename() {
+    const draft = groupNameDraftRef.current
+    groupNameDraftRef.current = null
+    setGroupNameDraft(null)
+    if (!draft) return
+    const name = draft.name.trim()
+    if (!name) return
+    commit((current) => {
+      const group = current.groups.find((item) => item.id === draft.id)
+      if (!group || group.name === name) return current
+      return updateGroup(current, draft.id, { name })
+    })
+  }
 
   return (
     <ImplantationWorkspace
@@ -628,6 +732,8 @@ export default function PlansCalagePage() {
           <button type="button" onClick={() => { if (!dirtyRef.current || window.confirm(leaveWarning(record.persistence.id))) askName('Nom du nouvel assemblage', (name) => { void record.createNamed(name, { blank: true }) }) }}>Nouveau</button>
           <button type="button" onClick={() => { void record.refresh() }}>Ouvrir</button>
           <button type="button" onClick={() => { if (record.persistence.id) void record.save(); else askName('Nom de l’assemblage', (name) => { void record.createNamed(name) }) }}>Enregistrer</button>
+          <button type="button" disabled={!record.persistence.id || dirty} title={dirty ? 'Enregistrez le brouillon avant de publier.' : 'Publier une révision figée. Le brouillon reste modifiable.'} onClick={() => { void record.publish() }}>Publier</button>
+          <span className="text-white/80">{record.persistence.id ? 'Brouillon' : 'Non enregistré'}{record.persistence.publications?.length ? ` · Publiée n° ${record.persistence.publications.at(-1).numero}` : ''}</span>
           <button type="button" disabled={!record.persistence.id} onClick={() => askName('Nom de la copie', (name) => { void record.saveCurrentAs(name) })}>Enregistrer sous</button>
           <button type="button" disabled={!record.persistence.id} onClick={() => askName('Nouveau nom', (name) => { void record.rename(name) })}>Renommer</button>
           {record.catalogOpen ? (
@@ -662,6 +768,9 @@ export default function PlansCalagePage() {
           <span className="mx-1 h-4 w-px bg-border" />
           <BarButton pressed={tool === 'crop'} title="Recadrer le calque en coordonnées natives" onClick={() => setTool('crop')}>Recadrer</BarButton>
           <BarButton pressed={tool === 'repere'} title="Créer une paire de repères homologues" onClick={() => { setTool('repere'); setRightTab('calage') }}>Repères</BarButton>
+          <BarButton pressed={showNames} title="Afficher ou masquer les noms des calques" onClick={() => setShowNames((value) => !value)}>Noms</BarButton>
+          {tool === 'repere' ? <BarButton pressed={isolateCalage} title="N’afficher que la référence et l’élément mobile" onClick={() => setIsolateCalage((value) => !value)}>Isoler</BarButton> : null}
+          {tool === 'repere' ? <BarButton pressed={splitCalage} title="Voir le plan mobile et le plan de référence côte à côte" onClick={() => setSplitCalage((value) => !value)}>Côte à côte</BarButton> : null}
           <BarButton pressed={tool === 'mesure'} title="Mesurer une distance, un angle ou des coordonnées" onClick={() => { setTool('mesure'); setRightTab('calage') }}>Mesurer</BarButton>
           <BarButton title="Effacer les mesures temporaires" disabled={measure.length === 0} onClick={() => setMeasure([])}>Effacer</BarButton>
           <BarButton title="Annuler la dernière opération" disabled={!history.past.length} onClick={undo}>Annuler</BarButton>
@@ -723,16 +832,23 @@ export default function PlansCalagePage() {
             <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-2">
               {assembly.layers.length === 0 ? <p className="px-1 text-[12px] text-text-muted">Aucun calque constitué.</p> : null}
               <ul className="flex flex-col gap-1">
-                {orderedLayers.map((layer) => {
+                {orderedLayers.map((layer, index) => {
                   const selected = assembly.selection.kind === 'layer' && assembly.selection.ids.includes(layer.id)
+                  const parentGroup = groupById(assembly, layer.groupId)
+                  const inheritedLock = Boolean(parentGroup?.locked) && !layer.locked
+                  const lockTitle = layer.locked
+                    ? `Déverrouiller ce calque.${parentGroup?.locked ? ` Le groupe « ${parentGroup.name} » reste verrouillé.` : ''} Ce verrou ne valide pas le calage.`
+                    : inheritedLock
+                      ? `Verrouillé par le groupe « ${parentGroup.name} ». Ce cadenas n’est pas celui du calque et n’est pas levé ici.`
+                      : 'Verrouiller ce calque. Ce verrou ne valide pas le calage.'
                   return (
-                    <li key={layer.id} className={`flex min-w-0 items-center gap-1 rounded-md px-1 py-1 ${selected ? 'bg-[#e7eef8]' : 'hover:bg-[#f4f7fb]'}`}>
-                      <button type="button" className="w-6 shrink-0 text-[11px] font-semibold text-nge" title={layer.visible ? 'Masquer' : 'Afficher'} onClick={() => commit((current) => updateLayer(current, layer.id, { visible: !layer.visible }))}>
-                        {layer.visible ? 'Vu' : 'Off'}
-                      </button>
-                      <button type="button" className={`w-8 shrink-0 text-[11px] font-semibold ${layer.locked || groupById(assembly, layer.groupId)?.locked ? 'text-nge' : 'text-text-muted'}`} title="Verrouiller l’édition. Ce verrou ne valide pas le calage." onClick={() => commit((current) => updateLayer(current, layer.id, { locked: !layer.locked }))}>
-                        {layer.locked || groupById(assembly, layer.groupId)?.locked ? 'Bloqué' : 'Libre'}
-                      </button>
+                    <li key={layer.id} className={`flex min-w-0 items-center gap-0.5 rounded-md px-1 py-1 ${selected ? 'bg-[#e7eef8] shadow-[inset_3px_0_0_#ffcc00]' : 'hover:bg-[#f4f7fb]'}`}>
+                      <IconCommand title={layer.visible ? 'Masquer le calque' : 'Afficher le calque'} onClick={() => commit((current) => updateLayer(current, layer.id, { visible: !layer.visible }))}>
+                        {layer.visible ? <Eye size={14} strokeWidth={2} /> : <EyeOff size={14} strokeWidth={2} />}
+                      </IconCommand>
+                      <IconCommand title={lockTitle} active={layer.locked} inherited={inheritedLock} disabled={inheritedLock} onClick={() => commit((current) => updateLayer(current, layer.id, { locked: !layer.locked }))}>
+                        {layer.locked || inheritedLock ? <Lock size={14} strokeWidth={2} /> : <LockOpen size={14} strokeWidth={2} />}
+                      </IconCommand>
                       <input
                         type="checkbox"
                         checked={selected}
@@ -741,11 +857,17 @@ export default function PlansCalagePage() {
                       />
                       <button type="button" className="min-w-0 flex-1 text-left" onClick={(event) => setAssembly((current) => selectLayer(current, layer.id, { additive: event.shiftKey || event.ctrlKey || event.metaKey }))}>
                         <span className="block truncate text-[13px] font-medium text-text">{layer.name}</span>
-                        <span className="block truncate text-[11px] text-text-muted">{roleLabel(layer.role)}{layer.groupId ? ` · ${groupById(assembly, layer.groupId)?.name || 'Groupe'}` : ''}</span>
+                        <span className="block truncate text-[11px] text-text-muted">{roleLabel(layer.role)}{layer.groupId ? ` · ${parentGroup?.name || 'Groupe'}` : ''}</span>
                       </button>
-                      <button type="button" className="text-[11px] text-nge" title="Mettre devant" onClick={() => commit((current) => moveLayerOrder(current, layer.id, 1))}>+</button>
-                      <button type="button" className="text-[11px] text-nge" title="Mettre derrière" onClick={() => commit((current) => moveLayerOrder(current, layer.id, -1))}>−</button>
-                      <button type="button" className="text-[11px] text-text-muted" title="Retirer le calque. Le document source est conservé." onClick={() => commit((current) => removeLayer(current, layer.id))}>×</button>
+                      <IconCommand title="Monter le calque" disabled={index === 0} onClick={() => commit((current) => moveLayerOrder(current, layer.id, 1))}>
+                        <ArrowUp size={14} strokeWidth={2} />
+                      </IconCommand>
+                      <IconCommand title="Descendre le calque" disabled={index === orderedLayers.length - 1} onClick={() => commit((current) => moveLayerOrder(current, layer.id, -1))}>
+                        <ArrowDown size={14} strokeWidth={2} />
+                      </IconCommand>
+                      <IconCommand title="Retirer le calque de l’assemblage. Le document source est conservé." onClick={() => commit((current) => removeLayer(current, layer.id))}>
+                        <X size={14} strokeWidth={2} />
+                      </IconCommand>
                     </li>
                   )
                 })}
@@ -755,39 +877,125 @@ export default function PlansCalagePage() {
           <section className="flex max-h-[34%] min-h-[108px] flex-col border-t border-border">
             <div className="flex items-center justify-between px-3 py-2">
               <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Groupes</h2>
-              <button
-                type="button"
+              <IconCommand
+                title="Créer un groupe avec les calques sélectionnés, sans les déplacer"
                 disabled={assembly.selection.kind !== 'layer' || assembly.selection.ids.length === 0}
-                title="Grouper les calques sélectionnés sans les déplacer"
                 onClick={() => commit((current) => createGroup(current, 'Groupe'))}
-                className="text-[11px] font-semibold text-nge disabled:text-text-muted/50"
               >
-                Grouper
-              </button>
+                <FolderPlus size={14} strokeWidth={2} />
+              </IconCommand>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
               {assembly.groups.length === 0 ? <p className="px-1 text-[12px] text-text-muted">Aucun groupe constitué.</p> : null}
               <ul className="flex flex-col gap-1">
-                {assembly.groups.map((group) => (
-                  <li key={group.id} className={`flex items-center gap-1 rounded-md px-1 py-1 ${selectedGroup?.id === group.id ? 'bg-[#e7eef8]' : 'hover:bg-[#f4f7fb]'}`}>
-                    <button type="button" className="w-6 text-[11px] font-semibold text-nge" title={group.visible ? 'Masquer le groupe' : 'Afficher le groupe'} onClick={() => commit((current) => updateGroup(current, group.id, { visible: !group.visible }))}>
-                      {group.visible ? 'Vu' : 'Off'}
-                    </button>
-                    <button type="button" className={`text-[11px] font-semibold ${group.locked ? 'text-nge' : 'text-text-muted'}`} title="Verrouiller le groupe et les transformations de ses calques. Ce verrou ne valide pas le calage." onClick={() => commit((current) => updateGroup(current, group.id, { locked: !group.locked }))}>
-                      {group.locked ? 'Bloqué' : 'Libre'}
-                    </button>
-                    <button type="button" className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-text" onClick={() => setAssembly((current) => selectGroup(current, group.id))}>
-                      {group.name}
-                    </button>
-                    <button type="button" className="text-[11px] text-text-muted" title="Dissocier les calques sans les déplacer" onClick={() => commit((current) => dissolveGroup(current, group.id))}>Dissocier</button>
-                  </li>
-                ))}
+                {assembly.groups.map((group) => {
+                  const selected = selectedGroup?.id === group.id
+                  const renaming = groupNameDraft?.id === group.id
+                  return (
+                    <li key={group.id} className={`flex min-w-0 items-center gap-0.5 rounded-md px-1 py-1 ${selected ? 'bg-[#e7eef8] shadow-[inset_3px_0_0_#ffcc00]' : 'hover:bg-[#f4f7fb]'}`}>
+                      <IconCommand title={group.visible ? 'Masquer le groupe' : 'Afficher le groupe'} onClick={() => commit((current) => updateGroup(current, group.id, { visible: !group.visible }))}>
+                        {group.visible ? <Eye size={14} strokeWidth={2} /> : <EyeOff size={14} strokeWidth={2} />}
+                      </IconCommand>
+                      <IconCommand
+                        title={group.locked
+                          ? 'Déverrouiller le groupe. Les calques verrouillés individuellement restent verrouillés. Ce verrou ne valide pas le calage.'
+                          : 'Verrouiller le groupe et les transformations de ses calques. Ce verrou ne valide pas le calage.'}
+                        active={group.locked}
+                        onClick={() => commit((current) => updateGroup(current, group.id, { locked: !group.locked }))}
+                      >
+                        {group.locked ? <Lock size={14} strokeWidth={2} /> : <LockOpen size={14} strokeWidth={2} />}
+                      </IconCommand>
+                      <span title="Groupe" className="grid h-6 w-6 shrink-0 place-items-center text-[#003170]">
+                        <Folder size={14} strokeWidth={2} fill={selected ? '#ffcc00' : 'none'} />
+                      </span>
+                      {renaming ? (
+                        <input
+                          autoFocus
+                          value={groupNameDraft.name}
+                          aria-label={`Nouveau nom du groupe ${group.name}`}
+                          onChange={(event) => setGroupNameDraft({ id: group.id, name: event.target.value })}
+                          onBlur={finishGroupRename}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault()
+                              event.currentTarget.blur()
+                            }
+                            if (event.key === 'Escape') {
+                              event.preventDefault()
+                              event.stopPropagation()
+                              groupNameDraftRef.current = null
+                              setGroupNameDraft(null)
+                            }
+                          }}
+                          className="min-w-0 flex-1 rounded border border-[#003170] px-1 text-[13px]"
+                        />
+                      ) : (
+                        <button type="button" className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-text" title={group.name} onClick={() => setAssembly((current) => selectGroup(current, group.id))}>
+                          {group.name}
+                        </button>
+                      )}
+                      <IconCommand title="Renommer le groupe" onClick={() => setGroupNameDraft({ id: group.id, name: group.name })}>
+                        <Pencil size={14} strokeWidth={2} />
+                      </IconCommand>
+                      <IconCommand
+                        title={group.locked ? 'Dissocier est impossible : le groupe est verrouillé.' : 'Dissocier le groupe sans déplacer les calques'}
+                        disabled={group.locked}
+                        onClick={() => commit((current) => dissolveGroup(current, group.id))}
+                      >
+                        <Ungroup size={14} strokeWidth={2} />
+                      </IconCommand>
+                    </li>
+                  )
+                })}
               </ul>
             </div>
           </section>
         </div>
       )}
-      center={(
+      center={splitCalage && tool === 'repere' ? (
+        <div className="grid h-full min-h-0 grid-cols-2">
+          <section className="flex h-full min-h-0 flex-col border-r border-border">
+            <p className="shrink-0 bg-[#fff6cc] px-2 py-1 text-[12px] font-semibold text-[#003170]">Élément mobile · jaune · source</p>
+            <div className="min-h-0 flex-1">
+            <GraphicViewport
+              layers={mobileLayers}
+              contentBounds={assemblyBounds({ ...assembly, layers: assembly.layers.filter((layer) => mobileLayers.some((item) => item.id === layer.id)) }) || bounds}
+              autoFit
+              label="Choisissez l’élément mobile dans Calage."
+              tool={tool}
+              showNames={showNames}
+              instruction={calageInstruction(Boolean(pick))}
+              notice={lockText}
+              onLayerPointerDown={onLayerPointerDown}
+              onLayerContentSize={(id, width, height) => setAssembly((current) => noteContentSize(current, id, width, height))}
+              measures={measure}
+              metricFactor={metricCalibration?.factor || null}
+              calibrationFigure={metricCalibration}
+            />
+            </div>
+          </section>
+          <section className="flex h-full min-h-0 flex-col">
+            <p className="shrink-0 bg-[#e5f6ec] px-2 py-1 text-[12px] font-semibold text-[#1f8a4c]">Calque de référence · vert · cible</p>
+            <div className="min-h-0 flex-1">
+            <GraphicViewport
+              layers={referenceLayers}
+              contentBounds={assemblyBounds({ ...assembly, layers: assembly.layers.filter((layer) => referenceLayers.some((item) => item.id === layer.id)) }) || bounds}
+              autoFit
+              label="Choisissez le calque de référence dans Calage."
+              tool={tool}
+              showNames={showNames}
+              instruction={calageInstruction(Boolean(pick))}
+              notice={lockText}
+              onLayerPointerDown={onLayerPointerDown}
+              onLayerContentSize={(id, width, height) => setAssembly((current) => noteContentSize(current, id, width, height))}
+              measures={measure}
+              metricFactor={metricCalibration?.factor || null}
+              calibrationFigure={metricCalibration}
+            />
+            </div>
+          </section>
+        </div>
+      ) : (
         <GraphicViewport
           ref={viewportRef}
           layers={selected ? viewportLayers : null}
@@ -795,6 +1003,9 @@ export default function PlansCalagePage() {
           label={selected ? 'Ajoutez un document de l’affaire pour constituer un calque.' : 'Sélectionnez une affaire.'}
           tool={tool}
           fullscreenTarget={workspaceRef}
+          showNames={showNames}
+          instruction={tool === 'repere' ? calageInstruction(Boolean(pick)) : ''}
+          notice={tool === 'repere' ? lockText : ''}
           onState={setViewState}
           onLayerPointerDown={onLayerPointerDown}
           onLayerContentSize={(id, width, height) => setAssembly((current) => noteContentSize(current, id, width, height))}
@@ -802,7 +1013,8 @@ export default function PlansCalagePage() {
           cropRect={cropDraft?.rect || null}
           onCropRect={(rect) => setCropDraft((current) => (current ? { ...current, rect } : current))}
           measures={measure}
-          metricFactor={assembly.calage?.calibration?.factor > 0 ? assembly.calage.calibration.factor : null}
+          metricFactor={metricCalibration?.factor || null}
+          calibrationFigure={metricCalibration}
         />
       )}
       right={(

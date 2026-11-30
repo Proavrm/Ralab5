@@ -6,7 +6,144 @@ import pytest
 from app.core.api_security import storage_auth_required
 from app.core.database import connect_db
 from app.services.implantation_schema import install_implantation_schema
-from app.services.implantation_store import ImplantationError, create_assemblage, list_assemblages, open_assemblage, rename_assemblage, save_assemblage, save_assemblage_as
+from app.services.implantation_store import ImplantationError, _calages, create_assemblage, list_affaire_disponibilite, list_assemblages, open_assemblage, publish_assemblage, rename_assemblage, save_assemblage, save_assemblage_as
+
+
+def test_repere_en_double_est_refuse_sans_assouplir_la_validation():
+    with pytest.raises(ImplantationError) as exc:
+        _calages([{
+            "client_key": "calage-1",
+            "methode": "similitude",
+            "mobile_kind": "layer",
+            "etat": "calculee",
+            "marks": [
+                {"client_key": "repere-3", "source_x": 0, "source_y": 0, "target_x": 10, "target_y": 0, "role": "calcul"},
+                {"client_key": "repere-3", "source_x": 20, "source_y": 0, "target_x": 40, "target_y": 0, "role": "controle"},
+            ],
+        }])
+    assert exc.value.status == 422
+    assert exc.value.detail == "Repère en double."
+
+
+def test_disponibilite_separe_plan_brouillon_et_document_source(db_path):
+    with connect_db() as conn:
+        install_implantation_schema(conn)
+        for reference in ('2026-RA-501', '2026-RA-502', '2026-RA-503'):
+            conn.execute(
+                "INSERT INTO affaires_rst (reference, date_ouverture) VALUES (?, '2026-06-01')",
+                (reference,),
+            )
+        plan_affaire = conn.execute("SELECT id FROM affaires_rst WHERE reference = '2026-RA-501'").fetchone()[0]
+        draft_affaire = conn.execute("SELECT id FROM affaires_rst WHERE reference = '2026-RA-502'").fetchone()[0]
+        document_affaire = conn.execute("SELECT id FROM affaires_rst WHERE reference = '2026-RA-503'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO demandes (reference, affaire_rst_id, date_reception) VALUES ('2026-SP-D0501', ?, '2026-06-01')",
+            (plan_affaire,),
+        )
+        plan_demande = conn.execute("SELECT id FROM demandes WHERE reference = '2026-SP-D0501'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO plans_implantation (reference, demande_id) VALUES ('2026-SP-PI0501', ?)",
+            (plan_demande,),
+        )
+        conn.execute(
+            "INSERT INTO demandes (reference, affaire_rst_id, date_reception) VALUES ('2026-SP-D0503', ?, '2026-06-01')",
+            (document_affaire,),
+        )
+        document_demande = conn.execute("SELECT id FROM demandes WHERE reference = '2026-SP-D0503'").fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO demande_documents (demande_id, document_type, stored_path)
+            VALUES (?, 'Plan', 'Plans/2026-RA-503/PL1.png')
+            """,
+            (document_demande,),
+        )
+    create_assemblage(draft_affaire, {"nom": "Brouillon disponibilité"}, "marco@nge.fr")
+    create_assemblage(plan_affaire, {"nom": "Brouillon avec plan"}, "marco@nge.fr")
+
+    rows = {row["affaire_id"]: row for row in list_affaire_disponibilite()}
+    assert rows[plan_affaire]["plan"] is True
+    assert rows[plan_affaire]["brouillon"] is True
+    assert rows[draft_affaire] == {"affaire_id": draft_affaire, "plan": False, "brouillon": True}
+    assert document_affaire not in rows
+
+
+def test_publication_fige_un_calque_sans_calage_ni_calibration(db_path):
+    with connect_db() as conn:
+        install_implantation_schema(conn)
+        conn.execute(
+            "INSERT INTO affaires_rst (reference, date_ouverture) VALUES ('2026-RA-601', '2026-06-01')"
+        )
+        affaire = conn.execute("SELECT id FROM affaires_rst WHERE reference = '2026-RA-601'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO demandes (reference, affaire_rst_id, date_reception) VALUES ('2026-SP-D0601', ?, '2026-06-01')",
+            (affaire,),
+        )
+        demande = conn.execute("SELECT id FROM demandes WHERE reference = '2026-SP-D0601'").fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO demande_documents (demande_id, document_type, stored_path)
+            VALUES (?, 'Plan', 'Plans/2026-RA-601/PL1.png')
+            """,
+            (demande,),
+        )
+        document_id = conn.execute(
+            "SELECT id FROM demande_documents WHERE stored_path = 'Plans/2026-RA-601/PL1.png'"
+        ).fetchone()[0]
+    created = create_assemblage(affaire, _plan_graphique(document_id), "marco@nge.fr")
+    assert created["etat"] == "brouillon"
+    assert created["publications"] == []
+    assert created["calibration"] is None
+    published = publish_assemblage(created["id"], "marco@nge.fr")
+    assert published["etat"] == "brouillon"
+    assert published["publication"]["numero"] == 2
+    assert [item["numero"] for item in published["publications"]] == [2]
+    changed = _plan_graphique(created["layers"][0]["document_id"])
+    changed["layers"][0]["matrix"]["e"] = 40
+    save_assemblage(created["id"], {**changed, "write_version": published["write_version"]}, "marco@nge.fr")
+    again = publish_assemblage(created["id"], "marco@nge.fr")
+    assert [item["numero"] for item in again["publications"]] == [2, 3]
+    with connect_db() as conn:
+        rows = conn.execute(
+            """
+            SELECT revision.numero, calque.e
+            FROM implantation.revision
+            JOIN implantation.calque ON calque.revision_id = revision.id
+            WHERE revision.representation_id = ? AND revision.etat = 'publiee'
+            ORDER BY revision.numero
+            """,
+            (created["id"],),
+        ).fetchall()
+    assert [float(row["e"]) for row in rows] == [12.0, 40.0]
+    empty = create_assemblage(affaire, {"nom": "Plan vide", "layers": []}, "marco@nge.fr")
+    with pytest.raises(ImplantationError) as refused:
+        publish_assemblage(empty["id"], "marco@nge.fr")
+    assert refused.value.status == 422
+    assert open_assemblage(created["id"])["layers"][0]["matrix"]["e"] == 40
+
+
+def _plan_graphique(document_id: int) -> dict:
+    return {
+        "nom": "Plan graphique",
+        "layers": [{
+            "client_key": "l1",
+            "nom": "PL1",
+            "role": "technique",
+            "kind": "image",
+            "ordre": 1,
+            "visible": True,
+            "opacity": 1,
+            "locked": False,
+            "document_id": document_id,
+            "source_path": "Plans/2026-RA-601/PL1.png",
+            "source_name": "PL1.png",
+            "matrix": {"a": 1, "b": 0, "c": 0, "d": 1, "e": 12, "f": 0},
+            "center_x": 0,
+            "center_y": 0,
+        }],
+        "groups": [],
+        "calages": [],
+        "calibration": None,
+    }
 
 
 def test_proxy_exige_une_authentification_du_stockage(monkeypatch):

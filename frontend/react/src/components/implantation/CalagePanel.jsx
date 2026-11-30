@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { metricDirectionalCaution, metricLength } from '@/lib/implantation/assemblyCalage'
+import { lockMessage, mobileLock } from '@/lib/implantation/atelierDisplay'
 
 const METHODS = [
   ['similitude', 'Similitude'],
@@ -62,6 +63,7 @@ export default function CalagePanel({
   const graphic = segment.length === 2 ? Math.hypot(segment[1].x - segment[0].x, segment[1].y - segment[0].y) : null
   const meters = graphic == null ? null : metricLength(assembly, graphic)
   const caution = metricDirectionalCaution(assembly)
+  const lockText = lockMessage(mobileLock(assembly))
   const angle = measure.length >= 3 ? angleDegrees(measure[measure.length - 3], measure[measure.length - 2], measure[measure.length - 1]) : null
 
   return (
@@ -108,23 +110,36 @@ export default function CalagePanel({
           </select>
         </label>
         <p className="text-[11px] text-text-muted">La similitude est le mode privilégié. Choisissez d’abord un point sur l’élément mobile, puis sa cible sur le calque de référence.</p>
+        {lockText ? <p className="rounded border border-red-300 bg-red-50 px-2 py-1 text-[12px] font-semibold text-red-800">{lockText}</p> : null}
         {calage.method === 'affine' ? <p className="text-[12px] text-text">La transformation affine peut déformer les proportions et les angles. Elle n’est appliquée que si vous la sélectionnez.</p> : null}
         {pick ? <p className="text-[12px] text-text">Source retenue : {reading(pick.sourceX)} ; {reading(pick.sourceY)} px natifs. Indiquez la cible.</p> : <p className="text-[12px] text-text-muted">Aucun point source en cours.</p>}
       </section>
 
       <section className="flex flex-col gap-1">
+        <p className="text-[12px]">Calcul : {calage.marks.filter((mark) => mark.role !== 'controle').length} · Contrôle indépendant : {calage.marks.filter((mark) => mark.role === 'controle').length}</p>
+        <p className="text-[11px] text-text-muted">Un repère de contrôle ne participe pas au calcul. Changer son rôle invalide le résultat précédent.</p>
         {calage.marks.length === 0 ? <p className="text-[12px] text-text-muted">Aucune paire.</p> : null}
-        {calage.marks.map((mark) => (
-          <div key={mark.id} className="rounded border border-border px-2 py-1">
+        {calage.marks.map((mark, index) => (
+          <div key={mark.id} className={`rounded border px-2 py-1 ${mark.role === 'controle' ? 'border-dashed border-[#003170]' : 'border-border'} ${mark.obsolete ? 'border-red-300 bg-red-50' : ''}`}>
             <div className="flex items-center justify-between gap-2">
-              <strong>{mark.label}</strong>
-              <button type="button" className="text-[11px] text-red-700" onClick={() => onRemove(mark.id)}>Supprimer</button>
+              <strong>Repère {index + 1}</strong>
+              <button type="button" className="text-[11px] text-red-700" title="Supprimer cette paire de repères" onClick={() => onRemove(mark.id)}>Supprimer</button>
             </div>
+            <label className="mt-1 flex flex-col gap-0.5 text-[11px]">Rôle
+              <select
+                className="rounded border border-border px-1 py-0.5 text-[12px]"
+                aria-label={`Rôle du repère ${index + 1}`}
+                value={mark.role === 'controle' ? 'controle' : 'calcul'}
+                onChange={(event) => onRole(mark.id, event.target.value)}
+              >
+                <option value="calcul">Calcul</option>
+                <option value="controle">Contrôle indépendant</option>
+              </select>
+            </label>
             <p className="text-[11px] text-text-muted">Source {reading(mark.sourceX)} ; {reading(mark.sourceY)} · cible {reading(mark.targetX)} ; {reading(mark.targetY)} · {mark.targetOrigin}</p>
-            {mark.obsolete ? <p className="text-[11px] text-red-700">{mark.obsoleteReason}</p> : null}
-            {mark.residual ? <p className="text-[11px]">Résidu X {reading(mark.residual.dx)} · Y {reading(mark.residual.dy)} · {reading(mark.residual.distance)} px</p> : null}
+            {mark.obsolete ? <p className="text-[12px] font-semibold text-red-800">Obsolète. {mark.obsoleteReason}</p> : null}
+            {mark.residual ? <p className="text-[12px]">Repère {index + 1} · {mark.role === 'controle' ? 'écart de contrôle' : 'résidu de calcul'} · X {reading(mark.residual.dx)} px · Y {reading(mark.residual.dy)} px · distance {reading(mark.residual.distance)} px</p> : null}
             <div className="mt-1 flex gap-2 text-[11px]">
-              <button type="button" className="font-semibold text-nge" onClick={() => onRole(mark.id, mark.role === 'controle' ? 'calcul' : 'controle')}>{mark.role === 'controle' ? 'Contrôle' : 'Calcul'}</button>
               <button type="button" className="font-semibold text-nge" onClick={() => onActive(mark.id, !mark.active)}>{mark.active ? 'Actif' : 'Exclu'}</button>
             </div>
             <div className="mt-1 grid grid-cols-2 gap-1">
@@ -157,7 +172,7 @@ export default function CalagePanel({
           <button type="button" className="text-[12px] font-semibold text-nge disabled:text-text-muted/50" disabled={!calage.preview} onClick={onApply}>Appliquer</button>
           <button type="button" className="text-[12px] font-semibold text-text-muted disabled:text-text-muted/50" disabled={!calage.preview} onClick={onCancel}>Annuler l’aperçu</button>
         </div>
-        {report ? <Quality report={report} /> : null}
+        {report ? <Quality report={report} marks={calage.marks} /> : null}
         <label className="text-[12px]">Tolérance facultative, px
           <input className="mt-0.5 w-full rounded border border-border px-1 py-1" value={tolerance} onChange={(event) => setTolerance(event.target.value)} onBlur={() => onTolerance(tolerance)} />
         </label>
@@ -167,9 +182,9 @@ export default function CalagePanel({
 
       <section className="flex flex-col gap-1">
         <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Mesure</h3>
-        {measure.slice(-3).map((point, index) => <p key={`${point.x}-${point.y}-${index}`}>Point {index + 1} : {reading(point.x)} ; {reading(point.y)} px</p>)}
-        {graphic != null ? <p>Distance : {reading(graphic)} px{meters == null ? '' : ` · ${reading(meters)} m`}</p> : null}
-        {graphic != null && meters == null ? <p className="text-[11px] text-text-muted">Référentiel graphique non calibré : la distance reste en pixels. Aucune valeur en mètres n’est affichée.</p> : null}
+        {measure.slice(-3).map((point, index) => <p key={`${point.x}-${point.y}-${index}`}>P{index + 1} : {reading(point.x)} ; {reading(point.y)} px du référentiel</p>)}
+        {graphic != null ? <p>Distance : {meters == null ? `${reading(graphic)} px du référentiel` : `${reading(meters)} m`}</p> : null}
+        {graphic != null && meters == null ? <p className="text-[11px] text-text-muted">Sans calibration métrique, la distance est en pixels du référentiel de travail, ni en pixels natifs ni en pixels d’écran.</p> : null}
         {meters != null && caution ? <p className="text-[11px] text-text-muted">La calibration du référentiel est conservée. Un calque déformé ne la rend pas équivalente dans toutes les directions.</p> : null}
         {angle != null ? <p>Angle : {reading(angle)} °</p> : null}
         <button type="button" className="self-start text-[12px] font-semibold text-text-muted" onClick={onClearMeasure}>Effacer la mesure</button>
@@ -177,7 +192,7 @@ export default function CalagePanel({
 
       <section className="flex flex-col gap-1">
         <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Calibration métrique locale</h3>
-        <p className="text-[11px] text-text-muted">Deux points de mesure et une distance réelle connue. Cette calibration locale convertit les pixels du référentiel en mètres. Elle ne géoréférence pas le plan et ne change pas les coordonnées natives.</p>
+        <p className="text-[11px] text-text-muted">Deux points de mesure et une distance réelle connue. Les points A et B restent visibles sur le plan. Une autre paire, celle de la mesure en cours, sert à vérifier la distance. Cette calibration convertit les pixels du référentiel de travail en mètres. Elle ne géoréférence pas le plan et ne change pas les coordonnées natives.</p>
         {graphic != null ? <p>Distance graphique : {reading(graphic)} px</p> : <p className="text-[12px] text-text-muted">Mesurez d’abord deux points.</p>}
         <NumberField label="Distance réelle, m" value={realDistance} onChange={setRealDistance} />
         <label className="text-[12px]">Origine de la distance
@@ -194,19 +209,32 @@ export default function CalagePanel({
   )
 }
 
-function Quality({ report }) {
+function Quality({ report, marks = [] }) {
+  const rows = report.marks || []
+  const calcul = rows.filter((row) => row.role !== 'controle')
+  const checks = rows.filter((row) => row.role === 'controle')
   return (
     <div className="rounded border border-border px-2 py-1 text-[12px]">
       <p>{report.adjustment === 'surabondant' ? 'Ajustement surabondant' : 'Ajustement minimal'} · {report.used} repère(s) de calcul</p>
       <p>{report.control ? `Contrôle indépendant · ${report.control} repère(s) hors calcul` : 'Aucun contrôle indépendant'}</p>
-      <p>RMS calcul {reading(report.rmsCalcul)} · max {reading(report.maxCalcul)} {report.unit}</p>
-      <p>RMS contrôle {reading(report.rmsControl)} · max {reading(report.maxControl)} {report.unit}</p>
+      <p>RMS des résidus de calcul {reading(report.rmsCalcul)} · max {reading(report.maxCalcul)} {report.unit}</p>
+      <p>RMS des écarts de contrôle {reading(report.rmsControl)} · max {reading(report.maxControl)} {report.unit}</p>
+      <p>Les résidus de calcul ne mesurent pas la précision du calage. Seuls les écarts de contrôle sont indépendants de la transformation.</p>
       {report.tolerance == null ? <p>Aucune tolérance imposée.</p> : <p>Tolérance {reading(report.tolerance)} px · {report.withinTolerance ? 'respectée' : 'dépassée'}</p>}
       {report.note ? <p>{report.note}</p> : null}
-      {report.warning ? <p>{report.warning}</p> : null}
-      {report.marks.map((row) => <p key={row.id}>{row.role === 'controle' ? 'Contrôle' : 'Calcul'} · X {reading(row.dx)} · Y {reading(row.dy)} · {reading(row.distance)} px</p>)}
+      {report.warning ? <p className="font-semibold">{report.warning}</p> : null}
+      <p className="mt-1 font-semibold">Résidus des repères de calcul</p>
+      {calcul.length === 0 ? <p>Aucun.</p> : calcul.map((row) => <Residual key={row.id} row={row} marks={marks} kind="résidu" />)}
+      <p className="mt-1 font-semibold">Écarts des repères de contrôle indépendant</p>
+      {checks.length === 0 ? <p>Aucun.</p> : checks.map((row) => <Residual key={row.id} row={row} marks={marks} kind="écart" />)}
     </div>
   )
+}
+
+function Residual({ row, marks, kind }) {
+  const number = marks.findIndex((mark) => mark.id === row.id) + 1
+  const label = number > 0 ? `Repère ${number}` : 'Repère'
+  return <p>{label} · {kind} · X {reading(row.dx)} px · Y {reading(row.dy)} px · distance {reading(row.distance)} px</p>
 }
 
 function NumberField({ label, value, onChange }) {

@@ -54,6 +54,9 @@ const ToolsPage = lazy(() => import('@/pages/ToolsPage'))
 const AdminPage = lazy(() => import('@/pages/AdminPage'))
 const EssaiDetailPage = lazy(() => import('@/pages/EssaiDetailPage'))
 const EchantillonPage = lazy(() => import('@/pages/EchantillonPage'))
+const PlansCalagePage = lazy(() => import('@/pages/implantation/PlansCalagePage'))
+const ImplantationsPage = lazy(() => import('@/pages/implantation/ImplantationsPage'))
+const OutilsImplantationPage = lazy(() => import('@/pages/implantation/OutilsImplantationPage'))
 const PlanImplantationPage = lazy(() => import('@/pages/PlanImplantationPage'))
 const PlanImplantationCanvasPage = lazy(() => import('@/pages/PlanImplantationCanvasPage'))
 const PlanImagesViewPage = lazy(() => import('@/pages/PlanImagesViewPage'))
@@ -262,6 +265,9 @@ export default function App() {
                 <Route path="essais/:uid" element={<P><EssaiPage /></P>} />
                 <Route path="echantillons/:uid" element={<P><EchantillonPage /></P>} />
                 <Route path="essai/:uid" element={<P><EssaiDetailPage /></P>} />
+                <Route path="implantation/plans" element={<P><PlansCalagePage /></P>} />
+                <Route path="implantation/registre" element={<P><ImplantationsPage /></P>} />
+                <Route path="implantation/outils" element={<P><OutilsImplantationPage /></P>} />
                 <Route path="plans-implantation/:uid" element={<P><PlanImplantationPage /></P>} />
                 <Route path="plans-implantation/:uid/canvas" element={<P><PlanImplantationCanvasPage /></P>} />
                 <Route path="nivellements/:uid" element={<P><NivellementPage /></P>} />

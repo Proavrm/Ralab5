@@ -52,12 +52,15 @@ export function addCalageMark(assembly, input) {
 }
 
 export function updateCalageMark(assembly, markId, patch) {
+  const previous = assembly.calage.marks.find((mark) => mark.id === markId)
+  const roleChanged = Boolean(previous) && Object.prototype.hasOwnProperty.call(patch, 'role') && patch.role !== previous.role
   return writeCalage(assembly, {
     ...assembly.calage,
     preview: null,
     marks: assembly.calage.marks.map((mark) => (
-      mark.id === markId ? { ...mark, ...patch, residual: null } : mark
+      mark.id === markId || roleChanged ? { ...mark, ...((mark.id === markId) ? patch : {}), residual: null } : mark
     )),
+    quality: roleChanged ? unevaluatedQuality(assembly.calage.quality) : assembly.calage.quality,
   })
 }
 
@@ -65,8 +68,19 @@ export function removeCalageMark(assembly, markId) {
   return writeCalage(assembly, {
     ...assembly.calage,
     preview: null,
-    marks: assembly.calage.marks.filter((mark) => mark.id !== markId),
+    marks: assembly.calage.marks.filter((mark) => mark.id !== markId).map((mark) => ({ ...mark, residual: null })),
+    quality: unevaluatedQuality(assembly.calage.quality),
   })
+}
+
+function unevaluatedQuality(quality) {
+  return {
+    ...quality,
+    state: 'non_evaluee',
+    validated: false,
+    demonstrative: false,
+    report: null,
+  }
 }
 
 export function calculateCalage(assembly) {
