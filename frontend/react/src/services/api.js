@@ -4,7 +4,7 @@
  * Todas as páginas usam este ficheiro — nunca fazer fetch directo nos componentes.
  */
 
-import { messageFromPlainBody } from '../lib/ftp/httpMessage.js'
+import { messageFromHtmlBody, messageFromPlainBody } from '../lib/ftp/httpMessage.js'
 
 const BASE_URL = '/api' // proxy Vite → http://127.0.0.1:8010
 const CLOUDFLARE_ACCESS_TITLE = 'Cloudflare Access'
@@ -195,12 +195,12 @@ async function parseResponse(res) {
   if (contentType.includes('text/html')) {
     const html = await res.text()
 
-    if (html.includes(CLOUDFLARE_ACCESS_TITLE)) {
+    const classified = messageFromHtmlBody(html)
+    if (classified.kind === 'access' || html.includes(CLOUDFLARE_ACCESS_TITLE)) {
       redirectToCloudflareAccess()
       throw new Error('Session Cloudflare Access requise. Rechargez la page.')
     }
-
-    throw new Error('Le serveur a renvoyé une page HTML inattendue.')
+    throw new Error(classified.message)
   }
 
   if (res.status === 204) return null
@@ -295,8 +295,14 @@ export const api = {
       method: 'POST',
       headers,
       credentials: 'same-origin',
+      redirect: 'manual',
       body: formData,
     })
+
+    if (isCloudflareAccessRedirect(res)) {
+      redirectToCloudflareAccess()
+      throw new Error('Session Cloudflare Access requise. Rechargez la page.')
+    }
 
     if (res.status === 401) {
       handleUnauthorized()

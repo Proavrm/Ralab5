@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { describeDeposit, describeExtraction, documentaryIdentity } from './documentDeposit.js'
-import { messageFromPlainBody } from './httpMessage.js'
+import { messageFromHtmlBody, messageFromPlainBody } from './httpMessage.js'
 
 test('le message distingue un dépôt, une révision et un document connu', () => {
   const revision = { nom_original: 'fiche.pdf', empreinte_sha256: 'abc' }
@@ -32,6 +32,13 @@ test('deux fichiers de même nom restent des révisions distinctes', () => {
 test('une réponse texte Internal Server Error reste lisible', () => {
   assert.equal(messageFromPlainBody('Internal Server Error'), 'Le serveur a rencontré une erreur interne.')
   assert.equal(messageFromPlainBody('Not found'), 'Not found')
+})
+
+test('la page HTML de Cloudflare Access est reconnue', () => {
+  const html = '<html><head><title>302 Found</title></head><body><center><h1>302 Found</h1></center><hr><center>cloudflare</center></body></html>'
+  assert.equal(messageFromHtmlBody(html).kind, 'access')
+  assert.match(messageFromHtmlBody('<html><title>Sign in ・ Cloudflare Access</title></html>').message, /Cloudflare Access/)
+  assert.equal(messageFromHtmlBody('<html><body><div id="root"></div></body></html>').kind, 'spa')
 })
 
 test('le message d’extraction ne publie pas et ne transporte pas le contexte', () => {

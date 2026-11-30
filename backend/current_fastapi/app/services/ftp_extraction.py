@@ -727,6 +727,9 @@ def extraction_detail(connection, extraction_id: int) -> dict:
     public = _public(row[:9], False)
     public["brut"] = row[9]
     return public
+
+
+def list_extractions(connection, revision_id: int) -> list[dict]:
     rows = connection.execute(
         """
         SELECT id, revision_id, statut, schema_version, interpretation, prompt_version,

@@ -26,11 +26,12 @@ from app.services.ftp_contract import (
     contract_document,
     result_examples,
 )
+from app.services.ftp_document_depot import list_documents
 from app.services.ftp_extraction import OPERATORS as VALIDATOR_OPERATORS
-from app.services.ftp_extraction import control, store
+from app.services.ftp_extraction import control, list_extractions, store
 from app.services.ftp_prompt import PROMPT_VERSION, SCHEMA_VERSION, build_prompt
 from tests.test_ftp_documents import _pdf
-from tests.test_referentiel_ftp import _drop, _native, _recreate, _upgrade
+from tests.test_referentiel_ftp import _alembic, _drop, _native, _recreate
 
 DATABASE = "ralab5_beta_tmp_ftp_extraction"
 
@@ -134,11 +135,17 @@ def _payload(revision, **overrides):
     return data
 
 
+def _upgrade_ftp(url: str) -> None:
+    completed = _alembic(url, "upgrade", "0017_ftp_extraction_documentaire")
+    if completed.returncode != 0:
+        raise AssertionError((completed.stderr or "") + (completed.stdout or ""))
+
+
 @pytest.fixture(scope="module")
 def database_url():
     url = _recreate(DATABASE)
     try:
-        _upgrade(url)
+        _upgrade_ftp(url)
         yield url
     finally:
         _drop(DATABASE)
@@ -342,6 +349,23 @@ def test_repeated_import_does_not_duplicate_and_keeps_the_original(database_url,
     assert rows[0][1]["resultats"][0]["valeur"] == 42
     assert rows[1][1]["resultats"][0]["valeur"] == 41
     assert len(rows) == 2
+
+
+def test_saved_extraction_is_listed_without_a_new_deposit(database_url, root):
+    revision = _deposit(database_url, root)
+    payload = _payload(revision)
+    with psycopg.connect(_native(database_url)) as connection:
+        saved = store(connection, revision["revision"]["id"], payload, "marco@nge.fr")
+        connection.commit()
+        listed = list_extractions(connection, revision["revision"]["id"])
+        documents = list_documents(connection)
+    assert listed[0]["extraction_id"] == saved["extraction_id"]
+    assert listed[0]["statut"] == "interpretee"
+    current = next(item for item in documents if item["revision"]["id"] == revision["revision"]["id"])
+    assert current["revision"]["nom_original"] == "fiche.pdf"
+    assert current["document"]["origine"]
+    assert current["statut"] == "interpretee"
+    assert "famille_code" in current["document"]
 
 
 def test_cancelled_transaction_keeps_no_extraction(database_url, root):

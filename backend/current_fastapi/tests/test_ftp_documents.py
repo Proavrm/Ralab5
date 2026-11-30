@@ -14,7 +14,7 @@ from api.referentiel_ftp import ensure_ftp
 from app.services import ftp_document_depot as depot
 from app.services.ftp_document_depot import FtpDocumentError, FtpStorageError
 from fastapi import HTTPException
-from tests.test_referentiel_ftp import _drop, _native, _recreate, _upgrade
+from tests.test_referentiel_ftp import _alembic, _drop, _native, _recreate
 
 DATABASE = "ralab5_beta_tmp_ftp_documents"
 
@@ -23,11 +23,17 @@ def _pdf(body: bytes = b"FTP-essai") -> bytes:
     return b"%PDF-1.4\n" + body + b"\n%%EOF\n"
 
 
+def _upgrade_ftp(url: str) -> None:
+    completed = _alembic(url, "upgrade", "0017_ftp_extraction_documentaire")
+    if completed.returncode != 0:
+        raise AssertionError((completed.stderr or "") + (completed.stdout or ""))
+
+
 @pytest.fixture(scope="module")
 def database_url(tmp_path_factory):
     url = _recreate(DATABASE)
     try:
-        _upgrade(url)
+        _upgrade_ftp(url)
         yield url
     finally:
         _drop(DATABASE)
