@@ -15,6 +15,8 @@ export default function PointImplantationPanel({
   onSelect,
   onChange,
   onDelete,
+  sondages = [],
+  onAssociate,
   error = '',
 }) {
   const selected = points.find((point) => point.id === selectedId) || null
@@ -74,6 +76,15 @@ export default function PointImplantationPanel({
               <input key={`y-${selected.id}-${selected.y}`} className="rounded border border-border px-2 py-1" defaultValue={selected.y} onBlur={(event) => { const value = Number(event.target.value); if (Number.isFinite(value)) onChange?.(selected, { y: value }) }} />
             </label>
           </div>
+          {sondages.length ? (
+            <label className="flex flex-col gap-1">
+              Sondage existant
+              <select className="rounded border border-border bg-white px-2 py-1" defaultValue="" onChange={(event) => { if (event.target.value) onAssociate?.(selected, event.target.value); event.target.value = '' }}>
+                <option value="">Associer…</option>
+                {sondages.map((row) => <option key={row.cle} value={row.cle}>{row.identification}</option>)}
+              </select>
+            </label>
+          ) : null}
           <button
             type="button"
             className="rounded border border-border px-2 py-1"

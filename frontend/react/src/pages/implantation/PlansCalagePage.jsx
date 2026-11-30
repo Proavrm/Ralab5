@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Eye, EyeOff, Folder, FolderPlus, Lock, LockOpen, Pencil, Ungroup, X } from 'lucide-react'
 import CalagePanel from '@/components/implantation/CalagePanel'
@@ -82,7 +83,7 @@ import useImplantationPersistence from '@/components/implantation/useImplantatio
 import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
 import { publishedViewportLayers } from '@/lib/implantation/publishedView'
 import { affairesApi, plansImplantationApi } from '@/services/api'
-import { createPoint, deletePoint, listPoints, openPublishedRevision, updatePoint } from '@/services/implantationApi'
+import { associatePoint, createPoint, deletePoint, listPoints, openPublishedRevision, pmtImplantationContext, updatePoint } from '@/services/implantationApi'
 
 function IconCommand({ title, onClick, disabled = false, active = false, inherited = false, children }) {
   return (
@@ -243,6 +244,8 @@ function editedCrop(layer, cropDraft, patch) {
 }
 
 export default function PlansCalagePage() {
+  const [searchParams] = useSearchParams()
+  const feuilleId = Number(searchParams.get('feuille')) || null
   const affaireState = useImplantationAffaire()
   const { selected } = affaireState
   const affaireUid = selected?.uid
@@ -315,6 +318,15 @@ export default function PlansCalagePage() {
     queryFn: () => affairesApi.listPlanImages(affaireUid),
     enabled: Boolean(affaireUid),
   })
+  const pmtQuery = useQuery({
+    queryKey: ['implantation-pmt', feuilleId],
+    queryFn: () => pmtImplantationContext(feuilleId),
+    enabled: Boolean(feuilleId),
+  })
+  useEffect(() => {
+    const affaireId = pmtQuery.data?.affaire_id
+    if (affaireId) affaireState.select(affaireId)
+  }, [pmtQuery.data?.affaire_id])
   const plansQuery = useQuery({
     queryKey: ['implantation-plans', affaireUid],
     queryFn: () => plansImplantationApi.list({ affaire_id: Number(affaireUid) }),
@@ -336,7 +348,8 @@ export default function PlansCalagePage() {
       return
     }
     setRevisionId((current) => (ids.includes(current) ? current : ids[ids.length - 1]))
-  }, [publicationKey])
+    if (feuilleId && ids.length) setImplanting(true)
+  }, [publicationKey, feuilleId])
   const publishedQuery = useQuery({
     queryKey: ['implantation-revision', revisionId],
     queryFn: () => openPublishedRevision(revisionId),
@@ -792,6 +805,17 @@ export default function PlansCalagePage() {
     }
   }
 
+  async function linkSondage(point, cle) {
+    if (!feuilleId) return
+    try {
+      const saved = await associatePoint(point.id, { feuille_id: feuilleId, objet_cle: cle })
+      setPoints((current) => current.map((item) => (item.id === point.id ? saved : item)))
+      setPointError('')
+    } catch (error) {
+      setPointError(error.message || 'Le sondage n’a pas été associé.')
+    }
+  }
+
   async function removePoint(point) {
     if (point.objet_kind) {
       setPointError('Ce point est associé à un sondage.')
@@ -1137,6 +1161,8 @@ export default function PlansCalagePage() {
               onSelect={setSelectedPointId}
               onChange={changePoint}
               onDelete={removePoint}
+              sondages={pmtQuery.data?.sondages || []}
+              onAssociate={linkSondage}
               error={pointError}
             />
           ) : null}

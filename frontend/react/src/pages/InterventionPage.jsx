@@ -3305,6 +3305,9 @@ export default function InterventionPage() {
                                                         <td className="px-2 py-1.5">
                                                             <div className="flex flex-nowrap items-center gap-1">
                                                                 <Button size="sm" variant="secondary" onClick={() => openFeuillePreparation(item)}>Préparation</Button>
+                                                                {item.code === 'PMT' && item.subject_kind === 'feuille' && parentAffaireId ? (
+                                                                    <Button size="sm" variant="secondary" onClick={() => navigate(`/implantation/plans?affaire=${parentAffaireId}&feuille=${item.uid}`)}>Plan</Button>
+                                                                ) : null}
                                                                 <Button size="sm" variant="secondary" onClick={() => openInterventionFiche(item)}>Ouvrir</Button>
                                                                 {rapportPath ? (
                                                                     <Button size="sm" variant="secondary" onClick={() => navigateWithReturnTo(navigate, rapportPath, childReturnTo)}>Rapport</Button>
