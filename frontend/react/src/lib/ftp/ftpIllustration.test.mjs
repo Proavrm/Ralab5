@@ -67,9 +67,10 @@ test('un JSON invalide reste un message de reprise', () => {
   assert.throws(() => parseFtpImport(''), /Collez le JSON/)
 })
 
-test('une fiche granulat n’affiche pas les sections vides', () => {
+test('une fiche granulat regroupe la page et masque formulation et performances', () => {
   const sections = visibleSections(
     {
+      familyCode: 'granulats',
       manufacturerId: 'fab',
       supplierIds: ['fou'],
       siteIds: ['site'],
@@ -84,11 +85,39 @@ test('une fiche granulat n’affiche pas les sections vides', () => {
   ).map((item) => item.id)
   assert.deepEqual(sections, [
     'identification',
-    'acteurs',
-    'composition',
-    'caracteristiques',
+    'mesures',
+    'courbes',
     'domaine',
     'documents',
     'historique',
   ])
+})
+
+test('un enrobé réunit caractéristiques et performances, sans courbe vide', () => {
+  const sections = visibleSections(
+    {
+      familyCode: 'bitumineux',
+      categoryCode: 'enrobes',
+      formulations: [{ id: 'f' }],
+      composition: [{ label: 'Bitume', value: '4,2 %' }],
+      domaineEmploi: 'Assise',
+      versions: [{ id: 'v' }],
+    },
+    [{ nature: 'caracteristique' }, { nature: 'performance' }],
+  ).map((item) => item.id)
+  assert.deepEqual(sections, ['identification', 'formulation', 'mesures', 'domaine', 'historique'])
+})
+
+test('un liant ne présente ni formulation de mélange ni courbe', () => {
+  const sections = visibleSections(
+    {
+      familyCode: 'bitumineux',
+      categoryCode: 'bitumes',
+      formulations: [{ id: 'f' }],
+      composition: [{ label: 'Bitume', value: '100 %' }],
+      series: [{ id: 's' }],
+    },
+    [{ nature: 'caracteristique' }, { nature: 'performance' }],
+  ).map((item) => item.id)
+  assert.deepEqual(sections, ['identification', 'mesures'])
 })
