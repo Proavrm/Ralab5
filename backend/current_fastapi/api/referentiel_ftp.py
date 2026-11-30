@@ -394,6 +394,21 @@ def post_deactivate(code: str, current=Depends(get_current_user)):
         connection.close()
 
 
+@router.post("/fiches-manuelles")
+def post_manual_sheet(body: dict | None = Body(None), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "create")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import create_manual_sheet
+        payload = body or {}
+        return create_manual_sheet(connection, str(current.get("sub") or ""), str(payload.get("designation") or ""))
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
 @router.get("/revisions/{revision_id}/verification")
 def get_verification(revision_id: int, extraction_id: int | None = Query(None), current=Depends(get_current_user)):
     resolved = authorizations_for_user(current)

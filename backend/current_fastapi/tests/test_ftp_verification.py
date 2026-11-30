@@ -121,3 +121,32 @@ def test_resume_keeps_a_proposal_until_explicit_publication(database_url, root):
     assert frozen[0] == "Pénétrabilité"
     assert float(frozen[1]) == 42
     assert after_lc2 == before_lc2
+
+
+def test_une_fiche_manuelle_conserve_le_json_source(database_url):
+    from app.services.ftp_verification import create_manual_sheet, save_draft
+    with psycopg.connect(_native(database_url)) as connection:
+        created = create_manual_sheet(connection, "marco@example.com", "Fiche manuelle")
+        extraction_id = created["verification"]["extraction"]["extraction_id"]
+        revision_id = created["dossier"]["revision"]["id"]
+        before = connection.execute(
+            "SELECT interpretation FROM referentiel.extraction WHERE id = %s",
+            (extraction_id,),
+        ).fetchone()[0]
+        contenu = created["verification"]["contenu"]
+        contenu["resultats"].append({
+            "cle": "manuel-1",
+            "origine_saisie": "manuelle",
+            "resolution": "attente",
+            "original": {"libelle": "Compacité", "valeur": "4"},
+            "corrige": {},
+        })
+        save_draft(connection, revision_id, extraction_id, "marco@example.com", contenu)
+        after = connection.execute(
+            "SELECT interpretation FROM referentiel.extraction WHERE id = %s",
+            (extraction_id,),
+        ).fetchone()[0]
+    assert created["dossier"]["statut"] == "interpretee"
+    assert created["verification"]["contenu"]["origine"] == "manuelle"
+    assert before["resultats"] == []
+    assert after["resultats"] == []

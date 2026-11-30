@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from datetime import datetime, timezone
 
 from app.services.ftp_catalogue_store import add_parameter, add_synonym, proposals_for
@@ -203,6 +204,72 @@ def refresh_correspondences(contenu: dict) -> dict:
             continue
         item["propositions"] = [proposal for proposal in proposals_for(label) if proposal.get("code")]
     return fresh
+
+
+def create_manual_sheet(connection, auteur: str, designation: str) -> dict:
+    """Ouvre une fiche saisie à la main. L'interprétation source reste vide."""
+    from app.services.ftp_document_depot import _snapshot
+
+    author = str(auteur or "").strip()
+    if not author:
+        raise FtpDocumentError("Auteur de la fiche absent.")
+    name = str(designation or "").strip() or "Fiche technique"
+    fingerprint = hashlib.sha256(f"manuel:{uuid.uuid4()}".encode("utf-8")).hexdigest()
+    interpretation = {
+        "produits": [],
+        "resultats": [],
+        "series": [],
+        "laboratoires_essais": [],
+        "auteurs": [],
+        "organisations_emettrices": [],
+        "contradictions": [],
+        "avertissements": [],
+        "publie": False,
+    }
+    document_id = int(_execute(
+        connection,
+        """
+        INSERT INTO referentiel.document (titre, origine, confidentialite, diffusion)
+        VALUES (%s, 'interne', 'interne', '')
+        RETURNING id
+        """,
+        (name,),
+    ).fetchone()[0])
+    revision_id = int(_execute(
+        connection,
+        """
+        INSERT INTO referentiel.revision_documentaire (
+            document_id, numero, empreinte_sha256, stockage_chemin,
+            nom_original, type_mime, taille_octets, depose_par, indice_texte
+        ) VALUES (%s, 1, %s, '', %s, '', 0, %s, '')
+        RETURNING id
+        """,
+        (document_id, fingerprint, name, author),
+    ).fetchone()[0])
+    extraction_id = int(_execute(
+        connection,
+        """
+        INSERT INTO referentiel.extraction (
+            revision_id, statut, interpretation, empreinte_import, importe_par, importe_le, avertissements
+        ) VALUES (%s, 'interpretee', %s::jsonb, %s, %s, now(), '[]'::jsonb)
+        RETURNING id
+        """,
+        (revision_id, json.dumps(interpretation, ensure_ascii=False), fingerprint, author),
+    ).fetchone()[0])
+    contenu = _sections(interpretation)
+    contenu["origine"] = "manuelle"
+    contenu["produit"]["nom"] = name
+    contenu["identification"]["designation"] = name
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.evenement (revision_id, type_evenement, auteur, detail)
+        VALUES (%s, 'saisie_manuelle', %s, %s)
+        """,
+        (revision_id, author, name),
+    )
+    save_draft(connection, revision_id, extraction_id, author, contenu)
+    return {"dossier": _snapshot(connection, revision_id), "verification": open_verification(connection, revision_id, extraction_id)}
 
 
 def needs_confirmation(item: dict) -> bool:
