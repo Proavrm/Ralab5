@@ -3,6 +3,7 @@ import Button from '@/components/ui/Button'
 import Input from '@/components/ui/Input'
 import { copyTextToClipboard } from '@/lib/copilotPrompts'
 import { useFtpAccess } from '@/lib/ftp/access'
+import { prepareFtpCopilotPaste } from '@/lib/ftp/copilotPaste'
 import { describeExtraction, documentaryIdentity } from '@/lib/ftp/documentDeposit'
 import { ftpDocumentApi } from '@/services/api'
 
@@ -12,6 +13,7 @@ export default function FtpAnalysePanel({ revision }) {
   const [famille, setFamille] = useState('')
   const [prompt, setPrompt] = useState('')
   const [raw, setRaw] = useState('')
+  const [normalized, setNormalized] = useState('')
   const [checked, setChecked] = useState(null)
   const [saved, setSaved] = useState(null)
   const [notice, setNotice] = useState('')
@@ -45,11 +47,9 @@ export default function FtpAnalysePanel({ revision }) {
   }
 
   function parsedResult() {
-    const data = JSON.parse(raw)
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      throw new Error('Le collage ne contient pas un objet JSON.')
-    }
-    return data
+    const prepared = prepareFtpCopilotPaste(raw)
+    setNormalized(prepared.normalized)
+    return prepared
   }
 
   async function checkResult() {
@@ -61,15 +61,18 @@ export default function FtpAnalysePanel({ revision }) {
       data = parsedResult()
     } catch (reason) {
       setChecked(null)
+      setNormalized('')
       setError(reason?.message || 'JSON invalide.')
       return
     }
     setBusy(true)
     setNotice('Contrôle de compatibilité.')
     try {
-      const response = await ftpDocumentApi.checkExtraction(identity.revisionId, data)
+      const response = await ftpDocumentApi.checkExtraction(identity.revisionId, data.data)
       setChecked(response)
-      setNotice('Résultat compatible. Les candidats ne sont pas encore enregistrés.')
+      setNotice(data.normalized === data.original
+        ? 'Résultat compatible. Les candidats ne sont pas encore enregistrés.'
+        : 'Le collage original est conservé. Le contrôle porte sur le JSON normalisé. Résultat compatible. Les candidats ne sont pas encore enregistrés.')
     } catch (reason) {
       setChecked(null)
       setNotice('')
@@ -84,7 +87,7 @@ export default function FtpAnalysePanel({ revision }) {
     setBusy(true)
     setError('')
     try {
-      const response = await ftpDocumentApi.saveExtraction(identity.revisionId, parsedResult())
+      const response = await ftpDocumentApi.saveExtraction(identity.revisionId, parsedResult().data)
       setSaved(response)
       setNotice(describeExtraction(response))
     } catch (reason) {
@@ -133,13 +136,16 @@ export default function FtpAnalysePanel({ revision }) {
           <textarea
             rows={8}
             value={raw}
-            onChange={(event) => { setRaw(event.target.value); setChecked(null); setSaved(null) }}
+            onChange={(event) => { setRaw(event.target.value); setNormalized(''); setChecked(null); setSaved(null) }}
             aria-label="Résultat JSON"
             placeholder="Collez le JSON ralab5.ftp.import.v2"
             disabled={!identity || busy}
             className="w-full rounded border border-border bg-bg px-3 py-2 text-xs"
           />
           <Button type="button" onClick={checkResult} disabled={!identity || !raw.trim() || busy}>Contrôler le résultat</Button>
+          {normalized && normalized !== raw ? (
+            <p className="text-xs text-text-muted">Le texte affiché reste le collage original. Le JSON normalisé est utilisé pour le contrôle et l’enregistrement.</p>
+          ) : null}
         </li>
         {interpretation ? (
           <li className="flex flex-col gap-2">
