@@ -1,24 +1,75 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Button from '@/components/ui/Button'
-import Input from '@/components/ui/Input'
+import { Select } from '@/components/ui/Input'
 import { copyTextToClipboard } from '@/lib/copilotPrompts'
 import { useFtpAccess } from '@/lib/ftp/access'
 import { prepareFtpCopilotPaste } from '@/lib/ftp/copilotPaste'
 import { describeExtraction, documentaryIdentity } from '@/lib/ftp/documentDeposit'
 import { ftpDocumentApi } from '@/services/api'
 
-export default function FtpAnalysePanel({ revision }) {
+function valueText(item) {
+  if (item.presence !== 'connue') return item.presence
+  if (item.type_donnee === 'intervalle') return `${item.valeur_min} – ${item.valeur_max} ${item.unite_originale || ''}`.trim()
+  if (item.type_donnee === 'booleen') return item.valeur_bool ? 'vrai' : 'faux'
+  if (item.valeur_texte) return item.valeur_texte
+  if (item.valeur != null) return `${item.valeur} ${item.unite_originale || ''}`.trim()
+  return item.presence
+}
+
+export default function FtpAnalysePanel({ dossier, families = [] }) {
   const access = useFtpAccess()
-  const identity = documentaryIdentity(revision?.revision)
-  const [famille, setFamille] = useState('')
+  const identity = documentaryIdentity(dossier?.revision)
+  const [famille, setFamille] = useState(dossier?.document?.famille_code || '')
   const [prompt, setPrompt] = useState('')
+  const [showPrompt, setShowPrompt] = useState(false)
   const [raw, setRaw] = useState('')
   const [normalized, setNormalized] = useState('')
   const [checked, setChecked] = useState(null)
   const [saved, setSaved] = useState(null)
+  const [previous, setPrevious] = useState([])
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [pdfUrl, setPdfUrl] = useState('')
+
+  useEffect(() => {
+    setFamille(dossier?.document?.famille_code || '')
+    setPrompt('')
+    setShowPrompt(false)
+    setRaw('')
+    setNormalized('')
+    setChecked(null)
+    setSaved(null)
+    setPrevious([])
+    setNotice('')
+    setError('')
+  }, [identity?.revisionId])
+
+  useEffect(() => {
+    if (!identity) return undefined
+    let cancelled = false
+    let objectUrl = ''
+    ftpDocumentApi.original(identity.revisionId)
+      .then((blob) => {
+        if (cancelled) return
+        objectUrl = URL.createObjectURL(blob)
+        setPdfUrl(objectUrl)
+      })
+      .catch((reason) => {
+        if (!cancelled) setError(reason?.message || 'Le PDF original n’a pas pu être ouvert.')
+      })
+    ftpDocumentApi.extractions(identity.revisionId)
+      .then((response) => {
+        if (!cancelled) setPrevious(response.extractions || [])
+      })
+      .catch(() => {
+        if (!cancelled) setPrevious([])
+      })
+    return () => {
+      cancelled = true
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [identity?.revisionId])
 
   async function generate() {
     if (!identity || !access.canView) return
@@ -26,7 +77,7 @@ export default function FtpAnalysePanel({ revision }) {
     setError('')
     setNotice('Préparation du prompt.')
     try {
-      const response = await ftpDocumentApi.prompt(identity.revisionId, famille.trim())
+      const response = await ftpDocumentApi.prompt(identity.revisionId, famille)
       setPrompt(response.prompt || '')
       setNotice('Prompt prêt. Copiez-le, puis joignez le PDF vous-même dans Copilot.')
     } catch (reason) {
@@ -43,7 +94,7 @@ export default function FtpAnalysePanel({ revision }) {
     const ok = await copyTextToClipboard(prompt)
     setNotice(ok
       ? 'Prompt copié. Aucun document n’est transmis par RaLab5.'
-      : 'Copie impossible depuis ce navigateur. Sélectionnez le prompt à la main.')
+      : 'Copie impossible depuis ce navigateur. Affichez le prompt et sélectionnez-le.')
   }
 
   function parsedResult() {
@@ -90,6 +141,8 @@ export default function FtpAnalysePanel({ revision }) {
       const response = await ftpDocumentApi.saveExtraction(identity.revisionId, parsedResult().data)
       setSaved(response)
       setNotice(describeExtraction(response))
+      const listed = await ftpDocumentApi.extractions(identity.revisionId)
+      setPrevious(listed.extractions || [])
     } catch (reason) {
       setSaved(null)
       setError(reason?.message || 'L’enregistrement a échoué.')
@@ -101,80 +154,101 @@ export default function FtpAnalysePanel({ revision }) {
   const interpretation = checked?.interpretation
   const products = interpretation?.produits || []
   const results = interpretation?.resultats || []
+  const series = interpretation?.series || []
+  const name = dossier?.revision?.nom_original || 'Document'
+  const knownFamily = families.find((item) => item.code === famille)
 
   return (
-    <section className="flex flex-col gap-3 rounded border border-border bg-surface p-3">
-      <h2 className="text-sm font-medium">Analyse documentaire</h2>
-      {!identity ? (
-        <p className="text-sm">Aucun document actif. Déposez un PDF pour obtenir une révision et son empreinte.</p>
-      ) : (
-        <p className="text-xs text-text-muted">
-          Document actif : révision {identity.revisionId} · empreinte {identity.empreinte}. Le nom du fichier n’identifie pas le document.
+    <section className="flex flex-col gap-4">
+      <div className="rounded border border-border bg-surface p-3">
+        <h2 className="text-sm font-medium">{name}</h2>
+        <p className="mt-1 text-xs text-text-muted">
+          Révision {dossier?.revision?.numero || '—'}
+          {dossier?.revision?.indice_texte ? ` · indice ${dossier.revision.indice_texte}` : ''}
+          {knownFamily ? ` · ${knownFamily.libelle}` : ''}
+          {' · '}empreinte {identity?.empreinte || '—'}
         </p>
+        {previous.length ? (
+          <p className="mt-1 text-xs text-text-muted">{previous.length} extraction(s) déjà enregistrée(s) pour cette révision. Aucun nouveau dépôt n’est nécessaire.</p>
+        ) : (
+          <p className="mt-1 text-xs text-text-muted">Aucune extraction enregistrée pour cette révision.</p>
+        )}
+      </div>
+
+      {pdfUrl ? (
+        <iframe title="PDF original" src={pdfUrl} className="h-[28rem] w-full rounded border border-border bg-white" />
+      ) : (
+        <p className="text-sm text-text-muted">Ouverture du PDF original.</p>
       )}
-      <ol className="flex flex-col gap-3 text-sm">
-        <li>
-          <p>1. Document actif. 2. Famille facultative.</p>
-          <Input
-            value={famille}
-            onChange={(event) => setFamille(event.target.value)}
-            placeholder="Code de famille, si elle est connue"
-            aria-label="Famille présélectionnée"
-            disabled={!identity || busy}
-          />
-        </li>
-        <li className="flex flex-col gap-2">
-          <p>3. Génération du prompt. 4. Copie.</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={generate} disabled={!identity || !access.canView || busy}>Préparer le prompt</Button>
-            <Button type="button" onClick={copyPrompt} disabled={!prompt || busy}>Copier le prompt</Button>
-          </div>
-          <textarea readOnly rows={6} value={prompt} aria-label="Prompt à copier" className="w-full rounded border border-border bg-bg px-3 py-2 text-xs" />
-        </li>
-        <li className="flex flex-col gap-2">
-          <p>5. Collage du résultat. 6. Contrôle de compatibilité.</p>
-          <textarea
-            rows={8}
-            value={raw}
-            onChange={(event) => { setRaw(event.target.value); setNormalized(''); setChecked(null); setSaved(null) }}
-            aria-label="Résultat JSON"
-            placeholder="Collez le JSON ralab5.ftp.import.v2"
-            disabled={!identity || busy}
-            className="w-full rounded border border-border bg-bg px-3 py-2 text-xs"
-          />
-          <Button type="button" onClick={checkResult} disabled={!identity || !raw.trim() || busy}>Contrôler le résultat</Button>
-          {normalized && normalized !== raw ? (
-            <p className="text-xs text-text-muted">Le texte affiché reste le collage original. Le JSON normalisé est utilisé pour le contrôle et l’enregistrement.</p>
-          ) : null}
-        </li>
-        {interpretation ? (
-          <li className="flex flex-col gap-2">
-            <p>7. Produits détectés. 8. Résultats candidats.</p>
-            {products.length === 0 ? <p className="text-xs text-text-muted">Aucun produit désigné.</p> : null}
-            {products.map((item) => (
-              <p key={item.temp_id} className="text-xs">
-                {item.designation} · {item.reference || 'sans référence'} · formulations {item.formulations.map((form) => form.designation).join(', ') || 'aucune'}
-              </p>
-            ))}
-            {results.map((item, index) => (
-              <p key={`${item.produit_temp_id}-${index}`} className="text-xs text-text-muted">
-                {item.libelle || item.parametre_code} · {item.nature} · {item.presence} · {item.resolution}
-                {item.valeur != null ? ` · ${item.valeur} ${item.unite_originale}` : ''}
-              </p>
-            ))}
-            {(interpretation.avertissements || []).map((item) => <p key={item} className="text-xs">{item}</p>)}
-            {(interpretation.contradictions || []).map((item) => <p key={item.sujet} className="text-xs">{item.sujet} : {item.detail}</p>)}
-          </li>
+
+      <div className="flex flex-col gap-3 rounded border border-border bg-surface p-3">
+        <label className="flex flex-col gap-1 text-sm">
+          Famille, si elle est connue
+          <Select value={famille} onChange={(event) => setFamille(event.target.value)} aria-label="Famille" disabled={!identity || busy}>
+            <option value="">Famille non précisée</option>
+            {families.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
+          </Select>
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" onClick={generate} disabled={!identity || !access.canView || busy}>Préparer le prompt</Button>
+          <Button type="button" onClick={copyPrompt} disabled={!prompt || busy}>Copier le prompt</Button>
+          <Button type="button" onClick={() => setShowPrompt((value) => !value)} disabled={!prompt}>
+            {showPrompt ? 'Masquer le prompt' : 'Afficher le prompt complet'}
+          </Button>
+        </div>
+        {showPrompt ? (
+          <textarea readOnly rows={12} value={prompt} aria-label="Prompt à copier" className="w-full rounded border border-border bg-bg px-3 py-2 text-xs" />
         ) : null}
-        <li className="flex flex-col gap-2">
-          <p>9. Enregistrement de l’extraction. 10. La vérification technique n’est pas ouverte.</p>
+      </div>
+
+      <div className="flex flex-col gap-2 rounded border border-border bg-surface p-3">
+        <p className="text-sm">Résultat Copilot</p>
+        <textarea
+          rows={8}
+          value={raw}
+          onChange={(event) => { setRaw(event.target.value); setNormalized(''); setChecked(null); setSaved(null) }}
+          aria-label="Résultat JSON"
+          placeholder="Collez le JSON ralab5.ftp.import.v2"
+          disabled={!identity || busy}
+          className="w-full rounded border border-border bg-bg px-3 py-2 text-xs"
+        />
+        <Button type="button" onClick={checkResult} disabled={!identity || !raw.trim() || busy}>Contrôler le résultat</Button>
+        {normalized && normalized !== raw ? (
+          <p className="text-xs text-text-muted">Le texte affiché reste le collage original. Le JSON normalisé est utilisé pour le contrôle et l’enregistrement.</p>
+        ) : null}
+      </div>
+
+      {interpretation ? (
+        <div className="flex flex-col gap-3 rounded border border-border bg-surface p-3">
+          <h3 className="text-sm font-medium">Informations détectées</h3>
+          {products.map((item) => (
+            <article key={item.temp_id} className="rounded border border-border p-2 text-sm">
+              <p className="font-medium">{item.designation}</p>
+              <p className="text-xs text-text-muted">{item.reference || 'sans référence'} · {item.famille_code || 'famille non indiquée'}</p>
+              <p className="text-xs">Formulations : {item.formulations.map((form) => form.designation).join(', ') || 'aucune'}</p>
+            </article>
+          ))}
+          {results.map((item, index) => (
+            <p key={`${item.produit_temp_id}-${index}`} className="text-xs">
+              {item.libelle || item.parametre_code} · {item.nature} · {valueText(item)} · {item.resolution}
+              {item.page ? ` · p. ${item.page}` : ''}
+            </p>
+          ))}
+          {series.map((item) => (
+            <p key={item.temp_id} className="text-xs">
+              Série {item.libelle || item.famille_serie} · {item.points.length} point(s) · axes {item.axes.map((axis) => axis.nom).join(', ') || 'aucun'}
+            </p>
+          ))}
+          {(interpretation.avertissements || []).map((item) => <p key={item} className="text-xs">{item}</p>)}
+          {(interpretation.contradictions || []).map((item) => <p key={item.sujet} className="text-xs">{item.sujet} : {item.detail}</p>)}
           <Button type="button" variant="primary" onClick={save} disabled={!checked || !access.canUpdate || busy}>Enregistrer l’extraction</Button>
           <p className="text-xs text-text-muted">Les résultats restent candidats. Aucune publication n’est faite.</p>
-        </li>
-      </ol>
+        </div>
+      ) : null}
+
       {notice ? <p className="text-sm">{notice}</p> : null}
       {error ? <p className="whitespace-pre-line text-sm text-red-700">{error}</p> : null}
-      {saved ? <p className="text-xs text-text-muted">Statut : {saved.statut}. Extraction {saved.extraction_id}.</p> : null}
+      {saved ? <p className="text-xs text-text-muted">Statut : {saved.statut}.</p> : null}
     </section>
   )
 }

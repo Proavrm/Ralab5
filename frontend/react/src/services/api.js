@@ -1297,4 +1297,31 @@ export const ftpDocumentApi = {
   checkExtraction: (revisionId, resultat) => api.post(`/referentiel-ftp/revisions/${revisionId}/extraction/controle`, { resultat }),
   saveExtraction: (revisionId, resultat) => api.post(`/referentiel-ftp/revisions/${revisionId}/extraction`, { resultat }),
   extractions: (revisionId) => api.get(`/referentiel-ftp/revisions/${revisionId}/extractions`),
+  families: () => api.get('/referentiel-ftp/familles'),
+  parameters: () => api.get('/referentiel-ftp/parametres'),
+  history: () => api.get('/referentiel-ftp/historique'),
+  async original(revisionId) {
+    const headers = {}
+    const token = getToken()
+    if (token) headers.Authorization = `Bearer ${token}`
+    const res = await fetch(`${BASE_URL}/referentiel-ftp/revisions/${revisionId}/fichier`, {
+      headers,
+      credentials: 'same-origin',
+      redirect: 'manual',
+    })
+    if (isCloudflareAccessRedirect(res)) {
+      redirectToCloudflareAccess()
+      throw new Error('Session Cloudflare Access requise. Rechargez la page.')
+    }
+    if (!res.ok) {
+      const error = await parseResponse(res).catch((parseError) => ({ detail: parseError.message || res.statusText }))
+      throw apiFailure(error, res.status)
+    }
+    const type = res.headers.get('content-type') || ''
+    if (type.includes('text/html') || type.includes('application/json')) {
+      const error = await parseResponse(res).catch((parseError) => ({ detail: parseError.message || res.statusText }))
+      throw apiFailure(error, res.status)
+    }
+    return res.blob()
+  },
 }

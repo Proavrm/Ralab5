@@ -12,6 +12,9 @@ from app.services.ftp_document_depot import (
     complete_deposit,
     document_detail,
     list_documents,
+    list_families,
+    list_history,
+    list_parameters,
     read_original,
     reconcile,
     storage_root,
@@ -41,6 +44,36 @@ def get_documents(current=Depends(get_current_user)):
     connection = open_domain("core")
     try:
         return {"documents": list_documents(connection)}
+    finally:
+        connection.close()
+
+
+@router.get("/familles")
+def get_families(current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        return {"familles": list_families(connection)}
+    finally:
+        connection.close()
+
+
+@router.get("/parametres")
+def get_parameters(current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        return {"parametres": list_parameters(connection)}
+    finally:
+        connection.close()
+
+
+@router.get("/historique")
+def get_history(current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        return {"historique": list_history(connection)}
     finally:
         connection.close()
 

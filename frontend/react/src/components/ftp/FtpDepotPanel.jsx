@@ -76,8 +76,8 @@ export default function FtpDepotPanel({ documentId = '', onDeposited }) {
         <Input value={diffusion} onChange={(event) => setDiffusion(event.target.value)} placeholder="Conditions de diffusion, si connues" aria-label="Conditions de diffusion" />
         <Input value={indice} onChange={(event) => setIndice(event.target.value)} placeholder="Indice de révision, si connu" aria-label="Indice de révision" />
         <Input type="date" value={dateEmission} onChange={(event) => setDateEmission(event.target.value)} aria-label="Date d'émission" />
-        <Input value={targetId} onChange={(event) => setTargetId(event.target.value)} placeholder="Document existant, vide pour en créer un" aria-label="Document à réviser" />
       </div>
+      {targetId.trim() ? <p className="text-xs text-text-muted">Nouvelle révision du document déjà déposé. L’identifiant n’est pas à ressaisir.</p> : null}
       <Button type="submit" variant="primary" disabled={!access.canCreate || !file || busy}>
         {targetId.trim() ? 'Ajouter une révision' : 'Enregistrer le document'}
       </Button>

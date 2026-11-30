@@ -286,6 +286,17 @@ def _snapshot(connection, revision_id: int) -> dict:
         (revision_id, row[0]),
     ).fetchall()
     statut = row[17] or "recue"
+    if row[5] is not None:
+        family = connection.execute(
+            "SELECT code, libelle FROM referentiel.famille WHERE id = %s",
+            (int(row[5]),),
+        ).fetchone()
+        if family is not None:
+            family_code, family_label = family
+        else:
+            family_code, family_label = None, None
+    else:
+        family_code, family_label = None, None
     return {
         "document": {
             "id": int(row[0]),
@@ -294,6 +305,8 @@ def _snapshot(connection, revision_id: int) -> dict:
             "confidentialite": row[3],
             "diffusion": row[4],
             "famille_id": None if row[5] is None else int(row[5]),
+            "famille_code": family_code,
+            "famille_libelle": family_label,
         },
         "revision": {
             "id": int(row[6]),
@@ -574,6 +587,57 @@ def list_documents(connection) -> list[dict]:
         item.pop("stockage_chemin", None)
         items.append(item)
     return items
+
+
+def list_families(connection) -> list[dict]:
+    rows = connection.execute(
+        "SELECT code, libelle FROM referentiel.famille ORDER BY libelle, code"
+    ).fetchall()
+    return [{"code": row[0], "libelle": row[1]} for row in rows]
+
+
+def list_parameters(connection) -> list[dict]:
+    rows = connection.execute(
+        """
+        SELECT p.code, p.libelle, COALESCE(f.code, ''), COALESCE(f.libelle, '')
+        FROM referentiel.parametre p
+        LEFT JOIN referentiel.parametre_famille lien ON lien.parametre_id = p.id
+        LEFT JOIN referentiel.famille f ON f.id = lien.famille_id
+        ORDER BY p.code, f.code
+        """
+    ).fetchall()
+    grouped: dict[str, dict] = {}
+    for code, libelle, family_code, family_label in rows:
+        item = grouped.setdefault(code, {"code": code, "libelle": libelle, "familles": []})
+        if family_code:
+            item["familles"].append({"code": family_code, "libelle": family_label})
+    return list(grouped.values())
+
+
+def list_history(connection) -> list[dict]:
+    rows = connection.execute(
+        """
+        SELECT e.type_evenement, e.auteur, e.survenu_le, e.detail,
+               r.nom_original, r.numero, COALESCE(r.indice_texte, ''), d.origine
+        FROM referentiel.evenement e
+        JOIN referentiel.revision_documentaire r ON r.id = e.revision_id
+        JOIN referentiel.document d ON d.id = r.document_id
+        ORDER BY e.survenu_le DESC, e.id DESC
+        """
+    ).fetchall()
+    return [
+        {
+            "type": row[0],
+            "auteur": row[1],
+            "survenu_le": row[2].isoformat() if row[2] is not None else "",
+            "detail": row[3],
+            "nom_original": row[4],
+            "numero": int(row[5]),
+            "indice_texte": row[6],
+            "origine": row[7],
+        }
+        for row in rows
+    ]
 
 
 def document_detail(connection, document_id: int) -> dict:

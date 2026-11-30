@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
@@ -17,12 +17,33 @@ import {
 import FtpAnalysePanel from '@/components/ftp/FtpAnalysePanel'
 import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
 import { useFtpDemo } from '@/lib/ftp/FtpDemoProvider'
+import { ftpDocumentApi } from '@/services/api'
 
 const VIEWS = [
   { id: 'produits', label: 'Produits' },
-  { id: 'acteurs', label: 'Fabricants et sites' },
-  { id: 'parametres', label: 'Paramètres' },
+  { id: 'attente', label: 'Documents en attente' },
+  { id: 'historique', label: 'Historique documentaire' },
+  { id: 'catalogue', label: 'Catalogue des paramètres' },
 ]
+
+const ORIGIN_LABELS = {
+  inconnue: 'Origine inconnue',
+  interne: 'Origine interne NGE',
+  externe: 'Origine externe',
+  collaboration: 'Collaboration',
+}
+
+const STATUS_LABELS = {
+  recue: 'Reçu',
+  interpretee: 'Interprété',
+}
+
+function formatWhen(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString('fr-FR')
+}
 
 function actorName(list, id) {
   return list.find((item) => item.id === id)?.name || ''
@@ -41,7 +62,18 @@ export default function FtpReferentielPage() {
   const [siteId, setSiteId] = useState('')
   const [status, setStatus] = useState('')
   const [manualOpen, setManualOpen] = useState(false)
-  const [activeRevision, setActiveRevision] = useState(null)
+  const [depositOpen, setDepositOpen] = useState(false)
+  const [revisionTarget, setRevisionTarget] = useState('')
+  const [dossier, setDossier] = useState(null)
+  const [documents, setDocuments] = useState([])
+  const [history, setHistory] = useState([])
+  const [families, setFamilies] = useState([])
+  const [parameters, setParameters] = useState([])
+  const [docQuery, setDocQuery] = useState('')
+  const [docOrigin, setDocOrigin] = useState('')
+  const [docFamily, setDocFamily] = useState('')
+  const [docStatus, setDocStatus] = useState('')
+  const [loadError, setLoadError] = useState('')
   const [actorKind, setActorKind] = useState('manufacturer')
   const [actorNameDraft, setActorNameDraft] = useState('')
   const [manual, setManual] = useState({
@@ -78,11 +110,39 @@ export default function FtpReferentielPage() {
     }
   }), [category, demo.documents, demo.manufacturers, demo.products, family, manufacturerId, query, siteId, status, supplierId])
 
-  const pendingDocuments = demo.documents.filter((item) => item.status === 'en_attente' || (item.status === 'extrait' && item.productIds.every((id) => {
-    const product = demo.products.find((entry) => entry.id === id)
-    return !product || product.status !== 'publiee'
-  })))
-  const pendingValues = demo.values.filter((item) => ['a_verifier', 'contredit', 'absent'].includes(item.status))
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([
+      ftpDocumentApi.list(),
+      ftpDocumentApi.history(),
+      ftpDocumentApi.families(),
+      ftpDocumentApi.parameters(),
+    ]).then(([listed, historic, familyList, parameterList]) => {
+      if (cancelled) return
+      setDocuments(listed.documents || [])
+      setHistory(historic.historique || [])
+      setFamilies(familyList.familles || [])
+      setParameters(parameterList.parametres || [])
+      setLoadError('')
+    }).catch((reason) => {
+      if (!cancelled) setLoadError(reason?.message || 'Les documents PostgreSQL n’ont pas pu être chargés.')
+    })
+    return () => { cancelled = true }
+  }, [dossier])
+
+  const pendingDocuments = useMemo(() => documents.filter((item) => {
+    if (docOrigin && item.document?.origine !== docOrigin) return false
+    if (docFamily && item.document?.famille_code !== docFamily) return false
+    if (docStatus && item.statut !== docStatus) return false
+    const needle = docQuery.trim().toLowerCase()
+    if (!needle) return true
+    return `${item.revision?.nom_original || ''} ${item.document?.titre || ''}`.toLowerCase().includes(needle)
+  }), [docFamily, docOrigin, docQuery, docStatus, documents])
+
+  function openTreatment(item) {
+    setDossier(item)
+    setDepositOpen(false)
+  }
 
   function saveManual() {
     if (!manual.designation.trim() || !manual.reference.trim()) return
@@ -93,14 +153,16 @@ export default function FtpReferentielPage() {
 
   return (
     <FichePageShell>
-      <FicheTopbar eyebrow="Référentiels techniques" title="Fiches techniques produits" backLabel="" onBack={null}>
+      <FicheTopbar eyebrow="Référentiels techniques" title="Fiches techniques produits" backLabel="Retour" onBack={dossier ? () => setDossier(null) : null}>
         <Button size="sm" onClick={() => navigate('/ftp/contexte-neutre')}>Essayer le sélecteur</Button>
+        <Button size="sm" disabled={!access.canCreate} onClick={() => { setRevisionTarget(''); setDepositOpen(true) }}>Déposer un document</Button>
         <Button size="sm" variant="primary" disabled={!access.canCreate} onClick={() => setManualOpen(true)}>Ajouter</Button>
       </FicheTopbar>
       <FicheMain>
-        <p className="text-xs text-text-muted">Les produits de cette page restent un jeu d’illustration. Le dépôt PDF et l’analyse ci-dessous sont les seuls accès PostgreSQL.</p>
-        <FtpDepotPanel onDeposited={setActiveRevision} />
-        <FtpAnalysePanel revision={activeRevision} />
+        {loadError ? <p className="text-sm text-red-700">{loadError}</p> : null}
+        {dossier ? <FtpAnalysePanel dossier={dossier} families={families} /> : (
+        <>
+        <p className="text-xs text-text-muted">Les produits et les fabricants restent un jeu d’illustration. Les documents, l’historique et le catalogue viennent de PostgreSQL.</p>
         <div className="flex flex-wrap gap-2">
           {VIEWS.map((item) => (
             <button
@@ -162,33 +224,103 @@ export default function FtpReferentielPage() {
                 ]}
               />
             </div>
-            <div className="grid gap-4 lg:grid-cols-2">
-              <section className="rounded border border-border bg-surface">
-                <h2 className="border-b border-border px-3 py-2 text-sm font-medium">Documents en attente</h2>
-                {pendingDocuments.map((item) => (
-                  <button key={item.id} type="button" className="block w-full border-b border-border px-3 py-2 text-left text-sm last:border-0 hover:bg-bg" onClick={() => navigate(`/ftp/documents/${item.id}`)}>
-                    <span className="font-medium">{item.fileName}</span>
-                    <span className="mt-0.5 block text-xs text-text-muted">{item.hash} · {statusLabel(item.status)} · {item.productIds.length ? 'traitement repris sans nouveau fichier' : 'non intégré'}</span>
-                  </button>
-                ))}
-              </section>
-              <section className="rounded border border-border bg-surface">
-                <h2 className="border-b border-border px-3 py-2 text-sm font-medium">Données à vérifier</h2>
-                {pendingValues.map((item) => {
-                  const product = demo.products.find((entry) => entry.id === item.productId)
-                  return (
-                    <button key={item.id} type="button" className="block w-full border-b border-border px-3 py-2 text-left text-sm last:border-0 hover:bg-bg" onClick={() => navigate(`/ftp/documents/${item.documentId}`)}>
-                      <span className="font-medium">{product?.designation || 'Produit'} · {item.parameterCode}</span>
-                      <span className="mt-0.5 block text-xs text-text-muted">{item.value == null ? 'Absent' : item.value} {item.normalizedUnit} · {statusLabel(item.status)} · p. {item.page ?? '—'}</span>
-                    </button>
-                  )
-                })}
-              </section>
-            </div>
           </>
         ) : null}
 
-        {view === 'acteurs' ? (
+        {view === 'attente' ? (
+          <div className="flex flex-col gap-3">
+            <div className="grid gap-2 md:grid-cols-4">
+              <Input value={docQuery} onChange={(event) => setDocQuery(event.target.value)} placeholder="Nom du document" aria-label="Recherche de document" />
+              <Select value={docOrigin} onChange={(event) => setDocOrigin(event.target.value)} aria-label="Origine du document">
+                <option value="">Origine</option>
+                {Object.entries(ORIGIN_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </Select>
+              <Select value={docFamily} onChange={(event) => setDocFamily(event.target.value)} aria-label="Famille du document">
+                <option value="">Famille</option>
+                {families.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
+              </Select>
+              <Select value={docStatus} onChange={(event) => setDocStatus(event.target.value)} aria-label="Statut de traitement">
+                <option value="">Statut de traitement</option>
+                {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </Select>
+            </div>
+            <div className="overflow-hidden rounded border border-border bg-surface">
+              {pendingDocuments.length === 0 ? <p className="px-3 py-4 text-sm text-text-muted">Aucun document déposé dans ce filtre.</p> : null}
+              {pendingDocuments.map((item) => (
+                <article key={item.revision.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 last:border-0">
+                  <div>
+                    <p className="text-sm font-medium">{item.revision.nom_original}</p>
+                    <p className="text-xs text-text-muted">
+                      {ORIGIN_LABELS[item.document.origine] || item.document.origine}
+                      {' · '}{formatWhen(item.revision.date_depot)}
+                      {' · révision '}{item.revision.numero}{item.revision.indice_texte ? ` · ${item.revision.indice_texte}` : ''}
+                      {' · '}{item.document.famille_libelle || 'famille non connue'}
+                      {' · '}{STATUS_LABELS[item.statut] || item.statut}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button type="button" onClick={() => openTreatment(item)}>Reprendre</Button>
+                    <Button type="button" onClick={() => { setRevisionTarget(String(item.document.id)); setDepositOpen(true) }}>Ajouter une révision</Button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {view === 'historique' ? (
+          <div className="overflow-hidden rounded border border-border bg-surface">
+            {history.length === 0 ? <p className="px-3 py-4 text-sm text-text-muted">Aucun événement documentaire.</p> : null}
+            {history.map((item, index) => (
+              <p key={`${item.survenu_le}-${index}`} className="border-b border-border px-3 py-2 text-sm last:border-0">
+                <span className="font-medium">{item.nom_original}</span>
+                <span className="mt-0.5 block text-xs text-text-muted">
+                  {item.type} · révision {item.numero} · {formatWhen(item.survenu_le)} · {item.auteur}
+                </span>
+              </p>
+            ))}
+          </div>
+        ) : null}
+
+        {view === 'catalogue' ? (
+          <div className="flex flex-col gap-4">
+            <div className="overflow-hidden rounded border border-border bg-surface">
+              <Table
+                rows={parameters.map((item) => ({
+                  ...item,
+                  id: item.code,
+                  familles: item.familles.map((family) => family.libelle).join(', ') || '—',
+                }))}
+                emptyText="Aucun paramètre catalogué dans PostgreSQL."
+                columns={[
+                  { key: 'code', label: 'Code' },
+                  { key: 'libelle', label: 'Libellé' },
+                  { key: 'familles', label: 'Familles' },
+                ]}
+              />
+            </div>
+            <p className="text-xs text-text-muted">Le tableau suivant reste le jeu d’illustration. Il n’est pas le catalogue PostgreSQL.</p>
+            <div className="overflow-hidden rounded border border-border bg-surface">
+              <Table
+                rows={PARAMETERS.map((item) => ({
+                  ...item,
+                  id: item.code,
+                  familles: item.familyCodes.map(familyLabel).join(', '),
+                  natureLabel: item.nature === 'performance' ? 'Performance' : item.nature === 'composition' ? 'Composition' : 'Caractéristique',
+                }))}
+                columns={[
+                  { key: 'code', label: 'Code' },
+                  { key: 'label', label: 'Libellé' },
+                  { key: 'unit', label: 'Unité' },
+                  { key: 'natureLabel', label: 'Nature' },
+                  { key: 'familles', label: 'Familles' },
+                ]}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {view === 'produits' ? (
           <div className="grid gap-4 lg:grid-cols-3">
             {[
               ['manufacturer', 'Fabricants', demo.manufacturers],
@@ -224,27 +356,19 @@ export default function FtpReferentielPage() {
           </div>
         ) : null}
 
-        {view === 'parametres' ? (
-          <div className="overflow-hidden rounded border border-border bg-surface">
-            <Table
-              rows={PARAMETERS.map((item) => ({
-                ...item,
-                id: item.code,
-                familles: item.familyCodes.map(familyLabel).join(', '),
-                natureLabel: item.nature === 'performance' ? 'Performance' : item.nature === 'composition' ? 'Composition' : 'Caractéristique',
-              }))}
-              columns={[
-                { key: 'code', label: 'Code' },
-                { key: 'label', label: 'Libellé' },
-                { key: 'unit', label: 'Unité' },
-                { key: 'natureLabel', label: 'Nature' },
-                { key: 'familles', label: 'Familles' },
-              ]}
-            />
-          </div>
-        ) : null}
+        </>
+        )}
       </FicheMain>
 
+      <Modal open={depositOpen} onClose={() => setDepositOpen(false)} title="Déposer un document">
+        <FtpDepotPanel
+          documentId={revisionTarget}
+          onDeposited={(item) => {
+            setDepositOpen(false)
+            setDossier(item)
+          }}
+        />
+      </Modal>
       <Modal open={manualOpen} onClose={() => setManualOpen(false)} title="Ajouter un produit d’illustration">
         <div className="grid gap-3">
           <Input value={manual.designation} onChange={(event) => setManual({ ...manual, designation: event.target.value })} placeholder="Désignation" aria-label="Désignation" />
