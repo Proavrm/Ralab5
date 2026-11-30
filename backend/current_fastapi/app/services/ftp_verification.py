@@ -186,6 +186,8 @@ def _merged(item: dict) -> dict:
 
 def _require_ready(item: dict, label: str) -> None:
     resolution = item.get("resolution") or "attente"
+    if resolution == "documentaire":
+        return
     if resolution == "attente":
         raise FtpDocumentError(f"{label} est encore en attente.")
     if resolution == "ecarte" and not str(item.get("motif") or "").strip():
@@ -198,6 +200,8 @@ def _require_ready(item: dict, label: str) -> None:
 
 def _parameter_id(connection, item: dict, auteur: str) -> int | None:
     resolution = item.get("resolution")
+    if resolution == "documentaire":
+        return None
     if resolution == "ecarte":
         code = str(item.get("parametre_code") or "").strip()
         if not code:
