@@ -1,6 +1,8 @@
 import {
   encodeAffine,
   groupById,
+  writeCalage,
+  writeCalibration,
   inverseMatrix,
   isGroupLocked,
   isLayerLocked,
@@ -22,7 +24,7 @@ export function configureCalage(assembly, patch) {
   const calage = assembly.calage
   const next = { ...calage, ...patch, preview: null }
   if (patch.method && patch.method !== calage.method) next.preview = null
-  return { ...assembly, calage: next }
+  return writeCalage(assembly, next)
 }
 
 export function addCalageMark(assembly, input) {
@@ -46,35 +48,25 @@ export function addCalageMark(assembly, input) {
     obsoleteReason: '',
     residual: null,
   }
-  return {
-    ...assembly,
-    seq,
-    calage: { ...assembly.calage, marks: [...assembly.calage.marks, mark], preview: null },
-  }
+  return writeCalage({ ...assembly, seq }, { ...assembly.calage, marks: [...assembly.calage.marks, mark], preview: null })
 }
 
 export function updateCalageMark(assembly, markId, patch) {
-  return {
-    ...assembly,
-    calage: {
-      ...assembly.calage,
-      preview: null,
-      marks: assembly.calage.marks.map((mark) => (
-        mark.id === markId ? { ...mark, ...patch, residual: null } : mark
-      )),
-    },
-  }
+  return writeCalage(assembly, {
+    ...assembly.calage,
+    preview: null,
+    marks: assembly.calage.marks.map((mark) => (
+      mark.id === markId ? { ...mark, ...patch, residual: null } : mark
+    )),
+  })
 }
 
 export function removeCalageMark(assembly, markId) {
-  return {
-    ...assembly,
-    calage: {
-      ...assembly.calage,
-      preview: null,
-      marks: assembly.calage.marks.filter((mark) => mark.id !== markId),
-    },
-  }
+  return writeCalage(assembly, {
+    ...assembly.calage,
+    preview: null,
+    marks: assembly.calage.marks.filter((mark) => mark.id !== markId),
+  })
 }
 
 export function calculateCalage(assembly) {
@@ -82,25 +74,22 @@ export function calculateCalage(assembly) {
   if (!solved.ok) return { assembly, error: solved }
   const calage = assembly.calage
   return {
-    assembly: {
-      ...assembly,
-      calage: {
-        ...calage,
-        preview: {
-          kind: calage.mobileKind,
-          id: calage.mobileId,
-          matrix: solved.matrix,
-          report: solved.report,
-        },
+    assembly: writeCalage(assembly, {
+      ...calage,
+      preview: {
+        kind: calage.mobileKind,
+        id: calage.mobileId,
+        matrix: solved.matrix,
+        report: solved.report,
       },
-    },
+    }),
     error: null,
   }
 }
 
 export function cancelCalagePreview(assembly) {
   if (!assembly.calage?.preview) return assembly
-  return { ...assembly, calage: { ...assembly.calage, preview: null } }
+  return writeCalage(assembly, { ...assembly.calage, preview: null })
 }
 
 export function applyCalagePreview(assembly) {
@@ -110,25 +99,22 @@ export function applyCalagePreview(assembly) {
   const written = writeMobileMatrix(assembly, preview.matrix)
   if (!written) return assembly
   const rows = new Map((preview.report?.marks || []).map((row) => [row.id, row]))
-  return {
-    ...written,
-    calage: {
-      ...assembly.calage,
-      preview: null,
-      marks: assembly.calage.marks.map((mark) => {
-        const row = rows.get(mark.id)
-        if (!row) return mark
-        return { ...mark, residual: { dx: row.dx, dy: row.dy, distance: row.distance } }
-      }),
-      quality: {
-        state: 'calculee',
-        tolerance: assembly.calage.quality?.tolerance ?? null,
-        validated: false,
-        demonstrative: Boolean(preview.report?.demonstrative),
-        report: preview.report,
-      },
+  return writeCalage(written, {
+    ...assembly.calage,
+    preview: null,
+    marks: assembly.calage.marks.map((mark) => {
+      const row = rows.get(mark.id)
+      if (!row) return mark
+      return { ...mark, residual: { dx: row.dx, dy: row.dy, distance: row.distance } }
+    }),
+    quality: {
+      state: 'calculee',
+      tolerance: assembly.calage.quality?.tolerance ?? null,
+      validated: false,
+      demonstrative: Boolean(preview.report?.demonstrative),
+      report: preview.report,
     },
-  }
+  })
 }
 
 export function validateCalageControl(assembly) {
@@ -139,89 +125,69 @@ export function validateCalageControl(assembly) {
   }
   if (!controls.length) return { assembly, error: { ok: false, reason: 'controle_absent' } }
   return {
-    assembly: {
-      ...assembly,
-      calage: {
-        ...assembly.calage,
-        quality: { ...assembly.calage.quality, state: 'validee_manuellement', validated: true },
-      },
-    },
+    assembly: writeCalage(assembly, {
+      ...assembly.calage,
+      quality: { ...assembly.calage.quality, state: 'validee_manuellement', validated: true },
+    }),
     error: null,
   }
 }
 
 export function setCalageTolerance(assembly, tolerance) {
   const value = Number(tolerance)
-  return {
-    ...assembly,
-    calage: {
-      ...assembly.calage,
-      quality: {
-        ...assembly.calage.quality,
-        tolerance: Number.isFinite(value) && value > 0 ? value : null,
-      },
+  return writeCalage(assembly, {
+    ...assembly.calage,
+    quality: {
+      ...assembly.calage.quality,
+      tolerance: Number.isFinite(value) && value > 0 ? value : null,
     },
-  }
+  })
 }
 
 export function setMetricCalibration(assembly, input) {
   const graphic = Math.hypot(input.bx - input.ax, input.by - input.ay)
   const realDistance = Number(input.realDistance)
   if (graphic < 1e-6 || !(realDistance > 0)) return { assembly, error: { ok: false, reason: 'distance' } }
-  return {
-    assembly: {
-      ...assembly,
-      calage: {
-        ...assembly.calage,
-        calibration: {
-          ax: input.ax,
-          ay: input.ay,
-          bx: input.bx,
-          by: input.by,
-          graphicDistance: graphic,
-          realDistance,
-          origin: String(input.origin || '').trim(),
-          factor: realDistance / graphic,
-          reliable: true,
-          directionalCaution: hasDirectionalCaution(assembly),
-          check: null,
-        },
-      },
-    },
-    error: null,
+  const calibration = {
+    ax: input.ax,
+    ay: input.ay,
+    bx: input.bx,
+    by: input.by,
+    graphicDistance: graphic,
+    realDistance,
+    origin: String(input.origin || '').trim(),
+    factor: realDistance / graphic,
+    reliable: true,
+    directionalCaution: hasDirectionalCaution(assembly),
+    check: null,
   }
+  return { assembly: writeCalibration(assembly, calibration), error: null }
 }
 
 export function checkMetricCalibration(assembly, input) {
-  const calibration = assembly.calage?.calibration
+  const calibration = assembly.calibration || assembly.calage?.calibration
   if (!calibration?.factor) return { assembly, error: { ok: false, reason: 'non_calibree' } }
   const graphic = Math.hypot(input.dx - input.cx, input.dy - input.cy)
   const predicted = graphic * calibration.factor
   const expected = Number(input.expectedMeters)
   return {
-    assembly: {
-      ...assembly,
-      calage: {
-        ...assembly.calage,
-        calibration: {
-          ...calibration,
-          reliable: true,
-          directionalCaution: hasDirectionalCaution(assembly),
-          check: {
-            graphicDistance: graphic,
-            predictedMeters: predicted,
-            expectedMeters: expected,
-            deltaMeters: predicted - expected,
-          },
-        },
+    assembly: writeCalibration(assembly, {
+      ...calibration,
+      reliable: true,
+      directionalCaution: hasDirectionalCaution(assembly),
+      check: {
+        graphicDistance: graphic,
+        predictedMeters: predicted,
+        expectedMeters: expected,
+        deltaMeters: predicted - expected,
       },
-    },
+    }),
     error: null,
   }
 }
 
 export function metricLength(assembly, graphicDistance) {
-  const calibration = assembly.calage?.calibration
+  const calibration = assembly.calibration || assembly.calage?.calibration
   if (!calibration?.factor) return null
   return graphicDistance * calibration.factor
 }

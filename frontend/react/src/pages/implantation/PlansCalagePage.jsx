@@ -5,6 +5,7 @@ import GraphicViewport from '@/components/implantation/GraphicViewport'
 import ImplantationWorkspace from '@/components/implantation/ImplantationWorkspace'
 import { AffaireSelectControl, useImplantationAffaire } from '@/components/implantation/ImplantationFrame'
 import {
+  addCalage,
   addLayer,
   addLayersToGroup,
   assemblyBounds,
@@ -31,6 +32,7 @@ import {
   removeLayersFromGroup,
   resetLayerCrop,
   resetLayerTransform,
+  selectCalage,
   selectGroup,
   selectLayer,
   setLayerSelection,
@@ -64,6 +66,7 @@ import {
 import { familyLabel, mergeGraphicSources } from '@/lib/implantation/graphicSources'
 import { screenDeltaToAssembly } from '@/lib/implantation/graphicView'
 import { buildStorageImageUrl, normalizePlanImagePath } from '@/lib/planImagePaths'
+import useImplantationPersistence from '@/components/implantation/useImplantationPersistence'
 import { affairesApi, plansImplantationApi } from '@/services/api'
 
 function BarButton({ children, pressed = false, disabled = false, title, onClick }) {
@@ -186,6 +189,17 @@ function reading(value) {
 
 const LEAVE_WARNING = 'L’assemblage n’est pas encore enregistré. Quitter l’atelier abandonne ce travail.'
 
+function leaveWarning(saved) {
+  return saved
+    ? 'Les dernières modifications ne sont pas enregistrées. Quitter l’atelier abandonne uniquement ce qui n’a pas été confirmé par le serveur.'
+    : LEAVE_WARNING
+}
+
+function askName(title, onSubmit) {
+  const name = window.prompt(title)
+  if (name && name.trim()) onSubmit(name.trim())
+}
+
 function editingField(target) {
   const tag = target?.tagName
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable
@@ -230,6 +244,16 @@ export default function PlansCalagePage() {
   stepsRef.current = steps
   const dirty = isAssemblyDirty(history, assembly)
   dirtyRef.current = dirty
+  const record = useImplantationPersistence({
+    affaireUid,
+    assemblyRef,
+    setAssembly,
+    setHistory,
+    dirtyRef,
+    dirty,
+  })
+  const recordRef = useRef(record)
+  recordRef.current = record
 
   const documentsQuery = useQuery({
     queryKey: ['implantation-documents', affaireUid],
@@ -291,7 +315,7 @@ export default function PlansCalagePage() {
     function onBeforeUnload(event) {
       if (!dirtyRef.current) return
       event.preventDefault()
-      event.returnValue = LEAVE_WARNING
+      event.returnValue = leaveWarning(recordRef.current.persistence.id)
     }
     function onClick(event) {
       if (!dirtyRef.current) return
@@ -299,7 +323,7 @@ export default function PlansCalagePage() {
       if (!anchor) return
       const url = new URL(anchor.href, window.location.href)
       if (url.pathname === window.location.pathname) return
-      if (!window.confirm(LEAVE_WARNING)) {
+      if (!window.confirm(leaveWarning(recordRef.current.persistence.id))) {
         event.preventDefault()
         event.stopPropagation()
       }
@@ -317,7 +341,7 @@ export default function PlansCalagePage() {
     window.history.pushState({ implantationGuard: true }, '')
     function onPop() {
       if (!dirtyRef.current) return
-      if (!window.confirm(LEAVE_WARNING)) {
+      if (!window.confirm(leaveWarning(recordRef.current.persistence.id))) {
         window.history.pushState({ implantationGuard: true }, '')
         return
       }
@@ -330,6 +354,13 @@ export default function PlansCalagePage() {
 
   useEffect(() => {
     function onKey(event) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        const current = recordRef.current
+        if (current.persistence.id) void current.save()
+        else askName('Nom de l’assemblage', (name) => { void current.createNamed(name) })
+        return
+      }
       if (editingField(event.target)) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
         event.preventDefault()
@@ -420,7 +451,7 @@ export default function PlansCalagePage() {
 
   function selectAffaire(uid) {
     if (String(uid || '') === String(selected?.uid || '')) return
-    if (dirtyRef.current && !window.confirm(LEAVE_WARNING)) return
+    if (dirtyRef.current && !window.confirm(leaveWarning(recordRef.current.persistence.id))) return
     affaireState.select(uid)
   }
 
@@ -578,6 +609,7 @@ export default function PlansCalagePage() {
       geometryScale: Math.max(Math.abs(axes.sx), Math.abs(axes.sy), 0.01),
       cssTransform: cssMatrix(matrix),
       guides,
+      sourceUnavailable: Boolean(layer.sourceUnavailable),
       selected: selectedLayers.some((item) => item.id === layer.id) || (selectedGroup && layer.groupId === selectedGroup.id),
     }
   })
@@ -590,6 +622,23 @@ export default function PlansCalagePage() {
     <ImplantationWorkspace
       workspaceRef={workspaceRef}
       title="Plans & Calage"
+      commands={(
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-nge-yellow">
+          <span className="max-w-[14rem] truncate text-white">{record.persistence.name || 'Sans nom'}</span>
+          <button type="button" onClick={() => { if (!dirtyRef.current || window.confirm(leaveWarning(record.persistence.id))) askName('Nom du nouvel assemblage', (name) => { void record.createNamed(name, { blank: true }) }) }}>Nouveau</button>
+          <button type="button" onClick={() => { void record.refresh() }}>Ouvrir</button>
+          <button type="button" onClick={() => { if (record.persistence.id) void record.save(); else askName('Nom de l’assemblage', (name) => { void record.createNamed(name) }) }}>Enregistrer</button>
+          <button type="button" disabled={!record.persistence.id} onClick={() => askName('Nom de la copie', (name) => { void record.saveCurrentAs(name) })}>Enregistrer sous</button>
+          <button type="button" disabled={!record.persistence.id} onClick={() => askName('Nouveau nom', (name) => { void record.rename(name) })}>Renommer</button>
+          {record.catalogOpen ? (
+            <span className="flex max-w-full flex-wrap gap-1">
+              {record.catalog.length === 0 ? <span className="text-white">Aucun assemblage enregistré.</span> : record.catalog.map((item) => (
+                <button key={item.id} type="button" className="rounded bg-white/10 px-1.5 py-0.5 text-white" onClick={() => { void record.open(item.id) }}>{item.nom}</button>
+              ))}
+            </span>
+          ) : null}
+        </div>
+      )}
       leftWidth={leftWidth}
       rightWidth={rightWidth}
       setLeftWidth={setLeftWidth}
@@ -830,6 +879,8 @@ export default function PlansCalagePage() {
                   commit(() => result.assembly)
                 }}
                 onClearMeasure={() => setMeasure([])}
+                onAddCalage={() => commit((current) => addCalage(current))}
+                onSelectCalage={(id) => commit((current) => selectCalage(current, id))}
               />
             ) : rightTab === 'informations' ? (
               <div className="flex flex-col gap-3">
@@ -1000,7 +1051,7 @@ export default function PlansCalagePage() {
           <span className="min-w-0 truncate">{measureStatus(measure, assembly)}</span>
           <span className="min-w-0 truncate">{selectionLabel}</span>
           <span>Zoom {viewState.zoomPercent ?? 100} %</span>
-          <span>{dirty ? 'Assemblage modifié · non enregistré' : 'Assemblage en mémoire · non publié'}</span>
+          <span>{record.statusLabel}</span>
         </>
       )}
     />

@@ -376,7 +376,11 @@ const GraphicViewport = forwardRef(function GraphicViewport({
                   clipPath: `inset(${activeCrop.y}px ${layer.contentWidth - activeCrop.x - activeCrop.width}px ${layer.contentHeight - activeCrop.y - activeCrop.height}px ${activeCrop.x}px)`,
                 } : undefined}
               >
-                {layer.kind === 'pdf' ? (
+                {layer.sourceUnavailable ? (
+                  <div className="flex h-24 w-64 items-center bg-white/90 px-3 text-[12px] text-red-800">
+                    Document source indisponible. Le calque est conservé.
+                  </div>
+                ) : layer.kind === 'pdf' ? (
                   <PdfPageView
                     url={layer.src}
                     pageNumber={layer.pageNumber || 1}

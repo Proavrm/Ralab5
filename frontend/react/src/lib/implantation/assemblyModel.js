@@ -3,23 +3,21 @@
  * Le document original, le référentiel, la représentation, le calque, le groupe,
  * la transformation géométrique et le zoom d’affichage restent distincts.
  *
- * Proposition de contrat, non figée et non créée en base.
- * L’identité documentaire stable est demande_documents.id, avec sa version,
- * le numéro de page et l’identifiant de demande. Le chemin physique se résout
- * depuis cette référence ; il n’identifie pas le document à lui seul.
- * Une représentation porte des révisions. Plusieurs représentations publiables
- * peuvent coexister sur un même référentiel. Un calque porte un recadrage
- * natif, un verrou d’édition et une seule matrice affine.
- * Le calage ajoute des paires de repères, l’origine de chaque cible, la
- * méthode, les résidus, les contrôles indépendants, la calibration métrique
- * locale et l’état de validité. Le verrou n’est pas cette validité.
- * Un fichier seulement découvert sur disque ne reçoit pas d’identifiant
- * documentaire inventé. plans_implantation n’est pas remplacé.
- * Aucune migration à cette étape.
+ * Le brouillon enregistré vit dans le schéma implantation. L’identité
+ * documentaire stable est demande_documents.id, avec sa version, le numéro
+ * de page et l’identifiant de demande. Un fichier seulement découvert dans
+ * le dossier Plans conserve son chemin, sans identifiant inventé.
+ * Une révision peut porter plusieurs calages. La calibration métrique
+ * officielle appartient au référentiel ; la révision en garde une copie.
+ * Le zoom d’affichage, l’aperçu de calage et le recadrage non appliqué
+ * ne font pas partie du brouillon.
  */
 
 const MIN_DETERMINANT = 1e-6
 const MIN_POSITIVE_SCALE = 0.01
+const MAX_SCALE = 1e6
+const MAX_TRANSLATION = 1e12
+const MAX_CONDITION_SQUARED = 1e12
 
 export function nextPositiveScale(current, delta = 0) {
   const base = Number(current)
@@ -69,8 +67,9 @@ export function normalizeTransform(transform) {
   return next
 }
 
-export function emptyCalage() {
+export function emptyCalage(id = 'calage-1') {
   return {
+    id,
     referenceLayerId: null,
     mobileKind: 'layer',
     mobileId: null,
@@ -83,6 +82,7 @@ export function emptyCalage() {
 }
 
 export function createAssembly() {
+  const calage = emptyCalage()
   return {
     seq: 0,
     referential: { label: 'Référentiel de travail', calibrated: false, unit: 'px' },
@@ -90,8 +90,43 @@ export function createAssembly() {
     layers: [],
     groups: [],
     selection: { kind: 'none', ids: [] },
-    calage: emptyCalage(),
+    calage,
+    calages: [calage],
+    activeCalageId: calage.id,
+    calibration: null,
   }
+}
+
+export function writeCalage(assembly, calage) {
+  const id = calage.id || assembly.activeCalageId || assembly.calage?.id || 'calage-1'
+  const next = { ...calage, id, calibration: assembly.calibration || calage.calibration || null }
+  const source = assembly.calages?.length ? assembly.calages : [assembly.calage || emptyCalage(id)]
+  const calages = source.some((item) => item?.id === id)
+    ? source.map((item) => (item.id === id ? next : item))
+    : [...source, next]
+  return { ...assembly, calage: next, calages, activeCalageId: id }
+}
+
+export function writeCalibration(assembly, calibration) {
+  return writeCalage({ ...assembly, calibration }, { ...assembly.calage, calibration })
+}
+
+export function addCalage(assembly) {
+  const issued = nextId(assembly, 'calage')
+  const calage = { ...emptyCalage(issued.id), calibration: assembly.calibration || null }
+  return {
+    ...assembly,
+    seq: issued.seq,
+    calage,
+    calages: [...(assembly.calages || [assembly.calage]), calage],
+    activeCalageId: calage.id,
+  }
+}
+
+export function selectCalage(assembly, id) {
+  const found = (assembly.calages || []).find((item) => item.id === id)
+  if (!found) return assembly
+  return writeCalage(assembly, found)
 }
 
 function nextId(assembly, prefix) {
@@ -128,8 +163,20 @@ export function similarityMatrix(transform) {
 
 export function isStableMatrix(matrix) {
   if (!matrix) return false
+  const values = [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f]
+  if (values.some((value) => !Number.isFinite(value))) return false
+  if (Math.abs(matrix.e) > MAX_TRANSLATION || Math.abs(matrix.f) > MAX_TRANSLATION) return false
   const det = matrix.a * matrix.d - matrix.b * matrix.c
-  return Number.isFinite(det) && Math.abs(det) >= MIN_DETERMINANT
+  if (!(det >= MIN_DETERMINANT)) return false
+  const columnX = Math.hypot(matrix.a, matrix.b)
+  const columnY = Math.hypot(matrix.c, matrix.d)
+  if (columnX < MIN_POSITIVE_SCALE || columnX > MAX_SCALE || columnY < MIN_POSITIVE_SCALE || columnY > MAX_SCALE) return false
+  const frobenius = matrix.a ** 2 + matrix.b ** 2 + matrix.c ** 2 + matrix.d ** 2
+  const discriminant = Math.max(0, frobenius ** 2 - 4 * det ** 2)
+  const root = Math.sqrt(discriminant)
+  const largest = (frobenius + root) / 2
+  const smallest = (frobenius - root) / 2
+  return smallest > 1e-12 && largest / smallest <= MAX_CONDITION_SQUARED
 }
 
 export function encodeAffine(matrix, center) {
@@ -695,12 +742,26 @@ export function screenToLocal({ clientX, clientY, containerLeft, containerTop, v
   return transformPoint(inverse, worldX, worldY)
 }
 
+function persistedCalage(calage) {
+  if (!calage) return null
+  const { preview, calibration, ...rest } = calage
+  return rest
+}
+
 function editableSignature(assembly) {
   const layers = (assembly.layers || []).map((layer) => {
-    const { contentWidth, contentHeight, ...rest } = layer
+    const { contentWidth, contentHeight, src, sourceUnavailable, ...rest } = layer
     return rest
   })
-  return JSON.stringify({ layers, groups: assembly.groups || [], calage: assembly.calage || null })
+  const calages = (assembly.calages?.length ? assembly.calages : [assembly.calage]).map(persistedCalage)
+  return JSON.stringify({
+    layers,
+    groups: assembly.groups || [],
+    calages,
+    activeCalageId: assembly.activeCalageId || assembly.calage?.id || null,
+    calibration: assembly.calibration || null,
+    name: assembly.representation?.label || '',
+  })
 }
 
 export function captureAssembly(assembly) {
@@ -712,14 +773,18 @@ export function captureAssembly(assembly) {
     groups: assembly.groups,
     selection: assembly.selection,
     calage: assembly.calage || emptyCalage(),
+    calages: assembly.calages || [assembly.calage || emptyCalage()],
+    activeCalageId: assembly.activeCalageId || assembly.calage?.id || 'calage-1',
+    calibration: assembly.calibration || null,
   })
 }
 
-export function markCalageStale(assembly, { layerIds = [], groupIds = [] } = {}) {
-  const calage = assembly.calage
-  if (!calage) return assembly
-  const layersTouched = new Set(layerIds)
-  const groupsTouched = new Set(groupIds)
+function staleCalage(calage, layersTouched, groupsTouched) {
+  const concerned = (calage.referenceLayerId && layersTouched.has(calage.referenceLayerId))
+    || (calage.mobileKind === 'layer' && layersTouched.has(calage.mobileId))
+    || (calage.mobileKind === 'group' && groupsTouched.has(calage.mobileId))
+    || calage.marks.some((mark) => layersTouched.has(mark.sourceLayerId) || (mark.targetLayerId && layersTouched.has(mark.targetLayerId)))
+  if (!concerned) return { calage, changed: false }
   let marksChanged = false
   const marks = calage.marks.map((mark) => {
     if (!mark.targetLayerId || !layersTouched.has(mark.targetLayerId) || mark.obsolete) return mark
@@ -735,9 +800,9 @@ export function markCalageStale(assembly, { layerIds = [], groupIds = [] } = {})
     || (calage.mobileKind === 'group' && groupsTouched.has(calage.mobileId))
   const state = calage.quality?.state
   const qualityStale = mobileMoved && (state === 'calculee' || state === 'validee_manuellement')
-  if (!marksChanged && !qualityStale) return assembly
+  if (!marksChanged && !qualityStale) return { calage, changed: false }
   return {
-    ...assembly,
+    changed: true,
     calage: {
       ...calage,
       marks: marksChanged ? marks : calage.marks,
@@ -747,6 +812,30 @@ export function markCalageStale(assembly, { layerIds = [], groupIds = [] } = {})
         : calage.quality,
     },
   }
+}
+
+export function markCalageStale(assembly, { layerIds = [], groupIds = [] } = {}) {
+  const source = assembly.calages?.length ? assembly.calages : [assembly.calage].filter(Boolean)
+  if (!source.length) return assembly
+  const layersTouched = new Set(layerIds)
+  const groupsTouched = new Set(groupIds)
+  let changed = false
+  const calages = source.map((calage) => {
+    const next = staleCalage(calage, layersTouched, groupsTouched)
+    changed = changed || next.changed
+    return next.calage
+  })
+  if (!changed) return assembly
+  const activeId = assembly.activeCalageId || assembly.calage?.id
+  return {
+    ...assembly,
+    calages,
+    calage: calages.find((item) => item.id === activeId) || calages[0],
+  }
+}
+
+export function markPersisted(history, assembly) {
+  return { ...history, baseline: editableSignature(assembly) }
 }
 
 export function createEditHistory(assembly) {

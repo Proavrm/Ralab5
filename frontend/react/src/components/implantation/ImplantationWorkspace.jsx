@@ -29,6 +29,7 @@ function startResize(event, width, setWidth, direction, min, max) {
 
 export default function ImplantationWorkspace({
   title,
+  commands,
   affaire,
   toolbar,
   left,
@@ -57,6 +58,7 @@ export default function ImplantationWorkspace({
         <div className="min-w-[140px]">
           <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-nge-yellow">Implantation</p>
           <h1 className="text-base font-semibold leading-tight">{title}</h1>
+          {commands}
         </div>
         <div className="min-w-0 flex-1">{affaire}</div>
       </header>

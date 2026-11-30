@@ -47,6 +47,8 @@ export default function CalagePanel({
   onCalibrate,
   onCheck,
   onClearMeasure,
+  onAddCalage,
+  onSelectCalage,
 }) {
   const calage = assembly.calage
   const report = calage.preview?.report || calage.quality?.report
@@ -66,6 +68,17 @@ export default function CalagePanel({
     <div className="flex flex-col gap-3 px-3 py-3 text-[13px]">
       <section className="flex flex-col gap-1.5">
         <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Repères homologues</h3>
+        <label className="flex flex-col gap-0.5 text-[12px]">
+          Opération de calage
+          <span className="flex gap-1">
+            <select className="min-w-0 flex-1 rounded border border-border px-1 py-1" value={calage.id || ''} onChange={(event) => onSelectCalage?.(event.target.value)}>
+              {(assembly.calages || [calage]).map((item, index) => (
+                <option key={item.id} value={item.id}>Calage {index + 1} · {item.method || 'similitude'}</option>
+              ))}
+            </select>
+            <button type="button" className="rounded border border-border px-2 font-semibold text-nge" onClick={onAddCalage}>Ajouter</button>
+          </span>
+        </label>
         <label className="flex flex-col gap-0.5 text-[12px]">
           Calque de référence
           <select className="rounded border border-border px-1 py-1" value={calage.referenceLayerId || ''} onChange={(event) => onConfigure({ referenceLayerId: event.target.value || null })}>

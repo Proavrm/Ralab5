@@ -42,6 +42,7 @@ from api.g3 import router as g3_router
 from api.calculs import router as calculs_router
 from api.avis_technique import router as avis_technique_router
 from api.plans_implantation import router as plans_implantation_router
+from api.implantation import router as implantation_router
 from api.nivellements import router as nivellements_router
 from api.feuilles_terrain import router as feuilles_terrain_router
 from api.consultation import router as consultation_router
@@ -175,6 +176,7 @@ app.include_router(intervention_requalification_router, prefix="/api/interventio
 app.include_router(audits_router, prefix="/api/audits", tags=["Audits"], dependencies=_module("qualite"))
 app.include_router(essais_router, prefix="/api/essais", tags=["Essais"], dependencies=_LABO)
 app.include_router(plans_implantation_router, prefix="/api/plans-implantation", tags=["Plans implantation"], dependencies=_LABO)
+app.include_router(implantation_router, prefix="/api/implantation", tags=["Implantation"], dependencies=_LABO)
 app.include_router(nivellements_router, prefix="/api/nivellements", tags=["Nivellements"], dependencies=_LABO)
 app.include_router(feuilles_terrain_router, prefix="/api/feuilles-terrain", tags=["Feuilles terrain"], dependencies=_LABO)
 app.include_router(consultation_router, prefix="/api/consultation", tags=["Consultation"], dependencies=_LABO)
