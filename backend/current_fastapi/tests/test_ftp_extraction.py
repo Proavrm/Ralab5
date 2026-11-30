@@ -136,7 +136,7 @@ def _payload(revision, **overrides):
 
 
 def _upgrade_ftp(url: str) -> None:
-    completed = _alembic(url, "upgrade", "0017_ftp_extraction_documentaire")
+    completed = _alembic(url, "upgrade", "0020_ftp_catalogue_verification")
     if completed.returncode != 0:
         raise AssertionError((completed.stderr or "") + (completed.stdout or ""))
 
@@ -191,14 +191,36 @@ def _seed(url):
         connection.commit()
 
 
-def test_proposed_catalog_is_not_loaded(database_url):
-    assert {"geosynthetiques", "metaux", "sols", "bitumineux"} <= set(familles())
-    assert len(PROPOSITION) > 1
+def test_reference_catalog_is_loaded_once(database_url):
+    from app.services.ftp_catalogue_store import seed_reference
+    assert {"geosynthetiques", "metaux", "sols", "bitumineux", "materiaux_alternatifs"} <= set(familles())
+    assert len(PROPOSITION) >= 11
     with psycopg.connect(_native(database_url)) as connection:
-        count = connection.execute(
+        before = connection.execute("SELECT count(*) FROM referentiel.parametre").fetchone()[0]
+        families = connection.execute(
             "SELECT count(*) FROM referentiel.famille WHERE code IN ('geosynthetiques', 'metaux', 'sols')"
         ).fetchone()[0]
-    assert count == 0
+        conversions = connection.execute("SELECT count(*) FROM referentiel.parametre_conversion").fetchone()[0]
+        shared = connection.execute(
+            """
+            SELECT count(*) FROM referentiel.parametre_famille lien
+            JOIN referentiel.parametre p ON p.id = lien.parametre_id
+            WHERE p.code = 'granulometrie'
+            """
+        ).fetchone()[0]
+        distinct = connection.execute(
+            "SELECT count(*) FROM referentiel.parametre WHERE code IN ('module_rigidite', 'module_elasticite', 'teneur_vides', 'resistance_traction', 'resistance_traction_lineique')"
+        ).fetchone()[0]
+        again = seed_reference(connection)
+        connection.commit()
+        after = connection.execute("SELECT count(*) FROM referentiel.parametre").fetchone()[0]
+    assert families == 3
+    assert before > 12
+    assert conversions == 0
+    assert shared >= 3
+    assert distinct == 5
+    assert again["parametres"] == 0
+    assert after == before
 
 
 def test_prompts_cover_unknown_and_known_family(database_url, root):

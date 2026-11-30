@@ -24,7 +24,7 @@ def _pdf(body: bytes = b"FTP-essai") -> bytes:
 
 
 def _upgrade_ftp(url: str) -> None:
-    completed = _alembic(url, "upgrade", "0017_ftp_extraction_documentaire")
+    completed = _alembic(url, "upgrade", "0020_ftp_catalogue_verification")
     if completed.returncode != 0:
         raise AssertionError((completed.stderr or "") + (completed.stdout or ""))
 

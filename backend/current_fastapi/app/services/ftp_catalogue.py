@@ -1,73 +1,257 @@
-"""Proposition de catalogue transversal. Elle n'est pas chargée en base.
+"""Catalogue technique initial du référentiel FTP.
 
-Les codes ci-dessous sont une préparation. Ils ne deviennent des paramètres
-définitifs qu'après validation explicite du catalogue.
+Source versionnée des familles, catégories et paramètres de référence.
+Le chargement en base est reproductible et non destructif : un code déjà
+présent conserve sa signification. Ce socle n'est pas exhaustif et ne fixe
+aucun seuil normatif.
+
+L'origine recyclée est un attribut du produit, indépendant de sa famille.
+Une même grandeur n'est déclarée qu'une fois. Les symboles identiques qui
+ne désignent pas la même grandeur restent des paramètres distincts.
+Aucune conversion n'est déclarée ici.
 """
 from __future__ import annotations
 
+NOTE = "Catalogue initial non exhaustif. Aucun seuil normatif n'est défini."
+
+ORIGINE_RECYCLEE = {
+    "code": "origine_recyclee",
+    "libelle": "Origine recyclée",
+    "portee": "produit",
+}
+
+# Propositions de lecture uniquement. Elles ne sont jamais validées seules.
+CORRESPONDANCES = (
+    {"extrait": "enrobes", "famille": "bitumineux", "categorie": "enrobes"},
+    {"extrait": "bitume", "famille": "bitumineux", "categorie": "bitumes"},
+    {"extrait": "bitumes", "famille": "bitumineux", "categorie": "bitumes"},
+    {"extrait": "emulsion", "famille": "bitumineux", "categorie": "emulsions"},
+    {"extrait": "emulsions", "famille": "bitumineux", "categorie": "emulsions"},
+    {"extrait": "granulats", "famille": "granulats", "categorie": "gravillons"},
+    {"extrait": "sable", "famille": "granulats", "categorie": "sables"},
+    {"extrait": "sols", "famille": "sols", "categorie": "sols_naturels"},
+    {"extrait": "beton", "famille": "betons", "categorie": "betons"},
+    {"extrait": "betons", "famille": "betons", "categorie": "betons"},
+    {"extrait": "geotextile", "famille": "geosynthetiques", "categorie": "geotextiles"},
+    {"extrait": "acier", "famille": "metaux", "categorie": "aciers"},
+)
+
 PROPOSITION = (
-    {
-        "code": "bitumineux",
-        "libelle": "Matériaux bitumineux",
-        "parametres": (
-            {"code": "penetrabilite", "libelle": "Pénétrabilité", "synonymes": ("penetration",), "unite": "1/10 mm"},
-            {"code": "temperature_ramollissement", "libelle": "Température de ramollissement", "synonymes": ("bille et anneau",), "unite": "°C"},
-            {"code": "teneur_liant", "libelle": "Teneur en liant", "synonymes": ("teneur en bitume",), "unite": "%"},
-        ),
-    },
-    {
-        "code": "granulats",
-        "libelle": "Granulats",
-        "parametres": (
-            {"code": "los_angeles", "libelle": "Coefficient Los Angeles", "synonymes": ("LA",), "unite": ""},
-            {"code": "micro_deval", "libelle": "Coefficient micro-Deval", "synonymes": ("MDE",), "unite": ""},
-        ),
-    },
-    {
-        "code": "liants_hydrauliques",
-        "libelle": "Liants hydrauliques",
-        "parametres": (
-            {"code": "resistance_compression", "libelle": "Résistance en compression", "synonymes": ("Rc",), "unite": "MPa"},
-        ),
-    },
-    {
-        "code": "betons",
-        "libelle": "Bétons",
-        "parametres": (
-            {"code": "affaissement", "libelle": "Affaissement", "synonymes": ("slump",), "unite": "mm"},
-        ),
-    },
-    {
-        "code": "sols",
-        "libelle": "Sols",
-        "parametres": (
-            {"code": "teneur_eau", "libelle": "Teneur en eau", "synonymes": ("w",), "unite": "%"},
-            {"code": "indice_portant", "libelle": "Indice portant immédiat", "synonymes": ("IPI",), "unite": ""},
-        ),
-    },
-    {
-        "code": "geosynthetiques",
-        "libelle": "Géosynthétiques",
-        "parametres": (
-            {"code": "resistance_traction", "libelle": "Résistance à la traction", "synonymes": (), "unite": "kN/m"},
-        ),
-    },
-    {
-        "code": "materiaux_traites",
-        "libelle": "Matériaux traités",
-        "parametres": (
-            {"code": "dosage_liant", "libelle": "Dosage en liant", "synonymes": (), "unite": "%"},
-        ),
-    },
-    {
-        "code": "metaux",
-        "libelle": "Métaux",
-        "parametres": (
-            {"code": "limite_elasticite", "libelle": "Limite d'élasticité", "synonymes": ("Re",), "unite": "MPa"},
-        ),
-    },
+    {"code": "bitumineux", "libelle": "Matériaux bitumineux", "categories": (
+        {"code": "enrobes", "libelle": "Enrobés"},
+        {"code": "bitumes", "libelle": "Bitumes"},
+        {"code": "bitumes_modifies", "libelle": "Bitumes modifiés"},
+        {"code": "emulsions", "libelle": "Émulsions"},
+        {"code": "agregats_enrobes", "libelle": "Agrégats d'enrobés"},
+    )},
+    {"code": "granulats", "libelle": "Granulats", "categories": (
+        {"code": "sables", "libelle": "Sables"},
+        {"code": "gravillons", "libelle": "Gravillons"},
+        {"code": "graves", "libelle": "Graves"},
+        {"code": "fillers", "libelle": "Fillers"},
+    )},
+    {"code": "liants_hydrauliques", "libelle": "Liants hydrauliques", "categories": (
+        {"code": "ciments", "libelle": "Ciments"},
+        {"code": "chaux", "libelle": "Chaux"},
+        {"code": "liants_hydrauliques_routiers", "libelle": "Liants hydrauliques routiers"},
+    )},
+    {"code": "betons", "libelle": "Bétons et mortiers", "categories": (
+        {"code": "betons", "libelle": "Bétons"},
+        {"code": "mortiers", "libelle": "Mortiers"},
+        {"code": "coulis", "libelle": "Coulis"},
+    )},
+    {"code": "sols", "libelle": "Sols", "categories": (
+        {"code": "sols_naturels", "libelle": "Sols naturels"},
+        {"code": "materiaux_terrassement", "libelle": "Matériaux de terrassement"},
+    )},
+    {"code": "materiaux_traites", "libelle": "Matériaux traités", "categories": (
+        {"code": "sols_traites", "libelle": "Sols traités"},
+        {"code": "graves_traitees", "libelle": "Graves traitées"},
+    )},
+    {"code": "geosynthetiques", "libelle": "Géosynthétiques", "categories": (
+        {"code": "geotextiles", "libelle": "Géotextiles"},
+        {"code": "geogrilles", "libelle": "Géogrilles"},
+        {"code": "geomembranes", "libelle": "Géomembranes"},
+        {"code": "geocomposites", "libelle": "Géocomposites"},
+    )},
+    {"code": "metaux", "libelle": "Métaux", "categories": (
+        {"code": "aciers", "libelle": "Aciers"},
+        {"code": "armatures", "libelle": "Armatures"},
+        {"code": "autres_metaux", "libelle": "Autres métaux"},
+    )},
+    {"code": "materiaux_alternatifs", "libelle": "Matériaux alternatifs", "categories": (
+        {"code": "machefers", "libelle": "Mâchefers"},
+        {"code": "laitiers", "libelle": "Laitiers"},
+        {"code": "autres_alternatifs", "libelle": "Autres matériaux alternatifs"},
+    )},
+    {"code": "produits_routiers", "libelle": "Produits et systèmes routiers", "categories": (
+        {"code": "enduits_superficiels", "libelle": "Enduits superficiels"},
+        {"code": "enrobes_coules_froid", "libelle": "Enrobés coulés à froid"},
+        {"code": "produits_scellement", "libelle": "Produits de scellement"},
+    )},
+    {"code": "adjuvants", "libelle": "Adjuvants et additifs", "categories": (
+        {"code": "adjuvants", "libelle": "Adjuvants"},
+        {"code": "fibres", "libelle": "Fibres"},
+        {"code": "additifs", "libelle": "Additifs"},
+        {"code": "regenerants", "libelle": "Régénérants"},
+    )},
+)
+
+
+def _p(code, libelle, type_donnee, unite, grandeur, familles, categories=(), synonymes=()):
+    return {
+        "code": code,
+        "libelle": libelle,
+        "type_donnee": type_donnee,
+        "unite": unite,
+        "grandeur": grandeur,
+        "familles": familles,
+        "categories": categories,
+        "synonymes": synonymes,
+    }
+
+
+PARAMETRES = (
+    _p("granulometrie", "Granulométrie", "serie", "%", "repartition_granulaire",
+       ("bitumineux", "granulats", "sols", "materiaux_traites", "materiaux_alternatifs", "produits_routiers"),
+       synonymes=("courbe granulométrique", "analyse granulométrique")),
+    _p("teneur_liant", "Teneur en liant", "numerique", "%", "teneur_massique",
+       ("bitumineux",), ("enrobes", "agregats_enrobes"), ("teneur en bitume",)),
+    _p("teneur_agregats_enrobes", "Teneur en agrégats d'enrobés", "numerique", "%", "teneur_massique_ae",
+       ("bitumineux",), ("enrobes", "agregats_enrobes"), ("taux d'agrégats d'enrobés",)),
+    _p("module_richesse", "Module de richesse", "numerique", "", "module_richesse", ("bitumineux",), ("enrobes",)),
+    _p("masse_volumique_reelle", "Masse volumique réelle", "numerique", "Mg/m3", "masse_volumique_reelle",
+       ("bitumineux", "granulats", "materiaux_alternatifs")),
+    _p("masse_volumique_apparente", "Masse volumique apparente", "numerique", "Mg/m3", "masse_volumique_apparente",
+       ("bitumineux", "granulats", "betons", "materiaux_alternatifs")),
+    _p("masse_volumique", "Masse volumique", "numerique", "Mg/m3", "masse_volumique",
+       ("bitumineux", "liants_hydrauliques", "adjuvants"), ("bitumes", "bitumes_modifies", "emulsions")),
+    _p("teneur_vides", "Teneur en vides", "numerique", "%", "teneur_vides", ("bitumineux",), ("enrobes",), ("vides",)),
+    _p("vides_pcg", "Vides à la PCG", "numerique", "%", "vides_pcg", ("bitumineux",), ("enrobes",), ("compacité PCG",)),
+    _p("resistance_ornierage", "Résistance à l'orniérage", "numerique", "%", "ornierage",
+       ("bitumineux",), ("enrobes",), ("profondeur d'ornière",)),
+    _p("sensibilite_eau_itsr", "Sensibilité à l'eau ITSR", "numerique", "%", "itsr", ("bitumineux",), ("enrobes",), ("ITSR",)),
+    _p("rapport_immersion_compression", "Rapport immersion-compression", "numerique", "", "rapport_immersion_compression",
+       ("bitumineux",), ("enrobes",), ("r/R",)),
+    _p("module_rigidite", "Module de rigidité", "numerique", "MPa", "module_rigidite",
+       ("bitumineux",), ("enrobes",), ("module complexe",)),
+    _p("module_elasticite", "Module d'élasticité", "numerique", "MPa", "module_elasticite",
+       ("betons", "materiaux_traites", "metaux"), synonymes=("module élastique",)),
+    _p("deformation_fatigue_e6", "Déformation de fatigue ε6", "numerique", "µdef", "deformation_fatigue",
+       ("bitumineux",), ("enrobes",), ("epsilon 6",)),
+    _p("pente_fatigue", "Pente de fatigue", "numerique", "", "pente_fatigue", ("bitumineux",), ("enrobes",)),
+    _p("temperature_fabrication", "Température de fabrication", "numerique", "°C", "temperature",
+       ("bitumineux",), ("enrobes",)),
+    _p("temperature_compactage", "Température de compactage", "numerique", "°C", "temperature_compactage",
+       ("bitumineux",), ("enrobes",)),
+    _p("epaisseur_utilisation", "Épaisseur d'utilisation", "intervalle", "cm", "epaisseur",
+       ("bitumineux", "produits_routiers"), ("enrobes",)),
+    _p("penetrabilite", "Pénétrabilité", "numerique", "1/10 mm", "penetrabilite",
+       ("bitumineux",), ("bitumes", "bitumes_modifies"), ("pénétration", "penetration")),
+    _p("penetrabilite_residuelle", "Pénétrabilité résiduelle", "numerique", "1/10 mm", "penetrabilite_residuelle",
+       ("bitumineux",), ("bitumes", "bitumes_modifies")),
+    _p("temperature_ramollissement", "Température de ramollissement", "numerique", "°C", "temperature_ramollissement",
+       ("bitumineux",), ("bitumes", "bitumes_modifies"), ("bille et anneau", "TBA")),
+    _p("viscosite_dynamique", "Viscosité dynamique", "numerique", "Pa·s", "viscosite_dynamique",
+       ("bitumineux",), ("bitumes", "bitumes_modifies", "emulsions")),
+    _p("viscosite_cinematique", "Viscosité cinématique", "numerique", "mm2/s", "viscosite_cinematique",
+       ("bitumineux",), ("bitumes", "emulsions")),
+    _p("point_fragilite_fraass", "Point de fragilité Fraass", "numerique", "°C", "temperature_fraass",
+       ("bitumineux",), ("bitumes", "bitumes_modifies"), ("Fraass",)),
+    _p("point_eclair", "Point d'éclair", "numerique", "°C", "temperature_eclair", ("bitumineux",), ("bitumes",)),
+    _p("retour_elastique", "Retour élastique", "numerique", "%", "retour_elastique",
+       ("bitumineux",), ("bitumes_modifies",)),
+    _p("teneur_liant_residuel", "Teneur en liant résiduel", "numerique", "%", "teneur_liant_residuel",
+       ("bitumineux",), ("emulsions",)),
+    _p("indice_rupture", "Indice de rupture", "numerique", "", "indice_rupture", ("bitumineux",), ("emulsions",)),
+    _p("polarite", "Polarité", "classification", "", "polarite", ("bitumineux",), ("emulsions",)),
+    _p("stabilite_stockage", "Stabilité au stockage", "numerique", "°C", "stabilite_stockage",
+       ("bitumineux",), ("bitumes_modifies", "emulsions")),
+    _p("variation_masse_vieillissement", "Variation de masse après vieillissement", "numerique", "%", "variation_masse",
+       ("bitumineux",), ("bitumes", "bitumes_modifies")),
+    _p("teneur_fines", "Teneur en fines", "numerique", "%", "teneur_fines", ("granulats", "sols")),
+    _p("los_angeles", "Coefficient Los Angeles", "numerique", "", "los_angeles",
+       ("granulats", "materiaux_alternatifs"), synonymes=("LA",)),
+    _p("micro_deval", "Coefficient micro-Deval", "numerique", "", "micro_deval",
+       ("granulats", "materiaux_alternatifs"), synonymes=("MDE", "micro-Deval")),
+    _p("psv", "Polished Stone Value", "numerique", "", "psv", ("granulats",), synonymes=("PSV", "coefficient de polissage accéléré")),
+    _p("coefficient_aplatissement", "Coefficient d'aplatissement", "numerique", "", "aplatissement", ("granulats",), synonymes=("A",)),
+    _p("equivalent_sable", "Équivalent de sable", "numerique", "", "equivalent_sable", ("granulats", "sols"), synonymes=("ES",)),
+    _p("valeur_bleu", "Valeur au bleu de méthylène", "numerique", "g/kg", "valeur_bleu",
+       ("granulats", "sols"), synonymes=("VBS", "bleu de méthylène")),
+    _p("absorption_eau", "Absorption d'eau", "numerique", "%", "absorption_eau", ("granulats", "betons")),
+    _p("resistance_gel_degel", "Résistance au gel-dégel", "numerique", "%", "gel_degel", ("granulats",)),
+    _p("chlorures", "Teneur en chlorures", "numerique", "%", "chlorures", ("granulats", "betons", "materiaux_alternatifs")),
+    _p("sulfates", "Teneur en sulfates", "numerique", "%", "sulfates", ("granulats", "materiaux_alternatifs")),
+    _p("angularite", "Angularité", "numerique", "", "angularite", ("granulats",)),
+    _p("surfaces_cassees", "Pourcentage de surfaces cassées", "numerique", "%", "surfaces_cassees", ("granulats",)),
+    _p("classification_gtr", "Classification GTR", "classification", "", "classification_gtr", ("sols", "materiaux_traites"),
+       synonymes=("classe GTR",)),
+    _p("dmax", "Diamètre maximal Dmax", "numerique", "mm", "dmax", ("sols", "granulats", "bitumineux")),
+    _p("teneur_eau", "Teneur en eau", "numerique", "%", "teneur_eau",
+       ("sols", "materiaux_traites", "betons", "materiaux_alternatifs"), synonymes=("w",)),
+    _p("limite_liquidite", "Limite de liquidité", "numerique", "%", "limite_atterberg", ("sols",), synonymes=("WL", "limite de liquidité")),
+    _p("limite_plasticite", "Limite de plasticité", "numerique", "%", "limite_plasticite", ("sols",), synonymes=("WP",)),
+    _p("indice_plasticite", "Indice de plasticité", "numerique", "%", "indice_plasticite", ("sols",), synonymes=("IP",)),
+    _p("limite_retrait", "Limite de retrait", "numerique", "%", "limite_retrait", ("sols",)),
+    _p("masse_volumique_proctor_normal", "Masse volumique sèche à l'OPN", "numerique", "Mg/m3", "proctor_normal",
+       ("sols", "materiaux_traites"), synonymes=("Proctor normal",)),
+    _p("teneur_eau_proctor_normal", "Teneur en eau à l'OPN", "numerique", "%", "teneur_eau_opn", ("sols", "materiaux_traites")),
+    _p("masse_volumique_proctor_modifie", "Masse volumique sèche à l'OPM", "numerique", "Mg/m3", "proctor_modifie",
+       ("sols", "materiaux_traites"), synonymes=("Proctor modifié",)),
+    _p("teneur_eau_proctor_modifie", "Teneur en eau à l'OPM", "numerique", "%", "teneur_eau_opm", ("sols", "materiaux_traites")),
+    _p("indice_portant", "Indice portant immédiat", "numerique", "", "indice_portant",
+       ("sols", "materiaux_traites"), synonymes=("IPI",)),
+    _p("cbr_immediat", "CBR immédiat", "numerique", "", "cbr_immediat", ("sols",), synonymes=("CBR",)),
+    _p("cbr_immersion", "CBR après immersion", "numerique", "", "cbr_immersion", ("sols",)),
+    _p("gonflement", "Gonflement", "numerique", "%", "gonflement", ("sols",)),
+    _p("cohesion", "Cohésion", "numerique", "kPa", "cohesion", ("sols",)),
+    _p("angle_frottement", "Angle de frottement interne", "numerique", "°", "angle_frottement", ("sols",), synonymes=("φ",)),
+    _p("permeabilite", "Perméabilité", "numerique", "m/s", "permeabilite", ("sols", "materiaux_alternatifs")),
+    _p("fragmentabilite", "Fragmentabilité", "numerique", "", "fragmentabilite", ("sols",)),
+    _p("degradabilite", "Dégradabilité", "numerique", "", "degradabilite", ("sols",)),
+    _p("matieres_organiques", "Teneur en matières organiques", "numerique", "%", "matieres_organiques",
+       ("sols", "materiaux_alternatifs")),
+    _p("profil_hydrique", "Profil hydrique", "texte", "", "profil_hydrique", ("sols",)),
+    _p("affaissement", "Affaissement", "numerique", "mm", "affaissement", ("betons",), ("betons", "mortiers", "coulis"), ("slump",)),
+    _p("resistance_compression", "Résistance en compression", "numerique", "MPa", "resistance_compression",
+       ("liants_hydrauliques", "betons", "materiaux_traites"), synonymes=("Rc",)),
+    _p("resistance_traction", "Résistance à la traction", "numerique", "MPa", "resistance_traction",
+       ("betons", "liants_hydrauliques", "metaux"), synonymes=("Rt",)),
+    _p("resistance_traction_lineique", "Résistance à la traction linéique", "numerique", "kN/m", "resistance_traction_lineique",
+       ("geosynthetiques",), synonymes=("résistance en traction",)),
+    _p("teneur_air", "Teneur en air", "numerique", "%", "teneur_air", ("betons",)),
+    _p("rapport_eau_liant", "Rapport eau/liant", "numerique", "", "rapport_eau_liant", ("betons", "materiaux_traites")),
+    _p("temps_prise", "Temps de prise", "numerique", "min", "temps_prise", ("liants_hydrauliques", "betons")),
+    _p("finesse_blaine", "Finesse Blaine", "numerique", "cm2/g", "finesse_blaine", ("liants_hydrauliques",), ("ciments",)),
+    _p("stabilite_volume", "Stabilité de volume", "numerique", "mm", "stabilite_volume", ("liants_hydrauliques",)),
+    _p("dosage_liant", "Dosage en liant", "numerique", "%", "dosage_liant", ("materiaux_traites",)),
+    _p("dosage_liant_surfacique", "Dosage surfacique en liant", "numerique", "kg/m2", "dosage_surfacique",
+       ("produits_routiers",), ("enduits_superficiels", "enrobes_coules_froid")),
+    _p("allongement_rupture", "Allongement à la rupture", "numerique", "%", "allongement", ("geosynthetiques", "metaux")),
+    _p("ouverture_filtration", "Ouverture de filtration", "numerique", "µm", "ouverture_filtration", ("geosynthetiques",), synonymes=("O90",)),
+    _p("permittivite", "Permittivité", "numerique", "s-1", "permittivite", ("geosynthetiques",)),
+    _p("resistance_poinconnement", "Résistance au poinçonnement", "numerique", "kN", "poinconnement", ("geosynthetiques",)),
+    _p("limite_elasticite", "Limite d'élasticité", "numerique", "MPa", "limite_elasticite", ("metaux",), synonymes=("Re",)),
+    _p("teneur_imbrules", "Teneur en imbrûlés", "numerique", "%", "teneur_imbrules", ("materiaux_alternatifs",), ("machefers",)),
+    _p("temps_rupture", "Temps de rupture", "numerique", "s", "temps_rupture", ("bitumineux",), ("emulsions",)),
+    _p("dosage_adjuvant", "Dosage en adjuvant", "numerique", "%", "dosage_adjuvant", ("adjuvants", "betons")),
+    _p("extrait_sec", "Extrait sec", "numerique", "%", "extrait_sec", ("adjuvants", "bitumineux"), ("emulsions", "adjuvants")),
+    _p("ph", "pH", "numerique", "", "ph", ("adjuvants", "materiaux_alternatifs")),
 )
 
 
 def familles() -> tuple[str, ...]:
     return tuple(item["code"] for item in PROPOSITION)
+
+
+def categories() -> tuple[dict, ...]:
+    found = []
+    for family in PROPOSITION:
+        for category in family["categories"]:
+            found.append({"famille": family["code"], **category})
+    return tuple(found)
+
+
+def parametres() -> tuple[dict, ...]:
+    return PARAMETRES

@@ -1,0 +1,418 @@
+"""Chargement et administration du catalogue FTP.
+
+Les insertions de référence ignorent un code déjà présent. Elles ne
+modifient ni le libellé, ni l'unité, ni les résultats déjà figés.
+"""
+from __future__ import annotations
+
+from app.services.ftp_catalogue import CORRESPONDANCES, NOTE, ORIGINE_RECYCLEE, PARAMETRES, PROPOSITION
+from app.services.ftp_document_depot import FtpDocumentError
+
+TYPES = {"numerique", "texte", "classification", "booleen", "intervalle", "serie"}
+
+
+def _execute(connection, sql: str, params=None):
+    if hasattr(connection, "exec_driver_sql"):
+        return connection.exec_driver_sql(sql, params or ())
+    return connection.execute(sql, params or ())
+
+
+def _one(connection, sql: str, params=None):
+    row = _execute(connection, sql, params).fetchone()
+    return None if row is None else row[0]
+
+
+def seed_reference(connection) -> dict:
+    families = 0
+    categories = 0
+    parameters = 0
+    for family in PROPOSITION:
+        inserted = _one(
+            connection,
+            """
+            INSERT INTO referentiel.famille (code, libelle)
+            VALUES (%s, %s)
+            ON CONFLICT (code) DO NOTHING
+            RETURNING id
+            """,
+            (family["code"], family["libelle"]),
+        )
+        family_id = inserted or _one(
+            connection, "SELECT id FROM referentiel.famille WHERE code = %s", (family["code"],)
+        )
+        if inserted:
+            families += 1
+        for category in family["categories"]:
+            created = _one(
+                connection,
+                """
+                INSERT INTO referentiel.categorie (famille_id, code, libelle)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (famille_id, code) DO NOTHING
+                RETURNING id
+                """,
+                (family_id, category["code"], category["libelle"]),
+            )
+            if created:
+                categories += 1
+    for item in PARAMETRES:
+        created = _one(
+            connection,
+            """
+            INSERT INTO referentiel.parametre
+                (code, libelle, grandeur, type_donnee, unite_reference, actif)
+            VALUES (%s, %s, %s, %s, %s, true)
+            ON CONFLICT (code) DO NOTHING
+            RETURNING id
+            """,
+            (item["code"], item["libelle"], item["grandeur"], item["type_donnee"], item["unite"]),
+        )
+        parameter_id = created or _one(
+            connection, "SELECT id FROM referentiel.parametre WHERE code = %s", (item["code"],)
+        )
+        if created:
+            parameters += 1
+        if item["unite"]:
+            _execute(
+                connection,
+                """
+                INSERT INTO referentiel.unite (symbole, grandeur)
+                VALUES (%s, %s)
+                ON CONFLICT (symbole, grandeur) DO NOTHING
+                """,
+                (item["unite"], item["grandeur"]),
+            )
+            unite_id = _one(
+                connection,
+                "SELECT id FROM referentiel.unite WHERE symbole = %s AND grandeur = %s",
+                (item["unite"], item["grandeur"]),
+            )
+            _execute(
+                connection,
+                """
+                INSERT INTO referentiel.parametre_unite (parametre_id, unite_id, est_reference)
+                VALUES (%s, %s, true)
+                ON CONFLICT (parametre_id, unite_id) DO NOTHING
+                """,
+                (parameter_id, unite_id),
+            )
+        for family_code in item["familles"]:
+            family_id = _one(connection, "SELECT id FROM referentiel.famille WHERE code = %s", (family_code,))
+            if family_id is None:
+                continue
+            _execute(
+                connection,
+                """
+                INSERT INTO referentiel.parametre_famille (parametre_id, famille_id)
+                VALUES (%s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (parameter_id, family_id),
+            )
+        for category_code in item["categories"]:
+            category_id = _one(
+                connection,
+                """
+                SELECT c.id
+                FROM referentiel.categorie c
+                JOIN referentiel.famille f ON f.id = c.famille_id
+                WHERE c.code = %s AND f.code = ANY(%s)
+                """,
+                (category_code, list(item["familles"])),
+            )
+            if category_id is None:
+                continue
+            _execute(
+                connection,
+                """
+                INSERT INTO referentiel.parametre_categorie (parametre_id, categorie_id)
+                VALUES (%s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (parameter_id, category_id),
+            )
+        for synonym in item["synonymes"]:
+            _execute(
+                connection,
+                """
+                INSERT INTO referentiel.parametre_synonyme (parametre_id, libelle, methode)
+                VALUES (%s, %s, '')
+                ON CONFLICT (parametre_id, libelle, famille_id, categorie_id, methode) DO NOTHING
+                """,
+                (parameter_id, synonym),
+            )
+    return {"familles": families, "categories": categories, "parametres": parameters, "note": NOTE}
+
+
+def _require(value: str, label: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        raise FtpDocumentError(f"{label} absent.")
+    return text
+
+
+def add_family(connection, code: str, libelle: str) -> dict:
+    code = _require(code, "Code de famille")
+    libelle = _require(libelle, "Libellé de famille")
+    row = _execute(
+        connection,
+        """
+        INSERT INTO referentiel.famille (code, libelle)
+        VALUES (%s, %s)
+        ON CONFLICT (code) DO NOTHING
+        RETURNING id, code, libelle
+        """,
+        (code, libelle),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Cette famille existe déjà.")
+    return {"id": int(row[0]), "code": row[1], "libelle": row[2]}
+
+
+def add_category(connection, famille_code: str, code: str, libelle: str) -> dict:
+    family = _one(connection, "SELECT id FROM referentiel.famille WHERE code = %s", (_require(famille_code, "Famille"),))
+    if family is None:
+        raise FtpDocumentError("Famille introuvable.")
+    row = _execute(
+        connection,
+        """
+        INSERT INTO referentiel.categorie (famille_id, code, libelle)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (famille_id, code) DO NOTHING
+        RETURNING id, code, libelle
+        """,
+        (family, _require(code, "Code de catégorie"), _require(libelle, "Libellé de catégorie")),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Cette catégorie existe déjà.")
+    return {"id": int(row[0]), "code": row[1], "libelle": row[2], "famille_code": famille_code}
+
+
+def add_parameter(connection, payload: dict) -> dict:
+    code = _require(payload.get("code"), "Code de paramètre")
+    libelle = _require(payload.get("libelle"), "Désignation")
+    kind = _require(payload.get("type_donnee") or "numerique", "Type")
+    if kind not in TYPES:
+        raise FtpDocumentError("Type de paramètre inconnu.")
+    row = _execute(
+        connection,
+        """
+        INSERT INTO referentiel.parametre (code, libelle, grandeur, type_donnee, unite_reference, actif)
+        VALUES (%s, %s, %s, %s, %s, true)
+        ON CONFLICT (code) DO NOTHING
+        RETURNING id
+        """,
+        (code, libelle, str(payload.get("grandeur") or ""), kind, str(payload.get("unite") or "")),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Ce paramètre existe déjà.")
+    parameter_id = int(row[0])
+    for family_code in payload.get("familles") or []:
+        link_family(connection, code, family_code)
+    if payload.get("unite"):
+        add_unit(connection, code, str(payload["unite"]), str(payload.get("grandeur") or kind), True)
+    return {"id": parameter_id, "code": code, "libelle": libelle}
+
+
+def link_family(connection, parametre_code: str, famille_code: str) -> None:
+    parameter_id = _one(connection, "SELECT id FROM referentiel.parametre WHERE code = %s", (parametre_code,))
+    family_id = _one(connection, "SELECT id FROM referentiel.famille WHERE code = %s", (famille_code,))
+    if parameter_id is None or family_id is None:
+        raise FtpDocumentError("Paramètre ou famille introuvable.")
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.parametre_famille (parametre_id, famille_id)
+        VALUES (%s, %s)
+        ON CONFLICT DO NOTHING
+        """,
+        (parameter_id, family_id),
+    )
+
+
+def add_synonym(connection, parametre_code: str, libelle: str, famille_code: str = "", categorie_code: str = "", methode: str = "") -> dict:
+    parameter_id = _one(connection, "SELECT id FROM referentiel.parametre WHERE code = %s", (_require(parametre_code, "Paramètre"),))
+    if parameter_id is None:
+        raise FtpDocumentError("Paramètre introuvable.")
+    family_id = None
+    category_id = None
+    if str(famille_code or "").strip():
+        family_id = _one(connection, "SELECT id FROM referentiel.famille WHERE code = %s", (famille_code.strip(),))
+        if family_id is None:
+            raise FtpDocumentError("Famille introuvable.")
+    if str(categorie_code or "").strip():
+        category_id = _one(
+            connection,
+            """
+            SELECT c.id FROM referentiel.categorie c
+            JOIN referentiel.famille f ON f.id = c.famille_id
+            WHERE c.code = %s AND (%s IS NULL OR f.id = %s)
+            """,
+            (categorie_code.strip(), family_id, family_id),
+        )
+        if category_id is None:
+            raise FtpDocumentError("Catégorie introuvable.")
+    text = _require(libelle, "Synonyme")
+    row = _execute(
+        connection,
+        """
+        INSERT INTO referentiel.parametre_synonyme
+            (parametre_id, libelle, famille_id, categorie_id, methode)
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (parametre_id, libelle, famille_id, categorie_id, methode) DO NOTHING
+        RETURNING id
+        """,
+        (parameter_id, text, family_id, category_id, str(methode or "").strip()),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Ce synonyme existe déjà dans ce contexte.")
+    return {"id": int(row[0]), "libelle": text, "parametre_code": parametre_code}
+
+
+def add_unit(connection, parametre_code: str, symbole: str, grandeur: str, reference: bool = False) -> dict:
+    parameter = _execute(
+        connection,
+        "SELECT id, grandeur FROM referentiel.parametre WHERE code = %s",
+        (_require(parametre_code, "Paramètre"),),
+    ).fetchone()
+    if parameter is None:
+        raise FtpDocumentError("Paramètre introuvable.")
+    symbol = _require(symbole, "Unité")
+    declared = str(grandeur or parameter[1] or "").strip()
+    if parameter[1] and declared and declared != parameter[1]:
+        raise FtpDocumentError("Une unité d'une autre grandeur n'est pas acceptée sans conversion validée.")
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.unite (symbole, grandeur)
+        VALUES (%s, %s)
+        ON CONFLICT (symbole, grandeur) DO NOTHING
+        """,
+        (symbol, declared),
+    )
+    unite_id = _one(
+        connection,
+        "SELECT id FROM referentiel.unite WHERE symbole = %s AND grandeur = %s",
+        (symbol, declared),
+    )
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.parametre_unite (parametre_id, unite_id, est_reference)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (parametre_id, unite_id) DO NOTHING
+        """,
+        (int(parameter[0]), unite_id, bool(reference)),
+    )
+    return {"symbole": symbol, "grandeur": declared, "reference": bool(reference)}
+
+
+def deactivate_parameter(connection, parametre_code: str) -> dict:
+    row = _execute(
+        connection,
+        """
+        UPDATE referentiel.parametre
+        SET actif = false
+        WHERE code = %s
+        RETURNING code, libelle
+        """,
+        (_require(parametre_code, "Paramètre"),),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Paramètre introuvable.")
+    return {"code": row[0], "libelle": row[1], "actif": False}
+
+
+def list_catalogue(connection, query: str = "", famille: str = "", actif: str = "") -> dict:
+    rows = _execute(
+        connection,
+        """
+        SELECT p.code, p.libelle, p.type_donnee, p.unite_reference, p.actif, p.grandeur,
+               COALESCE(f.code, ''), COALESCE(f.libelle, ''),
+               COALESCE(c.code, ''), COALESCE(c.libelle, ''),
+               COALESCE(s.libelle, ''), COALESCE(sf.code, ''), COALESCE(s.methode, ''),
+               COALESCE(u.symbole, '')
+        FROM referentiel.parametre p
+        LEFT JOIN referentiel.parametre_famille lien ON lien.parametre_id = p.id
+        LEFT JOIN referentiel.famille f ON f.id = lien.famille_id
+        LEFT JOIN referentiel.parametre_categorie pc ON pc.parametre_id = p.id
+        LEFT JOIN referentiel.categorie c ON c.id = pc.categorie_id
+        LEFT JOIN referentiel.parametre_synonyme s ON s.parametre_id = p.id
+        LEFT JOIN referentiel.famille sf ON sf.id = s.famille_id
+        LEFT JOIN referentiel.parametre_unite pu ON pu.parametre_id = p.id
+        LEFT JOIN referentiel.unite u ON u.id = pu.unite_id
+        ORDER BY p.libelle, p.code, f.code, s.libelle
+        """,
+    ).fetchall()
+    grouped: dict[str, dict] = {}
+    for row in rows:
+        item = grouped.setdefault(row[0], {
+            "code": row[0],
+            "libelle": row[1],
+            "type_donnee": row[2],
+            "unite": row[3],
+            "actif": bool(row[4]),
+            "grandeur": row[5],
+            "familles": [],
+            "categories": [],
+            "synonymes": [],
+            "unites": [],
+        })
+        if row[6] and not any(entry["code"] == row[6] for entry in item["familles"]):
+            item["familles"].append({"code": row[6], "libelle": row[7]})
+        if row[8] and not any(entry["code"] == row[8] for entry in item["categories"]):
+            item["categories"].append({"code": row[8], "libelle": row[9]})
+        if row[10] and not any(entry["libelle"] == row[10] and entry["famille"] == row[11] for entry in item["synonymes"]):
+            item["synonymes"].append({"libelle": row[10], "famille": row[11], "methode": row[12]})
+        if row[13] and row[13] not in item["unites"]:
+            item["unites"].append(row[13])
+    needle = query.strip().casefold()
+    items = []
+    for item in grouped.values():
+        if actif == "actifs" and not item["actif"]:
+            continue
+        if actif == "inactifs" and item["actif"]:
+            continue
+        if famille and not any(entry["code"] == famille for entry in item["familles"]):
+            continue
+        if needle and needle not in f"{item['code']} {item['libelle']}".casefold() and not any(
+            needle in synonym["libelle"].casefold() for synonym in item["synonymes"]
+        ):
+            continue
+        items.append(item)
+    family_rows = _execute(
+        connection,
+        """
+        SELECT f.code, f.libelle, c.code, c.libelle
+        FROM referentiel.famille f
+        LEFT JOIN referentiel.categorie c ON c.famille_id = f.id
+        ORDER BY f.libelle, c.libelle
+        """,
+    ).fetchall()
+    families: dict[str, dict] = {}
+    for code, libelle, category_code, category_label in family_rows:
+        family = families.setdefault(code, {"code": code, "libelle": libelle, "categories": []})
+        if category_code:
+            family["categories"].append({"code": category_code, "libelle": category_label})
+    return {
+        "note": NOTE,
+        "origine_recyclee": ORIGINE_RECYCLEE,
+        "correspondances": list(CORRESPONDANCES),
+        "familles": list(families.values()),
+        "parametres": items,
+    }
+
+
+def proposals_for(label: str) -> list[dict]:
+    text = str(label or "").strip().casefold()
+    if not text:
+        return []
+    found = []
+    for item in PARAMETRES:
+        names = {item["libelle"].casefold(), item["code"].casefold(), *(synonym.casefold() for synonym in item["synonymes"])}
+        if text in names:
+            found.append({"code": item["code"], "libelle": item["libelle"], "statut": "propose"})
+    for item in CORRESPONDANCES:
+        if text == item["extrait"]:
+            found.append({"famille": item["famille"], "categorie": item["categorie"], "statut": "propose"})
+    return found
