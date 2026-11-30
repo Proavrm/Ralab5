@@ -330,6 +330,7 @@ export const authApi = {
   clearPresence: (actorToken) => request('DELETE', '/auth/presence', null, presenceHeaders(actorToken)),
   signaturePin: () => api.get('/auth/signature-pin'),
   saveSignaturePin: (body) => api.post('/auth/signature-pin', body),
+  operatorDirectory: () => api.get('/auth/annuaire-operateurs'),
 }
 
 // ── Affaires ──────────────────────────────────────────────────────────────────

@@ -140,6 +140,7 @@ class FeuillePreparationPayload(BaseModel):
     ftp_stored_path: str = ''
     criteres: Optional[dict[str, Any]] = None
     techniciens_prevus: list[Any] = Field(default_factory=list)
+    techniciens_prevus_identites: Optional[list[Any]] = None
     operateur_identites: Optional[list[Any]] = None
     motif: str = ''
 

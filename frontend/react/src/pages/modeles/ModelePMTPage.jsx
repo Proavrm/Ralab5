@@ -2,13 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
-import { adminApi, qualiteApi } from '@/services/api'
+import { qualiteApi } from '@/services/api'
 import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
 import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
 import { getPmtValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
-import PersonMultiSelect from '@/components/ui/PersonMultiSelect'
+import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
 import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
@@ -18,7 +18,7 @@ import { feuillesTerrainApi } from '../../services/api'
 import {
   competenceLines,
   evaluationContext,
-  operatorIdentities,
+  combineOperatorEntries,
   submissionWarnings,
 } from '@/lib/equipmentSelection'
 import { createDefaultPmtDraft } from '../../lib/pmt/draft'
@@ -222,12 +222,6 @@ export default function ModelePMTPage() {
   const params = useParams()
   const [searchParams] = useSearchParams()
   const feuilleUid = String(params.uid || '').trim()
-  const { data: users = [] } = useQuery({
-    queryKey: ['admin-users', 'pmt-operateurs'],
-    queryFn: () => adminApi.users.list(),
-    enabled: Boolean(feuilleUid),
-    retry: false,
-  })
   const [result, setResult] = useState(null)
   const [selectedEssaiRef, setSelectedEssaiRef] = useState('')
   const [selectedEssaiId, setSelectedEssaiId] = useState('')
@@ -593,14 +587,11 @@ export default function ModelePMTPage() {
     (draft?.points_rows || []).some((row) => String(row?.volume_specifique_mm3 ?? '').trim() !== '')
   )
   const measureColumnCount = 6 + diameterColumns + (showMeanColumn ? 1 : 0) + (showSpecificVolume ? 1 : 0)
-  const operatorOptions = (Array.isArray(users) ? users : [])
-    .filter((user) => user?.is_active !== false)
-    .map((user) => user.display_name || user.email)
-    .filter(Boolean)
   const operatorNames = Array.isArray(draft?.meta?.operateurs) && draft.meta.operateurs.length
     ? draft.meta.operateurs.map((item) => String(item || '').trim()).filter(Boolean)
     : String(draft?.meta?.operateur || sheetRecord?.operateur || '').split(',').map((item) => item.trim()).filter(Boolean)
-  const operatorIdentityRows = operatorIdentities(operatorNames, users, draft?.meta?.operateur_identites)
+  const operatorIdentityRows = combineOperatorEntries(operatorNames, draft?.meta?.operateur_identites)
+    .map((item) => ({ ...item, display_name: item.label }))
   const plan = Array.isArray(draft?.preparation?.surfaces) ? draft.preparation.surfaces[0] : null
   const constatTargets = pmtConstatTargets(draft)
   const dateEssaiStockee = String(draft?.meta?.date_essai || '')
@@ -712,18 +703,21 @@ export default function ModelePMTPage() {
                 />
               </FieldBox>
               <FieldBox plain label="Opérateurs" hint={proposedHint(draft?.meta, 'operateur')}>
-                <PersonMultiSelect
-                  options={operatorOptions}
-                  value={operatorNames}
+                <OperatorRoster
+                  names={operatorNames}
+                  identities={draft?.meta?.operateur_identites}
                   disabled={isModelLocked}
-                  onChange={(names) => {
+                  plannedNames={String(draft?.preparation?.technicien_prevu || '')}
+                  signedNames={(draft?.document_signatures?.applicable?.realisation || []).map((item) => item.signature_display_name || item.email).filter(Boolean).join(', ')}
+                  onChange={(identities) => {
+                    const labels = identities.map((item) => item.display_name).filter(Boolean)
                     setDraft((prev) => normalizePmtRuntimeValues({
                       ...prev,
                       meta: {
                         ...(prev?.meta || {}),
-                        operateurs: names,
-                        operateur: names.join(', '),
-                        operateur_identites: operatorIdentities(names, users, prev?.meta?.operateur_identites),
+                        operateurs: labels,
+                        operateur: labels.join(', '),
+                        operateur_identites: identities,
                         valeurs_heritees: (Array.isArray(prev?.meta?.valeurs_heritees) ? prev.meta.valeurs_heritees : []).filter((item) => item !== 'operateur'),
                       },
                     }))

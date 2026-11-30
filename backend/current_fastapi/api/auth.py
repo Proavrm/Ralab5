@@ -1053,3 +1053,31 @@ def write_signature_pin(body: SignaturePinBody, request: Request, current=Depend
         auth_mode=auth_mode,
         proxy_identity=proxy_identity,
     )
+
+
+@router.get("/annuaire-operateurs", summary="Annuaire des opérateurs du périmètre")
+def operator_directory(current=Depends(get_current_user)):
+    from app.services.document_signatures import signer_in_scope
+
+    email = str(current.get("sub") or "").strip().lower()
+    actor = _sec_repo.get_user_by_email(email)
+    if actor is None or int(actor["is_active"]) != 1:
+        raise HTTPException(status_code=401, detail="Session sans identité officielle.")
+    resolved = authorizations_for_user(current)
+    people = []
+    for user in _sec_repo.list_active_users():
+        if not int(user["is_active"] or 0):
+            continue
+        if not signer_in_scope(
+            str(resolved.get("scope_code") or ""),
+            str(actor["service_code"] or ""),
+            str(user["service_code"] or ""),
+            full_control=bool(resolved.get("full_control")),
+        ):
+            continue
+        people.append({
+            "email": str(user["email"] or "").strip().lower(),
+            "display_name": str(user["display_name"] or "").strip(),
+            "service_code": str(user["service_code"] or "").strip(),
+        })
+    return {"operateurs": people}

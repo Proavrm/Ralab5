@@ -50,6 +50,7 @@ export function commonFormFromPayload(payload = {}, record = {}) {
     quantity_locked: zones.length > 1,
     techniciens_prevus: people,
     technicien_prevu: people.join(', '),
+    techniciens_prevus_identites: Array.isArray(preparation.techniciens_prevus_identites) ? preparation.techniciens_prevus_identites : [],
     equipement_prevu: preparation.equipement_prevu || null,
     instructions: String(preparation.instructions || ''),
   }
@@ -65,6 +66,7 @@ export function commonPreparationPayload(form = {}) {
     nb_points_prevus: form.nb_points_prevus || '',
     techniciens_prevus: plannedPeople(form),
     technicien_prevu: plannedPeople(form).join(', '),
+    techniciens_prevus_identites: Array.isArray(form.techniciens_prevus_identites) ? form.techniciens_prevus_identites : [],
     equipement_prevu: form.equipement_prevu || null,
     instructions: form.instructions || '',
   }

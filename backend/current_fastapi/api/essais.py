@@ -150,6 +150,7 @@ class EssaiPreparationPayload(BaseModel):
     nb_points_prevus: str = ""
     technicien_prevu: str = ""
     techniciens_prevus: list = Field(default_factory=list)
+    techniciens_prevus_identites: Optional[list] = None
     equipement_prevu: Optional[dict] = None
     instructions: str = ""
     motif: str = ""

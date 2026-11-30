@@ -213,7 +213,13 @@ def _operator_identities(value: object) -> list[dict]:
         email = _text(item.get("email")).lower()
         if not name and not email:
             continue
-        kept.append({"email": email, "display_name": name})
+        kept_item = {"email": email, "display_name": name}
+        source = _text(item.get("source")).lower()
+        if source in {"officiel", "externe", "historique"}:
+            kept_item["source"] = source
+            if source == "externe":
+                kept_item["email"] = ""
+        kept.append(kept_item)
     return kept
 
 
@@ -429,6 +435,7 @@ def build_pmt_sheet_payload(intervention: dict | None, creation: dict | None) ->
         "heure_fin": heure_fin,
         "nb_points_prevus": str(count) if count else "",
         "instructions": _text(form.get("instructions")),
+        "techniciens_prevus_identites": _operator_identities(form.get("techniciens_prevus_identites")),
         "surfaces": [surface],
         "nature_donnees": "prevues",
         "evaluation": "reportee_pmt05",
@@ -839,6 +846,8 @@ def apply_pmt_preparation_edit(existing: dict | None, form: dict | None, *, shee
         "surfaces": surfaces,
         "nature_donnees": preparation.get("nature_donnees") or "prevues",
     })
+    if submitted.get("techniciens_prevus_identites") is not None:
+        preparation["techniciens_prevus_identites"] = _operator_identities(submitted.get("techniciens_prevus_identites"))
     payload["preparation"] = preparation
     payload["meta"] = _meta_from_pmt_form(submitted, people, payload.get("meta") if isinstance(payload.get("meta"), dict) else {})
     if isinstance(payload.get("points_rows"), list):
@@ -935,6 +944,8 @@ def apply_common_preparation_edit(existing: dict | None, form: dict | None) -> t
         "equipement_prevu": _normalize_equipment(submitted.get("equipement_prevu")),
         "instructions": _text(submitted.get("instructions")),
     })
+    if submitted.get("techniciens_prevus_identites") is not None:
+        preparation["techniciens_prevus_identites"] = _operator_identities(submitted.get("techniciens_prevus_identites"))
     if len(zones) > 1:
         preparation["zones"] = zones
     elif len(zones) == 1:

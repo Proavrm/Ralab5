@@ -20,24 +20,69 @@ function cleanList(values) {
   return result
 }
 
+function asEntry(item) {
+  if (!item || typeof item !== 'object') {
+    const label = String(item || '').trim()
+    if (!label) return null
+    return { key: `historique:${fold(label)}`, label, email: '', source: 'historique', hint: '' }
+  }
+  const label = String(item.label || item.display_name || '').trim()
+  const email = String(item.email || '').trim().toLowerCase()
+  const source = ['officiel', 'externe', 'historique'].includes(item.source)
+    ? item.source
+    : (email ? 'officiel' : 'historique')
+  const key = String(item.key || (source === 'officiel' && email ? `officiel:${email}` : `${source}:${fold(label)}`))
+  if (!label && !email) return null
+  return {
+    key,
+    label: label || email,
+    email: source === 'externe' ? '' : email,
+    source,
+    hint: String(item.hint || '').trim(),
+  }
+}
+
+function cleanEntries(values) {
+  const seen = new Set()
+  const result = []
+  ;(Array.isArray(values) ? values : []).forEach((item) => {
+    const entry = asEntry(item)
+    if (!entry || seen.has(entry.key)) return
+    seen.add(entry.key)
+    result.push(entry)
+  })
+  return result
+}
+
 export default function PersonMultiSelect({
   options = [],
   value = [],
   onChange,
   disabled = false,
   addLabel = '+ Ajouter',
+  allowExternal = false,
 }) {
+  const entryMode = allowExternal || options.some((item) => item && typeof item === 'object') || value.some((item) => item && typeof item === 'object')
   const rootRef = useRef(null)
   const searchRef = useRef(null)
   const listId = useId()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const selected = useMemo(() => cleanList(value), [value])
+  const selected = useMemo(
+    () => (entryMode ? cleanEntries(value) : cleanList(value)),
+    [entryMode, value],
+  )
   const available = useMemo(() => {
-    const chosen = new Set(selected.map(fold))
     const needle = fold(query)
-    return cleanList(options).filter((label) => !chosen.has(fold(label)) && (!needle || fold(label).includes(needle)))
-  }, [options, query, selected])
+    if (!entryMode) {
+      const chosen = new Set(selected.map(fold))
+      return cleanList(options).filter((label) => !chosen.has(fold(label)) && (!needle || fold(label).includes(needle)))
+    }
+    const chosen = new Set(selected.map((item) => item.key))
+    return cleanEntries(options).filter((item) => !chosen.has(item.key) && (!needle || fold(`${item.label} ${item.hint} ${item.email}`).includes(needle)))
+  }, [entryMode, options, query, selected])
+  const externalLabel = String(query || '').trim()
+  const showExternal = entryMode && allowExternal && externalLabel && !selected.some((item) => fold(item.label) === fold(externalLabel) && item.source === 'externe')
 
   useEffect(() => {
     if (!open) return undefined
@@ -60,31 +105,39 @@ export default function PersonMultiSelect({
   }, [open])
 
   function commit(next) {
-    onChange?.(cleanList(next))
+    onChange?.(entryMode ? cleanEntries(next) : cleanList(next))
   }
 
-  function add(label) {
-    commit([...selected, label])
+  function add(entry) {
+    commit([...selected, entry])
     setQuery('')
     setOpen(false)
   }
 
-  function remove(label) {
-    commit(selected.filter((item) => fold(item) !== fold(label)))
+  function remove(entry) {
+    if (entryMode) commit(selected.filter((item) => item.key !== entry.key))
+    else commit(selected.filter((item) => fold(item) !== fold(entry)))
+  }
+
+  function chipLabel(entry) {
+    if (!entryMode) return entry
+    if (entry.source === 'externe') return `${entry.label} · externe`
+    if (entry.source === 'historique') return `${entry.label} · texte historique`
+    return entry.label
   }
 
   return (
     <div ref={rootRef} className="relative">
       <div className={`flex min-h-10 flex-wrap items-center gap-1 rounded border border-border bg-bg px-2 py-1 ${disabled ? 'opacity-70' : ''}`}>
-        {selected.map((label) => (
-          <span key={label} className="inline-flex max-w-full items-center gap-1 rounded bg-[#eef3f8] px-2 py-1 text-[13px] text-[#1d4e89]">
-            <span className="truncate">{label}</span>
+        {selected.map((entry) => (
+          <span key={entryMode ? entry.key : entry} className="inline-flex max-w-full items-center gap-1 rounded bg-[#eef3f8] px-2 py-1 text-[13px] text-[#1d4e89]">
+            <span className="truncate">{chipLabel(entry)}</span>
             {disabled ? null : (
               <button
                 type="button"
                 className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[15px] leading-none text-[#1d4e89]"
-                aria-label={`Retirer ${label}`}
-                onClick={() => remove(label)}
+                aria-label={`Retirer ${entryMode ? entry.label : entry}`}
+                onClick={() => remove(entry)}
               >
                 ×
               </button>
@@ -118,7 +171,7 @@ export default function PersonMultiSelect({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && available.length === 1) {
+              if (event.key === 'Enter' && available.length === 1 && !showExternal) {
                 event.preventDefault()
                 add(available[0])
               }
@@ -127,18 +180,32 @@ export default function PersonMultiSelect({
             className="w-full border-b border-border px-3 py-3 text-sm outline-none"
           />
           <ul className="max-h-60 overflow-auto">
-            {available.map((label) => (
-              <li key={label}>
+            {available.map((entry) => (
+              <li key={entryMode ? entry.key : entry}>
                 <button
                   type="button"
                   className="w-full px-3 py-3 text-left text-sm text-text hover:bg-slate-50"
-                  onClick={() => add(label)}
+                  onClick={() => add(entry)}
                 >
-                  {label}
+                  <span className="block">{entryMode ? entry.label : entry}</span>
+                  {entryMode && (entry.hint || entry.email) ? (
+                    <span className="block text-[11px] text-text-muted">{[entry.hint, entry.email].filter(Boolean).join(' · ')}</span>
+                  ) : null}
                 </button>
               </li>
             ))}
-            {available.length ? null : (
+            {showExternal ? (
+              <li>
+                <button
+                  type="button"
+                  className="w-full px-3 py-3 text-left text-sm text-text hover:bg-slate-50"
+                  onClick={() => add({ key: `externe:${fold(externalLabel)}`, label: externalLabel, email: '', source: 'externe' })}
+                >
+                  Ajouter « {externalLabel} » comme intervenant externe
+                </button>
+              </li>
+            ) : null}
+            {available.length || showExternal ? null : (
               <li className="px-3 py-3 text-sm text-text-muted">Aucun résultat</li>
             )}
           </ul>

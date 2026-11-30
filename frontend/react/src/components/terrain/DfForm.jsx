@@ -1,4 +1,5 @@
 import Input from '@/components/ui/Input'
+import OperatorRoster from '@/components/terrain/OperatorRoster'
 import { Card, FG } from '@/components/essais/essaiFormUi'
 import {
   DF_OUVRAGE_OPTIONS,
@@ -50,7 +51,16 @@ export default function DfForm({ res = {}, onChange, readOnly = false, norme = '
         <p className="mb-3 text-[12px] text-text-muted">Norme {norme} — déflexions Gauche / Axe / Droite en 1/100 mm.</p>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           <FG label="Opérateur">
-            <Input value={computed.operateur} disabled={readOnly} onChange={(event) => setField('operateur', event.target.value)} />
+            <OperatorRoster
+              names={String(computed.operateur || '').split(',')}
+              identities={computed.operateur_identites}
+              disabled={readOnly}
+              onChange={(identities) => emit({
+                ...computed,
+                operateur: identities.map((item) => item.display_name).filter(Boolean).join(', '),
+                operateur_identites: identities,
+              })}
+            />
           </FG>
           <FG label="Date essai">
             <Input type="date" value={computed.date_essai} disabled={readOnly} onChange={(event) => setField('date_essai', event.target.value)} />

@@ -67,21 +67,72 @@ export function applyEquipmentSelection(draft, stored) {
   }
 }
 
-export function operatorIdentities(names, users, previous = []) {
+function foldName(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+}
+
+export function operatorIdentities(names, _users, previous = []) {
   const prior = new Map()
   ;(Array.isArray(previous) ? previous : []).forEach((item) => {
-    if (item?.email && item.display_name && !prior.has(item.display_name)) prior.set(item.display_name, item)
+    const label = String(item?.display_name || '').trim()
+    if (label && !prior.has(label)) prior.set(label, item)
   })
   return (Array.isArray(names) ? names : []).map((name) => {
     const label = String(name || '').trim()
     const kept = prior.get(label)
-    if (kept) return { email: String(kept.email).trim().toLowerCase(), display_name: kept.display_name }
-    const exact = (Array.isArray(users) ? users : []).filter((user) => (user?.display_name || user?.email) === label)
-    if (exact.length === 1 && exact[0].email) {
-      return { email: String(exact[0].email).trim().toLowerCase(), display_name: exact[0].display_name || label }
+    const email = String(kept?.email || '').trim().toLowerCase()
+    const source = ['officiel', 'externe', 'historique'].includes(kept?.source)
+      ? kept.source
+      : (email ? 'officiel' : 'historique')
+    if (source === 'externe' || source === 'historique') {
+      return { email: '', display_name: label, source }
     }
-    return { email: '', display_name: label }
+    return { email, display_name: kept?.display_name || label, source: 'officiel' }
   }).filter((item) => item.display_name || item.email)
+}
+
+export function combineOperatorEntries(names, identities = []) {
+  const entries = []
+  const seen = new Set()
+  ;(Array.isArray(identities) ? identities : []).forEach((item) => {
+    const label = String(item?.display_name || item?.label || '').trim()
+    const email = String(item?.email || '').trim().toLowerCase()
+    const source = ['officiel', 'externe', 'historique'].includes(item?.source)
+      ? item.source
+      : (email ? 'officiel' : 'historique')
+    if (!label && !email) return
+    const key = source === 'officiel' && email ? `officiel:${email}` : `${source}:${foldName(label)}`
+    if (seen.has(key)) return
+    seen.add(key)
+    entries.push({
+      key,
+      label: label || email,
+      email: source === 'externe' ? '' : email,
+      source,
+      hint: String(item?.hint || '').trim(),
+    })
+  })
+  ;(Array.isArray(names) ? names : []).forEach((name) => {
+    const label = String(name || '').trim()
+    if (!label) return
+    if (entries.some((item) => foldName(item.label) === foldName(label))) return
+    const key = `historique:${foldName(label)}`
+    if (seen.has(key)) return
+    seen.add(key)
+    entries.push({ key, label, email: '', source: 'historique', hint: '' })
+  })
+  return entries
+}
+
+export function identitiesFromEntries(entries) {
+  return (Array.isArray(entries) ? entries : []).map((entry) => ({
+    email: entry?.source === 'externe' ? '' : String(entry?.email || '').trim().toLowerCase(),
+    display_name: String(entry?.label || entry?.display_name || '').trim(),
+    source: ['officiel', 'externe', 'historique'].includes(entry?.source) ? entry.source : 'historique',
+  })).filter((item) => item.display_name || item.email)
 }
 
 const NATURE_LABEL = {

@@ -2,11 +2,11 @@ import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
-import PersonMultiSelect from '@/components/ui/PersonMultiSelect'
 import { TrialEquipmentSelect } from '@/components/essais/TrialEquipmentSelect'
 import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
-import { adminApi, affairesApi, plansImplantationApi, qualiteApi } from '@/services/api'
-import { competenceLines, evaluationContext, operatorIdentities } from '@/lib/equipmentSelection'
+import OperatorRoster from '@/components/terrain/OperatorRoster'
+import { affairesApi, plansImplantationApi, qualiteApi } from '@/services/api'
+import { competenceLines, evaluationContext } from '@/lib/equipmentSelection'
 import { TERRAIN_FABRICATION_SITE_SELECT_OPTIONS, renderTerrainSelectOptionExtras } from '@/lib/terrainEssaiSelectOptions'
 import { PLANS_TYPE } from '@/lib/documentDropCatalog'
 import { hasPositionCode, togglePositionCode } from '@/lib/positionCodes'
@@ -99,16 +99,9 @@ export default function FeuilleCreationModal({
     },
     enabled: open && technical && Boolean(affaire),
   })
-  const { data: users = [] } = useQuery({
-    queryKey: ['admin-users', 'feuille-creation'],
-    queryFn: () => adminApi.users.list(),
-    enabled: open,
-    retry: false,
-  })
   const technicalSheet = String(code).toUpperCase() === 'PMT'
   const evaluation = evaluationContext({ dateEssai: form?.date_essai, datePrevue: form?.date_prevue })
-  const plannedNames = Array.isArray(form?.techniciens_prevus) ? form.techniciens_prevus : []
-  const identityRows = operatorIdentities(plannedNames, Array.isArray(users) ? users : [], form?.operateur_identites)
+  const identityRows = Array.isArray(form?.techniciens_prevus_identites) ? form.techniciens_prevus_identites : []
   const competenceEmails = identityRows.map((item) => item.email).filter(Boolean)
   const { data: competence } = useQuery({
     queryKey: ['competency-situation', 'PMT', evaluation.onDate, evaluation.evaluationScope, competenceEmails.join('|'), 'modal'],
@@ -122,7 +115,6 @@ export default function FeuilleCreationModal({
   })
   if (!open || !form) return null
 
-  const people = (Array.isArray(users) ? users : []).filter((user) => user?.is_active !== false)
   const methodCode = String(code || '').trim().toUpperCase()
   const equipmentRole = equipmentRoleForMethod(methodCode)
   const count = Number.parseInt(form.nb_points_prevus, 10)
@@ -255,13 +247,14 @@ export default function FeuilleCreationModal({
                 />
               </Field>
               <Field label="Techniciens prévus">
-                <PersonMultiSelect
-                  options={people.map((user) => user.display_name || user.email)}
-                  value={Array.isArray(form.techniciens_prevus) ? form.techniciens_prevus : []}
-                  onChange={(names) => patch({
-                    techniciens_prevus: names,
-                    technicien_prevu: names.join(', '),
-                    ...(technical ? { operateur_identites: operatorIdentities(names, people, form.operateur_identites) } : {}),
+                <OperatorRoster
+                  names={Array.isArray(form.techniciens_prevus) ? form.techniciens_prevus : []}
+                  identities={form.techniciens_prevus_identites}
+                  disabled={locked}
+                  onChange={(identities) => patch({
+                    techniciens_prevus: identities.map((item) => item.display_name).filter(Boolean),
+                    technicien_prevu: identities.map((item) => item.display_name).filter(Boolean).join(', '),
+                    techniciens_prevus_identites: identities,
                   })}
                 />
                 {technical ? <OperatorCompetenceNote lines={competenceLines(competence, identityRows)} /> : null}
