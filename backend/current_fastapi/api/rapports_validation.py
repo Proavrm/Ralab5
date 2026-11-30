@@ -14,7 +14,7 @@ from app.core.database import get_db_path
 from app.services.dossier_emails_service import collect_dossier_emails
 from app.services.essai_codes_catalog import LABO_ESSAI_TYPES, TERRAIN_ESSAI_TEMPLATES
 from app.repositories.security_repository import SecurityRepository
-from app.services.document_signature_flow import designate_redacteur, sign_document
+from app.services.document_signature_flow import designate_redacteur, record_preview_circuit, sign_document
 from app.services.essai_lifecycle import (
     KIND_ESSAI,
     KIND_FEUILLE,
@@ -944,6 +944,33 @@ def _actor(current: dict[str, Any], body_user: str = "") -> tuple[str, str]:
     return email, label
 
 
+def _preview_actor(current: dict[str, Any]) -> str:
+    return _clean(current.get("preview_actor")).lower()
+
+
+def _preview_circuit_response(report_id: str, current: dict[str, Any], action: str, requested_status: str = "") -> dict[str, Any] | None:
+    actor = _preview_actor(current)
+    if not actor:
+        return None
+    parsed = parse_subject_ref(_clean(report_id))
+    message = "Acte de test enregistré. Le circuit officiel et les signatures officielles restent inchangés."
+    if not parsed:
+        return {"ok": True, "preview": True, "persisted": False, "report_id": _clean(report_id), "message": message}
+    kind, subject_id = parsed
+    with _conn() as conn:
+        result = record_preview_circuit(
+            conn,
+            kind,
+            subject_id,
+            session_email=_clean(current.get("sub")),
+            preview_actor=actor,
+            action=action,
+            requested_status=requested_status,
+        )
+    result.update({"report_id": _clean(report_id)})
+    return result
+
+
 def _require_subject(report_id: str) -> tuple[str, int]:
     parsed = parse_subject_ref(report_id)
     if not parsed:
@@ -953,6 +980,9 @@ def _require_subject(report_id: str) -> tuple[str, int]:
 
 @router.post("/{report_id}/status")
 def update_report_status(report_id: str, body: UpdateStatusBody, current=Depends(get_current_user)):
+    preview = _preview_circuit_response(report_id, current, _clean(body.action) or "status", _clean(body.status))
+    if preview:
+        return preview
     raw_id = _clean(report_id)
     next_status = _clean(body.status)
     email, label = _actor(current, _clean(body.user))
@@ -1007,6 +1037,9 @@ class CommentBody(BaseModel):
 
 @router.post("/{report_id}/validate")
 def validate_report(report_id: str, body: CommentBody, current=Depends(get_current_user)):
+    preview = _preview_circuit_response(report_id, current, "validate", "Validé technique")
+    if preview:
+        return preview
     kind, subject_id = _require_subject(report_id)
     email, label = _actor(current, _clean(body.user))
     resolved = authorizations_for_user(current)
@@ -1021,6 +1054,9 @@ def validate_report(report_id: str, body: CommentBody, current=Depends(get_curre
 
 @router.post("/{report_id}/unlock")
 def unlock_report(report_id: str, body: UnlockBody, current=Depends(get_current_user)):
+    preview = _preview_circuit_response(report_id, current, "unlock")
+    if preview:
+        return preview
     kind, subject_id = _require_subject(report_id)
     email, label = _actor(current, _clean(body.user))
     resolved = authorizations_for_user(current)
@@ -1041,6 +1077,9 @@ def unlock_report(report_id: str, body: UnlockBody, current=Depends(get_current_
 
 @router.post("/{report_id}/issue")
 def issue_report(report_id: str, body: CommentBody, current=Depends(get_current_user)):
+    preview = _preview_circuit_response(report_id, current, "issue", "Émis")
+    if preview:
+        return preview
     kind, subject_id = _require_subject(report_id)
     email, label = _actor(current, _clean(body.user))
     resolved = authorizations_for_user(current)
@@ -1117,8 +1156,14 @@ def sign_report(report_id: str, body: SignatureBody, current=Depends(get_current
             full_control=bool(resolved.get("full_control")),
             pin=body.pin,
             resolved=resolved,
+            preview_actor=_preview_actor(current),
         )
-    result.update({"ok": True, "persisted": True, "report_id": _clean(report_id)})
+    result.update({
+        "ok": True,
+        "persisted": not bool(result.get("preview")),
+        "preview": bool(result.get("preview")),
+        "report_id": _clean(report_id),
+    })
     return result
 
 

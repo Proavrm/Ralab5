@@ -224,7 +224,7 @@ def _require_active_presence_user(email: str) -> None:
         raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
 
 
-def _create_token(email: str, role_code: str, permissions: list[str]) -> str:
+def _create_token(email: str, role_code: str, permissions: list[str], preview_actor: str | None = None) -> str:
     payload = {
         "sub":         email,
         "role":        role_code,
@@ -232,6 +232,9 @@ def _create_token(email: str, role_code: str, permissions: list[str]) -> str:
         "iat":         datetime.now(timezone.utc),
         "exp":         datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRE_HOURS),
     }
+    actor = str(preview_actor or "").strip().lower()
+    if actor and actor != str(email or "").strip().lower():
+        payload["preview_actor"] = actor
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
@@ -896,7 +899,26 @@ def preview_session(body: PreviewSessionRequest, current=Depends(get_current_use
     if user is None or int(user["is_active"]) != 1:
         raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
 
-    return _login_response(user)
+    role_code, permissions = _session_role_and_permissions(user)
+    token = _create_token(
+        user["email"],
+        role_code,
+        permissions,
+        preview_actor=str(current.get("sub") or ""),
+    )
+    return LoginResponse(
+        token=token,
+        expires_in=JWT_EXPIRE_HOURS * 3600,
+        user=UserSchema(
+            email=user["email"],
+            display_name=user["display_name"],
+            role_code=role_code,
+            service_code=user["service_code"],
+            employment_level_code=user["employment_level_code"],
+            employment_level_label=user["employment_level_label"],
+            permissions=permissions,
+        ),
+    )
 
 
 @router.get("/authorizations", summary="Autorisations effectives de l'utilisateur connecté")
@@ -1011,14 +1033,15 @@ def read_signature_pin_status(current=Depends(get_current_user)):
     from app.services.document_signature_flow import pin_status
 
     email = str(current.get("sub") or "").strip().lower()
-    return pin_status(email)
+    return pin_status(email, preview_actor=str(current.get("preview_actor") or ""))
 
 
 @router.post("/signature-pin")
-def write_signature_pin(body: SignaturePinBody, current=Depends(get_current_user)):
+def write_signature_pin(body: SignaturePinBody, request: Request, current=Depends(get_current_user)):
     from app.services.document_signature_flow import configure_signature_pin
 
     email = str(current.get("sub") or "").strip().lower()
+    auth_mode, proxy_identity = _resolve_request_auth_context(request)
     return configure_signature_pin(
         email=email,
         identity_email=body.identity_email,
@@ -1026,4 +1049,7 @@ def write_signature_pin(body: SignaturePinBody, current=Depends(get_current_user
         confirmation=body.pin_confirmation,
         current_pin=body.current_pin or "",
         reset=bool(body.reset),
+        preview_actor=str(current.get("preview_actor") or ""),
+        auth_mode=auth_mode,
+        proxy_identity=proxy_identity,
     )
