@@ -11,6 +11,7 @@ from app.services.implantation_ddl_links import (
     REPERE,
     TRACE,
 )
+from app.services.implantation_ddl_points import POINT_STATEMENTS
 from app.services.implantation_ddl_suite import (
     CALIBRATION,
     CALIBRATION_CONTROL,
@@ -42,6 +43,7 @@ IMPLANTATION_STATEMENTS = (
     CALIBRATION_FUNCTION,
     "DROP TRIGGER IF EXISTS revision_calibration_meme_referentiel ON implantation.revision_calibration",
     CALIBRATION_TRIGGER,
+    *POINT_STATEMENTS,
 )
 
 

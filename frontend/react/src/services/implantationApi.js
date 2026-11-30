@@ -69,3 +69,39 @@ export function saveAssemblageAs(assemblageId, document) {
 export function renameAssemblage(assemblageId, body) {
   return call('PATCH', `/implantation/assemblages/${assemblageId}`, body)
 }
+
+export function openPublishedRevision(revisionId) {
+  return call('GET', `/implantation/revisions/${revisionId}`)
+}
+
+export function listPoints(assemblageId) {
+  return call('GET', `/implantation/assemblages/${assemblageId}/points`)
+}
+
+export function createPoint(assemblageId, point) {
+  return call('POST', `/implantation/assemblages/${assemblageId}/points`, point)
+}
+
+export function updatePoint(pointId, point) {
+  return call('PATCH', `/implantation/points/${pointId}`, point)
+}
+
+export function deletePoint(pointId) {
+  return call('DELETE', `/implantation/points/${pointId}`)
+}
+
+export function associatePoint(pointId, body) {
+  return call('POST', `/implantation/points/${pointId}/association`, body)
+}
+
+export function pmtImplantationContext(feuilleId) {
+  return call('GET', `/implantation/pmt/feuilles/${feuilleId}`)
+}
+
+export function prepareImplantationRestitution(feuilleId, revisionId) {
+  return call('POST', `/implantation/pmt/feuilles/${feuilleId}/restitution`, { revision_id: revisionId })
+}
+
+export function readImplantationRestitution(feuilleId) {
+  return call('GET', `/implantation/pmt/feuilles/${feuilleId}/restitution`)
+}

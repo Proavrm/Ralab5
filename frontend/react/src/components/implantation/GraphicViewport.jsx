@@ -39,6 +39,12 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   instruction = '',
   notice = '',
   autoFit = false,
+  implantations = [],
+  selectedImplantationId = '',
+  onSelectImplantation,
+  onPlaceImplantation,
+  onMoveImplantation,
+  presentation = false,
 }, ref) {
   const containerRef = useRef(null)
   const viewRef = useRef({ scale: 1, x: 0, y: 0 })
@@ -231,11 +237,28 @@ const GraphicViewport = forwardRef(function GraphicViewport({
     },
   }), [applyView, fit, fitBounds, fullscreenTarget])
 
+  function worldPoint(event) {
+    const node = containerRef.current
+    if (!node) return null
+    const rect = node.getBoundingClientRect()
+    const current = viewRef.current
+    const scale = current.scale || 1
+    return {
+      x: (event.clientX - rect.left - current.x) / scale,
+      y: (event.clientY - rect.top - current.y) / scale,
+    }
+  }
+
   function onPointerDown(event) {
     const middle = event.button === 1
     if (middle) event.preventDefault()
+    if (!middle && tool === 'point' && event.button === 0 && !event.target.closest('[data-implantation]')) {
+      const world = worldPoint(event)
+      if (world) onPlaceImplantation?.(world)
+      return
+    }
     if (!(middle || (tool === 'pan' && event.button === 0))) return
-    if (event.target.closest('[data-marker]')) return
+    if (event.target.closest('[data-marker]') || event.target.closest('[data-implantation]')) return
     const start = { x: event.clientX, y: event.clientY, ox: viewRef.current.x, oy: viewRef.current.y }
     event.currentTarget.setPointerCapture(event.pointerId)
     function move(nextEvent) {
@@ -273,7 +296,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
     : null
   const showSingle = !assemblyMode && kind !== 'empty'
   const showAssembly = assemblyMode && layers.length > 0
-  const cursor = tool === 'pan' ? 'cursor-grab' : tool === 'move' ? 'cursor-move' : 'cursor-default'
+  const cursor = tool === 'pan' ? 'cursor-grab' : tool === 'point' ? 'cursor-crosshair' : tool === 'move' ? 'cursor-move' : 'cursor-default'
 
   function localPoint(event, matrix) {
     const node = containerRef.current
@@ -410,7 +433,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
                 transformOrigin: '0 0',
                 opacity: layer.opacity,
                 zIndex: layer.order,
-                outline: layerFrame(layer, view.scale),
+                outline: presentation ? 'none' : layerFrame(layer, view.scale),
               }}
               onPointerDown={(event) => {
                 if (event.button === 1 || tool === 'pan') return
@@ -451,7 +474,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
               {tool === 'crop' && layer.id === cropLayerId && activeCrop ? (
                 <CropFrame rect={activeCrop} viewScale={view.scale} geometryScale={layer.geometryScale || 1} />
               ) : null}
-              {showNames && layer.shortName ? (
+              {showNames && !presentation && layer.shortName ? (
                 <span
                   className="pointer-events-none absolute left-1 top-1 z-10 whitespace-nowrap rounded px-1.5 py-0.5 text-[12px] font-semibold shadow"
                   style={{
@@ -464,7 +487,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
                   {layer.shortName}{layer.roleLabel ? ` · ${layer.roleLabel}` : ''}
                 </span>
               ) : null}
-              {(layer.guides || []).map((guide) => (
+              {(presentation ? [] : (layer.guides || [])).map((guide) => (
                 <span
                   key={`${guide.id}-${guide.tone}`}
                   className="pointer-events-none absolute grid h-6 w-6 place-items-center rounded-full border-2 text-[11px] font-bold"
@@ -488,6 +511,44 @@ const GraphicViewport = forwardRef(function GraphicViewport({
             </div>
             )
           }) : null}
+          {implantations.map((point) => (
+            <button
+              key={point.id}
+              type="button"
+              data-implantation={point.id}
+              title={point.identification || 'Point'}
+              className="absolute"
+              style={{ left: point.x, top: point.y, zIndex: 2000, transform: `translate(-50%, -50%) scale(${markerScale})` }}
+              onPointerDown={(event) => {
+                if (event.button !== 0 || presentation) return
+                event.stopPropagation()
+                onSelectImplantation?.(point.id)
+                const origin = worldPoint(event)
+                const start = { x: point.x, y: point.y }
+                let last = start
+                function move(nextEvent) {
+                  const current = worldPoint(nextEvent)
+                  if (!origin || !current) return
+                  last = { x: start.x + current.x - origin.x, y: start.y + current.y - origin.y }
+                  onMoveImplantation?.(point.id, last, false)
+                }
+                function up() {
+                  window.removeEventListener('pointermove', move)
+                  window.removeEventListener('pointerup', up)
+                  onMoveImplantation?.(point.id, last, true)
+                }
+                window.addEventListener('pointermove', move)
+                window.addEventListener('pointerup', up)
+              }}
+            >
+              <PointGlyph symbol={point.symbole} color={point.couleur} realized={point.etat === 'realise'} selected={String(selectedImplantationId) === String(point.id)} />
+              {point.identification ? (
+                <span className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-white/95 px-1 text-[11px] font-semibold text-[#172033] shadow-sm">
+                  {point.identification}
+                </span>
+              ) : null}
+            </button>
+          ))}
           <MeasureOverlay
             measures={measures}
             hoverPoint={tool === 'mesure' ? hoverPoint : null}
@@ -561,10 +622,23 @@ const GraphicViewport = forwardRef(function GraphicViewport({
           />
         </button>
       ) : null}
-      {showSingle || showAssembly ? <ScaleBar viewScale={view.scale} metricFactor={metricFactor} /> : null}
+      {(showSingle || showAssembly) && (!presentation || Number(metricFactor) > 0) ? <ScaleBar viewScale={view.scale} metricFactor={metricFactor} /> : null}
     </div>
   )
 })
+
+export function PointGlyph({ symbol = 'cercle', color = '#003170', realized = false, selected = false }) {
+  const fill = selected ? '#ffffff' : color
+  const dash = realized ? undefined : '2 2'
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      {symbol === 'carre' ? <rect x="2" y="2" width="12" height="12" fill={fill} stroke={color} strokeWidth="2" strokeDasharray={dash} /> : null}
+      {symbol === 'triangle' ? <polygon points="8,1.5 15,14.5 1,14.5" fill={fill} stroke={color} strokeWidth="2" strokeDasharray={dash} /> : null}
+      {symbol === 'croix' ? <path d="M3 3 L13 13 M13 3 L3 13" fill="none" stroke={color} strokeWidth="2" strokeDasharray={dash} /> : null}
+      {symbol !== 'carre' && symbol !== 'triangle' && symbol !== 'croix' ? <circle cx="8" cy="8" r="5.5" fill={fill} stroke={color} strokeWidth="2" strokeDasharray={dash} /> : null}
+    </svg>
+  )
+}
 
 function MeasureOverlay({ measures, hoverPoint, viewScale, metricFactor, calibration }) {
   const figure = measureFigure(measures, { cursor: hoverPoint })

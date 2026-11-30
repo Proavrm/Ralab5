@@ -553,21 +553,36 @@ def _write_calibration(conn, referentiel_id: int, representation_id: int, revisi
         )
 
 
-def _read(conn, assemblage_id: int) -> dict:
+def open_published_revision(revision_id: int) -> dict:
+    with _session() as conn:
+        return _read(conn, 0, revision_id=int(revision_id))
+
+
+def _read(conn, assemblage_id: int, *, revision_id: int | None = None) -> dict:
+    if revision_id is None:
+        clause = "representation.id = ? AND revision.etat = 'brouillon'"
+        params = (int(assemblage_id),)
+        missing = "Assemblage introuvable."
+    else:
+        clause = "revision.id = ? AND revision.etat = 'publiee'"
+        params = (int(revision_id),)
+        missing = "Révision publiée introuvable."
     head = conn.execute(
-        """
+        f"""
         SELECT representation.id, representation.nom, representation.affaire_rst_id,
                representation.referentiel_id, referentiel.libelle AS referentiel_libelle,
-               revision.id AS revision_id, revision.etat, revision.write_version, revision.saved_at
+               referentiel.nature AS referentiel_nature,
+               revision.id AS revision_id, revision.numero AS revision_numero,
+               revision.etat, revision.write_version, revision.saved_at
         FROM implantation.representation
         JOIN implantation.referentiel ON referentiel.id = representation.referentiel_id
         JOIN implantation.revision ON revision.representation_id = representation.id
-        WHERE representation.id = ? AND revision.etat = 'brouillon'
+        WHERE {clause}
         """,
-        (int(assemblage_id),),
+        params,
     ).fetchone()
     if head is None:
-        raise ImplantationError(404, "Assemblage introuvable.")
+        raise ImplantationError(404, missing)
     revision_id = int(head["revision_id"])
     groups = []
     for row in conn.execute(
@@ -736,6 +751,9 @@ def _read(conn, assemblage_id: int) -> dict:
         "affaire_id": int(head["affaire_rst_id"]),
         "referentiel_id": int(head["referentiel_id"]),
         "referentiel_libelle": head["referentiel_libelle"],
+        "referentiel_nature": head["referentiel_nature"],
+        "revision_id": int(head["revision_id"]),
+        "revision_numero": int(head["revision_numero"]),
         "etat": head["etat"],
         "write_version": int(head["write_version"]),
         "saved_at": None if head["saved_at"] is None else head["saved_at"].isoformat(),

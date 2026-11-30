@@ -77,8 +77,12 @@ import {
 import { familyLabel, mergeGraphicSources } from '@/lib/implantation/graphicSources'
 import { screenDeltaToAssembly } from '@/lib/implantation/graphicView'
 import { buildStorageImageUrl, normalizePlanImagePath } from '@/lib/planImagePaths'
+import PointImplantationPanel from '@/components/implantation/PointImplantationPanel'
 import useImplantationPersistence from '@/components/implantation/useImplantationPersistence'
+import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
+import { publishedViewportLayers } from '@/lib/implantation/publishedView'
 import { affairesApi, plansImplantationApi } from '@/services/api'
+import { createPoint, deletePoint, listPoints, openPublishedRevision, updatePoint } from '@/services/implantationApi'
 
 function IconCommand({ title, onClick, disabled = false, active = false, inherited = false, children }) {
   return (
@@ -245,6 +249,13 @@ export default function PlansCalagePage() {
   const [assembly, setAssembly] = useState(() => createAssembly())
   const [history, setHistory] = useState(() => createEditHistory(createAssembly()))
   const [tool, setTool] = useState('select')
+  const [implanting, setImplanting] = useState(false)
+  const [revisionId, setRevisionId] = useState(null)
+  const [publishedAssembly, setPublishedAssembly] = useState(null)
+  const [points, setPoints] = useState([])
+  const [selectedPointId, setSelectedPointId] = useState(null)
+  const [pointError, setPointError] = useState('')
+  const pointsRef = useRef([])
   const [pick, setPick] = useState(null)
   const [measure, setMeasure] = useState([])
   const [calageError, setCalageError] = useState('')
@@ -315,6 +326,35 @@ export default function PlansCalagePage() {
     planFiles: imagesQuery.data?.files || [],
   }), [documentsQuery.data, imagesQuery.data])
   const plans = Array.isArray(plansQuery.data) ? plansQuery.data : []
+  const publications = record.persistence.publications || []
+  const publicationKey = publications.map((item) => item.id).join(',')
+  useEffect(() => {
+    const ids = publicationKey ? publicationKey.split(',').map(Number) : []
+    if (!ids.length) {
+      setRevisionId(null)
+      setImplanting(false)
+      return
+    }
+    setRevisionId((current) => (ids.includes(current) ? current : ids[ids.length - 1]))
+  }, [publicationKey])
+  const publishedQuery = useQuery({
+    queryKey: ['implantation-revision', revisionId],
+    queryFn: () => openPublishedRevision(revisionId),
+    enabled: implanting && Boolean(revisionId),
+  })
+  const pointsQuery = useQuery({
+    queryKey: ['implantation-points', record.persistence.id, revisionId],
+    queryFn: () => listPoints(record.persistence.id),
+    enabled: implanting && Boolean(record.persistence.id),
+  })
+  useEffect(() => {
+    if (publishedQuery.data) setPublishedAssembly(assemblyFromDocument(publishedQuery.data))
+  }, [publishedQuery.data])
+  useEffect(() => {
+    if (Array.isArray(pointsQuery.data)) setPoints(pointsQuery.data)
+  }, [pointsQuery.data])
+  pointsRef.current = points
+  const publishedLayers = useMemo(() => publishedViewportLayers(publishedAssembly), [publishedAssembly])
   const bounds = assemblyBounds(assembly)
   const shown = visibleLayers(assembly)
   const selectedLayers = assembly.selection.kind === 'layer'
@@ -708,6 +748,66 @@ export default function PlansCalagePage() {
     ? Boolean(selectedGroup.locked)
     : Boolean(activeLayer && isLayerLocked(assembly, activeLayer))
 
+  async function placePoint(world) {
+    if (!record.persistence.id) return
+    try {
+      const created = await createPoint(record.persistence.id, {
+        x: world.x,
+        y: world.y,
+        identification: `P${pointsRef.current.length + 1}`,
+        symbole: 'cercle',
+        couleur: '#003170',
+        etat: 'previsionnel',
+      })
+      setPoints((current) => [...current, created])
+      setSelectedPointId(created.id)
+      setPointError('')
+    } catch (error) {
+      setPointError(error.message || 'Le point n’a pas été ajouté.')
+    }
+  }
+
+  async function movePoint(id, coords, commitMove) {
+    setPoints((current) => current.map((point) => (point.id === id ? { ...point, x: coords.x, y: coords.y } : point)))
+    if (!commitMove) return
+    const current = pointsRef.current.find((point) => point.id === id)
+    try {
+      const saved = await updatePoint(id, { ...(current || {}), x: coords.x, y: coords.y })
+      setPoints((list) => list.map((point) => (point.id === id ? saved : point)))
+      setPointError('')
+    } catch (error) {
+      setPointError(error.message || 'Le déplacement n’a pas été enregistré.')
+    }
+  }
+
+  async function changePoint(point, patch) {
+    const next = { ...point, ...patch }
+    setPoints((current) => current.map((item) => (item.id === point.id ? next : item)))
+    try {
+      const saved = await updatePoint(point.id, next)
+      setPoints((current) => current.map((item) => (item.id === point.id ? saved : item)))
+      setPointError('')
+    } catch (error) {
+      setPointError(error.message || 'La modification n’a pas été enregistrée.')
+    }
+  }
+
+  async function removePoint(point) {
+    if (point.objet_kind) {
+      setPointError('Ce point est associé à un sondage.')
+      return
+    }
+    if (!window.confirm(`Supprimer le point ${point.identification || ''} ?`.trim())) return
+    try {
+      await deletePoint(point.id)
+      setPoints((current) => current.filter((item) => item.id !== point.id))
+      setSelectedPointId(null)
+      setPointError('')
+    } catch (error) {
+      setPointError(error.message || 'Le point n’a pas été supprimé.')
+    }
+  }
+
   function finishGroupRename() {
     const draft = groupNameDraftRef.current
     groupNameDraftRef.current = null
@@ -772,6 +872,7 @@ export default function PlansCalagePage() {
           {tool === 'repere' ? <BarButton pressed={isolateCalage} title="N’afficher que la référence et l’élément mobile" onClick={() => setIsolateCalage((value) => !value)}>Isoler</BarButton> : null}
           {tool === 'repere' ? <BarButton pressed={splitCalage} title="Voir le plan mobile et le plan de référence côte à côte" onClick={() => setSplitCalage((value) => !value)}>Côte à côte</BarButton> : null}
           <BarButton pressed={tool === 'mesure'} title="Mesurer une distance, un angle ou des coordonnées" onClick={() => { setTool('mesure'); setRightTab('calage') }}>Mesurer</BarButton>
+          <BarButton pressed={implanting} disabled={!publications.length} title={publications.length ? 'Implanter des points sur la révision publiée' : 'Publiez le plan avant d’implanter un point.'} onClick={() => setImplanting((value) => { const next = !value; setTool(next ? 'point' : 'select'); return next })}>Implanter</BarButton>
           <BarButton title="Effacer les mesures temporaires" disabled={measure.length === 0} onClick={() => setMeasure([])}>Effacer</BarButton>
           <BarButton title="Annuler la dernière opération" disabled={!history.past.length} onClick={undo}>Annuler</BarButton>
           <BarButton title="Rétablir l’opération annulée" disabled={!history.future.length} onClick={redo}>Rétablir</BarButton>
@@ -998,27 +1099,49 @@ export default function PlansCalagePage() {
       ) : (
         <GraphicViewport
           ref={viewportRef}
-          layers={selected ? viewportLayers : null}
-          contentBounds={bounds}
-          label={selected ? 'Ajoutez un document de l’affaire pour constituer un calque.' : 'Sélectionnez une affaire.'}
-          tool={tool}
+          layers={implanting ? publishedLayers : (selected ? viewportLayers : null)}
+          contentBounds={implanting ? assemblyBounds(publishedAssembly || assembly) : bounds}
+          label={implanting ? 'Révision publiée indisponible.' : (selected ? 'Ajoutez un document de l’affaire pour constituer un calque.' : 'Sélectionnez une affaire.')}
+          tool={implanting ? 'point' : tool}
           fullscreenTarget={workspaceRef}
-          showNames={showNames}
-          instruction={tool === 'repere' ? calageInstruction(Boolean(pick)) : ''}
-          notice={tool === 'repere' ? lockText : ''}
+          showNames={implanting ? false : showNames}
+          instruction={implanting ? 'Cliquez sur le plan publié pour ajouter un point.' : (tool === 'repere' ? calageInstruction(Boolean(pick)) : '')}
+          notice={implanting ? pointError : (tool === 'repere' ? lockText : '')}
           onState={setViewState}
-          onLayerPointerDown={onLayerPointerDown}
-          onLayerContentSize={(id, width, height) => setAssembly((current) => noteContentSize(current, id, width, height))}
+          onLayerPointerDown={implanting ? undefined : onLayerPointerDown}
+          onLayerContentSize={implanting
+            ? ((id, width, height) => setPublishedAssembly((current) => (current ? noteContentSize(current, id, width, height) : current)))
+            : ((id, width, height) => setAssembly((current) => noteContentSize(current, id, width, height)))}
+          implantations={implanting ? points : []}
+          selectedImplantationId={selectedPointId || ''}
+          onSelectImplantation={setSelectedPointId}
+          onPlaceImplantation={placePoint}
+          onMoveImplantation={movePoint}
           cropLayerId={cropDraft?.layerId || ''}
           cropRect={cropDraft?.rect || null}
           onCropRect={(rect) => setCropDraft((current) => (current ? { ...current, rect } : current))}
-          measures={measure}
-          metricFactor={metricCalibration?.factor || null}
-          calibrationFigure={metricCalibration}
+          measures={implanting ? [] : measure}
+          metricFactor={implanting ? (publishedAssembly?.calibration?.factor > 0 ? publishedAssembly.calibration.factor : null) : (metricCalibration?.factor || null)}
+          calibrationFigure={implanting ? null : metricCalibration}
         />
       )}
       right={(
         <div className="flex min-h-0 flex-1 flex-col">
+          {implanting ? (
+            <PointImplantationPanel
+              points={points}
+              selectedId={selectedPointId}
+              publications={publications}
+              revisionId={revisionId}
+              onRevision={setRevisionId}
+              onSelect={setSelectedPointId}
+              onChange={changePoint}
+              onDelete={removePoint}
+              error={pointError}
+            />
+          ) : null}
+          {implanting ? null : (
+          <>
           <PanelTitle onCollapse={() => setRightOpen(false)} collapseLabel="Replier">
             {rightTab === 'proprietes' ? 'Propriétés' : rightTab === 'calage' ? 'Calage' : 'Informations'}
           </PanelTitle>
@@ -1255,6 +1378,8 @@ export default function PlansCalagePage() {
               <p className="text-[13px] text-text-muted">Sélectionnez un calque ou un groupe.</p>
             )}
           </div>
+          </>
+          )}
         </div>
       )}
       status={(

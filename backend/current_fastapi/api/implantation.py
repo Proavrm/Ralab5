@@ -10,7 +10,18 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 from api.auth import get_current_user
-from app.services.implantation_store import ImplantationError, create_assemblage, list_affaire_disponibilite, list_assemblages, open_assemblage, publish_assemblage, rename_assemblage, save_assemblage, save_assemblage_as
+from app.services.implantation_points import (
+    associate_point,
+    create_point,
+    delete_point,
+    list_points,
+    list_published,
+    pmt_context,
+    prepare_restitution,
+    read_restitution,
+    update_point,
+)
+from app.services.implantation_store import ImplantationError, create_assemblage, list_affaire_disponibilite, list_assemblages, open_assemblage, open_published_revision, publish_assemblage, rename_assemblage, save_assemblage, save_assemblage_as
 
 router = APIRouter()
 
@@ -33,6 +44,30 @@ class RenamePayload(BaseModel):
 
     nom: str = ""
     write_version: int | None = None
+
+
+class PointPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    identification: str = ""
+    symbole: str = "cercle"
+    couleur: str = "#003170"
+    etat: str = "previsionnel"
+    x: float = 0
+    y: float = 0
+
+
+class AssociationPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    feuille_id: int | None = None
+    objet_cle: str = ""
+
+
+class RestitutionPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    revision_id: int
 
 
 def _actor(current: dict) -> str:
@@ -87,3 +122,53 @@ def post_save_as(assemblage_id: int, body: AssemblagePayload, current=Depends(ge
 @router.patch("/assemblages/{assemblage_id}")
 def patch_assemblage(assemblage_id: int, body: RenamePayload, current=Depends(get_current_user)):
     return _call(lambda: rename_assemblage(assemblage_id, body.model_dump(), _actor(current)))
+
+
+@router.get("/affaires/{affaire_id}/publications")
+def get_publications(affaire_id: int, _current=Depends(get_current_user)):
+    return _call(lambda: list_published(affaire_id))
+
+
+@router.get("/revisions/{revision_id}")
+def get_published_revision(revision_id: int, _current=Depends(get_current_user)):
+    return _call(lambda: open_published_revision(revision_id))
+
+
+@router.get("/assemblages/{assemblage_id}/points")
+def get_points(assemblage_id: int, _current=Depends(get_current_user)):
+    return _call(lambda: list_points(assemblage_id))
+
+
+@router.post("/assemblages/{assemblage_id}/points", status_code=201)
+def post_point(assemblage_id: int, body: PointPayload, current=Depends(get_current_user)):
+    return _call(lambda: create_point(assemblage_id, body.model_dump(), _actor(current)))
+
+
+@router.patch("/points/{point_id}")
+def patch_point(point_id: int, body: PointPayload, current=Depends(get_current_user)):
+    return _call(lambda: update_point(point_id, body.model_dump(), _actor(current)))
+
+
+@router.delete("/points/{point_id}")
+def remove_point(point_id: int, _current=Depends(get_current_user)):
+    return _call(lambda: delete_point(point_id))
+
+
+@router.post("/points/{point_id}/association")
+def post_association(point_id: int, body: AssociationPayload, current=Depends(get_current_user)):
+    return _call(lambda: associate_point(point_id, body.model_dump(), _actor(current)))
+
+
+@router.get("/pmt/feuilles/{feuille_id}")
+def get_pmt_feuille(feuille_id: int, _current=Depends(get_current_user)):
+    return _call(lambda: pmt_context(feuille_id))
+
+
+@router.post("/pmt/feuilles/{feuille_id}/restitution")
+def post_restitution(feuille_id: int, body: RestitutionPayload, current=Depends(get_current_user)):
+    return _call(lambda: prepare_restitution(feuille_id, body.revision_id, _actor(current)))
+
+
+@router.get("/pmt/feuilles/{feuille_id}/restitution")
+def get_restitution(feuille_id: int, _current=Depends(get_current_user)):
+    return _call(lambda: read_restitution(feuille_id))
