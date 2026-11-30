@@ -1,68 +1,8 @@
 """Prompt manuel FTP. RaLab5 ne contacte pas Copilot."""
 from __future__ import annotations
 
+from app.services.ftp_contract import PROMPT_VERSION, SCHEMA_VERSION, contract_document
 from app.services.ftp_document_depot import FtpDocumentError
-
-PROMPT_VERSION = "ralab5.ftp.prompt.v1"
-SCHEMA_VERSION = "ralab5.ftp.import.v2"
-
-_SHAPE = """{
-  "schema_version": "ralab5.ftp.import.v2",
-  "prompt_version": "ralab5.ftp.prompt.v1",
-  "document": {
-    "revision_id": 0,
-    "nom_original": "",
-    "empreinte_sha256": "",
-    "famille_code": null,
-    "indice": null,
-    "date_emission": null
-  },
-  "produits": [
-    {
-      "temp_id": "P1",
-      "designation": "",
-      "reference": "",
-      "famille_code": null,
-      "categorie": null,
-      "fabricant": null,
-      "fournisseur": null,
-      "sites": [],
-      "domaines_emploi": [],
-      "formulations": [
-        {"temp_id": "F1", "designation": "", "laboratoire_formulateur": null, "sites": []}
-      ]
-    }
-  ],
-  "resultats": [
-    {
-      "produit_temp_id": "P1",
-      "formulation_temp_id": null,
-      "parametre_code": "",
-      "libelle": "",
-      "nature": "mesure",
-      "type_donnee": "numerique",
-      "presence": "connue",
-      "operateur": "egal",
-      "valeur": null,
-      "valeur_min": null,
-      "valeur_max": null,
-      "valeur_texte": null,
-      "valeur_bool": null,
-      "unite_originale": "",
-      "conditions": [{"libelle": "", "valeur": "", "unite": ""}],
-      "methode": "",
-      "norme": "",
-      "page": null,
-      "emplacement": ""
-    }
-  ],
-  "series": [],
-  "laboratoires_essais": [{"nom": "", "portee": "essai"}],
-  "auteurs": [],
-  "organisations_emettrices": [],
-  "avertissements": [],
-  "contradictions": [{"sujet": "", "detail": ""}]
-}"""
 
 
 def _revision(connection, revision_id: int) -> tuple:
@@ -160,17 +100,17 @@ def build_prompt(connection, revision_id: int, famille_code: str = "") -> dict:
             "- N'invente aucune valeur, aucun acteur, aucune date, aucune norme.",
             "- N'extrapole pas et ne convertis aucune unité.",
             "- Ne déduis aucune propriété d'un logo.",
-            "- Conserve la valeur originale et l'unité originale.",
-            "- Une valeur absente a presence = absente et toutes les valeurs nulles. Ne mets pas zéro.",
-            "- Une exigence, une limite ou un minimum n'est pas une mesure. Utilise nature = mesure, exigence, minimale, maximale, nominale ou information.",
+            "- Conserve la valeur originale et l'unité originale. Ne transforme aucune valeur technique.",
+            "- Si presence vaut absente ou inconnue, operateur est null et valeur, valeur_min, valeur_max, valeur_texte et valeur_bool sont null. Ne mets pas zéro.",
+            "- Une exigence, une limite ou un minimum n'est pas une mesure. Utilise uniquement une nature autorisée par le contrat.",
             "- Indique la page et, si tu la vois, le tableau ou l'emplacement.",
             "- Distingue le laboratoire formulateur du fabricant. Le formulateur va dans formulations.laboratoire_formulateur. Le laboratoire d'essai va dans laboratoires_essais avec portee = essai.",
             "- Signale les contradictions dans contradictions et les informations inconnues dans avertissements.",
             "- N'ajoute pas de champ confiance. La confiance n'est pas une validation.",
             "- Ne calcule pas et ne vérifie pas l'empreinte SHA-256. Recopie la référence fournie par RaLab.",
             "- Plusieurs produits et plusieurs formulations sont permis.",
-            "- Un résultat peut être numérique, texte, classification, booléen ou intervalle.",
-            "- Une série multidimensionnelle va dans series, avec ses axes et ses points.",
+            "- Un résultat suit le type numerique, texte, classification, booleen ou intervalle décrit dans le contrat.",
+            "- Une série multidimensionnelle va dans series, avec famille_serie, axes, points et coordonnees décrits dans le contrat.",
             "- N'ajoute aucun champ hors du modèle.",
         ]),
         "CONTEXTE FOURNI PAR RALAB",
@@ -182,8 +122,7 @@ def build_prompt(connection, revision_id: int, famille_code: str = "") -> dict:
         f"- Version du schéma : {SCHEMA_VERSION}",
         "PARAMÈTRES CATALOGUÉS POUR LA FAMILLE",
         catalogue,
-        "MODÈLE JSON OBLIGATOIRE",
-        _SHAPE,
+        contract_document(),
         "Recopie revision_id, nom_original et empreinte_sha256 exactement comme dans le contexte.",
         "[L'utilisateur joint le PDF dans Copilot. RaLab5 ne le transmet pas.]",
     ])

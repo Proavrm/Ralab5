@@ -12,6 +12,21 @@ from api.referentiel_ftp import ensure_ftp
 from app.services import ftp_document_depot as depot
 from app.services.ftp_catalogue import PROPOSITION, familles
 from app.services.ftp_document_depot import FtpDocumentError
+from app.services.ftp_contract import (
+    AXIS_KEYS,
+    CONDITION_KEYS,
+    NATURES,
+    OPERATORS,
+    POINT_KEYS,
+    PRESENCES,
+    SERIES_FAMILIES,
+    SERIES_KEYS,
+    TYPES,
+    VALUE_KEYS,
+    contract_document,
+    result_examples,
+)
+from app.services.ftp_extraction import OPERATORS as VALIDATOR_OPERATORS
 from app.services.ftp_extraction import control, store
 from app.services.ftp_prompt import PROMPT_VERSION, SCHEMA_VERSION, build_prompt
 from tests.test_ftp_documents import _pdf
@@ -194,6 +209,18 @@ def test_prompts_cover_unknown_and_known_family(database_url, root):
     assert specialized["famille_etat"] == "connue"
     assert "penetrabilite" in specialized["prompt"]
     assert SCHEMA_VERSION in specialized["prompt"]
+    assert contract_document() in universal["prompt"]
+    assert VALIDATOR_OPERATORS == OPERATORS
+    for token in (*OPERATORS, *NATURES, *TYPES, *PRESENCES, *SERIES_FAMILIES):
+        assert token in universal["prompt"]
+    for key in VALUE_KEYS | SERIES_KEYS | AXIS_KEYS | POINT_KEYS | CONDITION_KEYS:
+        assert key in universal["prompt"]
+    for name, example in result_examples().items():
+        assert f"EXEMPLE {name}" in universal["prompt"]
+        assert set(example) == set(VALUE_KEYS)
+    assert "operateur est null" in universal["prompt"]
+    assert "coordonnees" in universal["prompt"]
+    assert "confiance" not in contract_document()
 
 
 def test_valid_import_keeps_candidates_unpublished(database_url, root):
@@ -266,6 +293,25 @@ def test_invalid_results_are_refused(database_url, root):
             control(connection, revision["revision"]["id"], other)
         with pytest.raises(FtpDocumentError, match="objet JSON"):
             control(connection, revision["revision"]["id"], ["pas un objet"])
+        several = _payload(revision)
+        several["resultats"][2]["operateur"] = "egal"
+        several["resultats"][2]["valeur"] = 0
+        several["series"][0]["points"][0]["presence"] = "inconnue"
+        several["series"][0]["points"][0]["operateur"] = "superieur"
+        with pytest.raises(FtpDocumentError) as caught:
+            control(connection, revision["revision"]["id"], several)
+        message = str(caught.value)
+        assert "resultats[2].operateur" in message
+        assert "resultats[2].valeur" in message
+        assert "produit P1 Bitume 35/50" in message
+        assert "paramètre Viscosité inconnue" in message
+        assert "Une valeur absente ou inconnue n'a pas d'opérateur." in message
+        assert "zéro" in message
+        assert "series[0].points[0].operateur" in message
+        assert "paramètre Passant" in message
+        assert message.count("n'a pas d'opérateur") == 2
+        assert several["resultats"][2]["operateur"] == "egal"
+        assert several["resultats"][2]["valeur"] == 0
         kept = connection.execute(
             "SELECT count(*) FROM referentiel.extraction WHERE revision_id = %s AND empreinte_import <> ''",
             (revision["revision"]["id"],),

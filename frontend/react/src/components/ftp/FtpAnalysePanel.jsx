@@ -173,7 +173,7 @@ export default function FtpAnalysePanel({ revision }) {
         </li>
       </ol>
       {notice ? <p className="text-sm">{notice}</p> : null}
-      {error ? <p className="text-sm text-red-700">{error}</p> : null}
+      {error ? <p className="whitespace-pre-line text-sm text-red-700">{error}</p> : null}
       {saved ? <p className="text-xs text-text-muted">Statut : {saved.statut}. Extraction {saved.extraction_id}.</p> : null}
     </section>
   )
