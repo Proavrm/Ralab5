@@ -72,6 +72,12 @@ function namesOf(parameter) {
   ].map(fold).filter(Boolean)
 }
 
+export function labelKeys(label) {
+  const text = String(label || '').trim()
+  const stripped = text.replace(/\s+à\s+-?\d+(?:[.,]\d+)?\s*°?\s*c\s*$/i, '')
+  return [fold(text), fold(stripped)].filter((value, index, all) => value && all.indexOf(value) === index)
+}
+
 export function parameterSuggestion(item, parameters = []) {
   const code = String(item?.parametre_code || '').trim()
   const byCode = code ? parameters.find((parameter) => parameter.code === code) : null
@@ -79,11 +85,63 @@ export function parameterSuggestion(item, parameters = []) {
   const proposals = (item?.propositions || []).filter((proposal) => proposal.code)
   if (proposals.length === 1) return { code: proposals[0].code, libelle: proposals[0].libelle, ambiguous: false }
   if (proposals.length > 1) return { code: '', libelle: '', ambiguous: true }
-  const label = fold(item?.original?.libelle || '')
-  if (!label) return { code: '', libelle: '', ambiguous: false }
-  const matches = parameters.filter((parameter) => namesOf(parameter).includes(label))
+  const keys = labelKeys(item?.original?.libelle || '')
+  if (!keys.length) return { code: '', libelle: '', ambiguous: false }
+  const matches = parameters.filter((parameter) => namesOf(parameter).some((name) => keys.includes(name)))
   if (matches.length === 1) return { code: matches[0].code, libelle: matches[0].libelle, ambiguous: false }
   return { code: '', libelle: '', ambiguous: matches.length > 1 }
+}
+
+export const NATURE_LABEL = {
+  mesure: 'Mesure',
+  exigence: 'Exigence',
+  minimale: 'Valeur minimale',
+  maximale: 'Valeur maximale',
+  nominale: 'Valeur nominale',
+  information: 'Information',
+}
+
+export const OPERATOR_LABEL = {
+  egal: '=',
+  superieur: '>',
+  superieur_egal: '≥',
+  inferieur: '<',
+  inferieur_egal: '≤',
+  intervalle: 'intervalle',
+}
+
+export function valueNature(item) {
+  const nature = item?.original?.nature || ''
+  const operator = item?.original?.operateur || ''
+  return {
+    nature,
+    natureLabel: NATURE_LABEL[nature] || '',
+    operator,
+    operatorLabel: OPERATOR_LABEL[operator] || '',
+  }
+}
+
+export function blocksVerification(item) {
+  const resolution = item?.resolution || 'attente'
+  if (resolution !== 'attente') return false
+  if (isAbsent(item) && !isRequirement(item)) return false
+  return true
+}
+
+const SERIES_PARAMETER = {
+  granulometrie: 'granulometrie',
+  pcg: 'vides_pcg',
+  ornierage: 'resistance_ornierage',
+  module: 'module_rigidite',
+  fatigue: 'deformation_fatigue_e6',
+}
+
+export function validateSeriesPoint(point, family) {
+  if (isAbsent(point) && !isRequirement(point)) return point
+  if (family === 'composition') return { ...point, resolution: 'documentaire' }
+  const code = SERIES_PARAMETER[family]
+  if (!code) return point
+  return { ...point, resolution: 'associe', parametre_code: code }
 }
 
 export function verificationStatus(item) {
@@ -169,14 +227,120 @@ export function groupSheet(contenu) {
 export function pendingLabels(contenu) {
   const labels = []
   for (const item of contenu?.resultats || []) {
-    if ((item.resolution || 'attente') === 'attente') labels.push(item.original?.libelle || item.cle)
+    if (blocksVerification(item)) labels.push(item.original?.libelle || item.cle)
   }
   for (const series of contenu?.series || []) {
-    for (const point of series.points || []) {
-      if ((point.resolution || 'attente') === 'attente') {
-        labels.push(`${series.original?.libelle || 'Série'} · ${point.original?.libelle || point.cle}`)
-      }
+    if ((series.points || []).some((point) => blocksVerification(point))) {
+      labels.push(series.original?.libelle || 'Série')
     }
   }
   return labels
+}
+
+export function granulometryLayout(points, axis = 'tamis') {
+  const samples = []
+  for (const point of points || []) {
+    const x = Number(point?.corrige?.coordonnees?.[axis] ?? point?.original?.coordonnees?.[axis])
+    const y = Number(point?.corrige?.valeur ?? point?.original?.valeur)
+    if (point?.original?.presence !== 'connue' || !(x > 0) || !Number.isFinite(y)) continue
+    samples.push({ x, y: Math.min(100, Math.max(0, y)) })
+  }
+  if (samples.length < 2) return null
+  const minX = Math.min(...samples.map((item) => item.x))
+  const maxX = Math.max(...samples.map((item) => item.x))
+  const width = 560
+  const height = 300
+  const left = 46
+  const right = 18
+  const top = 18
+  const bottom = 36
+  const plotW = width - left - right
+  const plotH = height - top - bottom
+  const logMin = Math.log10(minX)
+  const logMax = Math.log10(maxX)
+  const px = (value) => left + ((Math.log10(value) - logMin) / (logMax - logMin || 1)) * plotW
+  const py = (value) => top + ((100 - value) / 100) * plotH
+  const ticksX = [0.063, 0.125, 0.25, 0.5, 1, 2, 4, 6.3, 8, 10, 12.5, 14, 16, 20, 31.5, 40, 50, 63, 80]
+    .filter((value) => value >= minX * 0.999 && value <= maxX * 1.001)
+  const ordered = samples.slice().sort((leftItem, rightItem) => leftItem.x - rightItem.x)
+  return {
+    logarithmic: true,
+    width,
+    height,
+    samples: ordered.map((item) => ({ ...item, px: px(item.x), py: py(item.y) })),
+    ticksX: ticksX.map((value) => ({ value, px: px(value) })),
+    ticksY: [0, 20, 40, 60, 80, 100].map((value) => ({ value, py: py(value) })),
+  }
+}
+
+export function unitRecognized(symbol) {
+  const key = String(symbol || '').trim().toLowerCase().replace(/²/g, '2').replace(/³/g, '3').replace(/[µμ]/g, 'u').replace(/\s+/g, '')
+  if (!key || key === '-' || key === '—') return true
+  const known = new Set(['%', 'mg/m3', 'm2/kg', 'kpa', 'mpa', '°c', 'c', 'cm', 'udef'])
+  if (known.has(key) || known.has(key.replace('°', ''))) return true
+  return key.startsWith('%')
+}
+
+function warningSubject(warning) {
+  const parameter = String(warning).match(/^Paramètre non catalogué : (.+)\.$/)
+  if (parameter) return { kind: 'parametre', label: parameter[1] }
+  const unit = String(warning).match(/^Unité non cataloguée : (.+)\.$/)
+  if (unit) return { kind: 'unite', label: unit[1] }
+  const family = String(warning).match(/^Famille non cataloguée : (.+)\.$/)
+  if (family) return { kind: 'famille', label: family[1] }
+  return null
+}
+
+export function sourceReport(contenu, parameters = []) {
+  const correspondances = []
+  const exigences = []
+  const absentes = []
+  for (const item of contenu?.resultats || []) {
+    const label = item.original?.libelle || item.cle
+    if (isDocumentary(item.original?.libelle)) continue
+    if ((item.resolution || 'attente') !== 'attente') continue
+    if (isAbsent(item) && !isRequirement(item)) {
+      absentes.push(label)
+      continue
+    }
+    if (isRequirement(item)) {
+      exigences.push(label)
+      continue
+    }
+    if (isConditionRow(item)) continue
+    correspondances.push(label)
+  }
+  const counts = new Map()
+  let retired = 0
+  for (const warning of contenu?.avertissements || []) {
+    const subject = warningSubject(warning)
+    const recognized = subject?.kind === 'parametre' && (
+      isDocumentary(subject.label)
+      || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && (item.resolution || 'attente') !== 'attente')
+      || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && parameterSuggestion(item, parameters).code)
+      || !(contenu?.resultats || []).some((item) => item.original?.libelle === subject.label)
+    )
+    const unit = subject?.kind === 'unite' && unitRecognized(subject.label)
+    const family = subject?.kind === 'famille' && contenu?.famille?.statut === 'valide'
+    if (recognized || unit || family) {
+      retired += 1
+      continue
+    }
+    counts.set(warning, (counts.get(warning) || 0) + 1)
+  }
+  const blocking = []
+  if (contenu?.famille?.statut !== 'valide') blocking.push('Classification à valider')
+  if (!['creer', 'rattacher'].includes(contenu?.produit?.action)) blocking.push('Produit à décider')
+  if (exigences.length) blocking.push(`${exigences.length} exigence(s) à confirmer`)
+  if (correspondances.length) blocking.push(`${correspondances.length} correspondance(s) à résoudre`)
+  return {
+    correspondances,
+    exigences,
+    absentes,
+    contradictions: contenu?.contradictions || [],
+    historiques: [...counts.entries()].map(([message, count]) => ({ message, count })),
+    historiquesConserves: (contenu?.avertissements || []).length,
+    historiquesRetires: retired,
+    bloquants: blocking,
+  }
 }

@@ -1340,5 +1340,6 @@ export const ftpDocumentApi = {
     return api.get(`/referentiel-ftp/revisions/${revisionId}/verification${query}`)
   },
   saveVerification: (revisionId, body) => api.put(`/referentiel-ftp/revisions/${revisionId}/verification`, body),
+  reinterpretVerification: (revisionId, body) => api.post(`/referentiel-ftp/revisions/${revisionId}/verification/reinterpretation`, body),
   publishVerification: (revisionId, extractionId) => api.post(`/referentiel-ftp/revisions/${revisionId}/verification/publier`, { extraction_id: extractionId }),
 }

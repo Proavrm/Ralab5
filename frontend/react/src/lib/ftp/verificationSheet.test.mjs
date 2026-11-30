@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  granulometryLayout,
   groupSheet,
   isDocumentary,
   pendingLabels,
   performanceGroup,
   retainValue,
+  sourceReport,
   validateRow,
+  validateSeriesPoint,
+  valueNature,
   visibleRow,
 } from './verificationSheet.js'
 
@@ -59,6 +63,54 @@ test('une correspondance est préselectionnée sans être validée', () => {
   assert.equal(item.resolution, 'attente')
   assert.equal(validated.resolution, 'associe')
   assert.equal(validated.parametre_code, 'penetrabilite')
+})
+
+test('une mesure absente ne bloque pas et une exigence reste distincte', () => {
+  const mesure = { resolution: 'attente', original: { libelle: 'ITSR', nature: 'mesure', presence: 'connue', operateur: 'egal', valeur: 83.5 } }
+  const exigence = { resolution: 'attente', original: { libelle: 'ITSR', nature: 'exigence', presence: 'connue', operateur: 'superieur_egal', valeur: 80 } }
+  const absente = { resolution: 'attente', original: { libelle: 'Pente K', nature: 'information', presence: 'absente' } }
+  assert.equal(valueNature(mesure).natureLabel, 'Mesure')
+  assert.equal(valueNature(mesure).operatorLabel, '=')
+  assert.equal(valueNature(exigence).natureLabel, 'Exigence')
+  assert.equal(valueNature(exigence).operatorLabel, '≥')
+  assert.deepEqual(pendingLabels({ resultats: [absente], series: [] }), [])
+  assert.deepEqual(pendingLabels({ resultats: [exigence], series: [] }), ['ITSR'])
+  const report = sourceReport({
+    resultats: [mesure, exigence, absente],
+    avertissements: ['Paramètre non catalogué : Date étude.', 'Paramètre non catalogué : Date étude.', 'Unité non cataloguée : Mg/m³.'],
+    famille: { statut: 'valide' },
+    produit: { action: 'creer' },
+    contradictions: [{ sujet: 'Teneur', detail: 'Deux valeurs' }],
+  }, [])
+  assert.equal(report.bloquants.includes('Produit à décider'), false)
+  assert.equal(report.contradictions.length, 1)
+  assert.equal(report.absentes.length, 1)
+  assert.equal(report.historiques.some((item) => item.message.includes('Date étude')), false)
+  assert.equal(report.historiques.find((item) => item.message.includes('Mg/m³')), undefined)
+})
+
+test('la courbe granulométrique est logarithmique et les autres séries ne le sont pas', () => {
+  const points = [0.063, 1, 10].map((tamis, index) => ({
+    original: { presence: 'connue', coordonnees: { tamis }, valeur: [20, 60, 100][index] },
+  }))
+  const layout = granulometryLayout(points, 'tamis')
+  assert.equal(layout.logarithmic, true)
+  assert.equal(layout.ticksY[0].value, 0)
+  assert.equal(layout.ticksY.at(-1).value, 100)
+  assert.ok(layout.samples[0].px < layout.samples[2].px)
+  const spanSmall = layout.samples[1].px - layout.samples[0].px
+  const spanLarge = layout.samples[2].px - layout.samples[1].px
+  assert.ok(spanSmall > spanLarge)
+  const corrected = granulometryLayout([
+    { original: { presence: 'connue', coordonnees: { tamis: 2 }, valeur: 40 }, corrige: { valeur: '55', coordonnees: { tamis: '4' } } },
+    { original: { presence: 'connue', coordonnees: { tamis: 10 }, valeur: 90 } },
+  ], 'tamis')
+  assert.equal(corrected.samples[0].x, 4)
+  assert.equal(corrected.samples[0].y, 55)
+  assert.equal(granulometryLayout([{ original: { presence: 'connue', coordonnees: { nombre_girations: 10 }, valeur: 4 } }], 'nombre_girations'), null)
+  const seriesPoint = { resolution: 'attente', original: { presence: 'connue', valeur: 17.1 } }
+  assert.equal(validateSeriesPoint(seriesPoint, 'composition').resolution, 'documentaire')
+  assert.equal(validateSeriesPoint({ ...seriesPoint, original: { presence: 'absente' } }, 'granulometrie').resolution, 'attente')
 })
 
 test('modifier la valeur retenue annule la validation', () => {

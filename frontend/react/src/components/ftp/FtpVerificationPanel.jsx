@@ -1,16 +1,20 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { SectionCard } from '@/components/layout/FicheLayout'
 import { useFtpAccess } from '@/lib/ftp/access'
 import {
+  granulometryLayout,
   groupSheet,
   originalValue,
   parameterSuggestion,
   pendingLabels,
   retainValue,
   retainedValue,
+  sourceReport,
   validateRow,
+  validateSeriesPoint,
+  valueNature,
   verificationStatus,
   visibleRow,
 } from '@/lib/ftp/verificationSheet'
@@ -40,7 +44,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [showPending, setShowPending] = useState(false)
   const [editing, setEditing] = useState({})
   const [details, setDetails] = useState({})
-  const [pdfWidth, setPdfWidth] = useState(520)
+  const [pdfWidth, setPdfWidth] = useState(760)
   const [zoom, setZoom] = useState(1)
   const [enlarged, setEnlarged] = useState(false)
   const [productQuery, setProductQuery] = useState('')
@@ -97,6 +101,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   }, [contenu?.famille?.famille_code, families])
   const sheet = useMemo(() => groupSheet(contenu || {}), [contenu])
   const pending = useMemo(() => pendingLabels(contenu || {}), [contenu])
+  const sources = useMemo(() => sourceReport(contenu || {}, parameters), [contenu, parameters])
   const productMatches = products.filter((item) => String(item.nom || '').toLowerCase().includes(productQuery.trim().toLowerCase())).slice(0, 6)
 
   function patch(recipe) {
@@ -121,9 +126,26 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       resultats: (current.resultats || []).map((item) => (keys.has(item.cle) ? validateRow(item, parameters) : item)),
       series: (current.series || []).map((series) => ({
         ...series,
-        points: (series.points || []).map((point) => (keys.has(point.cle) ? validateRow(point, parameters) : point)),
+        points: (series.points || []).map((point) => (keys.has(point.cle) ? validateSeriesPoint(point, series.original?.famille_serie) : point)),
       })),
     }))
+  }
+
+  async function recalculate() {
+    setBusy(true)
+    setError('')
+    try {
+      const refreshed = await ftpDocumentApi.reinterpretVerification(revisionId, {
+        extraction_id: state.extraction.extraction_id,
+        contenu,
+      })
+      setContenu(refreshed.contenu)
+      setMessage('Correspondances recalculées depuis le catalogue. Le JSON original et les validations déjà enregistrées sont conservés.')
+    } catch (reason) {
+      setError(reason?.message || 'Le recalcul des correspondances a été refusé.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function save() {
@@ -169,6 +191,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       <div className="min-w-0 flex-1 flex flex-col gap-3">
         <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-[18px] border border-[#dbe1ea] bg-white/95 px-3 py-2 shadow-[0_6px_22px_rgba(0,49,112,0.06)]">
           <Button size="sm" disabled={!access.canUpdate || busy} onClick={save}>Enregistrer le brouillon</Button>
+          <Button size="sm" disabled={busy} onClick={recalculate}>Recalculer les correspondances</Button>
           <Button size="sm" onClick={() => setShowPending((value) => !value)}>
             Afficher les informations restant à vérifier ({pending.length})
           </Button>
@@ -194,23 +217,21 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </SectionCard>
         ) : null}
 
+        <div className="grid items-start gap-3 xl:grid-cols-3">
         <SectionCard title="Identification documentaire">
-          <ResultTable
-            rows={sheet.documentary.filter((item) => visibleRow(item, showAbsent))}
-            parameters={parameters}
-            editing={editing}
-            details={details}
-            documentary
-            onToggleEdit={(cle) => setEditing((current) => ({ ...current, [cle]: !current[cle] }))}
-            onToggleDetail={(cle) => setDetails((current) => ({ ...current, [cle]: !current[cle] }))}
-            onChange={updateCle}
-            onValidate={(row) => validateKeys([row])}
-            onValidateAll={() => validateKeys(sheet.documentary.filter((item) => visibleRow(item, showAbsent)))}
-          />
+          <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+            {sheet.documentary.filter((item) => visibleRow(item, showAbsent)).map((item) => (
+              <Fragment key={item.cle}>
+                <dt className="text-text-muted">{item.original?.libelle}</dt>
+                <dd>{originalValue(item)}</dd>
+              </Fragment>
+            ))}
+          </dl>
+          <Button className="mt-2" size="sm" onClick={() => validateKeys(sheet.documentary)}>Valider l'identification</Button>
         </SectionCard>
 
         <SectionCard title="Identification du produit">
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-2">
             <label className="text-sm">
               <span className="mb-1 block text-xs text-text-muted">Désignation</span>
               <Input aria-label="Désignation" value={contenu.produit?.nom || ''} onChange={(event) => patch((current) => ({ ...current, produit: { ...current.produit, nom: event.target.value } }))} />
@@ -257,6 +278,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             </Select>
           </div>
         </SectionCard>
+        </div>
 
         {(contenu.acteurs || []).some((item) => item.nom) ? (
           <SectionCard title="Organisations et laboratoires">
@@ -296,7 +318,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {sheet.composition.length ? (
           <SectionCard title="Composition">
-            {sheet.composition.map((series) => <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={parameters} chart onChange={updateCle} onValidate={validateKeys} />)}
+            {sheet.composition.map((series) => <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={parameters} granulometry onChange={updateCle} onValidate={validateKeys} />)}
           </SectionCard>
         ) : null}
 
@@ -332,7 +354,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               onValidate={(row) => validateKeys([row])}
               onValidateAll={() => validateKeys(group.rows.filter((item) => visibleRow(item, showAbsent)))}
             />
-            {group.series.map((series) => <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={parameters} chart onChange={updateCle} onValidate={validateKeys} />)}
+            {group.series.map((series) => <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={parameters} onChange={updateCle} onValidate={validateKeys} />)}
           </SectionCard>
         ))}
 
@@ -342,12 +364,18 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </SectionCard>
         ) : null}
 
-        {(contenu.contradictions || []).length || (contenu.avertissements || []).length ? (
-          <SectionCard title="Sources et contradictions">
-            {(contenu.contradictions || []).map((item) => <p key={item.sujet} className="text-sm">{item.sujet} — {item.detail}</p>)}
-            {(contenu.avertissements || []).map((item) => <p key={item} className="text-sm text-text-muted">{item}</p>)}
-          </SectionCard>
-        ) : null}
+        <SectionCard title="Sources et contradictions">
+          <p className="text-sm">{sources.bloquants.length ? `Bilan bloquant : ${sources.bloquants.join(' · ')}.` : 'Aucun problème bloquant dans le bilan actuel.'}</p>
+          <p className="mt-2 text-xs font-medium text-[#003170]">Correspondances restant à résoudre</p>
+          {sources.correspondances.length ? sources.correspondances.map((label) => <p key={label} className="text-sm">{label}</p>) : <p className="text-sm text-text-muted">Aucune correspondance active.</p>}
+          <p className="mt-2 text-xs font-medium text-[#003170]">Contradictions techniques</p>
+          {sources.contradictions.length ? sources.contradictions.map((item) => <p key={item.sujet} className="text-sm">{item.sujet} — {item.detail}</p>) : <p className="text-sm text-text-muted">Aucune contradiction technique.</p>}
+          <p className="mt-2 text-xs font-medium text-[#003170]">Informations absentes</p>
+          <p className="text-sm text-text-muted">{sources.absentes.length ? `${sources.absentes.length} valeur(s) absente(s) ou inconnue(s). Elles ne bloquent pas la publication.` : 'Aucune valeur absente.'}</p>
+          <p className="mt-2 text-xs font-medium text-[#003170]">Avertissements historiques</p>
+          <p className="text-sm text-text-muted">{sources.historiquesConserves} avertissement(s) conservé(s), dont {sources.historiquesRetires} ne sont plus actifs.</p>
+          {sources.historiques.map((item) => <p key={item.message} className="text-sm text-text-muted">{item.message}{item.count > 1 ? ` · ${item.count} occurrences` : ''}</p>)}
+        </SectionCard>
       </div>
       <PdfPane url={pdfUrl} width={pdfWidth} zoom={zoom} enlarged={enlarged} onWidth={setPdfWidth} onZoom={setZoom} onEnlarge={() => setEnlarged((value) => !value)} />
     </div>
@@ -395,7 +423,10 @@ function ResultTable({ rows, parameters, editing, details, documentary = false, 
                     <Input className="mt-1" aria-label={`Nouvelle désignation ${item.original?.libelle || item.cle}`} value={item.nouveau_parametre?.libelle || item.original?.libelle || ''} onChange={(event) => onChange(item.cle, (current) => ({ ...current, nouveau_parametre: { ...(current.nouveau_parametre || {}), libelle: event.target.value, code: codeFrom(event.target.value), type_donnee: 'numerique', unite: current.nouveau_parametre?.unite || current.original?.unite_originale || '' } }))} />
                   ) : null}
                 </td>
-                <td className="py-2 pr-2">{originalValue(item)}</td>
+                <td className="py-2 pr-2">
+                  <p>{originalValue(item)}</p>
+                  <p className="text-xs text-text-muted">{[valueNature(item).natureLabel, valueNature(item).operatorLabel].filter(Boolean).join(' ')}</p>
+                </td>
                 <td className="py-2 pr-2">{item.original?.unite_originale || '—'}</td>
                 <td className="py-2 pr-2">
                   <Input aria-label={`Valeur retenue ${item.original?.libelle || item.cle}`} value={item.corrige?.valeur ?? ''} placeholder={retainedValue(item)} onChange={(event) => onChange(item.cle, (current) => retainValue(current, event.target.value))} />
@@ -428,16 +459,18 @@ function Detail({ item }) {
   )
 }
 
-function SeriesBlock({ series, showAbsent, parameters, chart = false, onChange, onValidate }) {
+function SeriesBlock({ series, showAbsent, parameters, granulometry = false, onChange, onValidate }) {
   const points = (series.points || []).filter((item) => visibleRow(item, showAbsent))
   const axes = series.original?.axes || []
+  const chart = granulometry ? granulometryLayout(points, axes[0]?.nom || 'tamis') : null
   return (
     <div className="mt-3">
       <div className="mb-1 flex items-center justify-between gap-2">
         <p className="text-sm font-medium">{series.original?.libelle || series.original?.famille_serie}</p>
-        <Button size="sm" onClick={() => onValidate(points)}>Valider la série</Button>
+        <Button size="sm" onClick={() => onValidate(series.points || [])}>Valider la série</Button>
       </div>
-      {chart ? <SeriesChart points={points} axis={axes[0]?.nom} /> : null}
+      <div className={chart ? 'grid items-start gap-3 xl:grid-cols-2' : ''}>
+      {chart ? <GranulometryChart layout={chart} caption={series.original?.libelle || 'Passants cumulés'} /> : null}
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-border text-left text-xs text-text-muted">
@@ -481,36 +514,31 @@ function SeriesBlock({ series, showAbsent, parameters, chart = false, onChange, 
           ))}
         </tbody>
       </table>
+      </div>
       {!points.length ? <p className="text-xs text-text-muted">Points absents masqués.</p> : null}
     </div>
   )
 }
 
-function SeriesChart({ points, axis }) {
-  const known = points.filter((point) => {
-    const x = Number(point.corrige?.coordonnees?.[axis] ?? point.original?.coordonnees?.[axis])
-    const y = Number(point.corrige?.valeur ?? point.original?.valeur)
-    return point.original?.presence === 'connue' && Number.isFinite(x) && Number.isFinite(y)
-  })
-  if (known.length < 2) return null
-  const coords = known.map((point) => ({
-    x: Number(point.corrige?.coordonnees?.[axis] ?? point.original?.coordonnees?.[axis]),
-    y: Number(point.corrige?.valeur ?? point.original?.valeur),
-  }))
-  const minX = Math.min(...coords.map((item) => item.x))
-  const maxX = Math.max(...coords.map((item) => item.x))
-  const minY = Math.min(...coords.map((item) => item.y))
-  const maxY = Math.max(...coords.map((item) => item.y))
-  const spanX = maxX - minX || 1
-  const spanY = maxY - minY || 1
-  const path = coords
-    .slice()
-    .sort((left, right) => left.x - right.x)
-    .map((item) => `${((item.x - minX) / spanX) * 280 + 20},${160 - ((item.y - minY) / spanY) * 120}`)
-    .join(' ')
+function GranulometryChart({ layout, caption }) {
+  const path = layout.samples.map((item) => `${item.px},${item.py}`).join(' ')
   return (
-    <svg viewBox="0 0 320 180" className="mb-2 h-40 w-full max-w-md" role="img" aria-label="Courbe de la série">
+    <svg viewBox={`0 0 ${layout.width} ${layout.height}`} className="h-72 w-full" role="img" aria-label="Courbe granulométrique">
+      {layout.ticksY.map((tick) => (
+        <g key={`y-${tick.value}`}>
+          <line x1="46" x2={layout.width - 18} y1={tick.py} y2={tick.py} stroke="#d5dbe4" />
+          <text x="40" y={tick.py + 3} textAnchor="end" fontSize="10" fill="#5c6b7a">{tick.value}</text>
+        </g>
+      ))}
+      {layout.ticksX.map((tick) => (
+        <g key={`x-${tick.value}`}>
+          <line x1={tick.px} x2={tick.px} y1="18" y2={layout.height - 36} stroke="#e6ebf1" />
+          <text x={tick.px} y={layout.height - 18} textAnchor="middle" fontSize="10" fill="#5c6b7a">{tick.value}</text>
+        </g>
+      ))}
       <polyline fill="none" stroke="#003170" strokeWidth="2" points={path} />
+      {layout.samples.map((item) => <circle key={`${item.x}-${item.y}`} cx={item.px} cy={item.py} r="3.5" fill="#003170" />)}
+      <text x="46" y="14" fontSize="11" fill="#003170">{caption} · passants cumulés (%)</text>
     </svg>
   )
 }
@@ -520,7 +548,7 @@ function PdfPane({ url, width, zoom, enlarged, onWidth, onZoom, onEnlarge }) {
     const startX = event.clientX
     const startWidth = width
     function move(next) {
-      onWidth(Math.min(860, Math.max(320, startWidth - (next.clientX - startX))))
+      onWidth(Math.min(1100, Math.max(360, startWidth - (next.clientX - startX))))
     }
     function stop() {
       window.removeEventListener('pointermove', move)
