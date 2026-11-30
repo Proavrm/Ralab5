@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { adminApi } from '@/services/api'
 import { reportImplantationPages } from '@/lib/concept03Annex'
 import Concept03AnnexPage from '@/components/rapports/Concept03AnnexPage'
+import PmtImplantationFigure from '@/components/rapports/PmtImplantationFigure'
 import { concept03ReportPageHtml, splitRowsByFit } from '@/lib/concept03Document'
 import { publishReportPresentation } from '@/lib/reportViewBridge'
 import { formatStoredNumber } from '@/lib/pmt/reportPresentation'
@@ -19,6 +20,7 @@ export default function RapportConcept03Pmt({
   validatedAt = '',
   unvalidated = false,
   planOrientation = 'portrait',
+  feuilleId = null,
 }) {
   const rows = report?.rows || []
   const rootRef = useRef(null)
@@ -166,7 +168,9 @@ export default function RapportConcept03Pmt({
           planSrc={plan.planSrc || ''}
           validatorName={(model.documentSignatures?.applicable?.validation || [])[0]?.signature_display_name || model.validatorName || ''}
           validatorRole={(model.documentSignatures?.applicable?.validation || [])[0]?.signature_role_title || ''}
-        />
+        >
+          <PmtImplantationFigure feuilleId={feuilleId} />
+        </Concept03AnnexPage>
       ))}
     </div>
   )

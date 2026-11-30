@@ -17,7 +17,9 @@ export default function PointImplantationPanel({
   onDelete,
   sondages = [],
   onAssociate,
+  onPrepare,
   error = '',
+  notice = '',
 }) {
   const selected = points.find((point) => point.id === selectedId) || null
   return (
@@ -31,7 +33,9 @@ export default function PointImplantationPanel({
         </select>
       </label>
       <p>Cliquez sur le plan pour ajouter un point. Le zoom ne change pas ses coordonnées.</p>
+      {notice ? <p>{notice}</p> : null}
       {error ? <p className="font-semibold text-red-800">{error}</p> : null}
+      {onPrepare ? <button type="button" className="rounded border border-border px-2 py-1" onClick={onPrepare}>Préparer la restitution du rapport</button> : null}
       <ul className="flex max-h-40 flex-col gap-1 overflow-auto">
         {points.length === 0 ? <li className="text-text-muted">Aucun point.</li> : null}
         {points.map((point) => (

@@ -27,6 +27,7 @@ export default function Concept03AnnexPage({
   planSrc = '',
   validatorName = '',
   validatorRole = '',
+  children = null,
 }) {
   const reportValue = [reference, shown(revisionLabel) ? `Indice ${revisionLabel}` : ''].filter(Boolean).join(' · ')
   const signaturePlace = [signaturesPage, pageCount].every(shown) ? `${signaturesPage}/${pageCount}` : ''
@@ -46,7 +47,7 @@ export default function Concept03AnnexPage({
         </div>
       </div>
       <div className="plan">
-        {shown(planSrc) ? <img alt="" src={planSrc} /> : null}
+        {children || (shown(planSrc) ? <img alt="" src={planSrc} /> : null)}
       </div>
       <div className="cartouche">
         <div className="fields">

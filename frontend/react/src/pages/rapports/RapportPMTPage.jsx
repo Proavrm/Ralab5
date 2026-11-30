@@ -1,6 +1,7 @@
 import RapportTerrainShell, { valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
 import RapportConcept03Pmt from '@/components/rapports/RapportConcept03Pmt'
 import Concept03AnnexPage from '@/components/rapports/Concept03AnnexPage'
+import PmtImplantationFigure from '@/components/rapports/PmtImplantationFigure'
 import { reportModelChoices } from '@/lib/reportModels'
 import { hasPositionCode } from '@/lib/positionCodes'
 import {
@@ -52,7 +53,9 @@ export default function RapportPMTPage() {
             planSrc=""
             validatorName={validator.signature_display_name || signature?.name || ''}
             validatorRole={validator.signature_role_title || signature?.functionName || ''}
-          />
+          >
+            <PmtImplantationFigure feuilleId={feuille?.uid || feuille?.id} />
+          </Concept03AnnexPage>
         )
       }}
     >
@@ -65,6 +68,7 @@ export default function RapportPMTPage() {
           return (
             <RapportConcept03Pmt
               report={report}
+              feuilleId={feuille?.uid || feuille?.id}
               signature={signature}
               revisionLabel={indice}
               validatedAt={validatedAt}

@@ -83,7 +83,7 @@ import useImplantationPersistence from '@/components/implantation/useImplantatio
 import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
 import { publishedViewportLayers } from '@/lib/implantation/publishedView'
 import { affairesApi, plansImplantationApi } from '@/services/api'
-import { associatePoint, createPoint, deletePoint, listPoints, openPublishedRevision, pmtImplantationContext, updatePoint } from '@/services/implantationApi'
+import { associatePoint, createPoint, deletePoint, listPoints, openPublishedRevision, pmtImplantationContext, prepareImplantationRestitution, updatePoint } from '@/services/implantationApi'
 
 function IconCommand({ title, onClick, disabled = false, active = false, inherited = false, children }) {
   return (
@@ -258,6 +258,7 @@ export default function PlansCalagePage() {
   const [points, setPoints] = useState([])
   const [selectedPointId, setSelectedPointId] = useState(null)
   const [pointError, setPointError] = useState('')
+  const [pointNotice, setPointNotice] = useState('')
   const pointsRef = useRef([])
   const [pick, setPick] = useState(null)
   const [measure, setMeasure] = useState([])
@@ -805,6 +806,18 @@ export default function PlansCalagePage() {
     }
   }
 
+  async function prepareRestitution() {
+    if (!feuilleId || !revisionId) return
+    try {
+      const saved = await prepareImplantationRestitution(feuilleId, revisionId)
+      setPointError('')
+      setPointNotice(`Restitution enregistrée, révision publiée n° ${saved.revision_numero}.`)
+    } catch (error) {
+      setPointNotice('')
+      setPointError(error.message || 'La restitution n’a pas été enregistrée.')
+    }
+  }
+
   async function linkSondage(point, cle) {
     if (!feuilleId) return
     try {
@@ -1163,7 +1176,9 @@ export default function PlansCalagePage() {
               onDelete={removePoint}
               sondages={pmtQuery.data?.sondages || []}
               onAssociate={linkSondage}
+              onPrepare={feuilleId ? prepareRestitution : null}
               error={pointError}
+              notice={pointNotice}
             />
           ) : null}
           {implanting ? null : (
