@@ -6,6 +6,7 @@ import { centerTranslation, fitScale, layerConsumesPointer, nextZoom, scaleBarLe
 import { placeOnPublishedPlan } from '@/lib/implantation/publishedView'
 import { angleArc, formatWorkingDistance, measureFigure, screenConstant } from '@/lib/implantation/measureDisplay'
 import ImplantationMark from '@/components/implantation/ImplantationMark'
+import { markPropsFromPoint } from '@/lib/implantation/graphicStyle'
 
 function layerFrame(layer, viewScale) {
   const width = (layer.selected ? 3 : 2) / ((viewScale || 1) * (layer.geometryScale || 1))
@@ -578,12 +579,11 @@ const GraphicViewport = forwardRef(function GraphicViewport({
                 window.addEventListener('pointerup', up)
               }}
             >
-              <PointGlyph symbol={point.symbole} color={point.couleur} realized={point.etat === 'realise'} selected={String(selectedImplantationId) === String(point.id)} />
-              {point.identification ? (
-                <span className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-white/95 px-1 text-[11px] font-semibold text-[#172033] shadow-sm">
-                  {point.identification}
-                </span>
-              ) : null}
+              <ImplantationMark
+                {...markPropsFromPoint(point, { presentation })}
+                realized={point.etat === 'realise'}
+                selected={String(selectedImplantationId) === String(point.id)}
+              />
             </button>
           ))}
           <MeasureOverlay

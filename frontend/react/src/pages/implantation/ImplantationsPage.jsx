@@ -12,7 +12,9 @@ import { assemblyBounds, groupById, noteContentSize, transformPoint, worldMatrix
 import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
 import { formatWorkingDistance, measureFigure } from '@/lib/implantation/measureDisplay'
 import { publishedViewportLayers, shownImplantations } from '@/lib/implantation/publishedView'
+import { formatCoordinate } from '@/lib/implantation/graphicStyle'
 import { selectPublished } from '@/lib/implantation/publishedSelection'
+import { symbolById } from '@/lib/implantation/symbolLibrary'
 import {
   associatePoint,
   createPoint,
@@ -24,13 +26,6 @@ import {
   prepareImplantationRestitution,
   updatePoint,
 } from '@/services/implantationApi'
-
-const SYMBOLS = {
-  cercle: 'Cercle',
-  carre: 'Carré',
-  triangle: 'Triangle',
-  croix: 'Croix',
-}
 
 function BarButton({ children, pressed = false, disabled = false, title, onClick }) {
   return (
@@ -101,6 +96,7 @@ export default function ImplantationsPage() {
   const [saving, setSaving] = useState(false)
   const [historyVersion, setHistoryVersion] = useState(0)
   const pointsRef = useRef(points)
+  const graphicSave = useRef(null)
   const dragOrigin = useRef(null)
   const historyRef = useRef({ past: [], future: [] })
   const measureRef = useRef(measure)
@@ -298,13 +294,23 @@ export default function ImplantationsPage() {
     }
   }
 
-  async function changePoint(point, patch) {
-    const previous = { ...point }
-    const next = { ...point, ...patch }
+  function changePoint(point, patch) {
+    const pending = graphicSave.current?.id === point.id ? graphicSave.current : null
+    const next = { ...(pending ? pending.next : point), ...patch }
+    const previous = pending ? pending.previous : { ...point }
     replacePoint(next)
+    if (pending?.timer) clearTimeout(pending.timer)
+    const timer = setTimeout(() => {
+      graphicSave.current = null
+      void persistPointChange(previous, next)
+    }, 400)
+    graphicSave.current = { id: point.id, previous, next, timer }
+  }
+
+  async function persistPointChange(previous, next) {
     setSaving(true)
     try {
-      const saved = await updatePoint(point.id, next)
+      const saved = await updatePoint(previous.id, next)
       replacePoint(saved)
       setPointError('')
       pushHistory({
@@ -537,7 +543,7 @@ export default function ImplantationsPage() {
                     <PointGlyph symbol={point.symbole} color={point.couleur} realized={point.etat === 'realise'} selected={active} />
                     <span className="min-w-0">
                       <span className="block truncate text-[13px] font-semibold text-[#172033]">{point.identification || 'Sans nom'}</span>
-                      <span className="block truncate text-[11px] text-text-muted">{point.client_key} · {SYMBOLS[point.symbole] || point.symbole} · {point.etat === 'realise' ? 'Réalisée' : 'Prévisionnelle'}</span>
+                      <span className="block truncate text-[11px] text-text-muted">{point.client_key} · {symbolById(point.symbole).label} · {point.etat === 'realise' ? 'Réalisée' : 'Prévisionnelle'}</span>
                     </span>
                   </button>
                   <button
@@ -596,6 +602,7 @@ export default function ImplantationsPage() {
               onPrepare={feuilleId ? prepareRestitution : null}
               error={pointError}
               notice={pointNotice}
+              saving={saving}
             />
           ) : (
             <p className="px-3 py-3 text-[13px] text-text-muted">Sélectionnez une implantation pour afficher ses propriétés et ses associations.</p>
@@ -605,7 +612,7 @@ export default function ImplantationsPage() {
       status={(
         <>
           <span className="min-w-0 truncate">{choice.referentielId ? `Référentiel n° ${choice.referentielId}` : 'Aucun référentiel publié'}</span>
-          <span className="min-w-0 truncate">{selectedPoint ? `X ${reading(selectedPoint.x)} · Y ${reading(selectedPoint.y)}` : (measureText || 'Coordonnées —')}</span>
+          <span className="min-w-0 truncate">{selectedPoint ? `X ${formatCoordinate(selectedPoint.x)} · Y ${formatCoordinate(selectedPoint.y)}` : (measureText || 'Coordonnées —')}</span>
           <span className="min-w-0 truncate">{factor ? `Calibration ${reading(factor)} m/px` : 'Calibration absente'}</span>
           <span>Zoom {viewState.zoomPercent ?? 100} %</span>
           <span>{saving ? 'Enregistrement…' : pointError ? 'Non enregistré' : 'Enregistré'}</span>

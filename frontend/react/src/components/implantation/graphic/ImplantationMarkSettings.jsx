@@ -10,7 +10,7 @@ function RangeField({ label, value, min, max, onChange }) {
   )
 }
 
-export default function ImplantationMarkSettings({ style, onChange }) {
+export default function ImplantationMarkSettings({ style, onChange, textInheritLabel = 'Couleur principale' }) {
   function patch(next) {
     onChange?.({ ...style, ...next })
   }
@@ -26,7 +26,7 @@ export default function ImplantationMarkSettings({ style, onChange }) {
         <ImplantationColorPalette color={style.fillColor} fallback={style.color} inheritLabel="Couleur principale" onChange={(fillColor) => patch({ fillColor })} />
       </ColorRow>
       <ColorRow label="Couleur du texte">
-        <ImplantationColorPalette color={style.textColor} fallback={style.color} inheritLabel="Couleur principale" onChange={(textColor) => patch({ textColor })} />
+        <ImplantationColorPalette color={style.textColor} fallback={style.color} inheritLabel={textInheritLabel} onChange={(textColor) => patch({ textColor })} />
       </ColorRow>
       <div className="grid grid-cols-2 gap-2">
         <RangeField label={`Taille ${style.size} px`} value={style.size} min={SCREEN_LIMITS.size.min} max={SCREEN_LIMITS.size.max} onChange={(size) => patch({ size })} />

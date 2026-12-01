@@ -262,6 +262,7 @@ export default function PlansCalagePage() {
   const [pointError, setPointError] = useState('')
   const [pointNotice, setPointNotice] = useState('')
   const pointsRef = useRef([])
+  const graphicSave = useRef(null)
   const [pick, setPick] = useState(null)
   const [measure, setMeasure] = useState([])
   const [calageError, setCalageError] = useState('')
@@ -796,14 +797,26 @@ export default function PlansCalagePage() {
     }
   }
 
-  async function changePoint(point, patch) {
-    const next = { ...point, ...patch }
+  function changePoint(point, patch) {
+    const pending = graphicSave.current?.id === point.id ? graphicSave.current : null
+    const next = { ...(pending ? pending.next : point), ...patch }
+    const previous = pending ? pending.previous : point
     setPoints((current) => current.map((item) => (item.id === point.id ? next : item)))
+    if (pending?.timer) clearTimeout(pending.timer)
+    const timer = setTimeout(() => {
+      graphicSave.current = null
+      void persistPointChange(previous, next)
+    }, 400)
+    graphicSave.current = { id: point.id, previous, next, timer }
+  }
+
+  async function persistPointChange(previous, next) {
     try {
-      const saved = await updatePoint(point.id, next)
-      setPoints((current) => current.map((item) => (item.id === point.id ? saved : item)))
+      const saved = await updatePoint(previous.id, next)
+      setPoints((current) => current.map((item) => (item.id === previous.id ? saved : item)))
       setPointError('')
     } catch (error) {
+      setPoints((current) => current.map((item) => (item.id === previous.id ? previous : item)))
       setPointError(error.message || 'La modification n’a pas été enregistrée.')
     }
   }

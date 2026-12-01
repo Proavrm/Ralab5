@@ -72,6 +72,41 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
     moved = update_point(point["id"], {**point, "x": 130, "y": 44}, "marco@nge.fr")
     assert moved["x"] == 130
     assert moved["y"] == 44
+    assert point["taille"] == 16
+    assert point["epaisseur"] == 2
+    assert point["taille_texte"] == 11
+    assert point["decalage_libelle"] == 4
+    assert point["position_libelle"] == "est"
+    assert point["libelle_visible"] is True
+    assert point["couleur_texte"] is None
+    assert point["taille_rapport"] is None
+    for symbol in (
+        "cercle", "cercle_vide", "carre", "triangle", "losange", "croix_droite", "croix",
+        "cible", "etoile", "hexagone", "sondage", "carottage", "portance", "penetrometre",
+        "prelevement", "nivellement", "deflexion", "repere", "observation", "localisation",
+    ):
+        assert update_point(point["id"], {"symbole": symbol}, "marco@nge.fr")["symbole"] == symbol
+    graphic = update_point(point["id"], {
+        "couleur_contour": "#9b1c1c",
+        "couleur_remplissage": "#ffcc00",
+        "taille": 24,
+        "rotation": 15,
+        "libelle_visible": False,
+        "position_libelle": "nord",
+    }, "marco@nge.fr")
+    assert graphic["symbole"] == "localisation"
+    assert graphic["x"] == 130
+    assert graphic["couleur_contour"] == "#9b1c1c"
+    assert graphic["libelle_visible"] is False
+    assert update_point(point["id"], {"couleur_texte": "#1f8a4c"}, "marco@nge.fr")["taille"] == 24
+    with pytest.raises(ImplantationError) as bad_symbol:
+        update_point(point["id"], {"symbole": "pmt"}, "marco@nge.fr")
+    assert bad_symbol.value.status == 422
+    with pytest.raises(ImplantationError):
+        update_point(point["id"], {"taille": 64}, "marco@nge.fr")
+    with pytest.raises(ImplantationError):
+        update_point(point["id"], {"taille_rapport": 0}, "marco@nge.fr")
+    assert list_points(created["id"])[0]["symbole"] == "localisation"
 
     changed = _plan(document_id)
     changed["layers"][0]["matrix"]["e"] = 80
@@ -86,6 +121,8 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
     linked = associate_point(point["id"], {"feuille_id": feuille_id, "objet_cle": "1"}, "marco@nge.fr")
     assert linked["identification"] == "S1"
     assert linked["objet_kind"] == "pmt_ligne"
+    assert linked["symbole"] == "localisation"
+    assert linked["couleur_texte"] == "#1f8a4c"
     with pytest.raises(ImplantationError) as used:
         delete_point(point["id"])
     assert used.value.status == 409
@@ -100,9 +137,14 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
     assert frozen["calages"] == []
     assert [item["identification"] for item in frozen["restitution"]["points"]] == ["S1", "S2"]
     assert frozen["restitution"]["points"][0]["x"] == 130
+    assert frozen["restitution"]["points"][0]["symbole"] == "localisation"
+    assert frozen["restitution"]["points"][0]["taille"] == 24
+    assert frozen["restitution"]["points"][0]["libelle_visible"] is False
+    assert frozen["restitution"]["points"][0]["couleur_texte"] == "#1f8a4c"
     update_point(point["id"], {**linked, "x": 200, "y": 44, "identification": "S1"}, "marco@nge.fr")
     kept = read_restitution(feuille_id)
     assert kept["restitution"]["points"][0]["x"] == 130
+    assert kept["restitution"]["points"][0]["symbole"] == "localisation"
     assert kept["revision_id"] == published["publication"]["id"]
 
     with connect_db() as conn:

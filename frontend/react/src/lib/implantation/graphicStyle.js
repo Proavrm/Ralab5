@@ -195,6 +195,90 @@ function field(column, property, sql, nullable, fallback, scope, unit, check) {
   return { column, property, sql, nullable, default: fallback, scope, unit, check }
 }
 
+export const HISTORICAL_TEXT_COLOR = '#172033'
+const MILLIMETRE_IN_PX = 96 / 25.4
+const POINT_IN_PX = 96 / 72
+
+export function editorStyleFromPoint(point = {}) {
+  return {
+    symbol: point.symbole || 'cercle',
+    color: point.couleur || '#003170',
+    strokeColor: point.couleur_contour || null,
+    fillColor: point.couleur_remplissage || null,
+    textColor: point.couleur_texte || null,
+    filled: point.remplissage == null ? null : Boolean(point.remplissage),
+    size: finiteOr(point.taille, 16),
+    strokeWidth: finiteOr(point.epaisseur, 2),
+    rotation: finiteOr(point.rotation, 0),
+    labelVisible: point.libelle_visible !== false,
+    textSize: finiteOr(point.taille_texte, 11),
+    labelPosition: point.position_libelle || 'est',
+    labelOffset: finiteOr(point.decalage_libelle, 4),
+    textRotation: finiteOr(point.rotation_texte, 0),
+    identification: point.identification || '',
+    realized: point.etat === 'realise',
+    selected: false,
+  }
+}
+
+export function markPropsFromPoint(point = {}, { presentation = false } = {}) {
+  const editor = editorStyleFromPoint(point)
+  const reportSize = point.taille_rapport == null ? null : Number(point.taille_rapport) * MILLIMETRE_IN_PX
+  const size = presentation ? (reportSize == null ? 16 : reportSize) : editor.size
+  const reportStroke = point.epaisseur_rapport == null ? null : Number(point.epaisseur_rapport) * MILLIMETRE_IN_PX
+  return {
+    ...editor,
+    textColor: editor.textColor || HISTORICAL_TEXT_COLOR,
+    size,
+    strokeWidth: presentation
+      ? (reportStroke == null ? 2 : (reportStroke * 16) / size)
+      : editor.strokeWidth,
+    textSize: presentation
+      ? (point.taille_texte_rapport == null ? 11 : Number(point.taille_texte_rapport) * POINT_IN_PX)
+      : editor.textSize,
+    labelOffset: presentation
+      ? (point.decalage_libelle_rapport == null ? 4 : Number(point.decalage_libelle_rapport) * MILLIMETRE_IN_PX)
+      : editor.labelOffset,
+  }
+}
+
+export function pointGraphicPatch(style) {
+  const text = normalizeHex(style.textColor)
+  return {
+    symbole: style.symbol,
+    couleur: style.color,
+    couleur_contour: normalizeHex(style.strokeColor),
+    couleur_remplissage: normalizeHex(style.fillColor),
+    couleur_texte: text && text !== HISTORICAL_TEXT_COLOR ? text : null,
+    remplissage: style.filled == null ? null : Boolean(style.filled),
+    taille: style.size,
+    epaisseur: style.strokeWidth,
+    rotation: style.rotation,
+    libelle_visible: style.labelVisible !== false,
+    taille_texte: style.textSize,
+    position_libelle: style.labelPosition,
+    decalage_libelle: style.labelOffset,
+    rotation_texte: style.textRotation,
+  }
+}
+
+export function formatCoordinate(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return '—'
+  return new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(number)
+}
+
+export function coordinateEditValue(text, stored) {
+  if (String(text).trim() === formatCoordinate(stored)) return null
+  const value = Number(String(text).trim().replace(',', '.'))
+  return Number.isFinite(value) ? value : null
+}
+
+function finiteOr(value, fallback) {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : fallback
+}
+
 function hexLuminance(value) {
   const hex = normalizeHex(value) || '#000000'
   const channels = [1, 3, 5].map((index) => {

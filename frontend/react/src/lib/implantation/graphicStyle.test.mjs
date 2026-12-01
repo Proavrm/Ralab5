@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  HISTORICAL_TEXT_COLOR,
   PERSISTENCE_PROPOSAL,
   PROTECTED_FIELDS,
   SCREEN_LIMITS,
   applyGraphicStyle,
   applyGraphicStyleToMany,
   contrastRatio,
+  coordinateEditValue,
+  formatCoordinate,
+  markPropsFromPoint,
+  pointGraphicPatch,
   createGraphicStyle,
   demonstrationStyles,
   graphicStyleIssues,
@@ -128,4 +133,32 @@ test('le contrat distingue l’écran du rapport et ajoute les couleurs indépen
   assert.equal(textIsReadable('#172033', '#f4f7fb'), true)
   assert.equal(textIsReadable('#f4f7fb', '#f4f7fb'), false)
   assert.ok(contrastRatio('#f4f7fb', '#172033') >= 4.5)
+})
+
+test('une implantation existante garde le libellé historique et la précision stockée', () => {
+  const historical = markPropsFromPoint({
+    symbole: 'cercle',
+    couleur: '#003170',
+    identification: 'P1',
+    x: 120.504,
+    y: 40,
+  })
+  assert.equal(historical.size, 16)
+  assert.equal(historical.textSize, 11)
+  assert.equal(historical.labelOffset, 4)
+  assert.equal(historical.labelPosition, 'est')
+  assert.equal(historical.textColor, HISTORICAL_TEXT_COLOR)
+  assert.equal(historical.labelVisible, true)
+  assert.equal(historical.strokeWidth, 2)
+  const report = markPropsFromPoint({ symbole: 'carre', taille: 32, taille_rapport: null }, { presentation: true })
+  assert.equal(report.size, 16)
+  const styled = pointGraphicPatch(applyGraphicStyle(
+    { symbol: 'losange', color: '#172033', fillColor: '#ffcc00', size: 20, labelVisible: true, identification: 'Z', x: 0 },
+    { identification: 'S1', x: 12.5, objet_kind: 'pmt_ligne' },
+  ))
+  assert.equal(styled.symbole, 'losange')
+  assert.equal(styled.identification, undefined)
+  assert.equal(styled.x, undefined)
+  assert.equal(coordinateEditValue(formatCoordinate(120.504), 120.504), null)
+  assert.equal(coordinateEditValue('120,51', 120.504), 120.51)
 })

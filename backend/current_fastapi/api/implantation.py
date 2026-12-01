@@ -49,12 +49,28 @@ class RenamePayload(BaseModel):
 class PointPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    identification: str = ""
-    symbole: str = "cercle"
-    couleur: str = "#003170"
-    etat: str = "previsionnel"
-    x: float = 0
-    y: float = 0
+    identification: str | None = None
+    symbole: str | None = None
+    couleur: str | None = None
+    etat: str | None = None
+    x: float | None = None
+    y: float | None = None
+    remplissage: bool | None = None
+    couleur_contour: str | None = None
+    couleur_remplissage: str | None = None
+    couleur_texte: str | None = None
+    taille: float | None = None
+    epaisseur: float | None = None
+    rotation: float | None = None
+    libelle_visible: bool | None = None
+    taille_texte: float | None = None
+    position_libelle: str | None = None
+    decalage_libelle: float | None = None
+    rotation_texte: float | None = None
+    taille_rapport: float | None = None
+    epaisseur_rapport: float | None = None
+    taille_texte_rapport: float | None = None
+    decalage_libelle_rapport: float | None = None
 
 
 class AssociationPayload(BaseModel):
@@ -141,12 +157,12 @@ def get_points(assemblage_id: int, _current=Depends(get_current_user)):
 
 @router.post("/assemblages/{assemblage_id}/points", status_code=201)
 def post_point(assemblage_id: int, body: PointPayload, current=Depends(get_current_user)):
-    return _call(lambda: create_point(assemblage_id, body.model_dump(), _actor(current)))
+    return _call(lambda: create_point(assemblage_id, body.model_dump(exclude_unset=True), _actor(current)))
 
 
 @router.patch("/points/{point_id}")
 def patch_point(point_id: int, body: PointPayload, current=Depends(get_current_user)):
-    return _call(lambda: update_point(point_id, body.model_dump(), _actor(current)))
+    return _call(lambda: update_point(point_id, body.model_dump(exclude_unset=True), _actor(current)))
 
 
 @router.delete("/points/{point_id}")

@@ -86,14 +86,11 @@ test('le libellé historique reste à l’est et le glyphe ne le redessine pas',
   const viewport = fs.readFileSync(new URL('../../components/implantation/GraphicViewport.jsx', import.meta.url), 'utf8')
   const usage = viewport.slice(viewport.indexOf('implantations.map'), viewport.indexOf('<MeasureOverlay'))
   const glyph = viewport.slice(viewport.indexOf('export function PointGlyph'), viewport.indexOf('function MeasureOverlay'))
-  assert.match(usage, /point\.identification \?/)
-  assert.match(usage, /absolute left-5 top-1\/2 -translate-y-1\/2/)
-  assert.match(usage, /text-\[11px\]/)
-  assert.match(usage, /text-\[#172033\]/)
-  assert.equal(usage.includes('labelVisible'), false)
+  assert.match(usage, /ImplantationMark/)
+  assert.equal(usage.includes('left-5'), false)
+  assert.equal((usage.match(/ImplantationMark/g) || []).length, 1)
   assert.match(glyph, /labelVisible=\{false\}/)
   assert.equal(glyph.includes('<span'), false)
-  assert.equal(glyph.includes('width="16"'), false)
 })
 
 test('le libellé se place sur huit directions et la démonstration se réinitialise', () => {

@@ -9,6 +9,7 @@ import json
 
 from app.services.feuille_rapport_validation_service import is_feuille_rapport_locked
 from app.core.domain_connection import DatabaseIntegrityError
+from app.services.implantation_ddl_graphic import POSITIONS, SYMBOLS
 from app.services.implantation_store import (
     ImplantationError,
     _read,
@@ -16,8 +17,15 @@ from app.services.implantation_store import (
     _atomic,
 )
 
-_SYMBOLS = {"cercle", "carre", "triangle", "croix"}
+_SYMBOLS = set(SYMBOLS)
+_POSITIONS = set(POSITIONS)
 _STATES = {"previsionnel", "realise"}
+_GRAPHIC_COLUMNS = """
+    remplissage, couleur_contour, couleur_remplissage, couleur_texte,
+    taille, epaisseur, rotation, libelle_visible, taille_texte, position_libelle,
+    decalage_libelle, rotation_texte, taille_rapport, epaisseur_rapport,
+    taille_texte_rapport, decalage_libelle_rapport
+"""
 
 
 def list_published(affaire_id: int) -> list[dict]:
@@ -45,27 +53,36 @@ def list_points(representation_id: int) -> list[dict]:
 def create_point(representation_id: int, payload: dict, actor: str) -> dict:
     def work(conn):
         referentiel_id, affaire_id = _published_referentiel(conn, representation_id)
+        columns = [
+            "referentiel_id", "affaire_rst_id", "client_key", "identification", "symbole",
+            "couleur", "etat", "x", "y", "created_by", "updated_by",
+        ]
+        values = [
+            referentiel_id,
+            affaire_id,
+            _next_key(conn, referentiel_id),
+            _label(payload.get("identification")),
+            _symbol(payload.get("symbole")),
+            _color(payload.get("couleur")),
+            _state(payload.get("etat")),
+            _coordinate(payload.get("x")),
+            _coordinate(payload.get("y")),
+            actor,
+            actor,
+        ]
+        for key, column, parser in _OPTIONAL_FIELDS:
+            if key not in payload:
+                continue
+            columns.append(column)
+            values.append(parser(payload.get(key)))
+        placeholders = ", ".join("?" for _ in columns)
         point_id = conn.execute(
-            """
-            INSERT INTO implantation.point (
-                referentiel_id, affaire_rst_id, client_key, identification, symbole,
-                couleur, etat, x, y, created_by, updated_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            f"""
+            INSERT INTO implantation.point ({", ".join(columns)})
+            VALUES ({placeholders})
             RETURNING id
             """,
-            (
-                referentiel_id,
-                affaire_id,
-                _next_key(conn, referentiel_id),
-                _label(payload.get("identification")),
-                _symbol(payload.get("symbole")),
-                _color(payload.get("couleur")),
-                _state(payload.get("etat")),
-                _coordinate(payload.get("x")),
-                _coordinate(payload.get("y")),
-                actor,
-                actor,
-            ),
+            tuple(values),
         ).fetchone()[0]
         return _one(conn, int(point_id))
 
@@ -75,24 +92,20 @@ def create_point(representation_id: int, payload: dict, actor: str) -> dict:
 def update_point(point_id: int, payload: dict, actor: str) -> dict:
     def work(conn):
         current = _owned(conn, point_id)
-        conn.execute(
-            """
-            UPDATE implantation.point
-            SET identification = ?, symbole = ?, couleur = ?, etat = ?, x = ?, y = ?,
-                updated_at = now(), updated_by = ?
-            WHERE id = ?
-            """,
-            (
-                _label(payload.get("identification", current["identification"])),
-                _symbol(payload.get("symbole", current["symbole"])),
-                _color(payload.get("couleur", current["couleur"])),
-                _state(payload.get("etat", current["etat"])),
-                _coordinate(payload.get("x", current["x"])),
-                _coordinate(payload.get("y", current["y"])),
-                actor,
-                int(point_id),
-            ),
-        )
+        assignments = []
+        values = []
+        for key, column, parser in _WRITABLE_FIELDS:
+            if key not in payload:
+                continue
+            assignments.append(f"{column} = ?")
+            values.append(parser(payload.get(key)))
+        if assignments:
+            assignments.extend(["updated_at = now()", "updated_by = ?"])
+            values.extend([actor, int(point_id)])
+            conn.execute(
+                f"UPDATE implantation.point SET {', '.join(assignments)} WHERE id = ?",
+                tuple(values),
+            )
         return _one(conn, int(point_id))
 
     return _atomic(work)
@@ -229,12 +242,22 @@ def prepare_restitution(feuille_id: int, revision_id: int, actor: str) -> dict:
             conn.execute(
                 """
                 INSERT INTO implantation.restitution_point (
-                    restitution_id, point_id, identification, symbole, couleur, etat, x, y
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    restitution_id, point_id, identification, symbole, couleur, etat, x, y,
+                    remplissage, couleur_contour, couleur_remplissage, couleur_texte,
+                    taille, epaisseur, rotation, libelle_visible, taille_texte, position_libelle,
+                    decalage_libelle, rotation_texte, taille_rapport, epaisseur_rapport,
+                    taille_texte_rapport, decalage_libelle_rapport
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     restitution_id, point["id"], point["identification"], point["symbole"],
                     point["couleur"], point["etat"], point["x"], point["y"],
+                    point["remplissage"], point["couleur_contour"], point["couleur_remplissage"],
+                    point["couleur_texte"], point["taille"], point["epaisseur"], point["rotation"],
+                    point["libelle_visible"], point["taille_texte"], point["position_libelle"],
+                    point["decalage_libelle"], point["rotation_texte"], point["taille_rapport"],
+                    point["epaisseur_rapport"], point["taille_texte_rapport"],
+                    point["decalage_libelle_rapport"],
                 ),
             )
         return int(feuille["id"])
@@ -255,8 +278,9 @@ def read_restitution(feuille_id: int) -> dict:
             raise ImplantationError(404, "Aucune restitution d'implantation.")
         document = _read(conn, 0, revision_id=int(head["revision_id"]))
         rows = conn.execute(
-            """
-            SELECT point_id, identification, symbole, couleur, etat, x, y
+            f"""
+            SELECT point_id, identification, symbole, couleur, etat, x, y,
+                   {_GRAPHIC_COLUMNS}
             FROM implantation.restitution_point
             WHERE restitution_id = ?
             ORDER BY id
@@ -275,6 +299,7 @@ def read_restitution(feuille_id: int) -> dict:
                     "etat": row["etat"],
                     "x": row["x"],
                     "y": row["y"],
+                    **_graphic_public(row),
                 }
                 for row in rows
             ],
@@ -312,9 +337,10 @@ def _referentiel_of(conn, representation_id: int) -> int:
 
 def _points(conn, referentiel_id: int) -> list[dict]:
     rows = conn.execute(
-        """
+        f"""
         SELECT id, client_key, identification, symbole, couleur, etat, x, y,
-               objet_kind, feuille_id, objet_cle, affaire_rst_id
+               objet_kind, feuille_id, objet_cle, affaire_rst_id,
+               {_GRAPHIC_COLUMNS}
         FROM implantation.point
         WHERE referentiel_id = ?
         ORDER BY id
@@ -334,9 +360,10 @@ def _points(conn, referentiel_id: int) -> list[dict]:
 
 def _one(conn, point_id: int) -> dict:
     row = conn.execute(
-        """
+        f"""
         SELECT id, client_key, identification, symbole, couleur, etat, x, y,
-               objet_kind, feuille_id, objet_cle, affaire_rst_id, referentiel_id
+               objet_kind, feuille_id, objet_cle, affaire_rst_id, referentiel_id,
+               {_GRAPHIC_COLUMNS}
         FROM implantation.point WHERE id = ?
         """,
         (int(point_id),),
@@ -364,6 +391,28 @@ def _public(row) -> dict:
         "feuille_id": None if row["feuille_id"] is None else int(row["feuille_id"]),
         "objet_cle": row["objet_cle"] or "",
         "affaire_id": int(row["affaire_rst_id"]),
+        **_graphic_public(row),
+    }
+
+
+def _graphic_public(row) -> dict:
+    return {
+        "remplissage": None if row["remplissage"] is None else bool(row["remplissage"]),
+        "couleur_contour": row["couleur_contour"],
+        "couleur_remplissage": row["couleur_remplissage"],
+        "couleur_texte": row["couleur_texte"],
+        "taille": float(row["taille"]),
+        "epaisseur": float(row["epaisseur"]),
+        "rotation": float(row["rotation"]),
+        "libelle_visible": bool(row["libelle_visible"]),
+        "taille_texte": float(row["taille_texte"]),
+        "position_libelle": row["position_libelle"],
+        "decalage_libelle": float(row["decalage_libelle"]),
+        "rotation_texte": float(row["rotation_texte"]),
+        "taille_rapport": None if row["taille_rapport"] is None else float(row["taille_rapport"]),
+        "epaisseur_rapport": None if row["epaisseur_rapport"] is None else float(row["epaisseur_rapport"]),
+        "taille_texte_rapport": None if row["taille_texte_rapport"] is None else float(row["taille_texte_rapport"]),
+        "decalage_libelle_rapport": None if row["decalage_libelle_rapport"] is None else float(row["decalage_libelle_rapport"]),
     }
 
 
@@ -485,6 +534,47 @@ def _state(value) -> str:
     return state
 
 
+def _optional_color(value):
+    if value is None or str(value).strip() == "":
+        return None
+    return _color(value)
+
+
+def _optional_bool(value):
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return value
+    raise ImplantationError(422, "Remplissage invalide.")
+
+
+def _required_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise ImplantationError(422, "Visibilité du libellé invalide.")
+
+
+def _position(value) -> str:
+    position = str(value or "est").strip().lower()
+    if position not in _POSITIONS:
+        raise ImplantationError(422, "Position de libellé inconnue.")
+    return position
+
+
+def _bounded(value, low, high, message: str, *, allow_null: bool = False, strict_low: bool = False) -> float | None:
+    if value is None or value == "":
+        if allow_null:
+            return None
+        raise ImplantationError(422, message)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ImplantationError(422, message) from None
+    if number != number or (strict_low and number <= low) or (not strict_low and number < low) or number > high:
+        raise ImplantationError(422, message)
+    return number
+
+
 def _coordinate(value) -> float:
     try:
         number = float(value)
@@ -493,3 +583,31 @@ def _coordinate(value) -> float:
     if number != number or abs(number) > 1e12:
         raise ImplantationError(422, "Coordonnée de point invalide.")
     return number
+
+
+_WRITABLE_FIELDS = (
+    ("identification", "identification", _label),
+    ("symbole", "symbole", _symbol),
+    ("couleur", "couleur", _color),
+    ("etat", "etat", _state),
+    ("x", "x", _coordinate),
+    ("y", "y", _coordinate),
+    ("remplissage", "remplissage", _optional_bool),
+    ("couleur_contour", "couleur_contour", _optional_color),
+    ("couleur_remplissage", "couleur_remplissage", _optional_color),
+    ("couleur_texte", "couleur_texte", _optional_color),
+    ("taille", "taille", lambda value: _bounded(value, 8, 48, "Taille de symbole hors limites.")),
+    ("epaisseur", "epaisseur", lambda value: _bounded(value, 1, 4, "Épaisseur hors limites.")),
+    ("rotation", "rotation", lambda value: _bounded(value, -180, 180, "Rotation hors limites.")),
+    ("libelle_visible", "libelle_visible", _required_bool),
+    ("taille_texte", "taille_texte", lambda value: _bounded(value, 8, 24, "Taille de texte hors limites.")),
+    ("position_libelle", "position_libelle", _position),
+    ("decalage_libelle", "decalage_libelle", lambda value: _bounded(value, 0, 24, "Décalage hors limites.")),
+    ("rotation_texte", "rotation_texte", lambda value: _bounded(value, -180, 180, "Rotation du texte hors limites.")),
+    ("taille_rapport", "taille_rapport", lambda value: _bounded(value, 0, 40, "Taille de rapport hors limites.", allow_null=True, strict_low=True)),
+    ("epaisseur_rapport", "epaisseur_rapport", lambda value: _bounded(value, 0, 2, "Épaisseur de rapport hors limites.", allow_null=True, strict_low=True)),
+    ("taille_texte_rapport", "taille_texte_rapport", lambda value: _bounded(value, 4, 24, "Taille de texte de rapport hors limites.", allow_null=True)),
+    ("decalage_libelle_rapport", "decalage_libelle_rapport", lambda value: _bounded(value, 0, 20, "Décalage de rapport hors limites.", allow_null=True)),
+)
+
+_OPTIONAL_FIELDS = tuple(item for item in _WRITABLE_FIELDS if item[0] not in {"identification", "symbole", "couleur", "etat", "x", "y"})
