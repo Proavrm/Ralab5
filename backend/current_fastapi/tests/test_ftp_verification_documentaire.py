@@ -52,6 +52,29 @@ def test_une_composition_documentaire_reste_lisible_sans_devenir_parametre():
     }]
 
 
+def test_le_complement_reprend_lextrait_sans_inventer_le_laboratoire_de_la_centrale():
+    from app.services.ftp_annuaire import ensure_complement
+    from app.services.ftp_verification import publication_problems
+    contenu = ensure_complement({
+        "acteurs": [{"role": "fabricant", "nom": "NGE", "action": "creer"}],
+        "formulations": [{"designation": "BB 0/10"}],
+        "famille": {"famille_code": "bitumineux", "statut": "attente"},
+        "produit": {"action": "attente"},
+        "resultats": [],
+        "series": [],
+    })
+    assert contenu["identification_complementaire"]["fabricants"][0]["provenance"] == "extraite"
+    assert contenu["identification_complementaire"]["formulation"]["valeur"] == "BB 0/10"
+    assert contenu["identification_complementaire"]["laboratoires"] == []
+    assert contenu["identification_complementaire"]["code_production"] is None
+    contenu["identification_complementaire"]["code_production"] = {
+        "valeur": "", "provenance": "inconnue", "auteur": "marco@nge.fr", "source": "",
+    }
+    kept = ensure_complement(contenu)
+    assert kept["identification_complementaire"]["code_production"]["provenance"] == "inconnue"
+    assert all("obligatoire" not in message.lower() for message in publication_problems(kept))
+
+
 def test_un_document_a_plusieurs_produits_reste_ouvert_tant_qu_une_decision_manque():
     from app.services.ftp_verification import treatment_complete
     assert treatment_complete([{"designation": "Hydrovia"}], 1) is True

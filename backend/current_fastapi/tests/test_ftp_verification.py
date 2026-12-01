@@ -19,7 +19,7 @@ DATABASE = "ralab5_beta_tmp_ftp_verification"
 
 
 def _upgrade_ftp(url: str) -> None:
-    completed = _alembic(url, "upgrade", "0020_ftp_catalogue_verification")
+    completed = _alembic(url, "upgrade", "0022_ftp_organisations_sites")
     if completed.returncode != 0:
         raise AssertionError((completed.stderr or "") + (completed.stdout or ""))
 

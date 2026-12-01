@@ -1,0 +1,1222 @@
+"""Organisations, sites, catalogues et identification complémentaire.
+
+Le chargement initial ne crée pas de raison sociale, d'adresse ni de lien
+juridique qui n'ont pas été fournis. STYRELF reste un liant, jamais une
+organisation ni un site. Une référence de catalogue n'ouvre pas de version
+technique. Les laboratoires d'un manuel de centrale ne sont pas recopiés
+sur une FTP.
+"""
+from __future__ import annotations
+
+from datetime import date
+
+from app.services.ftp_document_depot import FtpDocumentError
+
+PROVENANCES = {"extraite", "referentiel", "manuelle", "catalogue", "inconnue", "non_applicable"}
+SITE_TYPES = {"centrale_enrobage", "centrale_beton", "carriere", "usine", "recyclage", "autre"}
+ORG_ROLES = {"fabricant", "producteur", "fournisseur", "distributeur", "exploitant", "rattachement", "emetteur"}
+SITE_ROLES = {"exploitant", "fournisseur", "distributeur", "rattachement"}
+DOCUMENT_NATURES = {
+    "manuel_maitrise", "manuel_enrobes", "certificat_ce", "certificat_aqp",
+    "declaration_performances", "plan_controle", "liste_fournisseurs",
+    "catalogue_production", "technique", "autre",
+}
+LAB_ROLES = {
+    "laboratoire_essais": "essais",
+    "laboratoire_formulateur": "formulateur",
+    "laboratoire_controle": "controle",
+    "laboratoire_emetteur": "emetteur",
+}
+
+PLANTS = (
+    ("Dijon Valmy", "NGE"),
+    ("A432 Pérouges", "NGE"),
+    ("La Chavanne", "GMS"),
+    ("Sillans", "GMS"),
+    ("Pusignan", "P2R"),
+    ("Mornant", "E.O.L. – MGB"),
+    ("RCEA Palinges", "Siorat"),
+    ("Ternay", "RSE"),
+    ("Torcy", "Guinot"),
+    ("Chalon Enrobés", "Guinot"),
+    ("Yssingeaux", "SRE"),
+    ("BBCI", "Bonnefoy"),
+    ("GESAB", "Eurovia"),
+    ("Morvan Enrobés", "DTE"),
+    ("Dijon Enrobés", "DTE"),
+    ("Besançon Enrobés", ""),
+    ("Varennes-sur-Morge", "SEC"),
+    ("Chêne-en-Semine", "SEG"),
+)
+
+IDENTIFIED = {
+    "SEC": {
+        "nom": "Société des Enrobés Clermontois",
+        "sigle": "SEC",
+        "raison_sociale": "Société des Enrobés Clermontois",
+    },
+    "SEG": {
+        "nom": "Société des Enrobés du Genevois",
+        "sigle": "SEG",
+        "raison_sociale": "Société des Enrobés du Genevois",
+        "adresse": "498 avenue du Peuras, 38210 Tullins",
+    },
+}
+
+SITE_FACTS = {
+    "Varennes-sur-Morge": {
+        "adresse": "Les Graves, Varennes-sur-Morge (63)",
+        "source_titre": "2023 MPE SEC version A7.pdf",
+        "source_indice": "A7",
+        "source_date": date(2023, 11, 30),
+        "facts": (
+            ("constructeur", "ERMONT", ""),
+            ("type_installation", "TSM 17 MAJOR", ""),
+            ("mise_en_service", "2002", ""),
+            ("capacite", "250", "t/h"),
+            ("laboratoire_formulation", "Délégation Technique Déléguée Centre Est – Auvergne, Clermont-Ferrand", ""),
+            ("laboratoire_controle", "DTD Centre Est", ""),
+        ),
+    },
+    "Chêne-en-Semine": {
+        "adresse": "ZA La Croisée, 74270 Chêne-en-Semine",
+        "source_titre": "1 - Manuel de maitrise de la production SEG 131015.pdf",
+        "source_indice": "1",
+        "source_date": date(2015, 10, 13),
+        "facts": (
+            ("constructeur", "AMMANN", ""),
+            ("type_installation", "UNIBATCH 240", ""),
+            ("capacite", "170", "t/h"),
+            ("laboratoire_formulation", "EPSILON, Anse", ""),
+            ("laboratoire_controle", "GUINTOLI, situé sur la centrale", ""),
+        ),
+    },
+}
+
+
+def _execute(connection, sql: str, params=None):
+    if hasattr(connection, "exec_driver_sql"):
+        return connection.exec_driver_sql(sql, params or ())
+    return connection.execute(sql, params or ())
+
+
+def _one(connection, sql: str, params=None):
+    row = _execute(connection, sql, params).fetchone()
+    return None if row is None else row[0]
+
+
+def _text(value) -> str:
+    return str(value or "").strip()
+
+
+def _commit(connection) -> None:
+    if hasattr(connection, "commit"):
+        connection.commit()
+
+
+def _event(connection, auteur: str, detail: str, organisation_id=None, site_id=None, catalogue_id=None) -> None:
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.annuaire_evenement
+            (organisation_id, site_id, catalogue_id, type_evenement, auteur, detail)
+        VALUES (%s, %s, %s, 'mise_a_jour', %s, %s)
+        """,
+        (organisation_id, site_id, catalogue_id, _text(auteur) or "referentiel", detail),
+    )
+
+
+def _find_organisation(connection, nom: str, sigle: str = ""):
+    if sigle:
+        found = _execute(
+            connection,
+            "SELECT id FROM referentiel.organisation WHERE lower(sigle) = lower(%s) LIMIT 1",
+            (sigle,),
+        ).fetchone()
+        if found:
+            return int(found[0])
+    found = _execute(
+        connection,
+        "SELECT id FROM referentiel.organisation WHERE lower(nom) = lower(%s) OR lower(sigle) = lower(%s) LIMIT 1",
+        (nom, nom),
+    ).fetchone()
+    return None if found is None else int(found[0])
+
+
+def _ensure_role(connection, organisation_id: int, role: str) -> None:
+    if role not in ORG_ROLES:
+        raise FtpDocumentError("Rôle d'organisation inconnu.")
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.organisation_role (organisation_id, role)
+        VALUES (%s, %s)
+        ON CONFLICT DO NOTHING
+        """,
+        (organisation_id, role),
+    )
+
+
+def _fill_empty(connection, organisation_id: int, fields: dict) -> None:
+    current = _execute(
+        connection,
+        """
+        SELECT raison_sociale, nom_commercial, sigle, adresse, telephone, courriel, code
+        FROM referentiel.organisation WHERE id = %s
+        """,
+        (organisation_id,),
+    ).fetchone()
+    if current is None:
+        return
+    mapping = {
+        "raison_sociale": current[0],
+        "nom_commercial": current[1],
+        "sigle": current[2],
+        "adresse": current[3],
+        "telephone": current[4],
+        "courriel": current[5],
+        "code": current[6],
+    }
+    for key, previous in mapping.items():
+        incoming = _text(fields.get(key))
+        if previous or not incoming:
+            continue
+        _execute(
+            connection,
+            f"UPDATE referentiel.organisation SET {key} = %s WHERE id = %s",
+            (incoming, organisation_id),
+        )
+
+
+def ensure_organisation(connection, nom: str, role: str = "", **fields) -> int:
+    label = _text(fields.get("nom") or nom)
+    sigle = _text(fields.get("sigle"))
+    if not label:
+        raise FtpDocumentError("Nom d'organisation absent.")
+    if label.lower() == "styrelf" or sigle.lower() == "styrelf":
+        raise FtpDocumentError("STYRELF est un liant bitumineux. Il n'est ni une organisation ni un site.")
+    found = _find_organisation(connection, label, sigle)
+    if found is None:
+        found = int(_execute(
+            connection,
+            """
+            INSERT INTO referentiel.organisation
+                (nom, code, raison_sociale, nom_commercial, sigle, adresse, telephone, courriel)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                label,
+                _text(fields.get("code")),
+                _text(fields.get("raison_sociale")),
+                _text(fields.get("nom_commercial")),
+                sigle,
+                _text(fields.get("adresse")),
+                _text(fields.get("telephone")),
+                _text(fields.get("courriel")),
+            ),
+        ).fetchone()[0])
+    else:
+        _fill_empty(connection, found, fields)
+    if role:
+        _ensure_role(connection, found, role)
+    return found
+
+
+def ensure_site(connection, nom: str, organisation_id: int | None, type_site: str = "centrale_enrobage", adresse: str = "") -> int:
+    label = _text(nom)
+    if not label:
+        raise FtpDocumentError("Nom de site absent.")
+    if label.lower() == "styrelf":
+        raise FtpDocumentError("STYRELF est un liant bitumineux. Il n'est ni une organisation ni un site.")
+    if type_site not in SITE_TYPES:
+        raise FtpDocumentError("Type de site inconnu.")
+    found = _execute(
+        connection,
+        "SELECT id FROM referentiel.site WHERE lower(nom) = lower(%s) LIMIT 1",
+        (label,),
+    ).fetchone()
+    if found is None:
+        found_id = int(_execute(
+            connection,
+            """
+            INSERT INTO referentiel.site (organisation_id, nom, type_site, adresse)
+            VALUES (%s, %s, %s, %s)
+            RETURNING id
+            """,
+            (organisation_id, label, type_site, _text(adresse)),
+        ).fetchone()[0])
+    else:
+        found_id = int(found[0])
+        if adresse:
+            _execute(
+                connection,
+                """
+                UPDATE referentiel.site
+                SET adresse = %s
+                WHERE id = %s AND btrim(adresse) = ''
+                """,
+                (_text(adresse), found_id),
+            )
+        if organisation_id is not None:
+            _execute(
+                connection,
+                """
+                UPDATE referentiel.site
+                SET organisation_id = %s
+                WHERE id = %s AND organisation_id IS NULL
+                """,
+                (organisation_id, found_id),
+            )
+    return found_id
+
+
+def _link_site(connection, site_id: int, organisation_id: int | None, role: str = "exploitant") -> None:
+    if organisation_id is None:
+        return
+    if role not in SITE_ROLES:
+        raise FtpDocumentError("Rôle de site inconnu.")
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.site_organisation (site_id, organisation_id, role)
+        VALUES (%s, %s, %s)
+        ON CONFLICT DO NOTHING
+        """,
+        (site_id, organisation_id, role),
+    )
+    if role == "exploitant":
+        _ensure_role(connection, organisation_id, "exploitant")
+
+
+def _add_fact(connection, site_id: int, code: str, valeur: str, unite: str, source: dict) -> None:
+    exists = _one(
+        connection,
+        """
+        SELECT id FROM referentiel.site_information
+        WHERE site_id = %s AND code = %s AND valeur = %s AND source_titre = %s
+        """,
+        (site_id, code, valeur, source["source_titre"]),
+    )
+    if exists is not None:
+        return
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.site_information
+            (site_id, code, valeur, unite, portee, source_titre, source_indice, source_date)
+        VALUES (%s, %s, %s, %s, 'documentaire', %s, %s, %s)
+        """,
+        (site_id, code, valeur, unite, source["source_titre"], source["source_indice"], source["source_date"]),
+    )
+
+
+def load_initial_plants(connection) -> dict:
+    """Charge les centrales fournies. Un second passage ne crée pas de doublon."""
+    organisations = 0
+    sites = 0
+    before_org = int(_one(connection, "SELECT count(*) FROM referentiel.organisation") or 0)
+    before_site = int(_one(connection, "SELECT count(*) FROM referentiel.site") or 0)
+    for site_name, org_label in PLANTS:
+        organisation_id = None
+        if org_label:
+            identity = IDENTIFIED.get(org_label, {"nom": org_label})
+            fields = {key: value for key, value in identity.items() if key != "nom"}
+            organisation_id = ensure_organisation(connection, identity.get("nom") or org_label, "exploitant", **fields)
+        site_id = ensure_site(
+            connection,
+            site_name,
+            organisation_id,
+            "centrale_enrobage",
+            SITE_FACTS.get(site_name, {}).get("adresse", ""),
+        )
+        _link_site(connection, site_id, organisation_id, "exploitant")
+        facts = SITE_FACTS.get(site_name)
+        if facts:
+            for code, valeur, unite in facts["facts"]:
+                _add_fact(connection, site_id, code, valeur, unite, facts)
+    organisations = int(_one(connection, "SELECT count(*) FROM referentiel.organisation") or 0) - before_org
+    sites = int(_one(connection, "SELECT count(*) FROM referentiel.site") or 0) - before_site
+    return {"organisations_creees": organisations, "sites_crees": sites}
+
+
+def _rows(connection, sql: str, params=None) -> list:
+    return list(_execute(connection, sql, params).fetchall())
+
+
+def list_directory(connection) -> dict:
+    organisations = []
+    grouped: dict[int, dict] = {}
+    for row in _rows(
+        connection,
+        """
+        SELECT o.id, o.nom, o.sigle, o.raison_sociale, o.actif, COALESCE(r.role, '')
+        FROM referentiel.organisation o
+        LEFT JOIN referentiel.organisation_role r ON r.organisation_id = o.id
+        ORDER BY o.nom, r.role
+        """,
+    ):
+        item = grouped.setdefault(int(row[0]), {
+            "id": int(row[0]), "nom": row[1], "sigle": row[2], "raison_sociale": row[3],
+            "actif": bool(row[4]), "roles": [],
+        })
+        if row[5]:
+            item["roles"].append(row[5])
+    organisations = list(grouped.values())
+    sites = [
+        {
+            "id": int(row[0]),
+            "nom": row[1],
+            "type_site": row[2],
+            "adresse": row[3],
+            "actif": bool(row[4]),
+            "organisation": row[5] or "",
+            "organisation_id": None if row[6] is None else int(row[6]),
+        }
+        for row in _rows(
+            connection,
+            """
+            SELECT s.id, s.nom, s.type_site, s.adresse, s.actif, o.nom, s.organisation_id
+            FROM referentiel.site s
+            LEFT JOIN referentiel.organisation o ON o.id = s.organisation_id
+            ORDER BY s.nom
+            """,
+        )
+    ]
+    laboratories = [
+        {"id": int(row[0]), "code": row[1] or "", "nom": row[2], "interne": bool(row[3])}
+        for row in _rows(
+            connection,
+            """
+            SELECT id, code, nom, true FROM core.laboratoires
+            UNION ALL
+            SELECT id, COALESCE(code, ''), nom, false FROM referentiel.laboratoire_externe
+            ORDER BY 3
+            """,
+        )
+    ]
+    catalogues = [
+        {
+            "id": int(row[0]),
+            "titre": row[1],
+            "indice": row[2],
+            "date_edition": row[3].isoformat() if row[3] else "",
+            "statut": row[4],
+            "disponible": bool(row[5]),
+            "organisation": row[6] or "",
+        }
+        for row in _rows(
+            connection,
+            """
+            SELECT c.id, c.titre, c.indice, c.date_edition, c.statut, c.disponible, o.nom
+            FROM referentiel.catalogue_production c
+            LEFT JOIN referentiel.organisation o ON o.id = c.organisation_id
+            ORDER BY c.titre
+            """,
+        )
+    ]
+    return {
+        "organisations": organisations,
+        "sites": sites,
+        "laboratoires": laboratories,
+        "catalogues": catalogues,
+    }
+
+
+def organisation_sheet(connection, organisation_id: int) -> dict:
+    row = _execute(
+        connection,
+        """
+        SELECT id, nom, code, raison_sociale, nom_commercial, sigle, adresse, telephone, courriel, actif
+        FROM referentiel.organisation WHERE id = %s
+        """,
+        (int(organisation_id),),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Organisation introuvable.")
+    roles = [item[0] for item in _rows(connection, "SELECT role FROM referentiel.organisation_role WHERE organisation_id = %s ORDER BY role", (int(organisation_id),))]
+    contacts = [
+        {"id": int(item[0]), "nom": item[1], "fonction": item[2], "telephone": item[3], "courriel": item[4]}
+        for item in _rows(connection, "SELECT id, nom, fonction, telephone, courriel FROM referentiel.organisation_contact WHERE organisation_id = %s ORDER BY nom", (int(organisation_id),))
+    ]
+    sites = [
+        {"id": int(item[0]), "nom": item[1], "type_site": item[2], "role": item[3]}
+        for item in _rows(
+            connection,
+            """
+            SELECT s.id, s.nom, s.type_site, lien.role
+            FROM referentiel.site_organisation lien
+            JOIN referentiel.site s ON s.id = lien.site_id
+            WHERE lien.organisation_id = %s
+            ORDER BY s.nom, lien.role
+            """,
+            (int(organisation_id),),
+        )
+    ]
+    documents = _linked_documents(connection, "organisation_id", int(organisation_id))
+    history = _history(connection, "organisation_id", int(organisation_id))
+    return {
+        "id": int(row[0]), "nom": row[1], "code": row[2], "raison_sociale": row[3],
+        "nom_commercial": row[4], "sigle": row[5], "adresse": row[6], "telephone": row[7],
+        "courriel": row[8], "actif": bool(row[9]), "roles": roles, "contacts": contacts,
+        "sites": sites, "documents": documents, "historique": history,
+    }
+
+
+def site_sheet(connection, site_id: int) -> dict:
+    row = _execute(
+        connection,
+        """
+        SELECT s.id, s.nom, s.type_site, s.adresse, s.localisation, s.actif, s.organisation_id, o.nom
+        FROM referentiel.site s
+        LEFT JOIN referentiel.organisation o ON o.id = s.organisation_id
+        WHERE s.id = %s
+        """,
+        (int(site_id),),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Site introuvable.")
+    organisations = [
+        {"id": int(item[0]), "nom": item[1], "role": item[2]}
+        for item in _rows(
+            connection,
+            """
+            SELECT o.id, o.nom, lien.role
+            FROM referentiel.site_organisation lien
+            JOIN referentiel.organisation o ON o.id = lien.organisation_id
+            WHERE lien.site_id = %s
+            ORDER BY o.nom, lien.role
+            """,
+            (int(site_id),),
+        )
+    ]
+    informations = [
+        {
+            "code": item[0], "valeur": item[1], "unite": item[2], "portee": item[3],
+            "source_titre": item[4], "source_indice": item[5],
+            "source_date": item[6].isoformat() if item[6] else "",
+        }
+        for item in _rows(
+            connection,
+            """
+            SELECT code, valeur, unite, portee, source_titre, source_indice, source_date
+            FROM referentiel.site_information
+            WHERE site_id = %s
+            ORDER BY source_date NULLS LAST, code
+            """,
+            (int(site_id),),
+        )
+    ]
+    catalogues = site_catalogues(connection, int(site_id))
+    products = [
+        {"id": int(item[0]), "nom": item[1]}
+        for item in _rows(
+            connection,
+            """
+            SELECT p.id, p.nom
+            FROM referentiel.produit_site lien
+            JOIN referentiel.produit p ON p.id = lien.produit_id
+            WHERE lien.site_id = %s
+            ORDER BY p.nom
+            """,
+            (int(site_id),),
+        )
+    ]
+    return {
+        "id": int(row[0]), "nom": row[1], "type_site": row[2], "adresse": row[3],
+        "localisation": row[4], "actif": bool(row[5]),
+        "organisation_id": None if row[6] is None else int(row[6]),
+        "organisation": row[7] or "",
+        "organisations": organisations,
+        "informations": informations,
+        "catalogues": catalogues,
+        "produits": products,
+        "documents": _linked_documents(connection, "site_id", int(site_id)),
+        "historique": _history(connection, "site_id", int(site_id)),
+    }
+
+
+def site_catalogues(connection, site_id: int) -> list[dict]:
+    catalogues = []
+    for row in _rows(
+        connection,
+        """
+        SELECT c.id, c.titre, c.indice, c.date_edition, c.statut, c.disponible, o.nom
+        FROM referentiel.catalogue_site lien
+        JOIN referentiel.catalogue_production c ON c.id = lien.catalogue_id
+        LEFT JOIN referentiel.organisation o ON o.id = c.organisation_id
+        WHERE lien.site_id = %s
+        ORDER BY c.date_edition NULLS LAST, c.titre
+        """,
+        (int(site_id),),
+    ):
+        catalogues.append({
+            "id": int(row[0]),
+            "titre": row[1],
+            "indice": row[2],
+            "date_edition": row[3].isoformat() if row[3] else "",
+            "statut": row[4],
+            "disponible": bool(row[5]),
+            "organisation": row[6] or "",
+            "references": _references(connection, int(row[0]), int(site_id)),
+        })
+    return catalogues
+
+
+def _references(connection, catalogue_id: int, site_id: int | None = None) -> list[dict]:
+    params = [catalogue_id]
+    site_clause = ""
+    if site_id is not None:
+        site_clause = "AND (r.site_id = %s OR r.site_id IS NULL)"
+        params.append(site_id)
+    return [
+        {
+            "id": int(item[0]),
+            "code": item[1],
+            "appellation_francaise": item[2],
+            "appellation_europeenne": item[3],
+            "designation_commerciale": item[4],
+            "groupe": item[5],
+            "liant": item[6],
+            "niveau_etude": item[7],
+            "granularite": item[8],
+            "classe": item[9],
+            "disponible": bool(item[10]),
+            "produit_id": None if item[11] is None else int(item[11]),
+            "version_id": None if item[12] is None else int(item[12]),
+            "site_id": None if item[13] is None else int(item[13]),
+        }
+        for item in _rows(
+            connection,
+            f"""
+            SELECT r.id, r.code, r.appellation_francaise, r.appellation_europeenne,
+                   r.designation_commerciale, r.groupe, r.liant, r.niveau_etude,
+                   r.granularite, r.classe, r.disponible, r.produit_id, r.version_id, r.site_id
+            FROM referentiel.reference_production r
+            WHERE r.catalogue_id = %s {site_clause}
+            ORDER BY r.code
+            """,
+            tuple(params),
+        )
+    ]
+
+
+def catalogue_sheet(connection, catalogue_id: int) -> dict:
+    row = _execute(
+        connection,
+        """
+        SELECT c.id, c.titre, c.indice, c.date_edition, c.statut, c.disponible, c.organisation_id, o.nom
+        FROM referentiel.catalogue_production c
+        LEFT JOIN referentiel.organisation o ON o.id = c.organisation_id
+        WHERE c.id = %s
+        """,
+        (int(catalogue_id),),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Catalogue introuvable.")
+    sites = [
+        {"id": int(item[0]), "nom": item[1], "type_site": item[2]}
+        for item in _rows(
+            connection,
+            """
+            SELECT s.id, s.nom, s.type_site
+            FROM referentiel.catalogue_site lien
+            JOIN referentiel.site s ON s.id = lien.site_id
+            WHERE lien.catalogue_id = %s
+            ORDER BY s.nom
+            """,
+            (int(catalogue_id),),
+        )
+    ]
+    editions = [
+        {"id": int(item[0]), "indice": item[1], "date_edition": item[2].isoformat() if item[2] else "", "detail": item[3]}
+        for item in _rows(
+            connection,
+            "SELECT id, indice, date_edition, detail FROM referentiel.catalogue_edition WHERE catalogue_id = %s ORDER BY id",
+            (int(catalogue_id),),
+        )
+    ]
+    return {
+        "id": int(row[0]), "titre": row[1], "indice": row[2],
+        "date_edition": row[3].isoformat() if row[3] else "",
+        "statut": row[4], "disponible": bool(row[5]),
+        "organisation_id": None if row[6] is None else int(row[6]),
+        "organisation": row[7] or "",
+        "sites": sites,
+        "editions": editions,
+        "references": _references(connection, int(catalogue_id)),
+        "documents": _linked_documents(connection, "catalogue_id", int(catalogue_id)),
+        "historique": _history(connection, "catalogue_id", int(catalogue_id)),
+    }
+
+
+def _linked_documents(connection, column: str, entity_id: int) -> list[dict]:
+    if column not in {"organisation_id", "site_id", "catalogue_id", "reference_id"}:
+        raise FtpDocumentError("Rattachement documentaire inconnu.")
+    return [
+        {
+            "id": int(item[0]),
+            "revision_id": int(item[1]),
+            "nature": item[2],
+            "titre": item[3],
+            "nom_original": item[4],
+            "empreinte_sha256": item[5],
+            "usage": item[6],
+        }
+        for item in _rows(
+            connection,
+            f"""
+            SELECT lien.id, lien.revision_id, lien.nature, d.titre, r.nom_original, r.empreinte_sha256, d.usage
+            FROM referentiel.document_lien lien
+            JOIN referentiel.revision_documentaire r ON r.id = lien.revision_id
+            JOIN referentiel.document d ON d.id = r.document_id
+            WHERE lien.{column} = %s
+            ORDER BY lien.id
+            """,
+            (entity_id,),
+        )
+    ]
+
+
+def _history(connection, column: str, entity_id: int) -> list[dict]:
+    return [
+        {
+            "type": item[0],
+            "auteur": item[1],
+            "survenu_le": item[2].isoformat() if item[2] else "",
+            "detail": item[3],
+        }
+        for item in _rows(
+            connection,
+            f"""
+            SELECT type_evenement, auteur, survenu_le, detail
+            FROM referentiel.annuaire_evenement
+            WHERE {column} = %s
+            ORDER BY survenu_le, id
+            """,
+            (entity_id,),
+        )
+    ]
+
+
+def create_organisation(connection, payload: dict, auteur: str) -> dict:
+    fields = {key: value for key, value in payload.items() if key not in {"nom", "role"}}
+    organisation_id = ensure_organisation(
+        connection,
+        _text(payload.get("nom")),
+        _text(payload.get("role")),
+        **fields,
+    )
+    _event(connection, auteur, "Organisation enregistrée.", organisation_id=organisation_id)
+    _commit(connection)
+    return organisation_sheet(connection, organisation_id)
+
+
+def update_organisation(connection, organisation_id: int, payload: dict, auteur: str) -> dict:
+    if _one(connection, "SELECT id FROM referentiel.organisation WHERE id = %s", (int(organisation_id),)) is None:
+        raise FtpDocumentError("Organisation introuvable.")
+    allowed = ("raison_sociale", "nom_commercial", "sigle", "adresse", "telephone", "courriel", "code")
+    for key in allowed:
+        if key in payload:
+            _execute(
+                connection,
+                f"UPDATE referentiel.organisation SET {key} = %s WHERE id = %s",
+                (_text(payload.get(key)), int(organisation_id)),
+            )
+    if "actif" in payload:
+        _execute(
+            connection,
+            "UPDATE referentiel.organisation SET actif = %s WHERE id = %s",
+            (bool(payload.get("actif")), int(organisation_id)),
+        )
+    if payload.get("role"):
+        _ensure_role(connection, int(organisation_id), _text(payload.get("role")))
+    _event(connection, auteur, "Organisation mise à jour.", organisation_id=int(organisation_id))
+    _commit(connection)
+    return organisation_sheet(connection, int(organisation_id))
+
+
+def add_contact(connection, organisation_id: int, payload: dict, auteur: str) -> dict:
+    nom = _text(payload.get("nom"))
+    if not nom:
+        raise FtpDocumentError("Nom du contact absent.")
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.organisation_contact (organisation_id, nom, fonction, telephone, courriel)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (int(organisation_id), nom, _text(payload.get("fonction")), _text(payload.get("telephone")), _text(payload.get("courriel"))),
+    )
+    _event(connection, auteur, f"Contact {nom}.", organisation_id=int(organisation_id))
+    _commit(connection)
+    return organisation_sheet(connection, int(organisation_id))
+
+
+def create_site(connection, payload: dict, auteur: str) -> dict:
+    type_site = _text(payload.get("type_site")) or "autre"
+    organisation_id = payload.get("organisation_id")
+    site_id = ensure_site(
+        connection,
+        _text(payload.get("nom")),
+        None if organisation_id in (None, "") else int(organisation_id),
+        type_site,
+        _text(payload.get("adresse")),
+    )
+    if payload.get("localisation"):
+        _execute(
+            connection,
+            "UPDATE referentiel.site SET localisation = %s WHERE id = %s AND btrim(localisation) = ''",
+            (_text(payload.get("localisation")), site_id),
+        )
+    role = _text(payload.get("role")) or "exploitant"
+    if organisation_id not in (None, ""):
+        _link_site(connection, site_id, int(organisation_id), role)
+    _event(connection, auteur, "Site enregistré.", site_id=site_id)
+    _commit(connection)
+    return site_sheet(connection, site_id)
+
+
+def add_site_organisation(connection, site_id: int, payload: dict, auteur: str) -> dict:
+    _link_site(connection, int(site_id), int(payload.get("organisation_id")), _text(payload.get("role")) or "exploitant")
+    _event(connection, auteur, "Organisation associée au site.", site_id=int(site_id), organisation_id=int(payload.get("organisation_id")))
+    _commit(connection)
+    return site_sheet(connection, int(site_id))
+
+
+def add_site_information(connection, site_id: int, payload: dict, auteur: str) -> dict:
+    valeur = _text(payload.get("valeur"))
+    code = _text(payload.get("code"))
+    if not code or not valeur:
+        raise FtpDocumentError("Information de site incomplète.")
+    source = {
+        "source_titre": _text(payload.get("source_titre")),
+        "source_indice": _text(payload.get("source_indice")),
+        "source_date": _date(payload.get("source_date")),
+    }
+    portee = _text(payload.get("portee")) or "documentaire"
+    if portee not in {"documentaire", "verifiee"}:
+        raise FtpDocumentError("Portée d'information inconnue.")
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.site_information
+            (site_id, code, valeur, unite, portee, source_titre, source_indice, source_date)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (int(site_id), code, valeur, _text(payload.get("unite")), portee, source["source_titre"], source["source_indice"], source["source_date"]),
+    )
+    _event(connection, auteur, f"Information {code}.", site_id=int(site_id))
+    _commit(connection)
+    return site_sheet(connection, int(site_id))
+
+
+def create_external_laboratory(connection, payload: dict, auteur: str) -> dict:
+    nom = _text(payload.get("nom"))
+    if not nom:
+        raise FtpDocumentError("Nom de laboratoire absent.")
+    found = _execute(
+        connection,
+        "SELECT id FROM referentiel.laboratoire_externe WHERE lower(nom) = lower(%s) LIMIT 1",
+        (nom,),
+    ).fetchone()
+    if found is None:
+        found_id = int(_execute(
+            connection,
+            """
+            INSERT INTO referentiel.laboratoire_externe (nom, code, organisation_id)
+            VALUES (%s, %s, %s)
+            RETURNING id
+            """,
+            (nom, _text(payload.get("code")), payload.get("organisation_id")),
+        ).fetchone()[0])
+    else:
+        found_id = int(found[0])
+    _commit(connection)
+    return {"id": found_id, "nom": nom, "interne": False, "auteur": _text(auteur)}
+
+
+def create_catalogue(connection, payload: dict, auteur: str) -> dict:
+    titre = _text(payload.get("titre"))
+    if not titre:
+        raise FtpDocumentError("Titre de catalogue absent.")
+    statut = _text(payload.get("statut")) or "documentaire"
+    if statut not in {"brouillon", "documentaire", "confirme", "archive"}:
+        raise FtpDocumentError("Statut de catalogue inconnu.")
+    catalogue_id = int(_execute(
+        connection,
+        """
+        INSERT INTO referentiel.catalogue_production
+            (titre, indice, date_edition, statut, organisation_id, disponible)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            titre,
+            _text(payload.get("indice")),
+            _date(payload.get("date_edition")),
+            statut,
+            payload.get("organisation_id"),
+            bool(payload.get("disponible")),
+        ),
+    ).fetchone()[0])
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.catalogue_edition (catalogue_id, indice, date_edition, detail)
+        VALUES (%s, %s, %s, %s)
+        """,
+        (catalogue_id, _text(payload.get("indice")), _date(payload.get("date_edition")), "Création du catalogue."),
+    )
+    for site_id in payload.get("sites") or []:
+        _execute(
+            connection,
+            "INSERT INTO referentiel.catalogue_site (catalogue_id, site_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (catalogue_id, int(site_id)),
+        )
+    _event(connection, auteur, "Catalogue enregistré.", catalogue_id=catalogue_id, organisation_id=payload.get("organisation_id"))
+    _commit(connection)
+    return catalogue_sheet(connection, catalogue_id)
+
+
+def add_reference(connection, catalogue_id: int, payload: dict, auteur: str) -> dict:
+    code = _text(payload.get("code"))
+    if not code:
+        raise FtpDocumentError("Code de production absent.")
+    site_id = payload.get("site_id")
+    try:
+        reference_id = int(_execute(
+            connection,
+            """
+            INSERT INTO referentiel.reference_production (
+                catalogue_id, site_id, code, appellation_europeenne, appellation_francaise,
+                designation_commerciale, groupe, granularite, classe, liant, reference_normative,
+                date_etude, niveau_etude, disponible
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false)
+            RETURNING id
+            """,
+            (
+                int(catalogue_id),
+                None if site_id in (None, "") else int(site_id),
+                code,
+                _text(payload.get("appellation_europeenne")),
+                _text(payload.get("appellation_francaise")),
+                _text(payload.get("designation_commerciale")),
+                _text(payload.get("groupe")),
+                _text(payload.get("granularite")),
+                _text(payload.get("classe")),
+                _text(payload.get("liant")),
+                _text(payload.get("reference_normative")),
+                _date(payload.get("date_etude")),
+                _text(payload.get("niveau_etude")),
+            ),
+        ).fetchone()[0])
+    except Exception as exc:
+        if getattr(exc, "sqlstate", None) == "23505" or "reference_production" in str(exc):
+            raise FtpDocumentError("Ce code de production existe déjà pour ce site dans ce catalogue.") from exc
+        raise
+    _event(connection, auteur, f"Référence {code}.", catalogue_id=int(catalogue_id))
+    _commit(connection)
+    return {"id": reference_id, "code": code, "version_id": None, "disponible": False}
+
+
+def link_document(connection, payload: dict, auteur: str) -> dict:
+    revision_id = int(payload.get("revision_id"))
+    nature = _text(payload.get("nature")) or "autre"
+    if nature not in DOCUMENT_NATURES:
+        raise FtpDocumentError("Nature documentaire inconnue.")
+    stored = _execute(
+        connection,
+        """
+        SELECT r.empreinte_sha256, r.stockage_chemin
+        FROM referentiel.revision_documentaire r
+        WHERE r.id = %s
+        """,
+        (revision_id,),
+    ).fetchone()
+    if stored is None:
+        raise FtpDocumentError("Révision documentaire introuvable.")
+    targets = {
+        "organisation_id": payload.get("organisation_id"),
+        "site_id": payload.get("site_id"),
+        "catalogue_id": payload.get("catalogue_id"),
+        "reference_id": payload.get("reference_id"),
+    }
+    if not any(value not in (None, "") for value in targets.values()):
+        raise FtpDocumentError("Le document doit concerner une organisation, un site, un catalogue ou une référence.")
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.document_lien
+            (revision_id, organisation_id, site_id, catalogue_id, reference_id, nature)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        ON CONFLICT DO NOTHING
+        """,
+        (revision_id, targets["organisation_id"], targets["site_id"], targets["catalogue_id"], targets["reference_id"], nature),
+    )
+    _event(
+        connection,
+        auteur,
+        "Document rattaché sans copie du fichier.",
+        organisation_id=targets["organisation_id"],
+        site_id=targets["site_id"],
+        catalogue_id=targets["catalogue_id"],
+    )
+    _commit(connection)
+    return {"revision_id": revision_id, "empreinte_sha256": stored[0], "stockage_chemin": stored[1], "nature": nature}
+
+
+def search_fiches(connection, filters: dict) -> dict:
+    """Prépare le sélecteur. Une référence sans version publiée n'est pas utilisable."""
+    needle = _text(filters.get("q")).lower()
+    family = _text(filters.get("famille"))
+    category = _text(filters.get("categorie"))
+    results = []
+    for row in _rows(
+        connection,
+        """
+        SELECT p.id, p.nom, f.code, f.libelle, c.code, c.libelle, v.numero, v.id
+        FROM referentiel.produit p
+        JOIN referentiel.categorie c ON c.id = p.categorie_id
+        JOIN referentiel.famille f ON f.id = c.famille_id
+        JOIN referentiel.version_technique v ON v.produit_id = p.id AND v.statut = 'publiee'
+        ORDER BY p.nom, v.numero DESC
+        """,
+    ):
+        product_id = int(row[0])
+        version_id = int(row[7])
+        fabricants = [item[0] for item in _rows(connection, "SELECT o.nom FROM referentiel.produit_organisation lien JOIN referentiel.organisation o ON o.id = lien.organisation_id WHERE lien.produit_id = %s AND lien.role = 'fabricant'", (product_id,))]
+        fournisseurs = [item[0] for item in _rows(connection, "SELECT o.nom FROM referentiel.produit_organisation lien JOIN referentiel.organisation o ON o.id = lien.organisation_id WHERE lien.produit_id = %s AND lien.role = 'fournisseur'", (product_id,))]
+        sites = [item[0] for item in _rows(connection, "SELECT s.nom FROM referentiel.produit_site lien JOIN referentiel.site s ON s.id = lien.site_id WHERE lien.produit_id = %s", (product_id,))]
+        formulations = [item[0] for item in _rows(connection, "SELECT nom FROM referentiel.formulation WHERE produit_id = %s", (product_id,))]
+        documents = [item[0] for item in _rows(connection, "SELECT r.nom_original FROM referentiel.revision_version lien JOIN referentiel.revision_documentaire r ON r.id = lien.revision_id WHERE lien.version_id = %s", (version_id,))]
+        blob = " ".join([row[1], row[2], row[3], row[4], row[5], *fabricants, *fournisseurs, *sites, *formulations, *documents]).lower()
+        if family and row[2] != family:
+            continue
+        if category and row[4] != category:
+            continue
+        if needle and needle not in blob:
+            continue
+        if filters.get("fabricant") and _text(filters.get("fabricant")).lower() not in " ".join(fabricants).lower():
+            continue
+        if filters.get("fournisseur") and _text(filters.get("fournisseur")).lower() not in " ".join(fournisseurs).lower():
+            continue
+        if filters.get("site") and _text(filters.get("site")).lower() not in " ".join(sites).lower():
+            continue
+        results.append({
+            "kind": "version_publiee",
+            "utilisable": True,
+            "produit_id": product_id,
+            "nom": row[1],
+            "famille_code": row[2],
+            "famille": row[3],
+            "categorie_code": row[4],
+            "categorie": row[5],
+            "version": int(row[6]),
+            "version_id": version_id,
+            "fabricants": fabricants,
+            "fournisseurs": fournisseurs,
+            "sites": sites,
+            "formulations": formulations,
+            "documents": documents,
+        })
+    for row in _rows(
+        connection,
+        """
+        SELECT r.id, r.code, r.appellation_francaise, r.designation_commerciale, r.disponible,
+               r.version_id, r.produit_id, s.nom, c.titre, v.statut
+        FROM referentiel.reference_production r
+        JOIN referentiel.catalogue_production c ON c.id = r.catalogue_id
+        LEFT JOIN referentiel.site s ON s.id = r.site_id
+        LEFT JOIN referentiel.version_technique v ON v.id = r.version_id
+        ORDER BY r.code
+        """,
+    ):
+        published = row[9] == "publiee"
+        blob = " ".join(str(part or "") for part in row).lower()
+        if needle and needle not in blob:
+            continue
+        if filters.get("site") and _text(filters.get("site")).lower() not in str(row[7] or "").lower():
+            continue
+        if filters.get("code") and _text(filters.get("code")).lower() != str(row[1]).lower():
+            continue
+        results.append({
+            "kind": "reference_catalogue",
+            "utilisable": published,
+            "reference_id": int(row[0]),
+            "code": row[1],
+            "appellation_francaise": row[2],
+            "designation_commerciale": row[3],
+            "disponible": bool(row[4]),
+            "version_id": None if row[5] is None else int(row[5]),
+            "produit_id": None if row[6] is None else int(row[6]),
+            "site": row[7] or "",
+            "catalogue": row[8],
+        })
+    return {"resultats": results}
+
+
+def ensure_complement(contenu: dict) -> dict:
+    """Préremplit les informations déjà extraites sans inventer les manquantes."""
+    if not isinstance(contenu, dict) or isinstance(contenu.get("identification_complementaire"), dict):
+        return contenu
+    actors = contenu.get("acteurs") or []
+
+    def taken(roles: set[str]) -> list[dict]:
+        found = []
+        for actor in actors:
+            if actor.get("role") not in roles:
+                continue
+            if actor.get("action") == "ecarter" or not _text(actor.get("nom")):
+                continue
+            found.append({
+                "valeur": _text(actor.get("nom")),
+                "entite_id": actor.get("organisation_id") or actor.get("site_id") or actor.get("laboratoire_id"),
+                "provenance": "extraite",
+                "auteur": _text(actor.get("auteur")),
+                "date": _text(actor.get("date")),
+                "source": "document",
+                "role": actor.get("role"),
+            })
+        return found
+
+    formulation = ""
+    formulations = contenu.get("formulations") or []
+    if formulations:
+        formulation = _text(formulations[0].get("designation") or formulations[0].get("nom"))
+    return {
+        **contenu,
+        "identification_complementaire": {
+            "fabricants": taken({"fabricant"}),
+            "fournisseurs": taken({"fournisseur"}),
+            "sites": taken({"site"}),
+            "laboratoires": taken(set(LAB_ROLES)),
+            "code_production": None,
+            "reference_catalogue": None,
+            "designation_commerciale": None,
+            "formulation": None if not formulation else {
+                "valeur": formulation, "provenance": "extraite", "auteur": "", "date": "", "source": "document",
+            },
+            "complements": [],
+        },
+    }
+
+
+def _entry_kept(entry: dict | None) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    provenance = _text(entry.get("provenance"))
+    if provenance not in PROVENANCES:
+        return False
+    if provenance in {"inconnue", "non_applicable"}:
+        return True
+    return bool(_text(entry.get("valeur")) or entry.get("entite_id") or entry.get("reference_id"))
+
+
+def apply_complement(connection, product_id: int, version_id: int, revision_id: int, formulation_id: int | None, contenu: dict, auteur: str) -> None:
+    """Enregistre les compléments fournis. Une donnée inconnue n'empêche pas la publication."""
+    extra = (contenu or {}).get("identification_complementaire") or {}
+    author = _text(auteur) or "verification"
+
+    def remember(code: str, entry: dict, **links) -> None:
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.information_complementaire (
+                version_id, revision_id, code, valeur, provenance, auteur, source,
+                organisation_id, site_id, reference_id, laboratoire_id, laboratoire_externe_id
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                int(version_id), None if revision_id is None else int(revision_id), code, _text(entry.get("valeur")),
+                entry.get("provenance"), _text(entry.get("auteur")) or author, _text(entry.get("source")),
+                links.get("organisation_id"), links.get("site_id"), links.get("reference_id"),
+                links.get("laboratoire_id"), links.get("laboratoire_externe_id"),
+            ),
+        )
+
+    for code, role in (("fabricants", "fabricant"), ("fournisseurs", "fournisseur")):
+        for entry in extra.get(code) or []:
+            if not _entry_kept(entry) or entry.get("provenance") == "extraite":
+                continue
+            remember(code[:-1], entry, organisation_id=entry.get("entite_id"))
+            if entry.get("provenance") in {"inconnue", "non_applicable"} or not entry.get("entite_id"):
+                continue
+            _ensure_role(connection, int(entry["entite_id"]), role)
+            _execute(
+                connection,
+                """
+                INSERT INTO referentiel.produit_organisation (produit_id, organisation_id, role)
+                VALUES (%s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (int(product_id), int(entry["entite_id"]), role),
+            )
+    for entry in extra.get("sites") or []:
+        if not _entry_kept(entry) or entry.get("provenance") == "extraite":
+            continue
+        remember("site", entry, site_id=entry.get("entite_id"))
+        if entry.get("provenance") in {"inconnue", "non_applicable"} or not entry.get("entite_id"):
+            continue
+        _execute(
+            connection,
+            "INSERT INTO referentiel.produit_site (produit_id, site_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (int(product_id), int(entry["entite_id"])),
+        )
+    for code in ("code_production", "designation_commerciale", "formulation"):
+        entry = extra.get(code)
+        if _entry_kept(entry) and entry.get("provenance") != "extraite":
+            remember(code, entry)
+    reference = extra.get("reference_catalogue")
+    if _entry_kept(reference) and reference.get("provenance") != "extraite":
+        reference_id = reference.get("reference_id") or reference.get("entite_id")
+        remember("reference_catalogue", reference, reference_id=reference_id)
+        if reference_id and reference.get("provenance") not in {"inconnue", "non_applicable"}:
+            _execute(
+                connection,
+                """
+                UPDATE referentiel.reference_production
+                SET produit_id = COALESCE(produit_id, %s),
+                    formulation_id = COALESCE(formulation_id, %s),
+                    version_id = %s
+                WHERE id = %s AND version_id IS NULL
+                """,
+                (int(product_id), formulation_id, int(version_id), int(reference_id)),
+            )
+    for entry in extra.get("laboratoires") or []:
+        if not _entry_kept(entry) or entry.get("provenance") == "extraite":
+            continue
+        remember(
+            "laboratoire",
+            entry,
+            laboratoire_id=entry.get("laboratoire_id"),
+            laboratoire_externe_id=entry.get("laboratoire_externe_id"),
+        )
+        if entry.get("provenance") in {"inconnue", "non_applicable"}:
+            continue
+        if entry.get("laboratoire_id") or entry.get("laboratoire_externe_id"):
+            _execute(
+                connection,
+                """
+                INSERT INTO referentiel.version_laboratoire
+                    (version_id, role, laboratoire_id, laboratoire_externe_id)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT ON CONSTRAINT version_laboratoire_identite_uq DO NOTHING
+                """,
+                (
+                    int(version_id),
+                    LAB_ROLES.get(entry.get("role"), "essais"),
+                    entry.get("laboratoire_id"),
+                    entry.get("laboratoire_externe_id"),
+                ),
+            )
+    for entry in extra.get("complements") or []:
+        if _entry_kept(entry):
+            remember(_text(entry.get("code")) or "complement", entry)
+
+
+def _date(value):
+    text = _text(value)
+    if not text:
+        return None
+    return date.fromisoformat(text[:10])

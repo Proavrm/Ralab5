@@ -322,6 +322,153 @@ def get_organisations(current=Depends(get_current_user)):
         connection.close()
 
 
+def _annuaire_call(action: str, callback, current):
+    ensure_ftp(authorizations_for_user(current), action)
+    connection = open_domain("core")
+    try:
+        return callback(connection, str(current.get("sub") or ""))
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.get("/annuaire")
+def get_directory(current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_annuaire import list_directory
+        return list_directory(connection)
+    finally:
+        connection.close()
+
+
+@router.get("/recherche")
+def get_search(current=Depends(get_current_user), q: str = "", famille: str = "", categorie: str = "", fabricant: str = "", fournisseur: str = "", site: str = "", code: str = ""):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_annuaire import search_fiches
+        return search_fiches(connection, {
+            "q": q, "famille": famille, "categorie": categorie, "fabricant": fabricant,
+            "fournisseur": fournisseur, "site": site, "code": code,
+        })
+    finally:
+        connection.close()
+
+
+@router.get("/organisations/{organisation_id}")
+def get_organisation(organisation_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_annuaire import organisation_sheet
+        return organisation_sheet(connection, organisation_id)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=404, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/organisations")
+def post_organisation(body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import create_organisation
+    return _annuaire_call("create", lambda connection, author: create_organisation(connection, body, author), current)
+
+
+@router.patch("/organisations/{organisation_id}")
+def patch_organisation(organisation_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import update_organisation
+    return _annuaire_call("update", lambda connection, author: update_organisation(connection, organisation_id, body, author), current)
+
+
+@router.post("/organisations/{organisation_id}/contacts")
+def post_contact(organisation_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import add_contact
+    return _annuaire_call("update", lambda connection, author: add_contact(connection, organisation_id, body, author), current)
+
+
+@router.get("/sites/{site_id}")
+def get_site(site_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_annuaire import site_sheet
+        return site_sheet(connection, site_id)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=404, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.get("/sites/{site_id}/catalogues")
+def get_site_catalogues(site_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_annuaire import site_catalogues
+        return {"catalogues": site_catalogues(connection, site_id)}
+    finally:
+        connection.close()
+
+
+@router.post("/sites")
+def post_site(body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import create_site
+    return _annuaire_call("create", lambda connection, author: create_site(connection, body, author), current)
+
+
+@router.post("/sites/{site_id}/organisations")
+def post_site_organisation(site_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import add_site_organisation
+    return _annuaire_call("update", lambda connection, author: add_site_organisation(connection, site_id, body, author), current)
+
+
+@router.post("/sites/{site_id}/informations")
+def post_site_information(site_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import add_site_information
+    return _annuaire_call("update", lambda connection, author: add_site_information(connection, site_id, body, author), current)
+
+
+@router.post("/laboratoires-externes")
+def post_external_laboratory(body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import create_external_laboratory
+    return _annuaire_call("create", lambda connection, author: create_external_laboratory(connection, body, author), current)
+
+
+@router.get("/catalogues/{catalogue_id}")
+def get_catalogue(catalogue_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_annuaire import catalogue_sheet
+        return catalogue_sheet(connection, catalogue_id)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=404, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/catalogues")
+def post_catalogue(body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import create_catalogue
+    return _annuaire_call("create", lambda connection, author: create_catalogue(connection, body, author), current)
+
+
+@router.post("/catalogues/{catalogue_id}/references")
+def post_reference(catalogue_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import add_reference
+    return _annuaire_call("create", lambda connection, author: add_reference(connection, catalogue_id, body, author), current)
+
+
+@router.post("/liens-documentaires")
+def post_document_link(body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import link_document
+    return _annuaire_call("update", lambda connection, author: link_document(connection, body, author), current)
+
+
 @router.post("/familles")
 def post_family(body: dict = Body(...), current=Depends(get_current_user)):
     ensure_ftp(authorizations_for_user(current), "create")

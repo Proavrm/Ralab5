@@ -576,6 +576,7 @@ def list_documents(connection) -> list[dict]:
         """
         SELECT r.id
         FROM referentiel.revision_documentaire r
+        JOIN referentiel.document d ON d.id = r.document_id AND d.usage = 'ftp'
         JOIN (
             SELECT document_id, MAX(numero) AS numero
             FROM referentiel.revision_documentaire

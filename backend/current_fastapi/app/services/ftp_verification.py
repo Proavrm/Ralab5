@@ -135,6 +135,8 @@ def open_verification(connection, revision_id: int, extraction_id: int | None = 
     contenu = draft[2] if draft else _sections(selected.get("interpretation") or {})
     if isinstance(contenu, str):
         contenu = json.loads(contenu)
+    from app.services.ftp_annuaire import ensure_complement
+    contenu = ensure_complement(contenu)
     return {
         "revision_id": int(revision_id),
         "extraction": selected,
@@ -652,7 +654,7 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
                 continue
             if actor.get("action") == "ecarter":
                 continue
-            if actor.get("role") in {"laboratoire_essais", "laboratoire_formulateur"}:
+            if actor.get("role") in {"laboratoire_essais", "laboratoire_formulateur", "laboratoire_controle", "laboratoire_emetteur"}:
                 internal, external = _laboratory(connection, actor)
                 if actor.get("role") == "laboratoire_essais":
                     _execute(
@@ -673,6 +675,12 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
                     "SELECT id FROM referentiel.site WHERE organisation_id = %s AND lower(nom) = lower(%s)",
                     (organisation_id, actor["nom"]),
                 )
+                if site_id is None:
+                    site_id = _one(
+                        connection,
+                        "SELECT id FROM referentiel.site WHERE lower(nom) = lower(%s)",
+                        (actor["nom"],),
+                    )
                 if site_id is None and actor.get("action") == "creer":
                     site_id = int(_execute(
                         connection,
@@ -805,6 +813,22 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
             """,
             (version_id, int(revision_id), author, "Publication explicite de la vérification."),
         )
+        from app.services.ftp_annuaire import LAB_ROLES, apply_complement
+        for actor in contenu.get("acteurs") or []:
+            mapped = LAB_ROLES.get(actor.get("role"))
+            if not mapped or (actor.get("_interne") is None and actor.get("_externe") is None):
+                continue
+            _execute(
+                connection,
+                """
+                INSERT INTO referentiel.version_laboratoire
+                    (version_id, role, laboratoire_id, laboratoire_externe_id)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT ON CONSTRAINT version_laboratoire_identite_uq DO NOTHING
+                """,
+                (version_id, mapped, actor.get("_interne"), actor.get("_externe")),
+            )
+        apply_complement(connection, product_id, version_id, int(revision_id), formulation_id, contenu, author)
         connection.commit()
     except Exception:
         _rollback(connection)
@@ -983,30 +1007,30 @@ def product_sheet(connection, product_id: int) -> dict:
     )
     draft = _draft_context(connection, int(revision_id)) if revision_id else {}
     identification = draft.get("identification") or {}
-    fabricants = [item[0] for item in _execute(
+    fabricants = [{"id": int(item[0]), "nom": item[1]} for item in _execute(
         connection,
         """
-        SELECT o.nom FROM referentiel.produit_organisation lien
+        SELECT o.id, o.nom FROM referentiel.produit_organisation lien
         JOIN referentiel.organisation o ON o.id = lien.organisation_id
         WHERE lien.produit_id = %s AND lien.role = 'fabricant'
         ORDER BY o.nom
         """,
         (int(product_id),),
     ).fetchall()]
-    fournisseurs = [item[0] for item in _execute(
+    fournisseurs = [{"id": int(item[0]), "nom": item[1]} for item in _execute(
         connection,
         """
-        SELECT o.nom FROM referentiel.produit_organisation lien
+        SELECT o.id, o.nom FROM referentiel.produit_organisation lien
         JOIN referentiel.organisation o ON o.id = lien.organisation_id
         WHERE lien.produit_id = %s AND lien.role = 'fournisseur'
         ORDER BY o.nom
         """,
         (int(product_id),),
     ).fetchall()]
-    sites = [item[0] for item in _execute(
+    sites = [{"id": int(item[0]), "nom": item[1]} for item in _execute(
         connection,
         """
-        SELECT s.nom FROM referentiel.produit_site lien
+        SELECT s.id, s.nom FROM referentiel.produit_site lien
         JOIN referentiel.site s ON s.id = lien.site_id
         WHERE lien.produit_id = %s
         ORDER BY s.nom
@@ -1017,12 +1041,12 @@ def product_sheet(connection, product_id: int) -> dict:
         if actor.get("action") in {"attente", "ecarter"} or not str(actor.get("nom") or "").strip():
             continue
         name = str(actor["nom"]).strip()
-        if actor.get("role") == "fabricant" and name not in fabricants:
-            fabricants.append(name)
-        elif actor.get("role") == "fournisseur" and name not in fournisseurs:
-            fournisseurs.append(name)
-        elif actor.get("role") == "site" and name not in sites:
-            sites.append(name)
+        if actor.get("role") == "fabricant" and name not in [item["nom"] for item in fabricants]:
+            fabricants.append({"id": None, "nom": name})
+        elif actor.get("role") == "fournisseur" and name not in [item["nom"] for item in fournisseurs]:
+            fournisseurs.append({"id": None, "nom": name})
+        elif actor.get("role") == "site" and name not in [item["nom"] for item in sites]:
+            sites.append({"id": None, "nom": name})
     formulations = [
         {"id": int(item[0]), "nom": item[1]}
         for item in _execute(
@@ -1239,6 +1263,26 @@ def product_sheet(connection, product_id: int) -> dict:
         "documents": documents,
         "versions": versions,
         "historique": historique,
+        "complements": [
+            {
+                "code": item[0],
+                "valeur": item[1],
+                "provenance": item[2],
+                "auteur": item[3],
+                "enregistre_le": item[4].isoformat() if item[4] is not None else "",
+                "source": item[5],
+            }
+            for item in _execute(
+                connection,
+                """
+                SELECT code, valeur, provenance, auteur, enregistre_le, source
+                FROM referentiel.information_complementaire
+                WHERE version_id = %s
+                ORDER BY id
+                """,
+                (version_id,),
+            ).fetchall()
+        ],
     }
 
 
@@ -1345,10 +1389,10 @@ def list_organisations(connection) -> dict:
     sites = _execute(
         connection,
         """
-        SELECT s.id, s.nom, o.nom
+        SELECT s.id, s.nom, COALESCE(o.nom, ''), s.type_site
         FROM referentiel.site s
-        JOIN referentiel.organisation o ON o.id = s.organisation_id
-        ORDER BY o.nom, s.nom
+        LEFT JOIN referentiel.organisation o ON o.id = s.organisation_id
+        ORDER BY s.nom
         """,
     ).fetchall()
     laboratories = _execute(
@@ -1362,7 +1406,7 @@ def list_organisations(connection) -> dict:
     ).fetchall()
     return {
         "organisations": list(grouped.values()),
-        "sites": [{"id": int(row[0]), "nom": row[1], "organisation": row[2]} for row in sites],
+        "sites": [{"id": int(row[0]), "nom": row[1], "organisation": row[2], "type_site": row[3]} for row in sites],
         "laboratoires": [
             {"id": int(row[0]), "code": row[1] or "", "nom": row[2], "interne": bool(row[3])}
             for row in laboratories
