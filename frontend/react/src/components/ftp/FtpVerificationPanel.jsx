@@ -11,20 +11,25 @@ import {
   addSeries,
   addSeriesPoint,
   cancelReclassify,
+  conditionProposal,
+  formatConditions,
   discardEntry,
   granulometryLayout,
   groupSheet,
   originalValue,
   parameterSuggestion,
   pendingLabels,
+  proposalPending,
   reclassify,
   removeSeriesPoint,
   restoreEntry,
   retainValue,
+  retainedConditions,
   rowEditors,
   retainedValue,
   sourceReport,
   validateRow,
+  updateConditions,
   validateSeriesPoint,
   valueNature,
   verificationStatus,
@@ -61,6 +66,7 @@ const PRODUCT_ACTION = {
 
 const LINE_ACTIONS = [
   ['modifier', 'Modifier'],
+  ['conditions', 'Conditions'],
   ['reclasser', 'Reclasser'],
   ['ecarter', 'Écarter'],
   ['source', 'Consulter la source'],
@@ -587,12 +593,14 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, canCrea
             const suggestion = parameterSuggestion(item, parameters)
             const nature = valueNature(item)
             const editors = rowEditors(rowAction[item.cle])
-            const open = editors.modifier || editors.reclasser || editors.ecarter || editors.source
+            const open = editors.modifier || editors.conditions || editors.reclasser || editors.ecarter || editors.source
             return (
               <Fragment key={item.cle}>
                 <tr className="border-b border-border align-middle">
                   <td className="truncate py-1 pr-2">
                     <span>{item.original?.libelle || item.cle}</span>
+                    {formatConditions(retainedConditions(item)) ? <span className="mt-0.5 block truncate text-xs text-text-muted">{formatConditions(retainedConditions(item))}</span> : null}
+                    {proposalPending(item) ? <span className="mt-0.5 block truncate text-xs text-text-muted">Proposition à valider : {formatConditions(conditionProposal(item))}</span> : null}
                     {item.section === 'applicabilite' ? <span className="mt-0.5 block truncate text-xs text-text-muted">Information d'applicabilité</span> : null}
                     {item.section === 'condition' ? <span className="mt-0.5 block truncate text-xs text-text-muted">Condition d'essai</span> : null}
                     {!documentary && suggestion.code ? <span className="mt-0.5 block truncate text-xs text-text-muted">{suggestion.libelle}</span> : null}
@@ -633,6 +641,7 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, canCrea
                           ) : null}
                         </div>
                       ) : null}
+                      {editors.conditions ? <ConditionEditor item={item} onChange={onChange} /> : null}
                       {editors.reclasser ? (
                         <Select aria-label={`Section ${item.original?.libelle || item.cle}`} value={item.section || (documentary ? 'documentaire' : '')} onChange={(event) => onChange(item.cle, (current) => reclassify(current, event.target.value))}>
                           {SECTIONS.map(([value, label]) => <option key={value || 'proposee'} value={value}>{label}</option>)}
@@ -659,6 +668,29 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, canCrea
           })}
         </tbody>
       </table>
+    </div>
+  )
+}
+
+function ConditionEditor({ item, onChange }) {
+  const current = retainedConditions(item)
+  const proposal = conditionProposal(item)
+  const label = item.original?.libelle || item.cle
+  return (
+    <div className="grid gap-2">
+      {current.length ? current.map((condition, index) => (
+        <div key={`${label}-${index}`} className="grid gap-2 md:grid-cols-4">
+          <Input aria-label={`Libellé de condition ${index + 1} ${label}`} value={condition.libelle || ''} placeholder="Condition" onChange={(event) => onChange(item.cle, (row) => updateConditions(row, retainedConditions(row).map((entry, position) => position === index ? { ...entry, libelle: event.target.value } : entry)))} />
+          <Input aria-label={`Valeur de condition ${index + 1} ${label}`} value={condition.valeur ?? ''} placeholder="Valeur" onChange={(event) => onChange(item.cle, (row) => updateConditions(row, retainedConditions(row).map((entry, position) => position === index ? { ...entry, valeur: event.target.value } : entry)))} />
+          <Input aria-label={`Unité de condition ${index + 1} ${label}`} value={condition.unite || ''} placeholder="Unité" onChange={(event) => onChange(item.cle, (row) => updateConditions(row, retainedConditions(row).map((entry, position) => position === index ? { ...entry, unite: event.target.value } : entry)))} />
+          <Button size="sm" onClick={() => onChange(item.cle, (row) => updateConditions(row, retainedConditions(row).filter((_, position) => position !== index)))}>Retirer</Button>
+        </div>
+      )) : <p className="text-xs text-text-muted">Aucune condition enregistrée.</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" onClick={() => onChange(item.cle, (row) => updateConditions(row, [...retainedConditions(row), { libelle: '', valeur: '', unite: '' }]))}>Ajouter une condition</Button>
+        {proposalPending(item) ? <Button size="sm" onClick={() => onChange(item.cle, (row) => updateConditions(row, proposal))}>Retenir la proposition</Button> : null}
+      </div>
+      {proposalPending(item) ? <p className="text-xs text-text-muted">Proposition à valider : {formatConditions(proposal)}. Le paramètre technique reste inchangé.</p> : null}
     </div>
   )
 }
@@ -718,7 +750,7 @@ function SeriesBlock({ series, showAbsent, parameters, rowAction = {}, onToggleA
         <tbody>
           {points.map((point) => {
             const editors = rowEditors(rowAction[point.cle])
-            const open = editors.modifier || editors.ecarter || editors.source
+            const open = editors.modifier || editors.conditions || editors.ecarter || editors.source
             const suggestion = parameterSuggestion(point, parameters)
             return (
               <Fragment key={point.cle}>
@@ -733,7 +765,7 @@ function SeriesBlock({ series, showAbsent, parameters, rowAction = {}, onToggleA
                     <button type="button" className="ml-2 text-xs text-nge" onClick={() => onValidate([point])}>Valider</button>
                   </td>
                   <td className="py-1">
-                    <RowActions cle={point.cle} active={rowAction[point.cle]} onToggle={onToggleAction} actions={[['modifier', 'Modifier'], ['ecarter', 'Écarter'], ['source', 'Consulter la source']]} />
+                    <RowActions cle={point.cle} active={rowAction[point.cle]} onToggle={onToggleAction} actions={[['modifier', 'Modifier'], ['conditions', 'Conditions'], ['ecarter', 'Écarter'], ['source', 'Consulter la source']]} />
                     {point.resolution === 'ecarte' ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onChange(point.cle, (current) => restoreEntry(current))}>Restaurer</button> : null}
                   </td>
                 </tr>
@@ -761,6 +793,7 @@ function SeriesBlock({ series, showAbsent, parameters, rowAction = {}, onToggleA
                           <Input aria-label={`Valeur retenue ${point.original?.libelle || point.cle}`} value={point.corrige?.valeur ?? ''} placeholder={retainedValue(point)} onChange={(event) => onChange(point.cle, (current) => retainValue(current, event.target.value))} />
                         </div>
                       ) : null}
+                      {editors.conditions ? <ConditionEditor item={point} onChange={onChange} /> : null}
                       {editors.ecarter ? (
                         <div className="flex flex-wrap items-center gap-2">
                           <Input aria-label={`Motif ${point.original?.libelle || point.cle}`} value={point.motif || ''} placeholder="Motif" onChange={(event) => onChange(point.cle, (current) => ({ ...current, motif: event.target.value }))} />

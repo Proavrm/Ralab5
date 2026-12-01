@@ -276,7 +276,105 @@ export function rowEditors(action) {
     reclasser: action === 'reclasser',
     ecarter: action === 'ecarter',
     source: action === 'source',
+    conditions: action === 'conditions',
   }
+}
+
+export function retainedConditions(item) {
+  if (Array.isArray(item?.corrige?.conditions)) return item.corrige.conditions
+  return item?.original?.conditions || []
+}
+
+export function conditionProposal(item) {
+  const label = String(item?.original?.libelle || '')
+  const state = label.match(/ITS[_ -]?([DW])\b/i)
+  if (!state) return []
+  const proposal = [{ libelle: 'Conditionnement', valeur: state[1].toUpperCase() === 'D' ? 'sec' : 'humide', unite: '' }]
+  const temperature = label.match(/à\s*([0-9]+(?:[.,][0-9]+)?)\s*°C/i)
+  if (temperature) proposal.push({ libelle: 'Température', valeur: temperature[1].replace(',', '.'), unite: '°C' })
+  return proposal
+}
+
+export function formatConditions(conditions) {
+  return (conditions || []).map((condition) => [condition.libelle, condition.valeur, condition.unite].filter((part) => part !== undefined && part !== null && String(part) !== '').join(' ')).join(', ')
+}
+
+function sameConditions(left, right) {
+  const norm = (conditions) => (conditions || []).map((condition) => ({
+    libelle: condition.libelle || '',
+    valeur: String(condition.valeur ?? ''),
+    unite: condition.unite || '',
+  }))
+  return JSON.stringify(norm(left)) === JSON.stringify(norm(right))
+}
+
+export function proposalPending(item) {
+  const proposal = conditionProposal(item)
+  return proposal.length > 0 && !sameConditions(retainedConditions(item), proposal)
+}
+
+export function updateConditions(item, conditions) {
+  return {
+    ...item,
+    corrige: {
+      ...(item?.corrige || {}),
+      conditions: (conditions || []).map((condition) => ({
+        libelle: condition.libelle || '',
+        valeur: condition.valeur ?? '',
+        unite: condition.unite || '',
+      })),
+    },
+  }
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(', ')}]`
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}: ${canonical(value[key])}`).join(', ')}}`
+  }
+  return JSON.stringify(value)
+}
+
+function contextKey(value) {
+  const identity = {}
+  if ((value?.conditions || []).length) identity.conditions = value.conditions
+  const coordinates = value?.coordonnees || {}
+  if (Object.keys(coordinates).length) {
+    identity.coordonnees = coordinates
+    const label = String(value?.libelle || '').trim()
+    if (label) identity.libelle = label
+  }
+  if (!Object.keys(identity).length) return ''
+  return canonical(identity)
+}
+
+function collisionMessages(items) {
+  const grouped = new Map()
+  for (const item of items || []) {
+    const resolution = item?.resolution || 'attente'
+    if (['documentaire', 'condition', 'applicabilite'].includes(item?.section) || resolution === 'attente' || resolution === 'documentaire') continue
+    let code = String(item?.parametre_code || '').trim()
+    if (resolution === 'ecarte' && !code) continue
+    if (resolution === 'cree') code = String(item?.nouveau_parametre?.code || code).trim()
+    if (!code) continue
+    const value = { ...(item.original || {}), ...(item.corrige || {}) }
+    const key = `${code}\n${value.nature || 'information'}\n${contextKey(value)}`
+    grouped.set(key, [...(grouped.get(key) || []), item.original?.libelle || item.cle || 'Information'])
+  }
+  const messages = []
+  for (const [key, labels] of grouped) {
+    if (labels.length < 2) continue
+    const code = key.split('\n')[0]
+    const shown = labels.map((label) => `« ${label} »`).join(' et ')
+    messages.push(`${shown} sont associées au paramètre ${code} avec la même nature et le même contexte. Ajoutez une condition qui les distingue.`)
+  }
+  return messages
+}
+
+export function contextConflicts(contenu) {
+  const messages = collisionMessages(contenu?.resultats || [])
+  for (const series of contenu?.series || []) messages.push(...collisionMessages(series.points || []))
+  return messages
 }
 
 export function discardEntry(item, motif = 'Écarté par l’opérateur') {
@@ -441,6 +539,7 @@ export function pendingLabels(contenu) {
       labels.push(series.original?.libelle || 'Série')
     }
   }
+  labels.push(...contextConflicts(contenu))
   return labels
 }
 

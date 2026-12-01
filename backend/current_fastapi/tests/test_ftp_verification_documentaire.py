@@ -75,6 +75,39 @@ def test_deux_mesures_du_meme_parametre_sans_contexte_sont_nommees():
     assert "condition" in text
 
 
+def test_la_meme_temperature_ne_distingue_pas_its_d_et_its_w():
+    def row(label):
+        return {
+            "resolution": "associe",
+            "parametre_code": "resistance_traction_indirecte",
+            "original": {
+                "libelle": label,
+                "nature": "mesure",
+                "presence": "connue",
+                "valeur": 836 if "ITS_D" in label else 698,
+                "conditions": [{"libelle": "Température", "valeur": "15", "unite": "°C"}],
+            },
+        }
+    problems = publication_problems(_ready_sheet([row("ITS_D à 15°C"), row("ITS_W à 15°C")]))
+    assert len(problems) == 1
+    assert "ITS_D à 15°C" in problems[0]
+    assert "ITS_W à 15°C" in problems[0]
+    assert "resistance_traction_indirecte" in problems[0]
+    assert "paramètres différents" not in problems[0]
+    distinguished = _ready_sheet([
+        {**row("ITS_D à 15°C"), "corrige": {"conditions": [
+            {"libelle": "Conditionnement", "valeur": "sec", "unite": ""},
+            {"libelle": "Température", "valeur": "15", "unite": "°C"},
+        ]}},
+        {**row("ITS_W à 15°C"), "corrige": {"conditions": [
+            {"libelle": "Conditionnement", "valeur": "humide", "unite": ""},
+            {"libelle": "Température", "valeur": "15", "unite": "°C"},
+        ]}},
+    ])
+    assert publication_problems(distinguished) == []
+    assert row("ITS_D à 15°C")["parametre_code"] == row("ITS_W à 15°C")["parametre_code"]
+
+
 def test_une_condition_seche_ou_humide_separe_deux_mesures_du_meme_parametre():
     def row(label, state):
         return {

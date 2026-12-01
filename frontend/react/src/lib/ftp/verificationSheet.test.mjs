@@ -8,6 +8,8 @@ import {
   discardEntry,
   granulometryLayout,
   blocksVerification,
+  conditionProposal,
+  contextConflicts,
   groupSheet,
   isDocumentary,
   pendingLabels,
@@ -17,6 +19,7 @@ import {
   restoreEntry,
   rowEditors,
   retainValue,
+  updateConditions,
   sourceReport,
   validateRow,
   validateSeriesPoint,
@@ -207,8 +210,46 @@ test('une information d’applicabilité reste dans l’essai d’origine et peu
   assert.equal(cancelReclassify(discarded).resolution, 'associe')
 })
 
+test('la température commune de ITS_D et ITS_W reste un conflit tant que le conditionnement n’est pas validé', () => {
+  const temperature = [{ libelle: 'Température', valeur: '15', unite: '°C' }]
+  const dry = {
+    resolution: 'associe',
+    parametre_code: 'resistance_traction_indirecte',
+    original: { libelle: 'ITS_D à 15°C', nature: 'mesure', presence: 'connue', valeur: 836, conditions: temperature },
+    corrige: {},
+  }
+  const wet = {
+    resolution: 'associe',
+    parametre_code: 'resistance_traction_indirecte',
+    original: { libelle: 'ITS_W à 15°C', nature: 'mesure', presence: 'connue', valeur: 698, conditions: temperature.map((item) => ({ ...item })) },
+    corrige: {},
+  }
+  assert.deepEqual(conditionProposal(dry), [
+    { libelle: 'Conditionnement', valeur: 'sec', unite: '' },
+    { libelle: 'Température', valeur: '15', unite: '°C' },
+  ])
+  assert.equal(conditionProposal(wet)[0].valeur, 'humide')
+  assert.equal(conditionProposal({ original: { libelle: 'ITSR' } }).length, 0)
+  const conflicts = contextConflicts({ resultats: [dry, wet], series: [] })
+  assert.equal(conflicts.length, 1)
+  assert.match(conflicts[0], /ITS_D à 15°C/)
+  assert.match(conflicts[0], /ITS_W à 15°C/)
+  assert.equal(pendingLabels({ resultats: [dry, wet], series: [] }).length, 1)
+  const retainedDry = updateConditions(dry, conditionProposal(dry))
+  const retainedWet = updateConditions(wet, conditionProposal(wet))
+  assert.equal(dry.resolution, 'associe')
+  assert.deepEqual(dry.original.conditions, temperature)
+  assert.equal(dry.parametre_code, 'resistance_traction_indirecte')
+  assert.equal(retainedDry.resolution, 'associe')
+  assert.equal(retainedDry.parametre_code, retainedWet.parametre_code)
+  assert.equal(contextConflicts({ resultats: [retainedDry, retainedWet], series: [] }).length, 0)
+  const requirement = { resolution: 'associe', parametre_code: 'sensibilite_eau_itsr', original: { libelle: 'ITSR', nature: 'exigence', presence: 'connue', conditions: [] } }
+  const measure = { ...requirement, original: { ...requirement.original, nature: 'mesure' } }
+  assert.equal(contextConflicts({ resultats: [requirement, measure], series: [] }).length, 0)
+})
+
 test('les éditeurs de ligne restent fermés tant qu’une action n’est pas choisie', () => {
-  assert.deepEqual(rowEditors(''), { modifier: false, reclasser: false, ecarter: false, source: false })
+  assert.deepEqual(rowEditors(''), { modifier: false, reclasser: false, ecarter: false, source: false, conditions: false })
   assert.equal(rowEditors('reclasser').reclasser, true)
   assert.equal(rowEditors('reclasser').modifier, false)
   assert.equal(rowEditors('modifier').modifier, true)

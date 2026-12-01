@@ -400,7 +400,7 @@ def _collision_messages(items: list[dict]) -> list[str]:
         shown = " et ".join(f"« {label} »" for label in labels)
         messages.append(
             f"{shown} sont associées au paramètre {code} avec la même nature et le même contexte. "
-            "Ajoutez une condition qui les distingue, ou associez-les à des paramètres différents."
+            "Ajoutez une condition qui les distingue."
         )
     return messages
 
