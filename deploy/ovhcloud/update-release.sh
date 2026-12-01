@@ -15,6 +15,7 @@ fi
 target=/opt/ralab5/releases/$commit
 install -d -o ralab5 -g ralab5 "$target"
 tar -C "$target" -xzf "$archive"
+rm -rf "$target/storage"
 ln -sfn /var/lib/ralab5/storage "$target/storage"
 python3.12 -m venv "$target/backend/current_fastapi/.venv"
 "$target/backend/current_fastapi/.venv/bin/pip" install --upgrade pip
