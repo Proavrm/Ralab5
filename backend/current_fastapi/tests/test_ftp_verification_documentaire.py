@@ -2,7 +2,7 @@
 from app.services.ftp_catalogue import unit_known
 from app.services.ftp_catalogue_store import proposals_for
 from app.services.ftp_document_depot import FtpDocumentError
-from app.services.ftp_verification import _require_ready, needs_confirmation, refresh_correspondences
+from app.services.ftp_verification import _context, _require_ready, needs_confirmation, publication_problems, refresh_correspondences
 
 import pytest
 
@@ -12,8 +12,107 @@ def test_une_metadonnee_documentaire_n_exige_pas_de_parametre():
 
 
 def test_une_ligne_en_attente_bloque_la_publication():
-    with pytest.raises(FtpDocumentError):
-        _require_ready({"resolution": "attente", "original": {"presence": "connue", "nature": "mesure"}}, "ITSR")
+    with pytest.raises(FtpDocumentError) as refused:
+        _require_ready({"resolution": "attente", "original": {"libelle": "Spécif. Norme", "presence": "connue", "nature": "information"}}, "Spécif. Norme")
+    assert "Spécif. Norme" in refused.value.message
+    assert "écartez" in refused.value.message
+
+
+def _ready_sheet(results, series=()):
+    return {
+        "famille": {"statut": "valide", "famille_code": "bitumineux", "categorie_code": "enrobes"},
+        "produit": {"action": "creer", "nom": "Hydrovia"},
+        "resultats": results,
+        "series": list(series),
+    }
+
+
+def test_un_reclassement_documentaire_ne_bloque_plus_la_publication():
+    item = {
+        "cle": "resultats[36]",
+        "resolution": "attente",
+        "section": "documentaire",
+        "original": {"libelle": "Spécif. Norme", "presence": "connue", "nature": "information", "valeur_texte": "Sans objet"},
+    }
+    assert needs_confirmation(item) is False
+    assert publication_problems(_ready_sheet([item])) == []
+
+
+def test_une_information_en_attente_nomme_le_libelle_et_l_action():
+    problems = publication_problems(_ready_sheet([{
+        "cle": "resultats[36]",
+        "resolution": "attente",
+        "original": {"libelle": "Spécif. Norme", "presence": "connue", "nature": "information"},
+    }]))
+    assert len(problems) == 1
+    assert "Spécif. Norme" in problems[0]
+    assert "resultats[36]" not in problems[0]
+    assert "reclassez" in problems[0]
+
+
+def test_deux_mesures_du_meme_parametre_sans_contexte_sont_nommees():
+    def row(label):
+        return {
+            "resolution": "associe",
+            "parametre_code": "resistance_traction_indirecte",
+            "original": {"libelle": label, "nature": "mesure", "presence": "connue", "conditions": []},
+        }
+    text = "\n".join(publication_problems(_ready_sheet([row("ITS_D à 15°C"), row("ITS_W à 15°C")])))
+    assert "ITS_D à 15°C" in text
+    assert "ITS_W à 15°C" in text
+    assert "condition" in text
+
+
+def test_une_condition_seche_ou_humide_separe_deux_mesures_du_meme_parametre():
+    def row(label, state):
+        return {
+            "resolution": "associe",
+            "parametre_code": "resistance_traction_indirecte",
+            "original": {
+                "libelle": label,
+                "nature": "mesure",
+                "presence": "connue",
+                "conditions": [{"libelle": "État", "valeur": state}],
+            },
+        }
+    distinct = publication_problems(_ready_sheet([row("ITS_D à 15°C", "sèche"), row("ITS_W à 15°C", "humide")]))
+    assert distinct == []
+    identical = "\n".join(publication_problems(_ready_sheet([row("ITS_D à 15°C", "sèche"), row("ITS_W à 15°C", "sèche")])))
+    assert "ITS_D à 15°C" in identical and "ITS_W à 15°C" in identical
+    assert _context({"conditions": [{"libelle": "État", "valeur": "sèche"}]}) != _context({"conditions": [{"libelle": "État", "valeur": "humide"}]})
+
+
+def test_le_libelle_distingue_deux_points_de_meme_coordonnee():
+    def point(label):
+        return {
+            "resolution": "associe",
+            "parametre_code": "module_rigidite",
+            "original": {"libelle": label, "nature": "mesure", "presence": "connue", "coordonnees": {"annexe": "A"}},
+        }
+    assert publication_problems(_ready_sheet([], [{
+        "original": {"famille_serie": "module", "libelle": "Module de rigidité"},
+        "points": [point("E"), point("Vides")],
+    }])) == []
+    identical = publication_problems(_ready_sheet([], [{
+        "original": {"famille_serie": "module", "libelle": "Module de rigidité"},
+        "points": [point("E"), point("E")],
+    }]))
+    assert any("E" in item for item in identical)
+
+
+def test_les_coordonnees_distinguent_les_points_d_une_serie():
+    def point(sieve):
+        return {
+            "resolution": "associe",
+            "parametre_code": "granulometrie",
+            "original": {"libelle": "Passant", "nature": "mesure", "presence": "connue", "coordonnees": {"tamis": sieve}},
+        }
+    problems = publication_problems(_ready_sheet([], [{
+        "original": {"famille_serie": "granulometrie", "libelle": "Mélange"},
+        "points": [point(10), point(2)],
+    }]))
+    assert problems == []
+    assert _context({"coordonnees": {"tamis": 10}}) != _context({"coordonnees": {"tamis": 2}})
 
 
 def test_une_mesure_absente_ne_bloque_pas_et_une_exigence_reste_a_confirmer():

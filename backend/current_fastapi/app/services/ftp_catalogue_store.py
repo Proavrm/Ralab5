@@ -199,11 +199,35 @@ def add_category(connection, famille_code: str, code: str, libelle: str) -> dict
 
 
 def add_parameter(connection, payload: dict) -> dict:
-    code = _require(payload.get("code"), "Code de paramètre")
+    from app.services.ftp_catalogue import fold_label
+
     libelle = _require(payload.get("libelle"), "Désignation")
+    code = str(payload.get("code") or "").strip()
+    if not code:
+        raise FtpDocumentError(f"La désignation « {libelle} » ne fournit pas de code de paramètre. Modifiez le libellé.")
     kind = _require(payload.get("type_donnee") or "numerique", "Type")
     if kind not in TYPES:
-        raise FtpDocumentError("Type de paramètre inconnu.")
+        raise FtpDocumentError(f"Le type indiqué pour « {libelle} » n'est pas accepté.")
+    families = [str(item).strip() for item in (payload.get("familles") or []) if str(item).strip()]
+    for family_code in families:
+        if _one(connection, "SELECT id FROM referentiel.famille WHERE code = %s", (family_code,)) is None:
+            raise FtpDocumentError(
+                f"La famille « {family_code} » est introuvable pour « {libelle} ». Validez la classification, ou créez le paramètre sans cette famille."
+            )
+    existing = _execute(
+        connection,
+        "SELECT id, code, libelle FROM referentiel.parametre WHERE code = %s",
+        (code,),
+    ).fetchone()
+    if existing is not None:
+        if fold_label(existing[2]) == fold_label(libelle):
+            for family_code in families:
+                link_family(connection, code, family_code)
+            return {"id": int(existing[0]), "code": existing[1], "libelle": existing[2]}
+        raise FtpDocumentError(
+            f"La désignation « {libelle} » correspond au code « {code} », déjà utilisé par « {existing[2]} ». "
+            "Choisissez ce paramètre dans la liste, ou modifiez la désignation."
+        )
     row = _execute(
         connection,
         """

@@ -146,15 +146,20 @@ export default function FtpReferentielPage() {
 
   async function createParameter(event) {
     event.preventDefault()
-    await ftpDocumentApi.addParameter({
-      code: codeFrom(newParameter.libelle),
-      libelle: newParameter.libelle,
-      type_donnee: 'numerique',
-      unite: newParameter.unite,
-      familles: newParameter.famille ? [newParameter.famille] : [],
-    })
-    setNewParameter({ libelle: '', unite: '', famille: '' })
-    setRefreshKey((value) => value + 1)
+    setLoadError('')
+    try {
+      await ftpDocumentApi.addParameter({
+        code: codeFrom(newParameter.libelle),
+        libelle: newParameter.libelle,
+        type_donnee: 'numerique',
+        unite: newParameter.unite,
+        familles: newParameter.famille ? [newParameter.famille] : [],
+      })
+      setNewParameter({ libelle: '', unite: '', famille: '' })
+      setRefreshKey((value) => value + 1)
+    } catch (reason) {
+      setLoadError(reason?.message || 'Le paramètre n’a pas été créé.')
+    }
   }
 
   const verifying = dossier?.statut === 'interpretee'

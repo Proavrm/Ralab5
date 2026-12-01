@@ -122,6 +122,7 @@ export function valueNature(item) {
 }
 
 export function blocksVerification(item) {
+  if (item?.section === 'documentaire' || item?.section === 'condition') return false
   const resolution = item?.resolution || 'attente'
   if (resolution !== 'attente') return false
   if (isAbsent(item) && !isRequirement(item)) return false
@@ -228,7 +229,14 @@ export function addManualResult(contenu, fields) {
 }
 
 export function reclassify(item, section, groupe = '') {
-  return { ...item, section, groupe }
+  const next = { ...item, section, groupe }
+  if (section === 'documentaire' || section === 'condition') {
+    return { ...next, resolution: 'documentaire' }
+  }
+  if ((item?.resolution || '') === 'documentaire') {
+    return { ...next, resolution: 'attente' }
+  }
+  return next
 }
 
 export function rowEditors(action) {
@@ -455,7 +463,7 @@ export function sourceReport(contenu, parameters = []) {
   const absentes = []
   for (const item of contenu?.resultats || []) {
     const label = item.original?.libelle || item.cle
-    if (isDocumentary(item.original?.libelle)) continue
+    if (item.section === 'documentaire' || item.section === 'condition' || isDocumentary(item.original?.libelle)) continue
     if ((item.resolution || 'attente') !== 'attente') continue
     if (isAbsent(item) && !isRequirement(item)) {
       absentes.push(label)

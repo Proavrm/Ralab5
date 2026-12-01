@@ -272,7 +272,18 @@ def create_manual_sheet(connection, auteur: str, designation: str) -> dict:
     return {"dossier": _snapshot(connection, revision_id), "verification": open_verification(connection, revision_id, extraction_id)}
 
 
+def _outside_catalogue(item: dict) -> bool:
+    return str(item.get("section") or "") in {"documentaire", "condition"}
+
+
+def _item_label(item: dict, fallback: str = "Information") -> str:
+    label = ((item.get("original") or {}).get("libelle") or fallback or "Information").strip()
+    return label or "Information"
+
+
 def needs_confirmation(item: dict) -> bool:
+    if _outside_catalogue(item):
+        return False
     resolution = item.get("resolution") or "attente"
     if resolution != "attente":
         return False
@@ -293,22 +304,26 @@ _SERIES_CONFIRMATION = {
 
 
 def _require_ready(item: dict, label: str) -> None:
+    if _outside_catalogue(item):
+        return
     resolution = item.get("resolution") or "attente"
     if resolution == "documentaire":
         return
     if resolution == "attente":
-        raise FtpDocumentError(f"{label} est encore en attente.")
+        raise FtpDocumentError(
+            f"« {label} » est encore en attente. Associez un paramètre du catalogue, reclassez cette information, ou écartez-la."
+        )
     if resolution == "ecarte" and not str(item.get("motif") or "").strip():
-        raise FtpDocumentError(f"{label} écarté sans motif.")
+        raise FtpDocumentError(f"« {label} » est écartée sans motif. Indiquez le motif, ou annulez l'écart.")
     if resolution == "cree" and not isinstance(item.get("nouveau_parametre"), dict):
-        raise FtpDocumentError(f"{label} n'a pas de paramètre à créer.")
+        raise FtpDocumentError(f"« {label} » n'a pas de paramètre à créer. Ouvrez Modifier et créez le paramètre, ou choisissez-en un dans le catalogue.")
     if resolution in {"connu", "associe", "synonyme"} and not str(item.get("parametre_code") or "").strip():
-        raise FtpDocumentError(f"{label} n'est pas associé à un paramètre.")
+        raise FtpDocumentError(f"« {label} » n'est pas associée à un paramètre. Ouvrez Modifier et choisissez le paramètre du catalogue.")
 
 
 def _parameter_id(connection, item: dict, auteur: str) -> int | None:
     resolution = item.get("resolution")
-    if resolution == "documentaire":
+    if _outside_catalogue(item) or resolution == "documentaire":
         return None
     if resolution == "ecarte":
         code = str(item.get("parametre_code") or "").strip()
@@ -335,16 +350,95 @@ def _parameter_id(connection, item: dict, auteur: str) -> int | None:
         return None
     found = _one(connection, "SELECT id FROM referentiel.parametre WHERE code = %s", (code,))
     if found is None:
-        raise FtpDocumentError(f"Paramètre introuvable : {code}.")
+        raise FtpDocumentError(f"« {_item_label(item)} » indique le paramètre {code}, qui est introuvable. Choisissez un paramètre du catalogue.")
     return int(found)
 
 
 def _context(value: dict) -> str:
+    """Empreinte identique à la contrainte d'unicité de referentiel.resultat.
+
+    Une mesure sans coordonnée est distinguée par ses conditions. Un point de
+    série est distingué par ses coordonnées et, à coordonnées égales, par son
+    libellé : deux grandeurs peuvent partager le même axe.
+    """
+    identity = {}
     conditions = value.get("conditions") or []
-    if not conditions:
+    coordinates = value.get("coordonnees") or {}
+    if conditions:
+        identity["conditions"] = conditions
+    if coordinates:
+        identity["coordonnees"] = coordinates
+        label = str(value.get("libelle") or "").strip()
+        if label:
+            identity["libelle"] = label
+    if not identity:
         return ""
-    raw = json.dumps(conditions, ensure_ascii=False, sort_keys=True)
+    raw = json.dumps(identity, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _collision_messages(items: list[dict]) -> list[str]:
+    grouped: dict[tuple, list[str]] = {}
+    for item in items:
+        resolution = item.get("resolution") or "attente"
+        if _outside_catalogue(item) or resolution in {"attente", "documentaire"}:
+            continue
+        code = str(item.get("parametre_code") or "").strip()
+        if resolution == "ecarte" and not code:
+            continue
+        if resolution == "cree":
+            code = str((item.get("nouveau_parametre") or {}).get("code") or code).strip()
+        if not code:
+            continue
+        value = _merged(item)
+        key = (code, value.get("nature") or "information", _context(value))
+        grouped.setdefault(key, []).append(_item_label(item))
+    messages = []
+    for (code, _nature, _fingerprint), labels in grouped.items():
+        if len(labels) < 2:
+            continue
+        shown = " et ".join(f"« {label} »" for label in labels)
+        messages.append(
+            f"{shown} sont associées au paramètre {code} avec la même nature et le même contexte. "
+            "Ajoutez une condition qui les distingue, ou associez-les à des paramètres différents."
+        )
+    return messages
+
+
+def publication_problems(contenu: dict) -> list[str]:
+    problems = []
+    family = contenu.get("famille") or {}
+    if family.get("statut") != "valide" or not family.get("categorie_code") or not family.get("famille_code"):
+        problems.append("La famille et la catégorie doivent être validées. Ouvrez Modifier dans Classification, puis enregistrez le brouillon.")
+    product_choice = contenu.get("produit") or {}
+    if product_choice.get("action") not in {"creer", "rattacher"}:
+        problems.append("Le produit doit être créé ou rattaché. Ouvrez Modifier dans Identification du produit, puis enregistrez le brouillon.")
+    for item in contenu.get("resultats") or []:
+        if needs_confirmation(item) or (item.get("resolution") or "attente") != "attente":
+            try:
+                _require_ready(item, _item_label(item, item.get("cle") or "Résultat"))
+            except FtpDocumentError as exc:
+                problems.append(exc.message)
+    problems.extend(_collision_messages(contenu.get("resultats") or []))
+    for series in contenu.get("series") or []:
+        original = series.get("original") or {}
+        family_name = original.get("famille_serie") or ""
+        label = original.get("libelle") or family_name or "Série"
+        pending = False
+        for point in series.get("points") or []:
+            if needs_confirmation(point):
+                pending = True
+                continue
+            if (point.get("resolution") or "attente") != "attente":
+                try:
+                    _require_ready(point, _item_label(point, point.get("cle") or "Point de série"))
+                except FtpDocumentError as exc:
+                    problems.append(exc.message)
+        if pending:
+            detail = _SERIES_CONFIRMATION.get(family_name) or "Une série reste à confirmer."
+            problems.append(f"« {label} » : {detail} Validez les points présents, ou écartez ceux qui ne sont pas retenus.")
+        problems.extend(_collision_messages(series.get("points") or []))
+    return problems
 
 
 def _insert_result(connection, version_id: int, revision_id: int, parameter_id: int, item: dict, auteur: str, serie_id=None) -> int:
@@ -413,14 +507,14 @@ def _organisation(connection, actor: dict) -> int | None:
         return None
     action = actor.get("action") or "attente"
     if action == "attente":
-        raise FtpDocumentError(f"L'organisation {name} est encore en attente.")
+        raise FtpDocumentError(f"L'organisation « {name} » est encore en attente. Ouvrez Modifier et choisissez retrouver, créer ou écarter.")
     found = _execute(
         connection,
         "SELECT id FROM referentiel.organisation WHERE lower(nom) = lower(%s)",
         (name,),
     ).fetchone()
     if found is None and action != "creer":
-        raise FtpDocumentError(f"Organisation introuvable : {name}.")
+        raise FtpDocumentError(f"L'organisation « {name} » est introuvable. Ouvrez Modifier et choisissez la créer, ou écartez-la.")
     if found is None:
         found = _execute(
             connection,
@@ -452,7 +546,7 @@ def _laboratory(connection, actor: dict) -> tuple[int | None, int | None]:
     if not name:
         return None, None
     if (actor.get("action") or "attente") == "attente":
-        raise FtpDocumentError(f"Le laboratoire {name} est encore en attente.")
+        raise FtpDocumentError(f"Le laboratoire « {name} » est encore en attente. Ouvrez Modifier et choisissez le retrouver, le créer ou l'écarter.")
     if _is_lc2(name):
         row = _execute(
             connection,
@@ -475,7 +569,7 @@ def _laboratory(connection, actor: dict) -> tuple[int | None, int | None]:
     if internal is not None:
         return int(internal[0]), None
     if actor.get("action") != "creer":
-        raise FtpDocumentError(f"Laboratoire introuvable : {name}.")
+        raise FtpDocumentError(f"Le laboratoire « {name} » est introuvable. Ouvrez Modifier et choisissez de le créer, ou écartez-le.")
     created = _execute(
         connection,
         "INSERT INTO referentiel.laboratoire_externe (nom) VALUES (%s) RETURNING id",
@@ -492,28 +586,11 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
     if opened["brouillon"] is None:
         raise FtpDocumentError("Aucun brouillon de vérification.")
     contenu = opened["contenu"]
+    problems = publication_problems(contenu)
+    if problems:
+        raise FtpDocumentError("\n".join(problems))
     family = contenu.get("famille") or {}
-    if family.get("statut") != "valide" or not family.get("categorie_code") or not family.get("famille_code"):
-        raise FtpDocumentError("La famille et la catégorie doivent être validées avant publication.")
     product_choice = contenu.get("produit") or {}
-    if product_choice.get("action") not in {"creer", "rattacher"}:
-        raise FtpDocumentError("Le produit doit être créé ou rattaché explicitement.")
-    for item in contenu.get("resultats") or []:
-        if needs_confirmation(item):
-            _require_ready(item, item.get("cle") or "Résultat")
-        elif (item.get("resolution") or "attente") != "attente":
-            _require_ready(item, item.get("cle") or "Résultat")
-    for series in contenu.get("series") or []:
-        family = (series.get("original") or {}).get("famille_serie") or ""
-        pending = False
-        for point in series.get("points") or []:
-            if needs_confirmation(point):
-                pending = True
-                continue
-            if (point.get("resolution") or "attente") != "attente":
-                _require_ready(point, point.get("cle") or "Point de série")
-        if pending:
-            raise FtpDocumentError(_SERIES_CONFIRMATION.get(family) or "Une série reste à confirmer.")
     try:
         category_id = _one(
             connection,

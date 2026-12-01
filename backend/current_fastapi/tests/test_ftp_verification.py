@@ -1,13 +1,17 @@
 """Vérification et publication FTP. Base isolée, sans publication automatique."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 import psycopg
+from psycopg.errors import UniqueViolation
 
 from app.services.ftp_document_depot import FtpDocumentError
 from app.services.ftp_extraction import store
-from app.services.ftp_verification import open_verification, publish, save_draft
+from app.services.ftp_catalogue_store import add_parameter
+from app.services.ftp_verification import _insert_result, open_verification, publication_problems, publish, save_draft
 from tests.test_ftp_extraction import _deposit, _payload, _value
 from tests.test_referentiel_ftp import _alembic, _drop, _native, _recreate
 
@@ -150,3 +154,152 @@ def test_une_fiche_manuelle_conserve_le_json_source(database_url):
     assert created["verification"]["contenu"]["origine"] == "manuelle"
     assert before["resultats"] == []
     assert after["resultats"] == []
+
+
+def test_un_parametre_deja_cree_est_retrouve_sans_doublon(database_url):
+    with psycopg.connect(_native(database_url)) as connection:
+        first = add_parameter(connection, {"code": "repartition_test", "libelle": "Répartition", "type_donnee": "numerique"})
+        again = add_parameter(connection, {"code": "repartition_test", "libelle": "Répartition", "type_donnee": "numerique", "unite": "%"})
+        assert again["id"] == first["id"]
+        assert connection.execute("SELECT count(*) FROM referentiel.parametre WHERE code = 'repartition_test'").fetchone()[0] == 1
+        with pytest.raises(FtpDocumentError) as refused:
+            add_parameter(connection, {"code": "repartition_test", "libelle": "Autre répartition", "type_donnee": "numerique"})
+        assert "Répartition" in refused.value.message
+        assert "Choisissez" in refused.value.message
+        connection.rollback()
+
+
+def test_les_conditions_et_les_coordonnees_suivent_la_contrainte_postgres(database_url, root):
+    revision = _deposit(database_url, root, token=b"contexte-its")
+    revision_id = revision["revision"]["id"]
+
+    def measure(label, state, value):
+        return {
+            "cle": label,
+            "resolution": "associe",
+            "parametre_code": "resistance_traction_indirecte",
+            "original": {
+                "libelle": label,
+                "nature": "mesure",
+                "type_donnee": "numerique",
+                "presence": "connue",
+                "operateur": "egal",
+                "valeur": value,
+                "unite_originale": "kPa",
+                "conditions": [{"libelle": "État", "valeur": state}],
+            },
+        }
+
+    def point(sieve, label):
+        return {
+            "cle": f"{label}-{sieve}",
+            "resolution": "associe",
+            "parametre_code": "granulometrie",
+            "original": {
+                "libelle": label,
+                "nature": "mesure",
+                "type_donnee": "numerique",
+                "presence": "connue",
+                "operateur": "egal",
+                "valeur": 40,
+                "unite_originale": "%",
+                "coordonnees": {"tamis": sieve},
+            },
+        }
+
+    with psycopg.connect(_native(database_url)) as connection:
+        saved = store(connection, revision_id, _minimal(revision), "marco@nge.fr")
+        connection.commit()
+        opened = open_verification(connection, revision_id, saved["extraction_id"])
+        contenu = opened["contenu"]
+        contenu["famille"] = {
+            "extrait": "enrobes",
+            "famille_code": "bitumineux",
+            "categorie_code": "enrobes",
+            "statut": "valide",
+            "propositions": [],
+        }
+        contenu["produit"] = {"action": "creer", "produit_id": None, "nom": "Contrôle de contexte", "origine_recyclee": False}
+        contenu["acteurs"] = []
+        contenu["resultats"] = [measure("ITS_D à 15°C", "sèche", 836), measure("ITS_W à 15°C", "humide", 698)]
+        contenu["series"] = [{
+            "cle": "serie-controle",
+            "original": {
+                "famille_serie": "granulometrie",
+                "libelle": "Mélange",
+                "methode": "",
+                "norme": "",
+                "axes": [{"nom": "tamis", "unite": "mm"}],
+            },
+            "points": [point(0.063, "Passant"), point(2, "Passant"), point(10, "Passant"), point("A", "E"), point("A", "Vides")],
+        }]
+        assert publication_problems(contenu) == []
+        repeated = json.loads(json.dumps(contenu))
+        repeated["resultats"][1]["original"]["conditions"] = [{"libelle": "État", "valeur": "sèche"}]
+        assert any("ITS_D à 15°C" in item and "ITS_W à 15°C" in item for item in publication_problems(repeated))
+        repeated_point = json.loads(json.dumps(contenu))
+        repeated_point["series"][0]["points"][4]["original"]["libelle"] = "E"
+        assert publication_problems(repeated_point)
+        category_id = connection.execute(
+            """
+            SELECT c.id
+            FROM referentiel.categorie c
+            JOIN referentiel.famille f ON f.id = c.famille_id
+            WHERE f.code = 'bitumineux' AND c.code = 'enrobes'
+            """
+        ).fetchone()[0]
+        draft_product_id = connection.execute(
+            "INSERT INTO referentiel.produit (categorie_id, nom, origine_recyclee) VALUES (%s, %s, false) RETURNING id",
+            (category_id, "Brouillon de contexte"),
+        ).fetchone()[0]
+        draft_version_id = connection.execute(
+            "INSERT INTO referentiel.version_technique (produit_id, numero, statut) VALUES (%s, 1, 'brouillon') RETURNING id",
+            (draft_product_id,),
+        ).fetchone()[0]
+        draft_serie_id = connection.execute(
+            """
+            INSERT INTO referentiel.serie (version_id, famille_serie, libelle)
+            VALUES (%s, 'granulometrie', 'Contrôle')
+            RETURNING id
+            """,
+            (draft_version_id,),
+        ).fetchone()[0]
+        connection.execute(
+            "INSERT INTO referentiel.serie_axe (serie_id, ordre, nom) VALUES (%s, 1, 'tamis')",
+            (draft_serie_id,),
+        )
+        parameter_id = connection.execute(
+            "SELECT id FROM referentiel.parametre WHERE code = 'granulometrie'"
+        ).fetchone()[0]
+        _insert_result(connection, draft_version_id, revision_id, parameter_id, point("A", "E"), "marco@nge.fr", draft_serie_id)
+        connection.execute("SAVEPOINT doublon")
+        with pytest.raises(UniqueViolation):
+            _insert_result(connection, draft_version_id, revision_id, parameter_id, point("A", "E"), "marco@nge.fr", draft_serie_id)
+        connection.execute("ROLLBACK TO SAVEPOINT doublon")
+        save_draft(connection, revision_id, saved["extraction_id"], "marco@nge.fr", contenu)
+        published = publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+        measures = connection.execute(
+            """
+            SELECT r.parametre_libelle_fige, r.empreinte_contexte, c.valeur_texte
+            FROM referentiel.resultat r
+            JOIN referentiel.resultat_condition c ON c.resultat_id = r.id
+            WHERE r.version_id = %s AND r.serie_id IS NULL
+            ORDER BY c.valeur_texte
+            """,
+            (published["version_id"],),
+        ).fetchall()
+        points = connection.execute(
+            """
+            SELECT r.parametre_libelle_fige, r.empreinte_contexte,
+                   coord.valeur_numerique, coord.valeur_texte
+            FROM referentiel.resultat r
+            JOIN referentiel.resultat_coordonnee coord ON coord.resultat_id = r.id
+            WHERE r.version_id = %s AND r.serie_id IS NOT NULL
+            """,
+            (published["version_id"],),
+        ).fetchall()
+    assert published["publie"] is True
+    assert [row[2] for row in measures] == ["humide", "sèche"]
+    assert measures[0][1] != measures[1][1]
+    assert len(points) == 5
+    assert len({row[1] for row in points}) == 5

@@ -205,15 +205,25 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   }
 
   async function createParameter(libelle, unite) {
-    const created = await ftpDocumentApi.addParameter({
-      code: codeFrom(libelle),
-      libelle,
-      type_donnee: 'numerique',
-      unite,
-      familles: contenu?.famille?.famille_code ? [contenu.famille.famille_code] : [],
-    })
-    setCatalogue((current) => [...current, { code: created.code, libelle: created.libelle, actif: true, synonymes: [], unite }])
-    return created
+    try {
+      const created = await ftpDocumentApi.addParameter({
+        code: codeFrom(libelle),
+        libelle,
+        type_donnee: 'numerique',
+        unite,
+        familles: contenu?.famille?.famille_code ? [contenu.famille.famille_code] : [],
+      })
+      setCatalogue((current) => (
+        current.some((item) => item.code === created.code)
+          ? current
+          : [...current, { code: created.code, libelle: created.libelle, actif: true, synonymes: [], unite }]
+      ))
+      return created
+    } catch (reason) {
+      const message = reason?.message || 'Le paramètre n’a pas été créé.'
+      setError(message)
+      throw new Error(message)
+    }
   }
 
   async function recalculate() {
@@ -255,7 +265,13 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
     setBusy(true)
     setError('')
     try {
-      await ftpDocumentApi.publishVerification(revisionId, state.extraction.extraction_id)
+      const saved = await ftpDocumentApi.saveVerification(revisionId, {
+        extraction_id: state.extraction.extraction_id,
+        contenu,
+      })
+      setState(saved)
+      setContenu(saved.contenu)
+      await ftpDocumentApi.publishVerification(revisionId, saved.extraction.extraction_id)
       setMessage('La fiche a été publiée.')
     } catch (reason) {
       setError(reason?.message || 'La publication a été refusée.')

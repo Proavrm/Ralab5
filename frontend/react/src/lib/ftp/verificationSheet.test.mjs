@@ -6,6 +6,7 @@ import {
   addSeriesPoint,
   discardEntry,
   granulometryLayout,
+  blocksVerification,
   groupSheet,
   isDocumentary,
   pendingLabels,
@@ -152,6 +153,19 @@ test('une saisie manuelle complète la fiche sans modifier l’information extra
   const constituents = addConstituent({ series: [] }, { author: 'marco@nge.fr', libelle: '0/2', valeur: '17', unite: '%' })
   assert.equal(constituents.series[0].original.famille_serie, 'composition')
   assert.equal(constituents.series[0].points[0].origine_saisie, 'manuelle')
+})
+
+test('reclasser une information en identification retire le blocage sans modifier la ligne d’origine', () => {
+  const item = { resolution: 'attente', original: { libelle: 'Spécif. Norme', presence: 'connue', nature: 'information' } }
+  const moved = reclassify(item, 'documentaire')
+  assert.equal(item.resolution, 'attente')
+  assert.equal(moved.section, 'documentaire')
+  assert.equal(moved.resolution, 'documentaire')
+  assert.equal(blocksVerification(item), true)
+  assert.equal(blocksVerification(moved), false)
+  const restored = reclassify(moved, 'melange')
+  assert.equal(restored.resolution, 'attente')
+  assert.equal(blocksVerification(restored), true)
 })
 
 test('les éditeurs de ligne restent fermés tant qu’une action n’est pas choisie', () => {
