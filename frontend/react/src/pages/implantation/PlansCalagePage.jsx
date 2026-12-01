@@ -6,6 +6,7 @@ import CalagePanel from '@/components/implantation/CalagePanel'
 import GraphicViewport from '@/components/implantation/GraphicViewport'
 import ImplantationWorkspace from '@/components/implantation/ImplantationWorkspace'
 import { AffaireSelectControl, useImplantationAffaire } from '@/components/implantation/ImplantationFrame'
+import ImplantationReturnLink from '@/components/implantation/ImplantationReturnLink'
 import {
   addCalage,
   addLayer,
@@ -891,7 +892,14 @@ export default function PlansCalagePage() {
       rightOpen={rightOpen}
       setLeftOpen={setLeftOpen}
       setRightOpen={setRightOpen}
-      affaire={<AffaireSelectControl {...affaireState} select={selectAffaire} tone="light" />}
+      affaire={(
+        <div className="flex min-w-0 items-center gap-2">
+          <ImplantationReturnLink />
+          <div className="min-w-[220px] flex-1">
+            <AffaireSelectControl {...affaireState} select={selectAffaire} tone="light" />
+          </div>
+        </div>
+      )}
       toolbar={(
         <>
           <BarButton pressed={tool === 'select'} title="Sélectionner un calque" onClick={() => setTool('select')}>Sélection</BarButton>

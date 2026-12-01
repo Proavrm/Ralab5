@@ -109,3 +109,17 @@ export function prepareImplantationRestitution(feuilleId, revisionId) {
 export function readImplantationRestitution(feuilleId) {
   return call('GET', `/implantation/pmt/feuilles/${feuilleId}/restitution`)
 }
+
+export function listInterventionRepresentations(interventionId) {
+  return call('GET', `/implantation/interventions/${interventionId}/representations`)
+}
+
+export function associateInterventionRepresentation(interventionId, representationId) {
+  return call('POST', `/implantation/interventions/${interventionId}/representations`, {
+    representation_id: representationId,
+  })
+}
+
+export function dissociateInterventionRepresentation(interventionId, representationId) {
+  return call('DELETE', `/implantation/interventions/${interventionId}/representations/${representationId}`)
+}

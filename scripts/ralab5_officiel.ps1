@@ -1,8 +1,9 @@
 ﻿param(
-    [ValidateSet('Status', 'Start', 'Stop', 'Restart', 'Build', 'Serve')]
+    [ValidateSet('Status', 'Start', 'Stop', 'Restart', 'Build', 'Serve', 'Heads', 'Migrate')]
     [string]$Action = 'Status',
     [switch]$Detached,
-    [switch]$Force
+    [switch]$Force,
+    [string]$Revision = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -239,14 +240,72 @@ function Test-BuildCurrent {
     return $true
 }
 
+function Get-ShortHash([string]$Text) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+        $hash = $sha.ComputeHash($bytes)
+        return ([System.BitConverter]::ToString($hash)).Replace('-', '').ToLowerInvariant().Substring(0, 16)
+    }
+    finally {
+        $sha.Dispose()
+    }
+}
+
+function Get-WorkingTreeIdentity {
+    $commit = ''
+    $porcelain = ''
+    try {
+        $commit = (& git -C $repoRoot rev-parse --short=12 HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0) { $commit = '' }
+        $porcelain = & git -C $repoRoot status --porcelain 2>$null
+        if ($LASTEXITCODE -ne 0) { $porcelain = '' }
+    }
+    catch {
+        $commit = ''
+        $porcelain = ''
+    }
+    $commit = ([string]$commit).Trim()
+    $porcelainText = if ($null -eq $porcelain) { '' } elseif ($porcelain -is [array]) { $porcelain -join "`n" } else { [string]$porcelain }
+    return @{
+        commit = $commit
+        dirty = [bool]$porcelainText.Trim()
+        tree = (Get-ShortHash "$commit`n$porcelainText")
+    }
+}
+
+function Write-FrontendBuildInfo {
+    param([string]$Directory)
+    $index = Join-Path $Directory 'index.html'
+    $indexHash = (Get-FileHash -LiteralPath $index -Algorithm SHA256).Hash.ToLowerInvariant()
+    $assetDir = Join-Path $Directory 'assets'
+    $names = @()
+    if (Test-Path -LiteralPath $assetDir) {
+        $names = @(Get-ChildItem -LiteralPath $assetDir -File | Sort-Object Name | ForEach-Object { $_.Name })
+    }
+    $identity = Get-WorkingTreeIdentity
+    $info = [ordered]@{
+        version = '0.1.0-beta.1'
+        environment = 'beta'
+        commit = $identity.commit
+        dirty = [bool]$identity.dirty
+        fingerprint = (Get-ShortHash ($indexHash + "`n" + ($names -join "`n")))
+        built_at = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK')
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText((Join-Path $Directory 'build-info.json'), ($info | ConvertTo-Json), $utf8)
+    return $info
+}
+
 function Invoke-OfficialBuild {
-    if ((Test-BuildCurrent) -and -not $Force) {
+    $simulate = $env:RALAB_SIMULATE_BUILD_FAILURE -eq '1'
+    if ((Test-BuildCurrent) -and -not $Force -and -not $simulate) {
         Write-Official "Le build frontend servi est à jour. Compilation non relancée."
         return
     }
 
     $npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
-    if (-not $npm) {
+    if (-not $npm -and -not $simulate) {
         throw "npm est introuvable. Le dist servi n'a pas été modifié."
     }
 
@@ -259,6 +318,11 @@ function Invoke-OfficialBuild {
 
     Push-Location $frontendDir
     try {
+        if ($simulate) {
+            New-Item -ItemType Directory -Path $next -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $next 'partiel.txt') -Value 'echec' -Encoding ascii
+            throw "Simulation d'échec. Le dernier dist servi est conservé."
+        }
         & $npm.Source run build -- --outDir dist.next --emptyOutDir
         if ($LASTEXITCODE -ne 0) {
             throw "Compilation échouée. Le dernier dist servi est conservé."
@@ -280,6 +344,7 @@ function Invoke-OfficialBuild {
         }
         throw "Build incomplet. Le dernier dist servi est conservé."
     }
+    $buildInfo = Write-FrontendBuildInfo -Directory $next
 
     if (Test-Path -LiteralPath $prev) {
         Remove-Item -LiteralPath $prev -Recurse -Force
@@ -298,7 +363,83 @@ function Invoke-OfficialBuild {
         }
         throw "Le remplacement de dist a échoué. Le dernier build fonctionnel reste servi."
     }
-    Write-Official "Build frontend publié dans frontend\react\dist."
+    Write-Official "Build frontend publié. Commit $($buildInfo.commit), empreinte $($buildInfo.fingerprint), modifications locales : $($buildInfo.dirty)."
+}
+
+function Import-OfficialDatabaseUrl {
+    $path = Join-Path $repoRoot 'backend\current_fastapi\.env.postgres'
+    if (-not (Test-Path -LiteralPath $path)) {
+        throw "Configuration PostgreSQL introuvable. Aucune migration n'a été lancée."
+    }
+    foreach ($raw in Get-Content -LiteralPath $path) {
+        $line = $raw.Trim()
+        if ($line.StartsWith('RALAB_DATABASE_URL=')) {
+            $value = $line.Substring(19).Trim().Trim('"').Trim("'")
+            if ($value) {
+                $env:RALAB_DATABASE_URL = $value
+            }
+        }
+    }
+    if (-not $env:RALAB_DATABASE_URL) {
+        throw "L'URL PostgreSQL est absente. Aucune migration n'a été lancée."
+    }
+}
+
+function Get-AlembicPython {
+    $python = Join-Path $repoRoot 'backend\current_fastapi\.venv\Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $python)) {
+        throw "L'environnement Python du backend est introuvable."
+    }
+    return $python
+}
+
+function Show-AlembicHeads {
+    Import-OfficialDatabaseUrl
+    $python = Get-AlembicPython
+    Push-Location (Join-Path $repoRoot 'backend\current_fastapi')
+    try {
+        & $python -m alembic heads
+        if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+        }
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+function Invoke-OfficialMigrate {
+    if (-not $Revision) {
+        Write-Official "Indiquer -Revision après -Action Heads. Aucune migration n'a été lancée."
+        exit 1
+    }
+    $versions = Join-Path $repoRoot 'backend\current_fastapi\alembic\versions'
+    $pattern = 'revision:\s*str\s*=\s*"{0}"' -f [regex]::Escape($Revision)
+    $known = @(Get-ChildItem -LiteralPath $versions -Filter '*.py' | Where-Object {
+        Select-String -LiteralPath $_.FullName -Pattern $pattern -Quiet
+    })
+    if ($known.Count -eq 0) {
+        Write-Official "Révision inconnue : $Revision. Consulter -Action Heads. Aucune migration n'a été lancée."
+        exit 1
+    }
+    Enter-OfficialLock -Operation 'migrate'
+    try {
+        Import-OfficialDatabaseUrl
+        $python = Get-AlembicPython
+        Push-Location (Join-Path $repoRoot 'backend\current_fastapi')
+        try {
+            & $python -m alembic upgrade $Revision
+            if ($LASTEXITCODE -ne 0) {
+                exit $LASTEXITCODE
+            }
+        }
+        finally {
+            Pop-Location
+        }
+    }
+    finally {
+        Exit-OfficialLock
+    }
 }
 
 function Get-ServeCommandLine {
@@ -635,4 +776,6 @@ switch ($Action) {
             Exit-OfficialLock
         }
     }
+    'Heads' { Show-AlembicHeads }
+    'Migrate' { Invoke-OfficialMigrate }
 }

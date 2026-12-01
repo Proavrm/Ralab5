@@ -18,6 +18,7 @@ import { buildTerrainFeuilleOpenPath, createTerrainFeuilleForIntervention } from
 import FeuilleCreationModal from '@/components/terrain/FeuilleCreationModal'
 import { emptyPmtCreationForm, pmtCreationPayload } from '@/lib/pmtCreation'
 import { resolvePlanningFocusDate, resolvePlanningTimelineStartDate } from '@/lib/planningShared'
+import { suggestInterventionFamily } from '@/lib/interventionFamilies'
 import {
   FicheMain,
   FichePageShell,
@@ -26,13 +27,23 @@ import {
 } from '@/components/layout/FicheLayout'
 import { ExternalLink, RefreshCw } from 'lucide-react'
 
-function PreparationContextBar({ preparationReference, demande, demandeHref, campagnesHref, interventionsHref }) {
+function PreparationContextBar({
+  preparationReference,
+  demande,
+  demandeHref,
+  campagnesHref,
+  interventionsHref,
+  prestations = [],
+}) {
   if (!preparationReference && !demande?.reference) return null
   const contextLine = [
     demande.chantier,
     demande.client,
     demande.affaire_ref,
   ].filter(Boolean).join(' · ')
+  const visiblePrestations = (prestations || [])
+    .filter((item) => !['Annulé', 'Hors périmètre'].includes(item?.request_status))
+    .slice(0, 6)
 
   return (
     <div className="rounded-[16px] border border-[#dbe1ea] bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -47,6 +58,20 @@ function PreparationContextBar({ preparationReference, demande, demandeHref, cam
           <div className="text-[13px] text-[#172033]">{demande.nature || demande.type_mission}</div>
         ) : null}
         {contextLine ? <div className="mt-1 text-[12px] text-[#69758a] truncate">{contextLine}</div> : null}
+        {visiblePrestations.length ? (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {visiblePrestations.map((item) => (
+              <span
+                key={item.uid || item.client_key || item.need_code || item.need_label}
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#dbe1ea] bg-[#f8fafc] px-2 py-0.5 text-[11px] text-[#003170]"
+              >
+                <span className="font-bold truncate">{item.need_label || item.need_code}</span>
+                {item.quantity ? <span className="text-[#69758a]">{item.quantity}</span> : null}
+                {item.request_status ? <span className="text-[#69758a]">{item.request_status}</span> : null}
+              </span>
+            ))}
+          </div>
+        ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <a
@@ -175,14 +200,17 @@ export default function PreparationPage() {
     originalPrep.date_prevue,
   ])
   const planningEndDate = nav?.demande?.date_cloture_affaire || ''
+  const demandeReceptionDate = isoDateOnly(nav?.demande?.date_reception || nav?.demande?.created_at)
   const planningFocusDate = useMemo(() => (
     resolvePlanningFocusDate({
       campaigns,
+      interventions,
+      demandeDate: demandeReceptionDate,
+      contextDate: searchParams.get('focus_date') || '',
       timelineOrigin: planningTimelineOrigin,
       affaireOpeningDate,
-      endDate: planningEndDate,
     })
-  ), [campaigns, planningTimelineOrigin, affaireOpeningDate, planningEndDate])
+  ), [campaigns, interventions, demandeReceptionDate, searchParams, planningTimelineOrigin, affaireOpeningDate])
 
   const dossierContext = useMemo(() => {
     const demande = nav?.demande || {}
@@ -331,6 +359,10 @@ export default function PreparationPage() {
       basePath,
       campaign,
       campaignLabel: campaign?.reference || campaign?.label || '',
+      suggestedFamily: suggestInterventionFamily({
+        campaign,
+        storedType: originalPrep?.type_intervention_prevu,
+      }),
     })
   }
 
@@ -409,6 +441,7 @@ export default function PreparationPage() {
             demandeHref={demandeExternalHref}
             campagnesHref={campagnesExternalHref}
             interventionsHref={interventionsExternalHref}
+            prestations={nav?.demande_prestations || []}
           />
         ) : null}
 
@@ -486,6 +519,7 @@ export default function PreparationPage() {
         open={Boolean(interventionCreateDraft)}
         onClose={() => setInterventionCreateDraft(null)}
         onSelect={handleSelectInterventionType}
+        suggestedFamily={interventionCreateDraft?.suggestedFamily || ''}
         subtitle={interventionCreateDraft?.campaignLabel ? `Campagne: ${interventionCreateDraft.campaignLabel}` : `Demande: ${demandeReference}`}
       />
     </FichePageShell>

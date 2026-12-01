@@ -1,4 +1,5 @@
 import { buildPathWithReturnTo } from '@/lib/detailNavigation'
+import { campaignInterventionDefaults } from '@/lib/interventionFamilies'
 import { findNoteTechniqueIntervention, isNoteTechniqueIntervention } from '@/lib/noteTechniqueIntervention'
 import { DIRECT_ESSAI_TEMPLATE_BY_CODE } from '@/lib/directEssaiTemplates'
 import { essaisApi } from '@/services/api'
@@ -35,11 +36,13 @@ export function buildCreateInterventionHref({
   const objectif = normalizeNonEmpty(campaign?.designation) || normalizeNonEmpty(preparation?.objectif_mission) || normalizeNonEmpty(demande?.nature)
   const responsable = normalizeNonEmpty(campaign?.responsable_technique) || normalizeNonEmpty(preparation?.responsable_referent)
   const assignee = normalizeNonEmpty(campaign?.attribue_a) || normalizeNonEmpty(preparation?.attribue_a)
+  const campaignDefaults = campaign?.uid ? campaignInterventionDefaults(campaign) : {}
+  const finalite = normalizeNonEmpty(campaignDefaults.finalite) || normalizeNonEmpty(preparation?.finalite)
+  const materiau = normalizeNonEmpty(campaignDefaults.materiau) || normalizeNonEmpty(preparation?.materiau_objet)
 
-  if (normalizeNonEmpty(preparation?.type_intervention_prevu)) params.set('type_intervention', preparation.type_intervention_prevu)
-  if (normalizeNonEmpty(preparation?.finalite)) params.set('finalite', preparation.finalite)
+  if (finalite) params.set('finalite', finalite)
   if (zone) params.set('zone', zone)
-  if (normalizeNonEmpty(preparation?.materiau_objet)) params.set('materiau', preparation.materiau_objet)
+  if (materiau) params.set('materiau', materiau)
   if (objectif) params.set('objectif', objectif)
   if (responsable) params.set('responsable', responsable)
   if (assignee) params.set('attribue_a', assignee)

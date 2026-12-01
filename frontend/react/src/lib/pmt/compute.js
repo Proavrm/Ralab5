@@ -1,4 +1,4 @@
-import { summarizePmtSheet } from './engine.js'
+import { evaluatePmtPoint, summarizePmtSheet } from './engine.js'
 
 /** Chiffres + un seul séparateur décimal ; s’arrête au premier caractère non numérique (ex. « 25000 m³ » → « 25000 »). */
 export function sanitizePmtNumberFieldInput(raw) {
@@ -24,6 +24,13 @@ export function parsePmtNumericValue(value) {
   const normalized = String(value).replace(/[\s\u00a0]/g, '').replace(',', '.')
   const parsed = Number(normalized)
   return Number.isFinite(parsed) ? parsed : null
+}
+
+export function individualPmtForDisplay(row, commonVolume) {
+  const evaluated = evaluatePmtPoint(row, commonVolume)
+  if (evaluated?.pmt != null && (evaluated.exploitable || evaluated.historique)) return evaluated.pmt
+  const stored = row?.profondeur_macrotexture_mm
+  return stored == null ? '' : stored
 }
 
 export function summarizePmtRows(rows = [], criteres = null, options = {}) {

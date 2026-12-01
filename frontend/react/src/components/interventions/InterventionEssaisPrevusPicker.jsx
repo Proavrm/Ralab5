@@ -19,6 +19,7 @@ import {
   getEssaiDisplayParts,
   isEssaiItemSelected,
 } from '@/lib/consignesCatalog'
+import { mergeOfficialMethodRows } from '@/lib/methodSearch'
 
 const TABLE_CLASS = 'w-full min-w-[720px] border-collapse text-xs'
 const TH_CLASS = 'px-3 py-2 font-bold uppercase tracking-[.06em] text-[#69758a]'
@@ -150,7 +151,7 @@ function EssaisTableShell({ children }) {
 }
 
 function BrowseResultRow({ row, onToggle }) {
-  const isCompetency = row.kind === 'competency'
+  const isCompetency = row.kind === 'competency' || row.kind === 'method'
   const subtitle = isCompetency
     ? [row.groupTitle, row.reference !== '—' ? row.reference : ''].filter(Boolean).join(' · ')
     : (row.reference !== '—' ? row.reference : 'Document mission')
@@ -273,11 +274,6 @@ export default function InterventionEssaisPrevusPicker({
     }))
   }, [browseActive, items, searchActive, searchQuery, showFullCatalog])
 
-  const codeBrowseRows = useMemo(
-    () => [...documentBrowseRows, ...terrainBrowseRows],
-    [documentBrowseRows, terrainBrowseRows],
-  )
-
   const competencyBrowseRows = useMemo(() => {
     if (!browseActive) return []
     return [...competencyCatalogRows].sort((left, right) => (
@@ -287,7 +283,12 @@ export default function InterventionEssaisPrevusPicker({
     ))
   }, [browseActive, competencyCatalogRows])
 
-  const browseResultCount = codeBrowseRows.length + competencyBrowseRows.length
+  const methodBrowseRows = useMemo(
+    () => mergeOfficialMethodRows(terrainBrowseRows, competencyBrowseRows),
+    [competencyBrowseRows, terrainBrowseRows],
+  )
+
+  const browseResultCount = documentBrowseRows.length + methodBrowseRows.length
 
   function notifyRemoveBlocked(message) {
     if (!message) return false
@@ -329,7 +330,11 @@ export default function InterventionEssaisPrevusPicker({
   }
 
   function toggleBrowseRow(row) {
-    if (row.kind === 'rst-code' || row.kind === 'terrain-code') {
+    if (row.catalogItem) {
+      toggleCatalogItem(row.catalogItem)
+      return
+    }
+    if (row.kind === 'rst-code' || row.kind === 'terrain-code' || row.documentEntry) {
       toggleDocumentItem(row.documentEntry)
       return
     }
@@ -352,13 +357,13 @@ export default function InterventionEssaisPrevusPicker({
   }
 
   const showBrowsePanel = !disabled && !isLoading && browseActive
-  const showCodeBrowse = showBrowsePanel && codeBrowseRows.length > 0
-  const showCompetencyBrowse = showBrowsePanel && competencyBrowseRows.length > 0
+  const showDocumentBrowse = showBrowsePanel && documentBrowseRows.length > 0
+  const showMethodBrowse = showBrowsePanel && methodBrowseRows.length > 0
 
   function renderBrowsePanel() {
     if (!showBrowsePanel) return null
 
-    if (!showCodeBrowse && !showCompetencyBrowse) {
+    if (!showDocumentBrowse && !showMethodBrowse) {
       return (
         <div className="border-t border-[#dbe1ea] px-1 pt-2.5">
           <p className="px-2 py-2 text-[12px] text-[#69758a]">
@@ -393,27 +398,12 @@ export default function InterventionEssaisPrevusPicker({
           </div>
         ) : null}
 
-        {terrainBrowseRows.length > 0 ? (
+        {showMethodBrowse ? (
           <div className="flex flex-col gap-1.5 px-1 pb-2">
             <div className="px-2 text-[10px] font-bold uppercase tracking-wide text-[#69758a]">
-              Codes essai terrain
+              Méthodes
             </div>
-            {terrainBrowseRows.map((row) => (
-              <BrowseResultRow
-                key={row.key}
-                row={row}
-                onToggle={() => toggleBrowseRow(row)}
-              />
-            ))}
-          </div>
-        ) : null}
-
-        {showCompetencyBrowse ? (
-          <div className="flex flex-col gap-1.5 px-1 pb-2">
-            <div className="px-2 text-[10px] font-bold uppercase tracking-wide text-[#69758a]">
-              Catalogue compétences
-            </div>
-            {competencyBrowseRows.map((row) => (
+            {methodBrowseRows.map((row) => (
               <BrowseResultRow
                 key={row.key}
                 row={row}

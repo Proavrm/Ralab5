@@ -750,6 +750,8 @@ def _meta_from_pmt_form(form: dict | None, people: list[str], previous: dict | N
     current["operateur"] = ", ".join(people)
     if submitted.get("operateur_identites") is not None:
         current["operateur_identites"] = _operator_identities(submitted.get("operateur_identites"))
+    elif "operateur_identites" not in current and submitted.get("techniciens_prevus_identites") is not None:
+        current["operateur_identites"] = _operator_identities(submitted.get("techniciens_prevus_identites"))
     if "equipement_prevu" in submitted:
         current["equipement_utilise"] = _normalize_equipment(submitted.get("equipement_prevu"))
     if criteres:

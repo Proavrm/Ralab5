@@ -18,13 +18,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ralab5_officiel.ps1 
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ralab5_officiel.ps1 -Action Stop
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ralab5_officiel.ps1 -Action Restart
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ralab5_officiel.ps1 -Action Build
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ralab5_officiel.ps1 -Action Heads
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ralab5_officiel.ps1 -Action Migrate -Revision <id>
 ```
 
 `scripts\start_ralab5_cloudflare.ps1` appelle `Start` puis se termine. Le serveur continue.
 
 `Start` ne lance pas de build. `Build` ne recompile pas lorsque `frontend\react\dist` est déjà plus récent que les sources. La compilation écrit d'abord dans `dist.next`. Le dossier `dist` servi n'est remplacé qu'après succès. Un échec laisse le dernier build en place.
 
-Le verrou nommé `Local\RaLab5BetaEnv` empêche deux builds, remplacements de `dist`, arrêts ou redémarrages simultanés. L'opération en cours est écrite dans `scripts\.runtime\lock.json`. Un verrou dont le processus a disparu est repris.
+Le verrou nommé `Local\RaLab5BetaEnv` empêche deux builds, remplacements de `dist`, arrêts, redémarrages ou migrations de `ralab5_beta` simultanés. L'opération en cours est écrite dans `scripts\.runtime\lock.json`. Un verrou dont le processus a disparu est repris.
+
+Un build réussi écrit `frontend/react/dist/build-info.json` : commit, indicateur de modifications locales, empreinte du résultat, date. `GET /api/status` reprend ces champs et ajoute le commit, l'empreinte et l'heure de démarrage du backend. La fenêtre Version de l'interface les affiche. Aucun chemin ni secret n'y figure.
+
+`-Action Heads` liste les têtes Alembic sans migrer. `-Action Migrate -Revision <id>` est le seul passage pour migrer `ralab5_beta`, après lecture de `.cursor/rules/alembic-coordination.mdc`.
 
 ## À ne pas faire
 

@@ -43,6 +43,7 @@ from api.calculs import router as calculs_router
 from api.avis_technique import router as avis_technique_router
 from api.plans_implantation import router as plans_implantation_router
 from api.implantation import router as implantation_router
+from api.implantation_raccord import router as implantation_raccord_router
 from api.nivellements import router as nivellements_router
 from api.feuilles_terrain import router as feuilles_terrain_router
 from api.consultation import router as consultation_router
@@ -177,6 +178,7 @@ app.include_router(audits_router, prefix="/api/audits", tags=["Audits"], depende
 app.include_router(essais_router, prefix="/api/essais", tags=["Essais"], dependencies=_LABO)
 app.include_router(plans_implantation_router, prefix="/api/plans-implantation", tags=["Plans implantation"], dependencies=_LABO)
 app.include_router(implantation_router, prefix="/api/implantation", tags=["Implantation"], dependencies=_LABO)
+app.include_router(implantation_raccord_router, prefix="/api/implantation", tags=["Implantation"], dependencies=_LABO)
 app.include_router(nivellements_router, prefix="/api/nivellements", tags=["Nivellements"], dependencies=_LABO)
 app.include_router(feuilles_terrain_router, prefix="/api/feuilles-terrain", tags=["Feuilles terrain"], dependencies=_LABO)
 app.include_router(consultation_router, prefix="/api/consultation", tags=["Consultation"], dependencies=_LABO)
@@ -221,6 +223,9 @@ if STORAGE_DIR.exists():
 
 @app.on_event("startup")
 def startup_event() -> None:
+    from app.runtime_identity import capture_backend_identity
+
+    capture_backend_identity()
     ensure_ralab5_schema()
     try:
         from app.repositories.avis_technique_repository import AvisTechniqueRepository
@@ -231,8 +236,10 @@ def startup_event() -> None:
 
 
 @app.get("/api/status", tags=["Status"])
-def status() -> dict[str, str | bool]:
-    return {
+def status() -> dict[str, str | bool | None]:
+    from app.runtime_identity import public_status_identity
+
+    payload: dict[str, str | bool | None] = {
         "status": "ok",
         "app": "RaLab5 API",
         "version": "0.1.0-beta.1",
@@ -240,6 +247,8 @@ def status() -> dict[str, str | bool]:
         "auth_mode": os.environ.get("RALAB_AUTH_MODE", "passwordless"),
         "db_engine": selected_engine(),
     }
+    payload.update(public_status_identity())
+    return payload
 
 
 @app.get("/", include_in_schema=False, response_model=None)

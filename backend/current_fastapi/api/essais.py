@@ -755,8 +755,7 @@ def _require_essais_enabled(conn: sqlite3.Connection, demande_id: int):
 
 
 def _require_terrain_essais_enabled(conn: sqlite3.Connection, demande_id: int):
-    if not _terrain_essais_enabled(conn, demande_id):
-        raise HTTPException(403, "Le module Essais terrain / in situ n'est pas activé sur cette demande")
+    return
 
 
 def _require_essai_module_for_parent(
@@ -1255,9 +1254,6 @@ def list_essais(
             sql += " AND e.echantillon_id = ?"
             params.append(echantillon_id)
         if intervention_id:
-            demande_id = _demande_id_from_intervention_id(conn, intervention_id)
-            if demande_id is not None and not _terrain_essais_enabled(conn, demande_id):
-                return []
             sql += " AND e.intervention_id = ?"
             params.append(intervention_id)
         if annee is not None:

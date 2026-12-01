@@ -5,6 +5,7 @@ import { Eye, EyeOff } from 'lucide-react'
 import { PointGlyph } from '@/components/implantation/GraphicViewport'
 import GraphicViewport from '@/components/implantation/GraphicViewport'
 import { AffaireSelectControl, useImplantationAffaire } from '@/components/implantation/ImplantationFrame'
+import ImplantationReturnLink from '@/components/implantation/ImplantationReturnLink'
 import ImplantationWorkspace from '@/components/implantation/ImplantationWorkspace'
 import PointImplantationPanel from '@/components/implantation/PointImplantationPanel'
 import { assemblyBounds, groupById, noteContentSize, transformPoint, worldMatrix } from '@/lib/implantation/assemblyModel'
@@ -468,6 +469,7 @@ export default function ImplantationsPage() {
       setRightOpen={setRightOpen}
       affaire={(
         <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <ImplantationReturnLink />
           <div className="min-w-[220px] flex-1">
             <AffaireSelectControl {...affaireState} id="implantation-atelier-affaire" tone="light" />
           </div>

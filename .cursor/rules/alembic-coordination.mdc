@@ -1,0 +1,19 @@
+---
+description: Coordination des migrations Alembic entre les agents RaLab5
+alwaysApply: true
+---
+
+# Coordination Alembic
+
+Avant de créer une révision, exécuter `scripts\ralab5_officiel.ps1 -Action Heads` et lire les fichiers de `backend/current_fastapi/alembic/versions`.
+
+Au moment de la rédaction, trois têtes partent de `0017_ftp_extraction_documentaire` : `0018_signature_pin`, `0022_ftp_organisations_sites`, `0023_impl_intervention_repr`. Cette liste se vérifie par `-Action Heads` immédiatement avant toute nouvelle révision : une tête peut apparaître ou disparaître avec le travail d'un autre agent. Ne pas choisir le numéro suivant sans cette vérification.
+
+- `down_revision` doit désigner explicitement la révision parente du chantier.
+- Ne pas fusionner la tête d'un autre module dans son chantier.
+- Ne pas modifier une migration déjà appliquée.
+- Ne pas réécrire une migration d'un autre module.
+- Tester une migration sur une base isolée `ralab5_beta_tmp_*`.
+- Toute migration de `ralab5_beta` passe par `scripts\ralab5_officiel.ps1 -Action Migrate -Revision <id>`, qui prend le verrou `Local\RaLab5BetaEnv`.
+- Ne pas lancer `alembic upgrade` directement sur la base partagée.
+- Ne jamais remplacer les données de production par celles de la Beta.

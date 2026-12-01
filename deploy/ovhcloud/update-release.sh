@@ -29,7 +29,7 @@ set +e
   cd "$target/backend/current_fastapi"
   RALAB_DATABASE_URL=$("$target/backend/current_fastapi/.venv/bin/python" "$SCRIPT_DIR/lib/production_url.py")
   export RALAB_DATABASE_URL
-  "$target/backend/current_fastapi/.venv/bin/alembic" upgrade head
+  "$target/backend/current_fastapi/.venv/bin/alembic" upgrade heads
   "$target/backend/current_fastapi/.venv/bin/python" -m app.services.install_reference_seed
 )
 status=$?

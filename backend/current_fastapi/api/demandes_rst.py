@@ -259,7 +259,7 @@ def _build_linked_items(demande_ref: str, preparation: dict, related: dict) -> l
             "item_kind": "essai",
             "item_uid": item.get("uid"),
             "echantillon_uid": item.get("echantillon_id"),
-            "module_code": "essais_laboratoire",
+            "module_code": "essais_terrain" if item.get("intervention_id") and not item.get("echantillon_id") else "essais_laboratoire",
         })
 
     order_map = {"Préparation": 0, "Intervention": 1, "Échantillon": 2, "Essai": 3}
@@ -267,19 +267,24 @@ def _build_linked_items(demande_ref: str, preparation: dict, related: dict) -> l
     return items
 
 
+def _visible_demande_essais(essais: list[dict], visibility: dict[str, bool]) -> list[dict]:
+    rows = list(essais or [])
+    if visibility.get("essais"):
+        return rows
+    return [item for item in rows if item.get("intervention_id") and not item.get("echantillon_id")]
+
+
 def _build_visibility(enabled_codes: set[str], has_campaigns: bool = False) -> dict[str, bool]:
     echantillons_visible = any(code in enabled_codes for code in ("echantillons", "essais_laboratoire"))
     essais_visible = "essais_laboratoire" in enabled_codes
-    interventions_visible = "interventions" in enabled_codes
-    essais_terrain_visible = "essais_terrain" in enabled_codes
     return {
         "preparation": True,
-        # Campagnes are created manually; keep the section visible even when empty.
-        "campagnes": "interventions" in enabled_codes or has_campaigns,
-        "interventions": interventions_visible,
+        "campagnes": True,
+        "interventions": True,
         "echantillons": echantillons_visible,
         "essais": essais_visible,
-        "g3": any(code in enabled_codes for code in ("interventions", "essais_terrain", "g3")),
+        "essais_terrain": True,
+        "g3": True,
         "labo": echantillons_visible or essais_visible,
         "planning": "planning" in enabled_codes,
         "documents": "documents" in enabled_codes,
@@ -300,6 +305,9 @@ def _filter_visible_linked_items(items: list[dict], visibility: dict[str, bool])
             visible_items.append(item)
             continue
         if module_code == "echantillons" and visibility.get("echantillons"):
+            visible_items.append(item)
+            continue
+        if module_code == "essais_terrain" and visibility.get("essais_terrain"):
             visible_items.append(item)
             continue
         if module_code == "essais_laboratoire" and visibility.get("essais"):
@@ -443,7 +451,7 @@ def get_demande_navigation(uid: int):
         "plans_implantation": related.get("plans_implantation") or [],
         "nivellements": related.get("nivellements") or [],
         "echantillons": related["echantillons"] if visibility.get("echantillons") else [],
-        "essais": related["essais"] if visibility.get("essais") else [],
+        "essais": _visible_demande_essais(related["essais"], visibility),
         "linked_items": linked_items_visible,
         "linked_items_total": linked_items_all,
         "passation_uid": passation_uid,

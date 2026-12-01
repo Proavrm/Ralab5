@@ -91,8 +91,15 @@ export function resolveInterventionContactLine(intervention, contactById = null)
   const obs = parseInterventionObservations(intervention.observations)
   const contactId = String(obs.prep_contact_id || intervention.prep_contact_id || '').trim()
 
+  const extraNotes = String(obs.prep_contact_notes || intervention.prep_contact_notes || '').trim()
+  const withNotes = (line) => {
+    const text = String(line || '').trim()
+    if (!extraNotes || text.toLowerCase().includes(extraNotes.toLowerCase())) return text
+    return text ? `${text} — ${extraNotes}` : extraNotes
+  }
+
   if (contactId && contactById?.has(contactId)) {
-    return contactLineFromAnnuaireRecord(contactById.get(contactId))
+    return withNotes(contactLineFromAnnuaireRecord(contactById.get(contactId)))
   }
 
   const structuredLabel = buildAffaireContactDisplayLabel({
@@ -103,9 +110,9 @@ export function resolveInterventionContactLine(intervention, contactById = null)
     email: obs.prep_contact_email || intervention.prep_contact_email || '',
     notes: obs.prep_contact_notes || intervention.prep_contact_notes || '',
   })
-  if (structuredLabel) return structuredLabel
+  if (structuredLabel) return withNotes(structuredLabel)
 
-  return String(obs.prep_contact_chantier || intervention.prep_contact_chantier || '').trim()
+  return withNotes(String(obs.prep_contact_chantier || intervention.prep_contact_chantier || '').trim())
 }
 
 export function enrichInterventionForFmt(intervention, contactById = null) {

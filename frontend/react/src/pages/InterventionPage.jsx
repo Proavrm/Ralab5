@@ -9,6 +9,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import Button from '@/components/ui/Button'
 import SiteAccessRapportButton from '@/components/site/SiteAccessRapportButton'
 import AffaireContactPicker from '@/components/contacts/AffaireContactPicker'
+import PlannedPersonField from '@/components/interventions/PlannedPersonField'
 import InterventionEssaisPrevusPicker from '@/components/interventions/InterventionEssaisPrevusPicker'
 import InterventionTypeModal, { buildInterventionTypeOptions } from '@/components/interventions/InterventionTypeModal'
 import Input, { Select } from '@/components/ui/Input'
@@ -166,6 +167,9 @@ const INTERVENTION_TYPE_SUGGESTED_FINALITY = {
     'Contrôle béton frais': 'Contrôle de matériaux',
     'Pose de matériel': 'Réception technique',
     'Relevé de matériel': 'Réception technique',
+    'Prélèvements': 'Prélèvement pour laboratoire',
+    'Reconnaissances géotechniques': 'Identification / classification',
+    'Instrumentation et matériel': 'Réception technique',
 }
 
 const DIRECT_ESSAIS_BY_INTERVENTION_TYPE = {
@@ -188,10 +192,18 @@ const DIRECT_ESSAIS_BY_INTERVENTION_TYPE = {
     'Pose de matériel': [],
     'Relevé de matériel': [],
     'Autre': ['GEN'],
+    'Reconnaissances géotechniques': ['SO', 'SC', 'PA'],
+    'Autre intervention': ['GEN'],
 }
 
-function getInterventionEssaiMismatchWarning(interventionType, essaiCode) {
-    const type = String(interventionType || '').toLowerCase()
+const DIRECT_ESSAIS_BY_FINALITY = {
+    'Contrôle de plateforme / portance': ['PL', 'PLD', 'WES'],
+    'Diagnostic chaussée initial': ['SC', 'HAP', 'AMI', 'DF', 'FWD', 'PMT', 'ADH', 'ACO'],
+    'Identification / classification': ['SO', 'SC', 'PA'],
+}
+
+function getInterventionEssaiMismatchWarning(interventionType, essaiCode, finality = '') {
+    const type = `${interventionType || ''} ${finality || ''}`.toLowerCase()
     const code = String(essaiCode || '').trim().toUpperCase()
     const waterish = (
         type.includes('eau')
@@ -223,6 +235,9 @@ function inferDirectEssaiCodes(source = {}) {
 
     const byType = DIRECT_ESSAIS_BY_INTERVENTION_TYPE[normalizedType]
     if (Array.isArray(byType) && byType.length) return byType
+
+    const byFinality = DIRECT_ESSAIS_BY_FINALITY[String(source?.finalite_intervention || '').trim()]
+    if (Array.isArray(byFinality) && byFinality.length) return byFinality
 
     const byHistoricalCode = DIRECT_ESSAIS_BY_HISTORICAL_CODE[historicalCode]
     if (Array.isArray(byHistoricalCode) && byHistoricalCode.length) return byHistoricalCode
@@ -389,6 +404,24 @@ function Card({ title, children }) {
 function FG({ label, children, full = false }) {
     return (
         <div className={full ? 'col-span-2 flex flex-col gap-1' : 'flex flex-col gap-1'}>
+            {label ? <label className="text-[11px] font-medium text-text-muted">{label}</label> : null}
+            {children}
+        </div>
+    )
+}
+
+function FrameBlock({ title, children }) {
+    return (
+        <section className="rounded-lg border border-border bg-bg/40 px-3 py-3">
+            <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-[.06em] text-text-muted">{title}</h3>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">{children}</div>
+        </section>
+    )
+}
+
+function FrameField({ label, children, wide = false }) {
+    return (
+        <div className={wide ? 'flex flex-col gap-1 md:col-span-2 xl:col-span-3' : 'flex flex-col gap-1'}>
             {label ? <label className="text-[11px] font-medium text-text-muted">{label}</label> : null}
             {children}
         </div>
@@ -1817,6 +1850,7 @@ export default function InterventionPage() {
         () => {
             const source = {
                 type_intervention: form.type_intervention,
+                finalite_intervention: form.finalite_intervention,
                 historicalCode,
                 historicalLabel: historicalObservations?.essai_label || interventionInfo?.essai_label || interventionInfo?.type_intervention || '',
             }
@@ -1828,7 +1862,7 @@ export default function InterventionPage() {
             }
             return all
         },
-        [form.type_intervention, historicalCode, historicalObservations, interventionInfo]
+        [form.type_intervention, form.finalite_intervention, historicalCode, historicalObservations, interventionInfo]
     )
     const directEssaiSelectOptions = useMemo(
         () => allowedDirectEssaiTemplates.map((template) => ({
@@ -2180,7 +2214,8 @@ export default function InterventionPage() {
         const template = DIRECT_ESSAI_TEMPLATE_BY_CODE[essaiCode] || DIRECT_ESSAI_TEMPLATE_BY_CODE.GEN
         const mismatchWarning = getInterventionEssaiMismatchWarning(
             form.type_intervention || interventionInfo?.type_intervention || interventionInfo?.sujet,
-            essaiCode
+            essaiCode,
+            form.finalite_intervention,
         )
         if (mismatchWarning && !window.confirm(`${mismatchWarning}\n\nCréer quand même cet essai sur cette intervention ?`)) {
             return
@@ -2896,6 +2931,7 @@ export default function InterventionPage() {
                     <InterventionPlansPanel
                         interventionUid={interventionUid}
                         demandeId={parentDemandeId}
+                        affaireId={Number.isInteger(parentAffaireId) ? parentAffaireId : null}
                         campagneId={hasParentCampaign ? parentCampaignId : ''}
                         interventionReference={interventionInfo?.reference || ''}
                         demandeReference={demandeInfo?.reference || ''}
@@ -2920,123 +2956,143 @@ export default function InterventionPage() {
 
                 <SectionCard
                     title={editing || isCreate ? 'Intervention' : 'Intervention terrain'}
-                    subtitle="Type, finalité, planning et personnes affectées"
+                    subtitle="Identification, organisation, contact et consignes"
                     chip={form.statut ? <FicheBadge s={form.statut} map={DEMANDE_STAT_CLS} /> : null}
                 >
                     {editing || isCreate ? (
-                        <div className="grid grid-cols-2 gap-3">
-                            <FG full>
-                                <Textarea
-                                    value={form.objectif_intervention}
-                                    onChange={(value) => setField('objectif_intervention', value)}
-                                    rows={3}
-                                    placeholder="Titre / objectif — affiché sous le type d’intervention en haut de page."
-                                />
-                            </FG>
-
-                            <FG label="Type d'intervention" full>
-                                <div className="flex flex-wrap gap-2">
-                                    <Select
-                                        value={form.type_intervention}
-                                        onChange={(e) => setField('type_intervention', e.target.value)}
-                                        className="min-w-[220px] flex-1"
-                                    >
+                        <div className="flex flex-col gap-3">
+                            <FrameBlock title="Identification">
+                                <FrameField label="Intitulé" wide>
+                                    <Textarea
+                                        value={form.objectif_intervention}
+                                        onChange={(value) => setField('objectif_intervention', value)}
+                                        rows={2}
+                                        placeholder="Intitulé affiché sous le type d'intervention."
+                                    />
+                                </FrameField>
+                                <FrameField label="Type d'intervention" wide>
+                                    <div className="flex flex-wrap gap-2">
+                                        <Select
+                                            value={form.type_intervention}
+                                            onChange={(e) => setField('type_intervention', e.target.value)}
+                                            className="min-w-[220px] flex-1"
+                                        >
+                                            <option value="">—</option>
+                                            {typeOptions.map((item) => (
+                                                <option key={item} value={item}>{item}</option>
+                                            ))}
+                                        </Select>
+                                        <Button variant="secondary" onClick={() => setTypePickerOpen(true)}>
+                                            Choix guidé
+                                        </Button>
+                                    </div>
+                                </FrameField>
+                                <FrameField label="Finalité">
+                                    <Select value={form.finalite_intervention} onChange={(e) => setField('finalite_intervention', e.target.value)}>
                                         <option value="">—</option>
-                                        {typeOptions.map((item) => (
+                                        {FINALITY_OPTIONS.map((item) => (
                                             <option key={item} value={item}>{item}</option>
                                         ))}
                                     </Select>
-                                    <Button variant="secondary" onClick={() => setTypePickerOpen(true)}>
-                                        Choix guidé
-                                    </Button>
-                                </div>
-                            </FG>
+                                </FrameField>
+                                <FrameField label="Statut">
+                                    <Select value={form.statut} onChange={(e) => setField('statut', e.target.value)}>
+                                        {statutChoices(form.statut).map((item) => (
+                                            <option key={item} value={item}>{item}</option>
+                                        ))}
+                                    </Select>
+                                </FrameField>
+                                <FrameField label="Matériau / objet concerné">
+                                    <Select value={form.nature_materiau} onChange={(e) => setField('nature_materiau', e.target.value)}>
+                                        <option value="">—</option>
+                                        {MATERIAL_OPTIONS.map((item) => (
+                                            <option key={item} value={item}>{item}</option>
+                                        ))}
+                                    </Select>
+                                </FrameField>
+                            </FrameBlock>
 
-                            <FG label="Finalité">
-                                <Select value={form.finalite_intervention} onChange={(e) => setField('finalite_intervention', e.target.value)}>
-                                    <option value="">—</option>
-                                    {FINALITY_OPTIONS.map((item) => (
-                                        <option key={item} value={item}>{item}</option>
-                                    ))}
-                                </Select>
-                            </FG>
+                            <FrameBlock title="Organisation">
+                                <FrameField label="Date ou période" wide>
+                                    <InterventionCreneauField
+                                        value={form}
+                                        onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                    />
+                                </FrameField>
+                                <FrameField label="Technicien / opérateur">
+                                    <PlannedPersonField value={form.technicien} onChange={(value) => setField('technicien', value)} />
+                                </FrameField>
+                                <FrameField label="Responsable / référent">
+                                    <PlannedPersonField value={form.responsable_referent} onChange={(value) => setField('responsable_referent', value)} />
+                                </FrameField>
+                                <FrameField label="Attribué à">
+                                    <PlannedPersonField value={form.attribue_a} onChange={(value) => setField('attribue_a', value)} />
+                                </FrameField>
+                                <FrameField wide>
+                                    <p className="text-[11px] leading-5 text-text-muted">
+                                        Personnes prévues pour l'intervention. Les opérateurs qui réalisent et signent un essai restent ceux de la feuille de cet essai. Un nom déjà enregistré en texte libre est conservé.
+                                    </p>
+                                </FrameField>
+                                <FrameField label="Zone / localisation" wide>
+                                    <Input value={form.zone_intervention} onChange={(e) => setField('zone_intervention', e.target.value)} />
+                                </FrameField>
+                            </FrameBlock>
 
-                            <FG label="Statut">
-                                <Select value={form.statut} onChange={(e) => setField('statut', e.target.value)}>
-                                    {statutChoices(form.statut).map((item) => (
-                                        <option key={item} value={item}>{item}</option>
-                                    ))}
-                                </Select>
-                            </FG>
+                            <FrameBlock title="Contact et accès">
+                                <FrameField wide>
+                                    <AffaireContactPicker
+                                        affaireUid={hasParentAffaire ? parentAffaireId : ''}
+                                        value={form.prep_contact_chantier}
+                                        notesValue={form.prep_contact_notes}
+                                        accessValue={form.prep_contraintes_acces}
+                                        onNotesChange={(value) => setField('prep_contact_notes', value)}
+                                        onAccessChange={(value) => setField('prep_contraintes_acces', value)}
+                                        onChange={(payload) => {
+                                          Object.entries(payload || {}).forEach(([key, fieldValue]) => setField(key, fieldValue))
+                                        }}
+                                    />
+                                </FrameField>
+                            </FrameBlock>
 
-                            <FG label="Date / créneau" full>
-                                <InterventionCreneauField
-                                    value={form}
-                                    onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
-                                />
-                            </FG>
-
-                            <FG label="Technicien / opérateur">
-                                <Input value={form.technicien} onChange={(e) => setField('technicien', e.target.value)} />
-                            </FG>
-
-                            <FG label="Responsable / référent">
-                                <Input value={form.responsable_referent} onChange={(e) => setField('responsable_referent', e.target.value)} />
-                            </FG>
-
-                            <FG label="Attribué à">
-                                <Input value={form.attribue_a} onChange={(e) => setField('attribue_a', e.target.value)} />
-                            </FG>
-
-                            <FG label="Zone / localisation">
-                                <Input value={form.zone_intervention} onChange={(e) => setField('zone_intervention', e.target.value)} />
-                            </FG>
-
-                            <FG label="Contact chantier / accès" full>
-                                <AffaireContactPicker
-                                    affaireUid={hasParentAffaire ? parentAffaireId : ''}
-                                    value={form.prep_contact_chantier}
-                                    onChange={(payload) => {
-                                      Object.entries(payload || {}).forEach(([key, value]) => setField(key, value))
-                                    }}
-                                />
-                            </FG>
-
-                            <FG label="Matériau / objet concerné">
-                                <Select value={form.nature_materiau} onChange={(e) => setField('nature_materiau', e.target.value)}>
-                                    <option value="">—</option>
-                                    {MATERIAL_OPTIONS.map((item) => (
-                                        <option key={item} value={item}>{item}</option>
-                                    ))}
-                                </Select>
-                            </FG>
-
-                            <FG label="Notes terrain" full>
-                                <Textarea
-                                    value={form.notes_terrain}
-                                    onChange={(value) => setField('notes_terrain', value)}
-                                    rows={4}
-                                    placeholder="Consignes, remarques, suites à suivre…"
-                                />
-                            </FG>
+                            <FrameBlock title="Consignes">
+                                <FrameField label="Notes terrain" wide>
+                                    <Textarea
+                                        value={form.notes_terrain}
+                                        onChange={(value) => setField('notes_terrain', value)}
+                                        rows={3}
+                                        placeholder="Consignes, remarques, suites à suivre…"
+                                    />
+                                </FrameField>
+                            </FrameBlock>
                         </div>
                     ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <FieldCard label="Référence" value={interventionInfo?.reference} highlight />
-                            <FieldCard label="Demande" value={contextDemandeLabel} />
-                            <FieldCard label="Laboratoire" value={contextLaboLabel} />
-                            <FieldCard label="Campagne" value={contextCampaignLabel} />
-                            <FieldCard label="Type d'intervention" value={form.type_intervention} />
-                            <FieldCard label="Finalité" value={form.finalite_intervention} />
-                            <FieldCard label="Date / créneau" value={missionWindow} />
-                            <FieldCard label="Technicien / opérateur" value={form.technicien} />
-                            <FieldCard label="Zone / localisation" value={form.zone_intervention} />
-                            <FieldCard label="Contact chantier / accès" value={form.prep_contact_chantier} className="sm:col-span-2" />
-                            <FieldCard label="Matériau / objet" value={form.nature_materiau} />
-                            <FieldCard label="Statut" value={form.statut} />
-                            <FieldCard label="Responsable / référent" value={form.responsable_referent} />
-                            <FieldCard label="Attribué à" value={form.attribue_a} />
-                            <FieldCard label="Notes terrain" value={form.notes_terrain} className="sm:col-span-3" />
+                        <div className="flex flex-col gap-3">
+                            <FrameBlock title="Identification">
+                                <FieldCard label="Référence" value={interventionInfo?.reference} highlight />
+                                <FieldCard label="Intitulé" value={form.objectif_intervention} className="md:col-span-2" />
+                                <FieldCard label="Demande" value={contextDemandeLabel} />
+                                <FieldCard label="Laboratoire" value={contextLaboLabel} />
+                                <FieldCard label="Campagne" value={contextCampaignLabel} />
+                                <FieldCard label="Type d'intervention" value={form.type_intervention} />
+                                <FieldCard label="Finalité" value={form.finalite_intervention} />
+                                <FieldCard label="Statut" value={form.statut} />
+                                <FieldCard label="Matériau / objet concerné" value={form.nature_materiau} />
+                            </FrameBlock>
+                            <FrameBlock title="Organisation">
+                                <FieldCard label="Date / créneau" value={missionWindow} />
+                                <FieldCard label="Technicien / opérateur" value={form.technicien} />
+                                <FieldCard label="Responsable / référent" value={form.responsable_referent} />
+                                <FieldCard label="Attribué à" value={form.attribue_a} />
+                                <FieldCard label="Zone / localisation" value={form.zone_intervention} className="md:col-span-2" />
+                            </FrameBlock>
+                            <FrameBlock title="Contact et accès">
+                                <FieldCard label="Contact chantier" value={form.prep_contact_chantier} />
+                                <FieldCard label="Horaires et consignes" value={form.prep_contact_notes} />
+                                <FieldCard label="Accès" value={form.prep_contraintes_acces} />
+                            </FrameBlock>
+                            <FrameBlock title="Consignes">
+                                <FieldCard label="Notes terrain" value={form.notes_terrain} className="md:col-span-2 xl:col-span-3" />
+                            </FrameBlock>
                         </div>
                     )}
                 </SectionCard>
@@ -3685,7 +3741,7 @@ export default function InterventionPage() {
                 </Section>
 
                 <Section title="Ce qui sera fait">
-                    {editing ? (
+                    {false ? (
                         <div className="grid gap-3 md:grid-cols-2">
                             <Field label="Action terrain">
                                 <div className="flex flex-wrap gap-2">
@@ -3807,7 +3863,7 @@ export default function InterventionPage() {
                 </Section>
 
                 <Section title={editing || isCreate ? 'Fiche détaillée' : 'Détails enregistrés'}>
-                    {editing ? (
+                    {false ? (
                         <div className="flex flex-col gap-4">
                             <div className="rounded-lg border border-[#d8e6e1] bg-[#f6fbf9] px-4 py-3 text-[13px] leading-6 text-text-muted">
                                 Ici, on précise ce qui sera réellement fait pendant cette intervention.

@@ -264,7 +264,7 @@ Nesta preparação não há unidade systemd instalada nem túnel criado.
 2. Colocar o commit novo numa pasta nova em `/opt/ralab5/releases`.
 3. Repetir o ambiente Python, a instalação das dependências e `npm run build`.
 4. Ligar a `storage` da pasta nova ao mesmo `/var/lib/ralab5/storage`.
-5. Aplicar `alembic upgrade head`. As revisões acrescentam estrutura; não apagam linhas.
+5. Aplicar `alembic upgrade heads`. As revisões acrescentam estrutura. `0013` e `0014` removem só as tabelas históricas `pmt_*` e `core.essais_terrain`, se não restar uma dependência inesperada. Utilizadores, affaires, `core.essais` e documentos ficam.
 6. Apontar `/opt/ralab5/current` para a pasta nova e reiniciar `ralab5.service`.
 7. Verificar `/api/status` e um percurso real: login pela Cloudflare, uma affaire, uma demande e uma atualização permanente num ficheiro aprovado.
 

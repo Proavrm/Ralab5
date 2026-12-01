@@ -24,22 +24,27 @@ function Textarea({ value, onChange, rows = 3, placeholder = '' }) {
 }
 
 function PrestationCard({ item, onChange, onRemove, followUp, onFollowUp }) {
+  const [expanded, setExpanded] = useState(false)
+
   function set(key, value) {
     onChange({ ...item, [key]: value })
   }
 
   return (
-    <div className="rounded-2xl border border-[#dbe1ea] bg-white overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#e5eaf1] bg-[#f8fafc] px-4 py-3">
-        <span className="inline-flex rounded-full bg-[#003170] px-2.5 py-1 text-[10px] font-black tracking-[.08em] text-white">
+    <div className="rounded-xl border border-[#dbe1ea] bg-white overflow-hidden">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+        <span className="inline-flex rounded-full bg-[#003170] px-2 py-0.5 text-[10px] font-black tracking-[.08em] text-white">
           {item.domain_code || 'RST'}
         </span>
-        <input
-          value={item.need_label ?? ''}
-          onChange={(event) => set('need_label', event.target.value)}
-          placeholder="Prestation / objectif"
-          className="min-w-[220px] flex-1 border-0 bg-transparent px-1 py-1 text-[13px] font-black text-[#172033] outline-none"
-        />
+        <div className="min-w-[140px] flex-1 text-[13px] font-black text-[#172033]">
+          {item.need_label || 'Prestation'}
+        </div>
+        <div className="min-w-[160px] flex-[2] truncate text-[12px] text-[#69758a]" title={item.description || ''}>
+          {item.description || 'Besoin à préciser'}
+        </div>
+        <div className="w-[90px] truncate text-[12px] font-semibold text-[#172033]">
+          {item.quantity || '—'}
+        </div>
         <Select
           value={item.request_status ?? 'À confirmer'}
           onChange={(event) => set('request_status', event.target.value)}
@@ -49,6 +54,9 @@ function PrestationCard({ item, onChange, onRemove, followUp, onFollowUp }) {
             <option key={status} value={status}>{status}</option>
           ))}
         </Select>
+        <Button size="sm" variant="secondary" onClick={() => setExpanded((current) => !current)}>
+          {expanded ? 'Réduire' : 'Détail'}
+        </Button>
         {followUp ? (
           <Button size="sm" onClick={() => onFollowUp?.(followUp)}>
             {followUp.label}
@@ -64,28 +72,33 @@ function PrestationCard({ item, onChange, onRemove, followUp, onFollowUp }) {
         </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 p-4 lg:grid-cols-4">
-        <div className="lg:col-span-4">
-          <label className="mb-1 block text-[10px] font-medium text-text-muted">
-            Description / résultat attendu (haut niveau)
-          </label>
-          <Textarea
-            value={item.description}
-            onChange={(value) => set('description', value)}
-            rows={2}
-            placeholder="Décrire le besoin global. Le détail technique sera traité en Préparation."
-          />
+      {expanded ? (
+        <div className="grid grid-cols-1 gap-3 border-t border-[#e5eaf1] p-3 lg:grid-cols-4">
+          <div className="lg:col-span-2">
+            <label className="mb-1 block text-[10px] font-medium text-text-muted">Famille / prestation</label>
+            <Input value={item.need_label ?? ''} onChange={(event) => set('need_label', event.target.value)} />
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] font-medium text-text-muted">Volume estimé</label>
+            <Input value={item.quantity ?? ''} onChange={(event) => set('quantity', event.target.value)} />
+          </div>
+          <div className="lg:col-span-4">
+            <label className="mb-1 block text-[10px] font-medium text-text-muted">
+              Description / résultat attendu (haut niveau)
+            </label>
+            <Textarea
+              value={item.description}
+              onChange={(value) => set('description', value)}
+              rows={2}
+              placeholder="Décrire le besoin global. Le détail technique sera traité en Préparation."
+            />
+          </div>
+          <div className="lg:col-span-4">
+            <label className="mb-1 block text-[10px] font-medium text-text-muted">Notes</label>
+            <Textarea value={item.notes} onChange={(value) => set('notes', value)} rows={2} />
+          </div>
         </div>
-        <div>
-          <label className="mb-1 block text-[10px] font-medium text-text-muted">Volume estimé</label>
-          <Input value={item.quantity ?? ''} onChange={(event) => set('quantity', event.target.value)} />
-        </div>
-        <div className="lg:col-span-3" />
-        <div className="lg:col-span-4">
-          <label className="mb-1 block text-[10px] font-medium text-text-muted">Notes</label>
-          <Textarea value={item.notes} onChange={(value) => set('notes', value)} rows={2} />
-        </div>
-      </div>
+      ) : null}
     </div>
   )
 }

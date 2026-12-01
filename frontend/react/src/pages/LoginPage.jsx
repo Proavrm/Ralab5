@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { authApi, clearAuthSessionLocal } from '@/services/api'
 import Button from '@/components/ui/Button'
 import { DASHBOARD_HERO_BG, PAGE_BG } from '@/components/layout/FicheLayout'
+import RuntimeIdentity from '@/components/layout/RuntimeIdentity'
 import { ArrowRight, Building2, ShieldCheck, UserRound } from 'lucide-react'
 
 const ROLE_LABELS = {
@@ -227,6 +228,7 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen text-text" style={{ background: PAGE_BG }}>
+      <RuntimeIdentity placement="corner" />
       <div className="grid min-h-screen lg:grid-cols-[0.9fr_1.1fr]">
         <section
           className="relative hidden overflow-hidden border-r border-nge/10 lg:flex"

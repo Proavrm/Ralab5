@@ -248,16 +248,10 @@ def _require_intervention_create(conn: sqlite3.Connection, demande_id: int, type
             return
         _ensure_note_technique_module(conn, demande_id)
         return
-    _require_interventions_enabled(conn, demande_id)
 
 
 def _require_intervention_access(conn: sqlite3.Connection, row: sqlite3.Row):
-    demande_id = int(row["demande_id"])
-    type_intervention = row["type_intervention"] if "type_intervention" in row.keys() else None
-    nature_reelle = row["nature_reelle"] if "nature_reelle" in row.keys() else None
-    if _is_note_technique_record(type_intervention, nature_reelle):
-        return
-    _require_interventions_enabled(conn, demande_id)
+    return
 
 
 def _demande_id_for_intervention(conn: sqlite3.Connection, uid: int) -> Optional[int]:
@@ -391,8 +385,6 @@ def list_interventions(
     statut: Optional[str] = Query(None),
 ):
     with _conn() as conn:
-        if demande_id and not _interventions_enabled(conn, demande_id):
-            return []
         sql = _base_select() + " WHERE 1=1"
         params = []
         if demande_id:

@@ -1,3 +1,4 @@
+import { resolvePlanningFocusDate as resolveAgendaFocusDate } from './planningFocus.js'
 import { buildG3NotesTechniquesPath } from '@/lib/modeleNTContent'
 import { missionFeuilleStatusMeta } from '@/lib/feuilleMissionJournee'
 import { isNoteTechniqueIntervention } from '@/lib/noteTechniqueIntervention'
@@ -830,19 +831,8 @@ export function affaireWeekOffsetForDate(originIso, targetIso, endIso = '') {
   return offset
 }
 
-export function resolvePlanningFocusDate({
-  campaigns = [],
-  timelineOrigin = '',
-  affaireOpeningDate = '',
-  endDate = '',
-} = {}) {
-  const campaignStart = resolveCampagnePlanningStartDate(campaigns, affaireOpeningDate)
-  if (campaignStart) return campaignStart
-  const today = dateStr(new Date())
-  const origin = String(timelineOrigin || '').slice(0, 10)
-  const end = String(endDate || '').slice(0, 10)
-  if (origin && today >= origin && (!end || today <= end)) return today
-  return origin || today
+export function resolvePlanningFocusDate(options = {}) {
+  return resolveAgendaFocusDate(options)
 }
 
 export function affaireWeekPeriodLabel(originIso, weekOffset, days = []) {

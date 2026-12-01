@@ -146,7 +146,7 @@ const EMPTY_FORM = {
 }
 
 // ── Modal créer / modifier ────────────────────────────────────────────────────
-function DemandeModal({ open, onClose, prefill, sourceMeta, affaires = [], editDemande = null, nextRef }) {
+function DemandeModal({ open, onClose, prefill, sourceMeta, affaires = [], editDemande = null, nextRef, initialAffaireId = '' }) {
   const qc = useQueryClient()
   const { catalog } = useLaboratoireCatalog()
   const laboSelectOptions = useMemo(() => buildLaboSelectOptions(catalog), [catalog])
@@ -194,7 +194,6 @@ function DemandeModal({ open, onClose, prefill, sourceMeta, affaires = [], editD
     if (d.affaire_rst_id) {
       affaire_rst_id = String(d.affaire_rst_id)
     } else {
-      // Essai de matching par numero_etude ou affaire_nge
       const neKey  = d.numero_etude  || src.numero_etude  || ''
       const ngeKey = d.numero_affaire_nge || src.numero_affaire_nge || src.affaire_nge || ''
       const match = affaires.find(a =>
@@ -202,6 +201,9 @@ function DemandeModal({ open, onClose, prefill, sourceMeta, affaires = [], editD
         (ngeKey && a.affaire_nge?.trim()  === ngeKey.trim())
       )
       if (match) affaire_rst_id = String(match.uid)
+    }
+    if (initialAffaireId) {
+      affaire_rst_id = String(initialAffaireId)
     }
 
     setForm({
@@ -235,7 +237,7 @@ function DemandeModal({ open, onClose, prefill, sourceMeta, affaires = [], editD
       source_type: sourceMeta?.source_type || prefill?.source_type || '',
       source_id: String(sourceMeta?.source_id || prefill?.source_id || ''),
     })
-  }, [open, editDemande, prefill, sourceMeta, affaires])
+  }, [open, editDemande, prefill, sourceMeta, affaires, initialAffaireId])
 
   const mutation = useMutation({
     mutationFn: (data) => editDemande
@@ -708,6 +710,7 @@ export default function DemandesPage() {
         affaires={affaires}
         editDemande={editDemande}
         nextRef={nextRef}
+        initialAffaireId={!editDemande ? filterAffaireId : ''}
       />
     </FichePageShell>
   )

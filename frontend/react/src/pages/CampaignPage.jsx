@@ -15,6 +15,9 @@ import {
   pickCampagneStructuredFields,
   ZONE_TYPE_OPTIONS,
 } from '@/lib/campaignStructuredFields'
+import { buildCreateInterventionHref } from '@/lib/preparationBoard'
+import InterventionTypeModal, { applyInterventionTypeToPath } from '@/components/interventions/InterventionTypeModal'
+import { suggestInterventionFamily } from '@/lib/interventionFamilies'
 import { formatDate } from '@/lib/utils'
 import { formatInterventionCreneau } from '@/lib/interventionCreneau'
 import {
@@ -139,6 +142,7 @@ export default function CampaignPage() {
   const qc = useQueryClient()
   const returnTo = resolveReturnTo(searchParams.get('return_to'), '/demandes')
   const [result, setResult] = useState(null)
+  const [interventionDraft, setInterventionDraft] = useState(null)
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['campaign', uid],
@@ -289,29 +293,33 @@ export default function CampaignPage() {
   const canDeleteCampaign = (data?.intervention_count || 0) === 0
 
   function openNewInterventionFromCampaign() {
-    const params = new URLSearchParams()
-    if (data?.demande_id != null && data.demande_id !== '') params.set('demande_id', String(data.demande_id))
-    params.set('source', 'campagne')
-    if (data?.uid != null && data.uid !== '') params.set('campaign_uid', String(data.uid))
-    if (data?.reference) params.set('campaign_ref', String(data.reference))
-    if (form.code || data?.code) params.set('campaign_code', String(form.code || data.code))
-    if (form.label || data?.label) params.set('campaign_label', String(form.label || data.label))
-    if (form.designation || data?.designation) params.set('campaign_designation', String(form.designation || data.designation))
-    if (form.programme_specifique || data?.programme_specifique) params.set('campaign_programme', String(form.programme_specifique || data.programme_specifique))
-    if (form.zone_scope || data?.zone_scope) params.set('campaign_zone', String(form.zone_scope || data.zone_scope))
-    if (form.temporalite || data?.temporalite) params.set('campaign_temporalite', String(form.temporalite || data.temporalite))
-    if (form.nb_points_prevus != null && form.nb_points_prevus !== '') params.set('campaign_nb_points', String(form.nb_points_prevus))
-    if (form.types_essais_prevus || data?.types_essais_prevus) params.set('campaign_essais', String(form.types_essais_prevus || data.types_essais_prevus))
-    if (form.responsable_technique || data?.responsable_technique) params.set('campaign_responsable', String(form.responsable_technique || data.responsable_technique))
-    if (form.attribue_a || data?.attribue_a) params.set('campaign_attribue_a', String(form.attribue_a || data.attribue_a))
-    appendCampaignInterventionQueryParams(params, { ...data, ...form })
-    const detailReturnTo = buildLocationTarget(location)
-    navigate(buildPathWithReturnTo(`/interventions/new?${params.toString()}`, detailReturnTo))
+    const campaign = { ...(data || {}), ...(form || {}) }
+    const basePath = buildCreateInterventionHref({
+      demandeUid,
+      campaign,
+      demande: demande || {},
+      preparation: {},
+      returnTo: buildLocationTarget(location),
+    })
+    const [pathAndQuery, hash = ''] = basePath.split('#')
+    const [pathname, query = ''] = pathAndQuery.split('?')
+    const params = new URLSearchParams(query)
+    appendCampaignInterventionQueryParams(params, campaign)
+    const nextPath = `${pathname}?${params.toString()}${hash ? `#${hash}` : ''}`
+    setInterventionDraft({
+      basePath: nextPath,
+      suggestedFamily: suggestInterventionFamily({ campaign }),
+      campaignLabel: campaign.reference || campaign.label || '',
+    })
   }
 
+  const preparationQuery = new URLSearchParams()
+  if (demande?.reference) preparationQuery.set('ref', demande.reference)
+  const campaignFocusDate = String(form?.date_debut_prevue || data?.date_debut_prevue || '').slice(0, 10)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(campaignFocusDate)) preparationQuery.set('focus_date', campaignFocusDate)
   const preparationHref = demandeUid
     ? buildPathWithReturnTo(
-      `/preparations/${demandeUid}${demande?.reference ? `?ref=${encodeURIComponent(demande.reference)}` : ''}`,
+      `/preparations/${demandeUid}${preparationQuery.toString() ? `?${preparationQuery.toString()}` : ''}`,
       returnTo,
     )
     : null
@@ -564,6 +572,17 @@ export default function CampaignPage() {
           ) : null}
         </div>
       </FicheMain>
+      <InterventionTypeModal
+        open={Boolean(interventionDraft)}
+        onClose={() => setInterventionDraft(null)}
+        suggestedFamily={interventionDraft?.suggestedFamily || ''}
+        subtitle={interventionDraft?.campaignLabel ? `Campagne: ${interventionDraft.campaignLabel}` : ''}
+        onSelect={(typeIntervention) => {
+          if (!interventionDraft?.basePath) return
+          navigate(applyInterventionTypeToPath(interventionDraft.basePath, typeIntervention))
+          setInterventionDraft(null)
+        }}
+      />
     </FichePageShell>
   )
 }

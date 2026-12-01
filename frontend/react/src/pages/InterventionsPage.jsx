@@ -9,6 +9,9 @@ import { useResizableColumns } from '@/hooks/useResizableColumns'
 import { interventionsApi, demandesApi } from '@/services/api'
 import { useAuth } from '@/hooks/useAuth'
 import Button from '@/components/ui/Button'
+import Modal from '@/components/ui/Modal'
+import InterventionTypeModal, { applyInterventionTypeToPath } from '@/components/interventions/InterventionTypeModal'
+import { buildCreateInterventionHref } from '@/lib/preparationBoard'
 import { formatDate } from '@/lib/utils'
 import { formatInterventionCreneau } from '@/lib/interventionCreneau'
 import { buildPathWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
@@ -71,11 +74,20 @@ export default function InterventionsPage() {
   const [mineOnly, setMineOnly] = useState(initialMineOnly)
   const [sortCol, setSortCol] = useState('date_label')
   const [sortAsc, setSortAsc] = useState(false)
+  const [demandePickerOpen, setDemandePickerOpen] = useState(false)
+  const [demandeSearch, setDemandeSearch] = useState('')
+  const [pickedDemande, setPickedDemande] = useState(null)
 
   const { data: demande } = useQuery({
     queryKey: ['demande', filterDemandeId],
     queryFn: () => demandesApi.get(filterDemandeId),
     enabled: !!filterDemandeId,
+  })
+
+  const { data: demandeChoices = [] } = useQuery({
+    queryKey: ['demandes-intervention-picker', demandeSearch],
+    queryFn: () => demandesApi.list(demandeSearch.trim() ? { search: demandeSearch.trim() } : {}),
+    enabled: demandePickerOpen,
   })
 
   const { data: rows = [], isLoading, refetch } = useQuery({
@@ -175,6 +187,17 @@ export default function InterventionsPage() {
     }
   }
 
+  function beginCreateIntervention() {
+    if (filterDemandeId) {
+      setPickedDemande(demande || { uid: filterDemandeId, reference: '' })
+      return
+    }
+    setDemandeSearch('')
+    setDemandePickerOpen(true)
+  }
+
+  const demandeChoicesList = Array.isArray(demandeChoices) ? demandeChoices : []
+
   const hasFilters = Boolean(search || statutFilter || mineOnly)
   const backLabel = filterDemandeId ? '← Demande' : '← Demandes'
 
@@ -193,6 +216,7 @@ export default function InterventionsPage() {
             <Button size="sm" onClick={goPreparation}>Préparation</Button>
           </>
         ) : null}
+        <Button size="sm" variant="primary" onClick={beginCreateIntervention}>+ Intervention</Button>
         <Button type="button" variant="secondary" size="sm" onClick={() => refetch()} className="rounded-xl px-3 text-text-muted">
           <RefreshCw size={14} />
         </Button>
@@ -342,6 +366,51 @@ export default function InterventionsPage() {
           </div>
         </SectionCard>
       </FicheMain>
+      <Modal open={demandePickerOpen} onClose={() => setDemandePickerOpen(false)} title="Choisir la demande" size="lg">
+        <div className="flex flex-col gap-3">
+          <input
+            value={demandeSearch}
+            onChange={(event) => setDemandeSearch(event.target.value)}
+            placeholder="Référence, chantier, client…"
+            className="w-full px-3 py-2 border border-border rounded text-sm bg-white outline-none focus:border-nge"
+          />
+          <div className="max-h-80 overflow-auto flex flex-col gap-1">
+            {demandeChoicesList.length ? demandeChoicesList.slice(0, 30).map((item) => (
+              <button
+                key={item.uid}
+                type="button"
+                onClick={() => {
+                  setPickedDemande(item)
+                  setDemandePickerOpen(false)
+                }}
+                className="rounded-lg border border-border bg-bg px-3 py-2 text-left hover:border-nge"
+              >
+                <div className="text-[13px] font-semibold text-text">{item.reference || `Demande #${item.uid}`}</div>
+                <div className="text-[12px] text-text-muted">{[item.chantier, item.client, item.affaire_ref].filter(Boolean).join(' · ') || 'Demande existante'}</div>
+              </button>
+            )) : (
+              <div className="text-[13px] text-text-muted px-1 py-4">Aucune demande ne correspond à cette recherche.</div>
+            )}
+          </div>
+        </div>
+      </Modal>
+      <InterventionTypeModal
+        open={Boolean(pickedDemande)}
+        onClose={() => setPickedDemande(null)}
+        subtitle={pickedDemande?.reference ? `Demande: ${pickedDemande.reference}` : 'Demande sélectionnée'}
+        onSelect={(typeIntervention) => {
+          if (!pickedDemande?.uid) return
+          const href = buildCreateInterventionHref({
+            demandeUid: pickedDemande.uid,
+            demande: pickedDemande,
+            campaign: null,
+            preparation: {},
+            returnTo,
+          })
+          navigate(applyInterventionTypeToPath(href, typeIntervention))
+          setPickedDemande(null)
+        }}
+      />
     </FichePageShell>
   )
 }

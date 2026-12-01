@@ -36,6 +36,7 @@ import PreparationEssaisTable from '@/components/demande/PreparationEssaisTable'
 import { buildDistanceToLabCaption } from '@/lib/labGeo'
 import { buildG3NotesTechniquesPath } from '@/lib/modeleNTContent'
 import { isNoteTechniqueIntervention } from '@/lib/noteTechniqueIntervention'
+import { campaignInterventionDefaults, suggestInterventionFamily } from '@/lib/interventionFamilies'
 
 
 const DEMANDE_UI_STORAGE_PREFIX = 'ralab5:demande-ui:'
@@ -149,71 +150,6 @@ const STATUTS   = ['À qualifier','Demande','En Cours','Répondu','Fini','Envoy�
 const MISSIONS  = ['À définir','Études G1','Études G2','Exploitation G3','Essais Labo','Avis Technique','Externe','Autre']
 const PRIORITES = ['Basse','Normale','Haute','Critique']
 
-const CAMPAIGN_TYPE_OPTIONS = [
-  {
-    code: 'ENR',
-    label: 'Suivi d’enrobés',
-    defaults: { type_intervention: 'Suivi d’enrobés', finalite: 'Contrôle de matériaux', materiau: 'Enrobé' },
-  },
-  {
-    code: 'PLT',
-    label: 'Contrôle de plateforme',
-    defaults: { type_intervention: 'Contrôle de plateforme', finalite: 'Contrôle de plateforme / portance', materiau: 'Plateforme' },
-  },
-  {
-    code: 'CMP',
-    label: 'Contrôle de compactage',
-    defaults: { type_intervention: 'Contrôle de compactage', finalite: 'Contrôle de compactage', materiau: 'Matériau de terrassement' },
-  },
-  {
-    code: 'ETA',
-    label: 'Contrôle de réseaux / étanchéité',
-    defaults: { type_intervention: 'Contrôle de réseaux / étanchéité', finalite: 'Étanchéité', materiau: 'Réseau / canalisation' },
-  },
-  {
-    code: 'PER',
-    label: 'Infiltration / perméabilité',
-    defaults: { type_intervention: 'Infiltration / perméabilité', finalite: 'Infiltration / perméabilité', materiau: 'Ouvrage' },
-  },
-  {
-    code: 'GEO',
-    label: 'Reconnaissance géotechnique',
-    defaults: { type_intervention: 'Reconnaissance géotechnique', finalite: 'Diagnostic d’anomalie', materiau: 'Sol' },
-  },
-  {
-    code: 'AUT',
-    label: 'Autre campagne',
-    defaults: {},
-  },
-]
-
-const CAMPAIGN_CODE_PREFILLS = {
-  ...Object.fromEntries(CAMPAIGN_TYPE_OPTIONS.map((item) => [item.code, item.defaults])),
-  DE: { type_intervention: 'Suivi d’enrobés', finalite: 'Contrôle de matériaux', materiau: 'Enrobé' },
-  DF: { type_intervention: 'Suivi d’enrobés', finalite: 'Contrôle de matériaux', materiau: 'Enrobé' },
-  SC: { type_intervention: 'Suivi d’enrobés', finalite: 'Contrôle de matériaux', materiau: 'Enrobé' },
-  CFE: { type_intervention: 'Suivi d’enrobés', finalite: 'Contrôle de matériaux', materiau: 'Enrobé' },
-  PL: { type_intervention: 'Contrôle de plateforme', finalite: 'Contrôle de plateforme / portance', materiau: 'Plateforme' },
-  PDL: { type_intervention: 'Contrôle de plateforme', finalite: 'Contrôle de plateforme / portance', materiau: 'Plateforme' },
-  PLD: { type_intervention: 'Contrôle de plateforme', finalite: 'Contrôle de plateforme / portance', materiau: 'Plateforme' },
-  WES: { type_intervention: 'Contrôle de plateforme', finalite: 'Contrôle de plateforme / portance', materiau: 'Plateforme' },
-  DS: { type_intervention: 'Contrôle de compactage', finalite: 'Contrôle de compactage', materiau: 'Matériau de terrassement' },
-  'EA-EAU': { type_intervention: 'Contrôle de réseaux / étanchéité', finalite: 'Étanchéité', materiau: 'Réseau / canalisation' },
-  'EA-AIR': { type_intervention: 'Contrôle de réseaux / étanchéité', finalite: 'Étanchéité', materiau: 'Réseau / canalisation' },
-  ECA: { type_intervention: 'Contrôle de réseaux / étanchéité', finalite: 'Étanchéité', materiau: 'Réseau / canalisation' },
-  PER: { type_intervention: 'Infiltration / perméabilité', finalite: 'Percolation', materiau: 'Ouvrage' },
-  'PO-PER': { type_intervention: 'Infiltration / perméabilité', finalite: 'Percolation', materiau: 'Ouvrage' },
-  PA: { type_intervention: 'Reconnaissance géotechnique', finalite: 'Diagnostic d’anomalie', materiau: 'Sol' },
-  SO: { type_intervention: 'Reconnaissance géotechnique', finalite: 'Diagnostic d’anomalie', materiau: 'Sol' },
-  'INF-FOR': { type_intervention: 'Reconnaissance géotechnique', finalite: 'Infiltration / perméabilité', materiau: 'Sol' },
-  'INF-MAT': { type_intervention: 'Reconnaissance géotechnique', finalite: 'Infiltration / perméabilité', materiau: 'Sol' },
-}
-
-const CAMPAIGN_LABEL_PREFILLS = Object.fromEntries(
-  CAMPAIGN_TYPE_OPTIONS
-    .filter((item) => Object.keys(item.defaults || {}).length > 0)
-    .map((item) => [item.label, item.defaults])
-)
 
 const STAT_CLS = {
   'À qualifier':'bg-[#f1efe8] text-[#5f5e5a]','Demande':'bg-[#e6f1fb] text-[#185fa5]',
@@ -318,19 +254,18 @@ function getCampaignSharedSubjectTail(campaign) {
 }
 
 function getCampaignPrefillDefaults(campaign) {
-  const code = normalizeNonEmpty(campaign?.code).toUpperCase()
-  const label = normalizeNonEmpty(campaign?.label)
-  return CAMPAIGN_CODE_PREFILLS[code] || CAMPAIGN_LABEL_PREFILLS[label] || {}
+  return campaignInterventionDefaults(campaign)
 }
 
 function buildCampaignCreateDefaults(campaign, preparation, demande) {
   const codeDefaults = getCampaignPrefillDefaults(campaign)
-  const campaignTypes = getUniqueNonEmptyValues((campaign?.interventions || []).map((item) => item?.type_intervention))
-  const validCampaignType = campaignTypes.find((value) => Object.values(CAMPAIGN_CODE_PREFILLS).some((item) => item.type_intervention === value)) || ''
   const sharedTail = getCampaignSharedSubjectTail(campaign)
 
   return {
-    type_intervention: validCampaignType || codeDefaults.type_intervention || normalizeNonEmpty(preparation?.type_intervention_prevu),
+    suggestedFamily: suggestInterventionFamily({
+      campaign,
+      storedType: preparation?.type_intervention_prevu,
+    }),
     finalite: codeDefaults.finalite || normalizeNonEmpty(preparation?.finalite),
     zone: getCampaignLocationDefault(campaign, preparation, demande),
     materiau: codeDefaults.materiau || normalizeNonEmpty(preparation?.materiau_objet),
@@ -360,7 +295,6 @@ function buildCreateInterventionHref(demandeUid, preparation, campaign, demande,
   if (campaign?.responsable_technique) params.set('campaign_responsable', campaign.responsable_technique)
   if (campaign?.attribue_a) params.set('campaign_attribue_a', campaign.attribue_a)
 
-  if (defaults.type_intervention) params.set('type_intervention', defaults.type_intervention)
   if (defaults.finalite) params.set('finalite', defaults.finalite)
   if (defaults.zone) params.set('zone', defaults.zone)
   if (defaults.materiau) params.set('materiau', defaults.materiau)
@@ -700,6 +634,13 @@ function InterventionAccordion({
     ? (objectCount > 0 ? `${objectCount} objet${objectCount > 1 ? 's' : ''} lié${objectCount > 1 ? 's' : ''}` : 'Aucun objet lié')
     : (objectCount > 0 ? `${objectCount} objet${objectCount > 1 ? 's' : ''} lié${objectCount > 1 ? 's' : ''}` : 'Objets visibles dans le détail')
 
+  function openInterventionFiche(event) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!intervention?.uid) return
+    navigate(buildPathWithReturnTo(`/interventions/${intervention.uid}`, detailReturnTo))
+  }
+
   return (
     <details
       open={isOpen}
@@ -710,7 +651,13 @@ function InterventionAccordion({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[12px] font-semibold text-nge">{intervention.reference || 'Intervention'}</span>
+              <button
+                type="button"
+                className="text-[12px] font-semibold text-nge hover:underline"
+                onClick={openInterventionFiche}
+              >
+                {intervention.reference || 'Intervention'}
+              </button>
               <span className="text-[11px] text-text-muted">{formatInterventionCreneau(intervention) || formatDate(intervention.date_intervention) || 'Date à préciser'}</span>
               <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-bg text-[11px] font-medium text-text-muted">
                 {intervention.statut || '—'}
@@ -727,7 +674,7 @@ function InterventionAccordion({
 
       <div className="border-t border-border px-4 py-3 flex flex-col gap-3">
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => navigate(buildPathWithReturnTo(`/interventions/${intervention.uid}`, detailReturnTo))}>
+          <Button size="sm" variant="secondary" onClick={openInterventionFiche}>
             Intervention
           </Button>
         </div>
@@ -1404,28 +1351,7 @@ export default function DemandePage() {
   const standaloneInterventions = navigationInterventions.filter(
     (item) => !campaignInterventionUids.has(Number(item?.uid)) && !isNoteTechniqueIntervention(item),
   )
-  const virtualCampaign = campaigns.length === 0 && standaloneInterventions.length > 0
-    ? {
-      uid: 'virtual-unassigned',
-      code: 'AUT',
-      reference: `${d.reference || 'DEM'}-HORS-CAMPAGNE`,
-      label: 'Campagne fictive',
-      designation: 'Interventions existantes sans campagne explicite.',
-      workflow_label: 'Campagne auto-générée pour regrouper les interventions existantes.',
-      source_mode: 'auto',
-      source_label: 'Auto-générée',
-      target_mode: 'manuel',
-      target_label: 'À cadrer',
-      intervention_count: standaloneInterventions.length,
-      intervention_uids: standaloneInterventions.map((item) => item.uid),
-      interventions: standaloneInterventions,
-      report_ref: '',
-      preparation_status: 'À cadrer',
-      statut: 'À cadrer',
-      is_virtual: true,
-    }
-    : null
-  const campaignsForDisplay = virtualCampaign ? [virtualCampaign] : campaigns
+  const campaignsForDisplay = campaigns
   const demandePlansImplantation = demandePlansImplantationFull
   const demandePlanImageFiles = Array.isArray(demandePlanImagesData?.files) ? demandePlanImagesData.files : []
   const preparation = nav?.preparation || {}
@@ -1461,7 +1387,6 @@ export default function DemandePage() {
     || preparation.attribue_a
     || preparation.remarques
     || selectedFamilyLabels.length > 0
-    || enabledModules.length > 0
   )
   const discreetCounts = [
     counts.modules_enabled != null ? `${counts.modules_enabled} module${counts.modules_enabled > 1 ? 's' : ''}` : null,
@@ -1470,7 +1395,6 @@ export default function DemandePage() {
   ].filter(Boolean)
 
   const preparationRefParam = d.reference ? `?ref=${encodeURIComponent(d.reference)}` : ''
-  const preparationPreviewHref = buildPathWithReturnTo(`/preparations/${uid}${preparationRefParam}`, detailReturnTo)
   const preparationEditHref = buildPathWithReturnTo(`/preparations/${uid}${preparationRefParam}`, detailReturnTo)
   const passationUid = nav?.passation_uid || null
   const passationHref = passationUid
@@ -1503,6 +1427,10 @@ export default function DemandePage() {
     setInterventionCreateDraft({
       basePath,
       campaignLabel: campaign?.reference || campaign?.label || '',
+      suggestedFamily: suggestInterventionFamily({
+        campaign,
+        storedType: preparation?.type_intervention_prevu,
+      }),
     })
   }
 
@@ -1580,6 +1508,7 @@ export default function DemandePage() {
               <Button size="sm" variant="primary" onClick={startEditing}>Modifier</Button>
               <Button size="sm" onClick={openPreparationPage}>Préparation</Button>
               <Button size="sm" onClick={openCampaignPage}>Campagnes</Button>
+              <Button size="sm" variant="primary" onClick={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, null, d, detailReturnTo), null)}>+ Intervention</Button>
               <Button size="sm" onClick={openInterventionPage}>Interventions</Button>
               <CopyCopilotPromptButton
                 affaireRef={d.affaire_ref}
@@ -1656,7 +1585,7 @@ export default function DemandePage() {
 
           {/* Metrics bar */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-[#f8fafc] p-5">
-            <MetricCard label="Campagnes" value={campaignsForDisplay.length} detail={`${campaignsForDisplay.length} campagne${campaignsForDisplay.length > 1 ? 's' : ''} cadrée${campaignsForDisplay.length > 1 ? 's' : ''}`} />
+            <MetricCard label="Campagnes" value={campaigns.length} detail={campaigns.length ? `${campaigns.length} campagne${campaigns.length > 1 ? 's' : ''} cadrée${campaigns.length > 1 ? 's' : ''}` : 'Aucune campagne'} />
             <MetricCard label="Interventions" value={counts.interventions || navigationInterventions.length} detail={discreetCounts.find(c => c.includes('intervention')) || 'Interventions rattachées'} />
             <MetricCard label="Échantillons" value={d.nb_echantillons || 0} detail="Déclarés dans la demande" />
             <MetricCard label="Modules" value={enabledModules.length} detail={enabledModules.length > 0 ? enabledModules.map(m => m.label || m.module_code).slice(0, 3).join(', ') : 'Aucun module activé'} />
@@ -1930,23 +1859,20 @@ export default function DemandePage() {
         )}
 
         {/* ── Préparation ── */}
-        <details className="rounded-[18px] border border-dashed border-[#dbe1ea] bg-white/60 px-5 py-3">
-          <summary className="cursor-pointer select-none flex items-center justify-between gap-3">
+        <div className="rounded-[18px] border border-dashed border-[#dbe1ea] bg-white/60 px-5 py-3">
+          <div className="flex items-center justify-between gap-3">
             <span className="text-[10px] font-medium uppercase tracking-[.06em] text-[#69758a]/70">
               Préparation
-              {preparation.reference ? (
-                <span className="ml-1.5 font-black normal-case text-[#003170]">{preparation.reference}</span>
+              <span className="ml-1.5 font-black normal-case text-[#003170]">{preparation.reference || '—'}</span>
+              {phaseOperationMeaningful ? (
+                <span className="ml-1 font-normal normal-case text-[#69758a]">{preparation.phase_operation}</span>
               ) : null}
-              <span className="ml-1 font-normal normal-case text-[#69758a]/50">{hasPreparationData ? 'configurée' : 'non initialisée'}</span>
             </span>
-            <div className="flex gap-2" onClick={e => e.stopPropagation()}>
-              <Button size="sm" variant="secondary" onClick={() => navigate(preparationPreviewHref)}>Voir</Button>
-              <Button size="sm" variant="primary" onClick={() => navigate(preparationEditHref)}>
-                {hasPreparationData ? 'Modifier' : 'Initialiser'}
-              </Button>
-            </div>
-          </summary>
-          <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+            <Button size="sm" variant="primary" onClick={() => navigate(preparationEditHref)}>
+              Ouvrir la préparation
+            </Button>
+          </div>
+          {hasPreparationData ? <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="space-y-1">
               <FieldRow label="Référence préparation" value={preparation.reference} />
               <FieldRow label="Phase opération" value={preparation.phase_operation} />
@@ -1968,7 +1894,7 @@ export default function DemandePage() {
               <FieldRow label="Pilotage" value={[preparation.responsable_referent, preparation.attribue_a, preparation.priorite].filter(Boolean).join(' · ')} />
               <FieldRow label="Commentaires" value={[preparation.commentaires || preparation.comments, preparation.remarques].filter(Boolean).join('\n\n')} />
             </div>
-          </div>
+          </div> : null}
 
           {selectedFamilyLabels.length > 0 && (
             <div className="mt-3">
@@ -1991,7 +1917,7 @@ export default function DemandePage() {
               </div>
             </div>
           )}
-        </details>
+        </div>
 
         {/* ── Plans d'implantation (plans image) ── */}
         <PlanImagesConsultSection
@@ -2027,8 +1953,13 @@ export default function DemandePage() {
         {(visibility.campagnes !== false || campaignsForDisplay.length > 0) && (
           <SectionCard
             title="Campagnes d'intervention"
-            subtitle={`${campaignsForDisplay.length} campagne${campaignsForDisplay.length > 1 ? 's' : ''} cadrée${campaignsForDisplay.length > 1 ? 's' : ''}`}
-            actions={<Button size="sm" variant="primary" onClick={openPreparationPage}>Créer via la préparation</Button>}
+            subtitle={campaigns.length ? `${campaigns.length} campagne${campaigns.length > 1 ? 's' : ''} cadrée${campaigns.length > 1 ? 's' : ''}` : 'Aucune campagne'}
+            actions={(
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="primary" onClick={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, null, d, detailReturnTo), null)}>+ Intervention</Button>
+                <Button size="sm" onClick={openPreparationPage}>Créer via la préparation</Button>
+              </div>
+            )}
           >
             {campaignsForDisplay.length > 0 ? (
               <div className="flex flex-col gap-4">
@@ -2062,6 +1993,31 @@ export default function DemandePage() {
           </SectionCard>
         )}
 
+        {standaloneInterventions.length > 0 && (
+          <SectionCard
+            title="Interventions hors campagne"
+            subtitle={`${standaloneInterventions.length} intervention${standaloneInterventions.length > 1 ? 's' : ''}`}
+            actions={(
+              <Button size="sm" variant="primary" onClick={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, null, d, detailReturnTo), null)}>+ Intervention</Button>
+            )}
+          >
+            <div className="flex flex-col gap-2">
+              {standaloneInterventions.map((item) => (
+                <InterventionAccordion
+                  key={item.uid}
+                  intervention={item}
+                  detailReturnTo={detailReturnTo}
+                  navigate={navigate}
+                  getExpandedState={getExpandedState}
+                  setExpandedState={setExpandedState}
+                  onDeleteSupportObject={handleDeleteSupportObject}
+                  deletingSupportKey={deletingSupportKey}
+                />
+              ))}
+            </div>
+          </SectionCard>
+        )}
+
         {/* ── DST context ── */}
         {d.dst_libelle_projet && (
           <SectionCard title="Contexte DST" subtitle="Informations issues de la demande DST" technical>
@@ -2088,6 +2044,7 @@ export default function DemandePage() {
         onClose={() => setInterventionCreateDraft(null)}
         onSelect={handleSelectInterventionType}
         subtitle={interventionCreateDraft?.campaignLabel ? `Campagne: ${interventionCreateDraft.campaignLabel}` : `Demande: ${d.reference}`}
+        suggestedFamily={interventionCreateDraft?.suggestedFamily || ''}
       />
       {refEditOpen && d && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">

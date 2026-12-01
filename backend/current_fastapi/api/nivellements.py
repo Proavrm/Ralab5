@@ -353,6 +353,7 @@ def ensure_nivellement_for_intervention(conn: sqlite3.Connection, intervention_i
     if not columns:
         raise HTTPException(status_code=400, detail='Table nivellements indisponible')
 
+    conn.execute('SELECT id FROM interventions WHERE id = ? FOR UPDATE', (int(intervention_id),))
     existing = conn.execute(
         'SELECT id FROM nivellements WHERE intervention_id = ? ORDER BY id ASC LIMIT 1',
         (int(intervention_id),),

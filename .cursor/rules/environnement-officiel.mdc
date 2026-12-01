@@ -21,6 +21,10 @@ Depuis la racine du dépôt :
 
 Ne pas lancer `uvicorn`, `npm run build` ni `start_ralab5_test.ps1` dans un terminal de tâche pour le port 8010. Ne pas ouvrir un second serveur sur ce port. Si le proxy officiel répond déjà, le laisser.
 
-Le verrou `Local\RaLab5BetaEnv` couvre le build, le remplacement de dist, l'arrêt et le redémarrage. Si une opération officielle est en cours, ne pas l'interrompre.
+Le verrou `Local\RaLab5BetaEnv` couvre le build, le remplacement de dist, l'arrêt, le redémarrage et la migration de `ralab5_beta`. Si une opération officielle est en cours, ne pas l'interrompre.
+
+La fenêtre Version de RaLab5 affiche le commit, l'empreinte, la date du build frontend et du démarrage backend, ainsi que la présence de modifications locales. Ces champs sont aussi dans `GET /api/status`, sans chemin ni secret.
+
+Les migrations suivent `.cursor/rules/alembic-coordination.mdc`. Consulter les têtes avec `-Action Heads`. Migrer la base partagée uniquement avec `-Action Migrate -Revision <id>`.
 
 Les tests utilisent une base `ralab5_beta_tmp_*` et un autre port. Ils ne touchent pas `ralab5_beta` ni 8010. Les commandes du port 8000 dans AGENTS.md visent la VM Linux, pas ce serveur.

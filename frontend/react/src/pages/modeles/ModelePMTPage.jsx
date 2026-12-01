@@ -42,7 +42,7 @@ function hydratePmtDraft(values) {
   const normalized = normalizePmtRuntimeValues(source)
   return storedResume ? { ...normalized, resume: storedResume } : normalized
 }
-import { sanitizePmtNumberFieldInput, summarizePmtRows } from '../../lib/pmt/compute'
+import { individualPmtForDisplay, sanitizePmtNumberFieldInput, summarizePmtRows } from '../../lib/pmt/compute'
 import { pmtConstatTargets, writeConstat } from '@/lib/constatVisuel'
 import {
   TERRAIN_FABRICATION_SITE_SELECT_OPTIONS,
@@ -591,7 +591,9 @@ export default function ModelePMTPage() {
   const operatorNames = Array.isArray(draft?.meta?.operateurs) && draft.meta.operateurs.length
     ? draft.meta.operateurs.map((item) => String(item || '').trim()).filter(Boolean)
     : String(draft?.meta?.operateur || sheetRecord?.operateur || '').split(',').map((item) => item.trim()).filter(Boolean)
-  const operatorIdentityRows = combineOperatorEntries(operatorNames, draft?.meta?.operateur_identites)
+  const recordedIdentities = Array.isArray(draft?.meta?.operateur_identites) ? draft.meta.operateur_identites : []
+  const plannedIdentities = Array.isArray(draft?.preparation?.techniciens_prevus_identites) ? draft.preparation.techniciens_prevus_identites : []
+  const operatorIdentityRows = combineOperatorEntries(operatorNames, recordedIdentities.length ? recordedIdentities : plannedIdentities)
     .map((item) => ({ ...item, display_name: item.label }))
   const plan = Array.isArray(draft?.preparation?.surfaces) ? draft.preparation.surfaces[0] : null
   const constatTargets = pmtConstatTargets(draft)
@@ -710,7 +712,7 @@ export default function ModelePMTPage() {
               <FieldBox plain label="Opérateurs" hint={proposedHint(draft?.meta, 'operateur')}>
                 <OperatorRoster
                   names={operatorNames}
-                  identities={draft?.meta?.operateur_identites}
+                  identities={recordedIdentities.length ? recordedIdentities : plannedIdentities}
                   disabled={isModelLocked}
                   plannedNames={String(draft?.preparation?.technicien_prevu || '')}
                   signedNames={(draft?.document_signatures?.applicable?.realisation || []).map((item) => item.signature_display_name || item.email).filter(Boolean).join(', ')}
@@ -932,7 +934,7 @@ export default function ModelePMTPage() {
                               className="min-w-0 text-center"
                             />
                           ) : (
-                            <span className="block text-center tabular-nums">{formatResult(row?.profondeur_macrotexture_mm) || '—'}</span>
+                            <span className="block text-center tabular-nums">{formatResult(individualPmtForDisplay(row, draft?.meta?.volume_materiau_mm3)) || '—'}</span>
                           )}
                         </td>
                         {showSpecificVolume ? (

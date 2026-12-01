@@ -38,6 +38,7 @@ import { getRegionalRstShortLabel, isRegionalRstUser } from '@/lib/userOrgScope'
 import { hasPermission } from '@/lib/permissions'
 import { moduleAllowed, moduleForPath } from '@/lib/moduleAccess'
 import { SessionPreviewBanner, SessionPreviewButton } from '@/components/layout/SessionPreview'
+import RuntimeIdentity from '@/components/layout/RuntimeIdentity'
 import PresenceHeartbeat from '@/components/layout/PresenceHeartbeat'
 import { FtpDemoProvider } from '@/lib/ftp/FtpDemoProvider'
 
@@ -576,6 +577,7 @@ export default function AppLayout() {
                             Affichage · {uiDensityPreferenceLabel(densityPref)}
                             {densityPref === 'auto' ? ` (${density === 'compact' ? 'compact' : 'confort'})` : ''}
                         </button>
+                        <RuntimeIdentity />
                         <SessionPreviewButton enabled={authorizations?.full_control === true} />
                     </div>
                 </div>

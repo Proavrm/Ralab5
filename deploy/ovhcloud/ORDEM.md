@@ -24,7 +24,7 @@ Não correr `tools/init_security_db.py` no servidor. Esse comando semeia utiliza
 
 | Camada | O que é | Quando entra |
 | --- | --- | --- |
-| Estrutura | Schemas, tabelas, índices, sequências, vistas e as duas restrições `NOT VALID` | `alembic upgrade head`, sem linhas operacionais |
+| Estrutura | Schemas, tabelas, índices, sequências, vistas e as duas restrições `NOT VALID` | `alembic upgrade heads`, sem linhas operacionais |
 | Referenciais de instalação | Níveis de posto, níveis de competência, papéis, permissões, regiões, agências, laboratórios SP e PDC, famílias normativas, tipos de campanha e de intervenção | `install_reference_seed`, só quando a chave ainda não existe |
 | Dados de referência a transferir mais tarde | Normas, equipamentos, metrologia, catálogos completos e parâmetros aprovados além dos valores de instalação | decisão separada, pela política de dados |
 | Dados operacionais | affaires, demandes, utilizadores, equipamentos, metrologia e QSSE aprovados, com os documentos que esses registos apontam | decisão separada; a origem não é apagada |

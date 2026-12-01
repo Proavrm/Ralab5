@@ -5,6 +5,12 @@ import Button from '@/components/ui/Button'
 import PlanImagesConsultSection from '@/components/plans/PlanImagesConsultSection'
 import { buildPathWithReturnTo, navigateWithReturnTo } from '@/lib/detailNavigation'
 import { plansImplantationApi } from '@/services/api'
+import {
+    associateInterventionRepresentation,
+    dissociateInterventionRepresentation,
+    listInterventionRepresentations,
+    listPublications,
+} from '@/services/implantationApi'
 
 function buildPlanCreatePath({
     interventionId,
@@ -68,6 +74,7 @@ function LinkPlanModal({ plans, onClose, onLink, linkingUid }) {
 export default function InterventionPlansPanel({
     interventionUid,
     demandeId,
+    affaireId = null,
     campagneId = '',
     interventionReference = '',
     demandeReference = '',
@@ -79,6 +86,8 @@ export default function InterventionPlansPanel({
     const queryClient = useQueryClient()
     const [linkModalOpen, setLinkModalOpen] = useState(false)
     const [linkingUid, setLinkingUid] = useState(null)
+    const [representationModalOpen, setRepresentationModalOpen] = useState(false)
+    const [associatingId, setAssociatingId] = useState(null)
 
     const hasIntervention = Number.isInteger(interventionUid) && interventionUid > 0
     const hasDemande = Number.isInteger(demandeId) && demandeId > 0
@@ -93,6 +102,19 @@ export default function InterventionPlansPanel({
         queryKey: ['plans-implantation', 'demande', demandeId],
         queryFn: () => plansImplantationApi.list({ demande_id: demandeId }),
         enabled: hasDemande && linkModalOpen,
+    })
+
+    const hasAffaire = Number.isInteger(affaireId) && affaireId > 0
+    const representationsQuery = useQuery({
+        queryKey: ['implantation-intervention-representations', interventionUid],
+        queryFn: () => listInterventionRepresentations(interventionUid),
+        enabled: hasIntervention,
+        retry: false,
+    })
+    const publicationsQuery = useQuery({
+        queryKey: ['implantation-publications', affaireId],
+        queryFn: () => listPublications(affaireId),
+        enabled: hasAffaire && representationModalOpen,
     })
 
     const interventionsByUid = useMemo(
@@ -138,6 +160,25 @@ export default function InterventionPlansPanel({
         )) return
         deletePlanMutation.mutate(planUid)
     }
+
+    const associateMutation = useMutation({
+        mutationFn: (representationId) => associateInterventionRepresentation(interventionUid, representationId),
+        onSuccess: async () => {
+            setRepresentationModalOpen(false)
+            setAssociatingId(null)
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ['implantation-intervention-representations', interventionUid] }),
+                queryClient.invalidateQueries({ queryKey: ['nivellements', 'intervention', interventionUid] }),
+            ])
+        },
+        onError: () => setAssociatingId(null),
+    })
+    const dissociateMutation = useMutation({
+        mutationFn: (representationId) => dissociateInterventionRepresentation(interventionUid, representationId),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: ['implantation-intervention-representations', interventionUid] })
+        },
+    })
 
     if (!hasIntervention || !hasDemande) return null
 
@@ -214,6 +255,34 @@ export default function InterventionPlansPanel({
                     : 'Aucun plan rattaché à cette intervention. Créez un plan ou liez un plan existant de la demande, puis implantez les points dans le canevas.'}
             />
 
+            <RepresentationBlock
+                ready={representationsQuery.data?.ready !== false}
+                loading={representationsQuery.isLoading}
+                error={representationsQuery.isError}
+                affaireId={hasAffaire ? affaireId : null}
+                representations={representationsQuery.data?.representations || []}
+                readOnly={readOnly}
+                returnTo={returnTo}
+                navigate={navigate}
+                onChoose={() => setRepresentationModalOpen(true)}
+                onOpenPlans={() => navigateWithReturnTo(navigate, `/implantation/plans?affaire=${affaireId}`, returnTo)}
+                onRemove={(representationId) => dissociateMutation.mutate(representationId)}
+                removing={dissociateMutation.isPending}
+            />
+
+            {representationModalOpen ? (
+                <RepresentationModal
+                    publications={publicationsQuery.data || []}
+                    linkedIds={(representationsQuery.data?.representations || []).filter((item) => item.liee).map((item) => item.representation_id)}
+                    associatingId={associatingId}
+                    onClose={() => setRepresentationModalOpen(false)}
+                    onAssociate={(representationId) => {
+                        setAssociatingId(representationId)
+                        associateMutation.mutate(representationId)
+                    }}
+                />
+            ) : null}
+
             {linkModalOpen ? (
                 <LinkPlanModal
                     plans={demandePlans}
@@ -226,5 +295,133 @@ export default function InterventionPlansPanel({
                 />
             ) : null}
         </>
+    )
+}
+
+function atelierPath(affaireId, representation) {
+    const params = new URLSearchParams({
+        affaire: String(affaireId),
+        representation: String(representation.representation_id),
+    })
+    if (representation.revision_id) params.set('revision', String(representation.revision_id))
+    return `/implantation/registre?${params.toString()}`
+}
+
+function RepresentationBlock({
+    ready,
+    loading,
+    error,
+    affaireId,
+    representations,
+    readOnly,
+    returnTo,
+    navigate,
+    onChoose,
+    onOpenPlans,
+    onRemove,
+    removing,
+}) {
+    return (
+        <section className="rounded-[10px] border border-border bg-surface">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                <div>
+                    <h3 className="text-[13px] font-semibold text-text">Représentations publiées</h3>
+                    <p className="text-[11px] text-text-muted">
+                        {loading ? 'Chargement…' : `${representations.length} représentation${representations.length > 1 ? 's' : ''}`}
+                    </p>
+                </div>
+                {readOnly ? null : (
+                    <div className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="secondary" disabled={!affaireId} onClick={onOpenPlans}>Plans & Calage</Button>
+                        <Button size="sm" variant="primary" disabled={!ready || !affaireId || loading} onClick={onChoose}>Associer</Button>
+                    </div>
+                )}
+            </div>
+            {!ready ? (
+                <p className="border-t border-border px-4 py-3 text-[12px] text-text-muted">La relation n’est pas encore installée. Les plans historiques restent disponibles.</p>
+            ) : null}
+            {error ? (
+                <p className="border-t border-border px-4 py-3 text-[12px] text-red-700">Les représentations de l’intervention n’ont pas pu être lues.</p>
+            ) : null}
+            {ready && !loading && !error && representations.length === 0 ? (
+                <p className="border-t border-border px-4 py-3 text-[12px] text-text-muted">Aucune représentation publiée n’est associée à cette intervention.</p>
+            ) : null}
+            {representations.length > 0 ? (
+                <ul className="border-t border-border">
+                    {representations.map((item) => (
+                        <li key={item.representation_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5 last:border-b-0">
+                            <div className="min-w-0">
+                                <div className="text-[13px] font-medium text-text">{item.nom || `Représentation ${item.representation_id}`}</div>
+                                <div className="text-[11px] text-text-muted">
+                                    {item.revision_numero ? `Révision publiée n° ${item.revision_numero}` : 'Sans révision publiée'}
+                                    {` · ${item.etat === 'publiee' ? 'Publiée' : item.etat}`}
+                                    {item.liee ? '' : ' · utilisée par une feuille'}
+                                    {item.feuilles?.length ? ` · ${item.feuilles.map((feuille) => feuille.reference || feuille.code).filter(Boolean).join(', ')}` : ''}
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                <Button
+                                    size="sm"
+                                    variant="primary"
+                                    disabled={!affaireId || !item.revision_id}
+                                    onClick={() => navigate(buildPathWithReturnTo(atelierPath(affaireId, item), returnTo))}
+                                >
+                                    Ouvrir l’implantation
+                                </Button>
+                                {readOnly || !item.liee ? null : (
+                                    <Button size="sm" variant="secondary" disabled={removing} onClick={() => onRemove(item.representation_id)}>
+                                        Retirer
+                                    </Button>
+                                )}
+                            </div>
+                        </li>
+                    ))}
+                </ul>
+            ) : null}
+        </section>
+    )
+}
+
+function RepresentationModal({ publications, linkedIds, associatingId, onClose, onAssociate }) {
+    const groups = new Map()
+    publications.forEach((item) => {
+        const current = groups.get(item.representation_id)
+        if (!current || Number(item.numero) > Number(current.numero)) groups.set(item.representation_id, item)
+    })
+    const rows = [...groups.values()]
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <div className="w-full max-w-xl rounded-xl border border-border bg-surface shadow-xl">
+                <div className="border-b border-border px-4 py-3">
+                    <h3 className="text-sm font-semibold text-text">Associer une représentation publiée</h3>
+                </div>
+                <div className="max-h-[360px] overflow-y-auto p-3 flex flex-col gap-2">
+                    {rows.length === 0 ? (
+                        <p className="px-1 py-2 text-sm text-text-muted">Aucune représentation publiée pour cette affaire.</p>
+                    ) : rows.map((item) => {
+                        const linked = linkedIds.includes(item.representation_id)
+                        return (
+                            <div key={item.representation_id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-bg px-3 py-2.5">
+                                <div className="min-w-0">
+                                    <div className="truncate text-sm font-medium text-text">{item.nom}</div>
+                                    <div className="text-xs text-text-muted">Révision publiée n° {item.numero}</div>
+                                </div>
+                                <Button
+                                    size="sm"
+                                    variant="primary"
+                                    disabled={linked || associatingId === item.representation_id}
+                                    onClick={() => onAssociate(item.representation_id)}
+                                >
+                                    {linked ? 'Associée' : (associatingId === item.representation_id ? '…' : 'Associer')}
+                                </Button>
+                            </div>
+                        )
+                    })}
+                </div>
+                <div className="flex justify-end border-t border-border px-4 py-3">
+                    <Button size="sm" variant="secondary" onClick={onClose}>Fermer</Button>
+                </div>
+            </div>
+        </div>
     )
 }
