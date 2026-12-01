@@ -641,14 +641,25 @@ def _references(connection, catalogue_id: int, site_id: int | None = None) -> li
             "produit_id": None if item[11] is None else int(item[11]),
             "version_id": None if item[12] is None else int(item[12]),
             "site_id": None if item[13] is None else int(item[13]),
+            "reference_normative": item[14] or "",
+            "famille": item[15] or "",
+            "categorie": item[16] or "",
+            "taux_recyclage": item[17] or "",
+            "complement": item[18] or "",
+            "site_nom": item[19] or "",
+            "produit_nom": item[20] or "",
         }
         for item in _rows(
             connection,
             f"""
             SELECT r.id, r.code, r.appellation_francaise, r.appellation_europeenne,
                    r.designation_commerciale, r.groupe, r.liant, r.niveau_etude,
-                   r.granularite, r.classe, r.disponible, r.produit_id, r.version_id, r.site_id
+                   r.granularite, r.classe, r.disponible, r.produit_id, r.version_id, r.site_id,
+                   r.reference_normative, r.famille, r.categorie, r.taux_recyclage, r.complement,
+                   COALESCE(s.nom, ''), COALESCE(p.nom, '')
             FROM referentiel.reference_production r
+            LEFT JOIN referentiel.site s ON s.id = r.site_id
+            LEFT JOIN referentiel.produit p ON p.id = r.produit_id
             WHERE r.catalogue_id = %s {site_clause}
             ORDER BY r.code
             """,
@@ -1107,12 +1118,31 @@ def update_catalogue(connection, catalogue_id: int, payload: dict, auteur: str) 
         raise FtpDocumentError("Titre de catalogue absent.")
     if "statut" in payload and _text(payload.get("statut")) not in {"brouillon", "documentaire", "confirme", "archive"}:
         raise FtpDocumentError("Statut de catalogue inconnu.")
+    before = _execute(
+        connection,
+        "SELECT indice, date_edition FROM referentiel.catalogue_production WHERE id = %s",
+        (int(catalogue_id),),
+    ).fetchone()
     if "titre" in payload:
         _execute(connection, "UPDATE referentiel.catalogue_production SET titre = %s WHERE id = %s", (_text(payload.get("titre")), int(catalogue_id)))
     if "indice" in payload:
         _execute(connection, "UPDATE referentiel.catalogue_production SET indice = %s WHERE id = %s", (_text(payload.get("indice")), int(catalogue_id)))
     if "date_edition" in payload:
         _execute(connection, "UPDATE referentiel.catalogue_production SET date_edition = %s WHERE id = %s", (_date(payload.get("date_edition")), int(catalogue_id)))
+    after = _execute(
+        connection,
+        "SELECT indice, date_edition FROM referentiel.catalogue_production WHERE id = %s",
+        (int(catalogue_id),),
+    ).fetchone()
+    if before and after and (before[0], before[1]) != (after[0], after[1]):
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.catalogue_edition (catalogue_id, indice, date_edition, detail)
+            VALUES (%s, %s, %s, %s)
+            """,
+            (int(catalogue_id), after[0] or "", after[1], "Édition enregistrée."),
+        )
     if "statut" in payload:
         _execute(connection, "UPDATE referentiel.catalogue_production SET statut = %s WHERE id = %s", (_text(payload.get("statut")), int(catalogue_id)))
     if "disponible" in payload:
@@ -1147,8 +1177,8 @@ def add_reference(connection, catalogue_id: int, payload: dict, auteur: str) -> 
             INSERT INTO referentiel.reference_production (
                 catalogue_id, site_id, code, appellation_europeenne, appellation_francaise,
                 designation_commerciale, groupe, granularite, classe, liant, reference_normative,
-                date_etude, niveau_etude, disponible
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false)
+                date_etude, niveau_etude, famille, categorie, taux_recyclage, complement, disponible
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false)
             RETURNING id
             """,
             (
@@ -1165,6 +1195,10 @@ def add_reference(connection, catalogue_id: int, payload: dict, auteur: str) -> 
                 _text(payload.get("reference_normative")),
                 _date(payload.get("date_etude")),
                 _text(payload.get("niveau_etude")),
+                _text(payload.get("famille")),
+                _text(payload.get("categorie")),
+                _text(payload.get("taux_recyclage")),
+                _text(payload.get("complement")),
             ),
         ).fetchone()[0])
     except Exception as exc:
@@ -1174,6 +1208,144 @@ def add_reference(connection, catalogue_id: int, payload: dict, auteur: str) -> 
     _event(connection, auteur, f"Référence {code}.", catalogue_id=int(catalogue_id))
     _commit(connection)
     return {"id": reference_id, "code": code, "version_id": None, "disponible": False}
+
+
+_REFERENCE_FIELDS = (
+    "appellation_francaise",
+    "appellation_europeenne",
+    "designation_commerciale",
+    "groupe",
+    "granularite",
+    "classe",
+    "liant",
+    "reference_normative",
+    "niveau_etude",
+    "famille",
+    "categorie",
+    "taux_recyclage",
+    "complement",
+)
+
+
+def update_reference(connection, catalogue_id: int, reference_id: int, payload: dict, auteur: str) -> dict:
+    found = _execute(
+        connection,
+        """
+        SELECT id, code, version_id
+        FROM referentiel.reference_production
+        WHERE id = %s AND catalogue_id = %s
+        """,
+        (int(reference_id), int(catalogue_id)),
+    ).fetchone()
+    if found is None:
+        raise FtpDocumentError("Référence de production introuvable.")
+    if "code" in payload and not _text(payload.get("code")):
+        raise FtpDocumentError("Code de production absent.")
+    assignments = []
+    values = []
+    if "code" in payload:
+        assignments.append("code = %s")
+        values.append(_text(payload.get("code")))
+    if "site_id" in payload:
+        site_id = payload.get("site_id")
+        assignments.append("site_id = %s")
+        values.append(None if site_id in (None, "") else int(site_id))
+    for key in _REFERENCE_FIELDS:
+        if key in payload:
+            assignments.append(f"{key} = %s")
+            values.append(_text(payload.get(key)))
+    if not assignments:
+        raise FtpDocumentError("Aucune information de référence à enregistrer.")
+    values.extend([int(reference_id), int(catalogue_id)])
+    try:
+        _execute(
+            connection,
+            f"""
+            UPDATE referentiel.reference_production
+            SET {", ".join(assignments)}
+            WHERE id = %s AND catalogue_id = %s
+            """,
+            tuple(values),
+        )
+    except Exception as exc:
+        if getattr(exc, "sqlstate", None) == "23505" or "reference_production" in str(exc):
+            raise FtpDocumentError("Ce code de production existe déjà pour ce site dans ce catalogue.") from exc
+        raise
+    _event(connection, auteur, f"Référence {found[1]} mise à jour.", catalogue_id=int(catalogue_id))
+    _commit(connection)
+    return catalogue_sheet(connection, int(catalogue_id))
+
+
+def delete_empty_catalogue(connection, catalogue_id: int, auteur: str) -> dict:
+    row = _execute(
+        connection,
+        "SELECT id, titre FROM referentiel.catalogue_production WHERE id = %s",
+        (int(catalogue_id),),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Catalogue introuvable.")
+    references = _one(
+        connection,
+        "SELECT count(*) FROM referentiel.reference_production WHERE catalogue_id = %s",
+        (int(catalogue_id),),
+    )
+    documents = _one(
+        connection,
+        "SELECT count(*) FROM referentiel.document_lien WHERE catalogue_id = %s",
+        (int(catalogue_id),),
+    )
+    if int(references or 0) or int(documents or 0):
+        raise FtpDocumentError("Seul un catalogue sans référence et sans document peut être supprimé.")
+    _execute(connection, "DELETE FROM referentiel.annuaire_evenement WHERE catalogue_id = %s", (int(catalogue_id),))
+    _execute(connection, "DELETE FROM referentiel.catalogue_edition WHERE catalogue_id = %s", (int(catalogue_id),))
+    _execute(connection, "DELETE FROM referentiel.catalogue_site WHERE catalogue_id = %s", (int(catalogue_id),))
+    _execute(connection, "DELETE FROM referentiel.catalogue_production WHERE id = %s", (int(catalogue_id),))
+    _commit(connection)
+    return {"id": int(row[0]), "titre": row[1], "supprime": True, "auteur": _text(auteur)}
+
+
+def attach_existing_ftp(connection, catalogue_id: int, reference_id: int, produit_id: int, auteur: str) -> dict:
+    found = _execute(
+        connection,
+        """
+        SELECT id, code, version_id
+        FROM referentiel.reference_production
+        WHERE id = %s AND catalogue_id = %s
+        """,
+        (int(reference_id), int(catalogue_id)),
+    ).fetchone()
+    if found is None:
+        raise FtpDocumentError("Référence de production introuvable.")
+    if found[2] is not None:
+        raise FtpDocumentError("Cette référence a déjà une FTP. Elle n'est pas dupliquée.")
+    version_id = _one(
+        connection,
+        """
+        SELECT id FROM referentiel.version_technique
+        WHERE produit_id = %s AND statut = 'publiee'
+        ORDER BY numero DESC
+        LIMIT 1
+        """,
+        (int(produit_id),),
+    )
+    if version_id is None:
+        raise FtpDocumentError("Aucune FTP publiée ne correspond à ce produit. Aucune version n'a été créée.")
+    before = _one(connection, "SELECT count(*) FROM referentiel.version_technique")
+    _execute(
+        connection,
+        """
+        UPDATE referentiel.reference_production
+        SET produit_id = %s, version_id = %s
+        WHERE id = %s AND catalogue_id = %s AND version_id IS NULL
+        """,
+        (int(produit_id), int(version_id), int(reference_id), int(catalogue_id)),
+    )
+    after = _one(connection, "SELECT count(*) FROM referentiel.version_technique")
+    if int(before or 0) != int(after or 0):
+        raise FtpDocumentError("Le rattachement ne doit pas créer de version technique.")
+    _event(connection, auteur, f"FTP existante rattachée à {found[1]}.", catalogue_id=int(catalogue_id))
+    _commit(connection)
+    return catalogue_sheet(connection, int(catalogue_id))
 
 
 def link_document(connection, payload: dict, auteur: str) -> dict:

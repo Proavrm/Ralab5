@@ -1,0 +1,170 @@
+"""Importation des catalogues de production. Base isolée, sans catalogue SEG."""
+from __future__ import annotations
+
+from io import BytesIO
+
+import pytest
+from openpyxl import Workbook
+
+from app.services.ftp_annuaire import create_catalogue, delete_empty_catalogue
+from app.services.ftp_catalogue_import import (
+    commit_catalogue_import,
+    control_catalogue_json,
+    preview_excel,
+)
+from app.services.ftp_document_depot import FtpDocumentError
+from app.services.ftp_prompt import build_catalogue_prompt
+from tests.test_ftp_annuaire import _upgrade
+from tests.test_referentiel_ftp import _alembic, _drop, _native, _recreate
+
+import psycopg
+
+DATABASE = "ralab5_beta_tmp_ftp_catimp"
+
+
+@pytest.fixture(scope="module")
+def database_url():
+    url = _recreate(DATABASE)
+    try:
+        _upgrade(url)
+        yield url
+    finally:
+        _drop(DATABASE)
+
+
+def _catalogue(connection):
+    site_id = connection.execute("SELECT id FROM referentiel.site ORDER BY id LIMIT 1").fetchone()[0]
+    return create_catalogue(connection, {"titre": "Catalogue à importer", "sites": [site_id], "disponible": False}, "marco@nge.fr"), site_id
+
+
+def _workbook(headers, rows) -> bytes:
+    book = Workbook()
+    sheet = book.active
+    sheet.append(headers)
+    for row in rows:
+        sheet.append(row)
+    buffer = BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def test_excel_ignore_une_colonne_inconnue_et_n_invente_pas_le_liant(database_url):
+    with psycopg.connect(_native(database_url)) as connection:
+        catalogue, _site_id = _catalogue(connection)
+        before_sites = connection.execute("SELECT count(*) FROM referentiel.site").fetchone()[0]
+        preview = preview_excel(connection, _workbook(
+            ["Code de production", "Désignation", "Famille", "Commentaire interne"],
+            [["GNT 0/20", "Grave non traitée", "granulats", "hors modèle"]],
+        ))
+        assert preview["colonnes_ignorees"] == ["Commentaire interne"]
+        assert preview["references"][0]["liant"] == ""
+        assert preview["references"][0]["taux_recyclage"] == ""
+        assert preview["references"][0]["appellation_francaise"] == "Grave non traitée"
+        saved = commit_catalogue_import(
+            connection, catalogue["id"], {"references": preview["references"]}, "marco@nge.fr",
+        )
+        assert saved["disponible"] is False
+        assert saved["references"][0]["version_id"] is None
+        assert connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM referentiel.site").fetchone()[0] == before_sites
+        with pytest.raises(FtpDocumentError):
+            preview_excel(connection, _workbook(["Désignation"], [["Sans code"]]))
+
+
+def test_le_json_laisse_vides_les_informations_absentes_et_une_reedition_conserve_la_ftp(database_url):
+    with psycopg.connect(_native(database_url)) as connection:
+        catalogue, site_id = _catalogue(connection)
+        controlled = control_catalogue_json(connection, {
+            "titre": "Catalogue relu",
+            "indice": "B",
+            "date_edition": "2024-03-01",
+            "emetteur": "Organisation absente",
+            "sites": ["Site imaginaire"],
+            "references": [{"code": "100 P", "designation": "BBSG", "famille": "bitumineux"}],
+        })
+        assert controlled["references"][0]["taux_recyclage"] == ""
+        assert controlled["references"][0]["liant"] == ""
+        assert any("émetteur" in item for item in controlled["avertissements"])
+        assert any("Site imaginaire" in item for item in controlled["avertissements"])
+        saved = commit_catalogue_import(connection, catalogue["id"], {
+            "indice": "B",
+            "date_edition": "2024-03-01",
+            "references": [{**controlled["references"][0], "site_id": site_id}],
+        }, "marco@nge.fr")
+        reference = next(item for item in saved["references"] if item["code"] == "100 P")
+        category = connection.execute(
+            """
+            SELECT c.id FROM referentiel.categorie c
+            JOIN referentiel.famille f ON f.id = c.famille_id
+            WHERE f.code = 'bitumineux' AND c.code = 'enrobes'
+            """
+        ).fetchone()[0]
+        product_id = connection.execute(
+            "INSERT INTO referentiel.produit (categorie_id, nom) VALUES (%s, %s) RETURNING id",
+            (category, "FTP déjà publiée"),
+        ).fetchone()[0]
+        version_id = connection.execute(
+            """
+            INSERT INTO referentiel.version_technique
+                (produit_id, numero, statut, publiee_par, date_publication, date_validation)
+            VALUES (%s, 1, 'publiee', 'marco@nge.fr', now(), now())
+            RETURNING id
+            """,
+            (product_id,),
+        ).fetchone()[0]
+        connection.execute(
+            "UPDATE referentiel.reference_production SET produit_id = %s, version_id = %s WHERE id = %s",
+            (product_id, version_id, reference["id"]),
+        )
+        connection.commit()
+        versions = connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0]
+        again = commit_catalogue_import(connection, catalogue["id"], {
+            "indice": "C",
+            "date_edition": "2025-01-15",
+            "references": [{"code": "100 P", "site_id": site_id, "appellation_francaise": "BBSG révisée", "liant": ""}],
+        }, "marco@nge.fr")
+        kept = next(item for item in again["references"] if item["code"] == "100 P" and item["site_id"] == site_id)
+        assert kept["version_id"] == version_id
+        assert kept["appellation_francaise"] == "BBSG révisée"
+        assert kept["disponible"] is False
+        assert connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0] == versions
+        assert any(item["indice"] == "C" for item in again["editions"])
+        from app.services.ftp_annuaire import add_reference, attach_existing_ftp
+        fresh = add_reference(connection, catalogue["id"], {"code": "200 P", "site_id": site_id}, "marco@nge.fr")
+        linked = attach_existing_ftp(connection, catalogue["id"], fresh["id"], product_id, "marco@nge.fr")
+        attached = next(item for item in linked["references"] if item["code"] == "200 P")
+        assert attached["version_id"] == version_id
+        assert attached["produit_id"] == product_id
+        assert connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0] == versions
+        with pytest.raises(FtpDocumentError):
+            attach_existing_ftp(connection, catalogue["id"], kept["id"], product_id, "marco@nge.fr")
+
+
+def test_un_catalogue_vide_se_supprime_apres_confirmation_et_le_prompt_ne_contacte_personne(database_url):
+    with psycopg.connect(_native(database_url)) as connection:
+        empty = create_catalogue(connection, {"titre": "Teste", "disponible": False}, "marco@nge.fr")
+        removed = delete_empty_catalogue(connection, empty["id"], "marco@nge.fr")
+        assert removed["supprime"] is True
+        assert connection.execute("SELECT id FROM referentiel.catalogue_production WHERE id = %s", (empty["id"],)).fetchone() is None
+        filled, _site_id = _catalogue(connection)
+        from app.services.ftp_annuaire import add_reference
+        add_reference(connection, filled["id"], {"code": "A1"}, "marco@nge.fr")
+        with pytest.raises(FtpDocumentError):
+            delete_empty_catalogue(connection, filled["id"], "marco@nge.fr")
+        document_id = connection.execute(
+            "INSERT INTO referentiel.document (titre, origine) VALUES ('catalogue.pdf', 'externe') RETURNING id"
+        ).fetchone()[0]
+        revision_id = connection.execute(
+            """
+            INSERT INTO referentiel.revision_documentaire (document_id, numero, empreinte_sha256, nom_original)
+            VALUES (%s, 1, %s, 'catalogue.pdf')
+            RETURNING id
+            """,
+            (document_id, "ab" * 32),
+        ).fetchone()[0]
+        connection.commit()
+        prompt = build_catalogue_prompt(connection, revision_id)
+        assert "ne le transmet pas" in prompt["prompt"]
+        assert "N'invente aucune valeur" in prompt["prompt"]
+        assert str(revision_id) in prompt["prompt"]
+        assert prompt["nom_original"] == "catalogue.pdf"

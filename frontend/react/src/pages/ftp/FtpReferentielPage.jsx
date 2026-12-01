@@ -80,6 +80,7 @@ export default function FtpReferentielPage() {
   const [organisations, setOrganisations] = useState([])
   const [sites, setSites] = useState([])
   const [catalogueNote, setCatalogueNote] = useState('')
+  const [catalogueTitle, setCatalogueTitle] = useState('')
   const [docQuery, setDocQuery] = useState('')
   const [docOrigin, setDocOrigin] = useState('')
   const [docFamily, setDocFamily] = useState('')
@@ -363,13 +364,29 @@ export default function FtpReferentielPage() {
             ) : null}
 
             {view === 'catalogues' ? (
+              <>
+              <form className="flex flex-wrap gap-2" onSubmit={async (event) => {
+                event.preventDefault()
+                if (!catalogueTitle.trim()) return
+                try {
+                  const created = await ftpDocumentApi.createCatalogue({ titre: catalogueTitle.trim(), statut: 'brouillon', disponible: false })
+                  setCatalogueTitle('')
+                  navigate(`/ftp/catalogues/${created.id}`)
+                } catch (reason) {
+                  setLoadError(reason?.message || 'Le catalogue n’a pas été créé.')
+                }
+              }}>
+                <Input aria-label="Titre du nouveau catalogue" value={catalogueTitle} placeholder="Titre du catalogue" onChange={(event) => setCatalogueTitle(event.target.value)} />
+                <Button size="sm" type="submit" disabled={!catalogueTitle.trim()}>Créer le catalogue</Button>
+              </form>
               <DirectoryTable
                 rows={directory.catalogues}
-                emptyText="Aucun catalogue de production. Le catalogue SEG de 2018 n’est pas importé."
+                emptyText="Aucun catalogue de production."
                 onRowClick={(row) => navigate(`/ftp/catalogues/${row.id}`)}
                 columns={[{ key: 'titre', label: 'Catalogue' }, { key: 'indice', label: 'Indice' }, { key: 'organisation', label: 'Émetteur' }, { key: 'disponibilite', label: 'Disponibilité' }]}
                 mapRow={(item) => ({ ...item, organisation: item.organisation || '—', disponibilite: item.disponible ? 'Confirmée' : 'Non confirmée' })}
               />
+              </>
             ) : null}
 
             {view === 'documents' ? (

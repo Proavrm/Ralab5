@@ -21,9 +21,10 @@ DATABASE = "ralab5_beta_tmp_ftp_annuaire"
 
 
 def _upgrade(url: str) -> None:
-    completed = _alembic(url, "upgrade", "0022_ftp_organisations_sites")
-    if completed.returncode != 0:
-        raise AssertionError((completed.stderr or "") + (completed.stdout or ""))
+    for revision in ("0022_ftp_organisations_sites", "0025_ftp_catalogue_import"):
+        completed = _alembic(url, "upgrade", revision)
+        if completed.returncode != 0:
+            raise AssertionError((completed.stderr or "") + (completed.stdout or ""))
 
 
 @pytest.fixture(scope="module")

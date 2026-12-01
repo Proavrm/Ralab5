@@ -203,6 +203,22 @@ def get_prompt(revision_id: int, famille_code: str = Query(""), current=Depends(
         connection.close()
 
 
+@router.get("/revisions/{revision_id}/prompt-catalogue")
+def get_catalogue_prompt(revision_id: int, current=Depends(get_current_user)):
+    resolved = authorizations_for_user(current)
+    ensure_ftp(resolved, "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_prompt import build_catalogue_prompt
+        confidentialite = _revision_confidentialite(connection, revision_id)
+        ensure_ftp(resolved, "view", confidentialite)
+        return build_catalogue_prompt(connection, revision_id)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=404, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
 @router.post("/revisions/{revision_id}/extraction/controle")
 def post_extraction_control(revision_id: int, body: dict = Body(...), current=Depends(get_current_user)):
     resolved = authorizations_for_user(current)
@@ -579,6 +595,74 @@ def patch_catalogue(catalogue_id: int, body: dict = Body(...), current=Depends(g
 def post_reference(catalogue_id: int, body: dict = Body(...), current=Depends(get_current_user)):
     from app.services.ftp_annuaire import add_reference
     return _annuaire_call("create", lambda connection, author: add_reference(connection, catalogue_id, body, author), current)
+
+
+@router.patch("/catalogues/{catalogue_id}/references/{reference_id}")
+def patch_reference(catalogue_id: int, reference_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import update_reference
+    return _annuaire_call(
+        "update",
+        lambda connection, author: update_reference(connection, catalogue_id, reference_id, body, author),
+        current,
+    )
+
+
+@router.post("/catalogues/{catalogue_id}/references/{reference_id}/ftp")
+def post_reference_ftp(catalogue_id: int, reference_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import attach_existing_ftp
+    if not body.get("produit_id"):
+        raise HTTPException(status_code=400, detail="Aucune FTP publiée n'a été choisie.")
+    return _annuaire_call(
+        "update",
+        lambda connection, author: attach_existing_ftp(connection, catalogue_id, reference_id, int(body.get("produit_id")), author),
+        current,
+    )
+
+
+@router.post("/catalogues/{catalogue_id}/import/excel")
+def post_catalogue_excel(catalogue_id: int, file: UploadFile = File(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "create")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_catalogue_import import preview_excel
+        from app.services.ftp_annuaire import catalogue_sheet
+        catalogue_sheet(connection, catalogue_id)
+        return preview_excel(connection, file.file.read())
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/catalogues/{catalogue_id}/import/controle")
+def post_catalogue_control(catalogue_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "create")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_catalogue_import import control_catalogue_json
+        from app.services.ftp_annuaire import catalogue_sheet
+        catalogue_sheet(connection, catalogue_id)
+        return control_catalogue_json(connection, body.get("resultat") if isinstance(body, dict) else None)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/catalogues/{catalogue_id}/import")
+def post_catalogue_import(catalogue_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_catalogue_import import commit_catalogue_import
+    return _annuaire_call(
+        "create",
+        lambda connection, author: commit_catalogue_import(connection, catalogue_id, body, author),
+        current,
+    )
+
+
+@router.delete("/catalogues/{catalogue_id}")
+def delete_catalogue(catalogue_id: int, current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import delete_empty_catalogue
+    return _annuaire_call("update", lambda connection, author: delete_empty_catalogue(connection, catalogue_id, author), current)
 
 
 @router.post("/liens-documentaires")
