@@ -361,8 +361,8 @@ export default function PlansCalagePage() {
   })
   const pointsQuery = useQuery({
     queryKey: ['implantation-points', record.persistence.id, revisionId],
-    queryFn: () => listPoints(record.persistence.id),
-    enabled: implanting && Boolean(record.persistence.id),
+    queryFn: () => listPoints(record.persistence.id, revisionId),
+    enabled: implanting && Boolean(record.persistence.id && revisionId),
   })
   useEffect(() => {
     if (publishedQuery.data) setPublishedAssembly(assemblyFromDocument(publishedQuery.data))
@@ -766,11 +766,15 @@ export default function PlansCalagePage() {
     : Boolean(activeLayer && isLayerLocked(assembly, activeLayer))
 
   async function placePoint(world) {
-    if (!record.persistence.id) return
+    if (!record.persistence.id || !revisionId) {
+      setPointError('Aucune révision publiée : l’implantation n’est pas créée.')
+      return
+    }
     try {
       const created = await createPoint(record.persistence.id, {
         x: world.x,
         y: world.y,
+        revision_id: revisionId,
         identification: `P${pointsRef.current.length + 1}`,
         symbole: 'cercle',
         couleur: '#003170',
@@ -825,8 +829,12 @@ export default function PlansCalagePage() {
     if (!feuilleId || !revisionId) return
     try {
       const saved = await prepareImplantationRestitution(feuilleId, revisionId)
+      const exclus = Array.isArray(saved?.exclus) ? saved.exclus : []
+      const excluded = exclus.length
+        ? ` Implantations associées exclues : ${exclus.map((item) => `${item.identification || 'Sans nom'} (${item.detail})`).join(', ')}.`
+        : ''
       setPointError('')
-      setPointNotice(`Restitution enregistrée, révision publiée n° ${saved.revision_numero}.`)
+      setPointNotice(`Restitution enregistrée, révision publiée n° ${saved.revision_numero}.${excluded}`)
     } catch (error) {
       setPointNotice('')
       setPointError(error.message || 'La restitution n’a pas été enregistrée.')

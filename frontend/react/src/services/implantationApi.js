@@ -78,8 +78,25 @@ export function openPublishedRevision(revisionId) {
   return call('GET', `/implantation/revisions/${revisionId}`)
 }
 
-export function listPoints(assemblageId) {
-  return call('GET', `/implantation/assemblages/${assemblageId}/points`)
+export function listPoints(assemblageId, revisionId) {
+  const query = revisionId ? `?revision_id=${encodeURIComponent(revisionId)}` : ''
+  return call('GET', `/implantation/assemblages/${assemblageId}/points${query}`)
+}
+
+export function listAffairePoints(affaireId) {
+  return call('GET', `/implantation/affaires/${affaireId}/points`)
+}
+
+export function readPlanGeneral(affaireId) {
+  return call('GET', `/implantation/affaires/${affaireId}/plan-general`)
+}
+
+export function designatePlanGeneral(affaireId, body) {
+  return call('PUT', `/implantation/affaires/${affaireId}/plan-general`, body)
+}
+
+export function attachPointRevision(pointId, revisionId) {
+  return call('POST', `/implantation/points/${pointId}/rattachement`, { revision_id: revisionId })
 }
 
 export function createPoint(assemblageId, point) {
