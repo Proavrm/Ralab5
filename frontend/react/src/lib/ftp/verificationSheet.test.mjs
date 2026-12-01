@@ -12,6 +12,7 @@ import {
   performanceGroup,
   reclassify,
   removeSeriesPoint,
+  rowEditors,
   retainValue,
   sourceReport,
   validateRow,
@@ -145,10 +146,20 @@ test('une saisie manuelle complète la fiche sans modifier l’information extra
   assert.equal(removed.points.length, 1)
   const kept = removeSeriesPoint(series, 'p1')
   assert.equal(kept.points[0].resolution, 'ecarte')
+  assert.equal(kept.points[0].motif, 'Point retiré')
+  assert.equal(removeSeriesPoint(series, 'p1', 'Hors courbe').points[0].motif, 'Hors courbe')
   assert.equal(series.points[0].resolution, 'attente')
   const constituents = addConstituent({ series: [] }, { author: 'marco@nge.fr', libelle: '0/2', valeur: '17', unite: '%' })
   assert.equal(constituents.series[0].original.famille_serie, 'composition')
   assert.equal(constituents.series[0].points[0].origine_saisie, 'manuelle')
+})
+
+test('les éditeurs de ligne restent fermés tant qu’une action n’est pas choisie', () => {
+  assert.deepEqual(rowEditors(''), { modifier: false, reclasser: false, ecarter: false, source: false })
+  assert.equal(rowEditors('reclasser').reclasser, true)
+  assert.equal(rowEditors('reclasser').modifier, false)
+  assert.equal(rowEditors('modifier').modifier, true)
+  assert.equal(rowEditors('source').source, true)
 })
 
 test('modifier la valeur retenue annule la validation', () => {

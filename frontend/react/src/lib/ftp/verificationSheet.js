@@ -231,6 +231,15 @@ export function reclassify(item, section, groupe = '') {
   return { ...item, section, groupe }
 }
 
+export function rowEditors(action) {
+  return {
+    modifier: action === 'modifier',
+    reclasser: action === 'reclasser',
+    ecarter: action === 'ecarter',
+    source: action === 'source',
+  }
+}
+
 export function discardEntry(item, motif = 'Écarté par l’opérateur') {
   return { ...item, resolution: 'ecarte', motif }
 }
@@ -284,13 +293,13 @@ export function addSeriesPoint(series, fields) {
   return { ...series, points: [...(series?.points || []), point] }
 }
 
-export function removeSeriesPoint(series, cle) {
+export function removeSeriesPoint(series, cle, motif = 'Point retiré') {
   return {
     ...series,
     points: (series?.points || []).flatMap((point) => {
       if (point.cle !== cle) return [point]
       if (point.origine_saisie === 'manuelle') return []
-      return [discardEntry(point, 'Point retiré')]
+      return [discardEntry(point, motif || 'Point retiré')]
     }),
   }
 }
