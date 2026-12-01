@@ -13,6 +13,12 @@
 
 $ErrorActionPreference = 'Stop'
 
+if ($Port -eq 8010 -and $env:RALAB_OFFICIAL_SERVE -ne '1') {
+    Write-Host "Le port 8010 appartient au terminal « RaLab5 Beta Officiel »."
+    Write-Host "Démarrage officiel : scripts\ralab5_officiel.ps1 -Action Start"
+    Write-Host "Un lancement dans ce terminal s'arrête avec le terminal."
+}
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $frontendDir = Join-Path $repoRoot 'frontend\react'
 $backendDir = Join-Path $repoRoot 'backend\current_fastapi'

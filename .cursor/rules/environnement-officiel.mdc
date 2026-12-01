@@ -1,0 +1,26 @@
+---
+description: Procédure unique du serveur RaLab5 Beta partagé sur le poste Windows
+alwaysApply: true
+---
+
+# Environnement officiel RaLab5 Beta
+
+Sur le poste Windows, un seul serveur partagé écoute sur le port 8010, en mode proxy. Le site public est `https://ralab5-test.ralaboratory.com`. Le tunnel Cloudflare existant ne se modifie pas.
+
+Le terminal officiel s'appelle « RaLab5 Beta Officiel ». Il est détaché des tâches et des terminaux Cursor. La fin d'une tâche d'agent ne doit jamais l'arrêter. Consulter les logs dans cette fenêtre.
+
+Depuis la racine du dépôt :
+
+- État : `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ralab5_officiel.ps1 -Action Status`
+- Démarrer : `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ralab5_officiel.ps1 -Action Start`
+- Arrêter : `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ralab5_officiel.ps1 -Action Stop`
+- Redémarrer : `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ralab5_officiel.ps1 -Action Restart`
+- Build : `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ralab5_officiel.ps1 -Action Build`
+
+`scripts\start_ralab5_cloudflare.ps1` délègue à ce démarrage et rend la main. Start ne recompile pas. Build est une action séparée : elle ne part pas si le dist est à jour, et un échec conserve le dernier dist servi.
+
+Ne pas lancer `uvicorn`, `npm run build` ni `start_ralab5_test.ps1` dans un terminal de tâche pour le port 8010. Ne pas ouvrir un second serveur sur ce port. Si le proxy officiel répond déjà, le laisser.
+
+Le verrou `Local\RaLab5BetaEnv` couvre le build, le remplacement de dist, l'arrêt et le redémarrage. Si une opération officielle est en cours, ne pas l'interrompre.
+
+Les tests utilisent une base `ralab5_beta_tmp_*` et un autre port. Ils ne touchent pas `ralab5_beta` ni 8010. Les commandes du port 8000 dans AGENTS.md visent la VM Linux, pas ce serveur.

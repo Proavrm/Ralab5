@@ -40,6 +40,9 @@ coverage/
 .env.postgres
 scripts/cloudflared_beta.yml
 frontend/react/dist/
+frontend/react/dist.next/
+frontend/react/dist.prev/
+scripts/.runtime/
 
 # OS
 .DS_Store

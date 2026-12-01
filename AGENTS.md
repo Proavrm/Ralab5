@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## Poste Windows partagé
+
+Les commandes de port 8000 de la section Linux ci-dessous ne concernent que la VM cloud isolée. Sur le dépôt Windows, le serveur de test partagé est unique : port 8010, mode proxy, terminal « RaLab5 Beta Officiel ». Le piloter avec `scripts/ralab5_officiel.ps1`. La règle `.cursor/rules/environnement-officiel.mdc` s'applique à tous les agents. Ne pas lancer Uvicorn dans un terminal de tâche Cursor.
+
 ## Cursor Cloud specific instructions
 
 **RaLab5-Beta requer PostgreSQL. SQLite não é suportado.**
