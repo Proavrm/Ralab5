@@ -118,7 +118,29 @@ def test_resume_keeps_a_proposal_until_explicit_publication(database_url, root):
             (published["version_id"],),
         ).fetchone()
         after_lc2 = connection.execute("SELECT count(*) FROM core.laboratoires WHERE lower(code) = 'lc2'").fetchone()[0]
+        from app.services.ftp_document_depot import list_documents
+        from app.services.ftp_verification import prepare_next_version, product_sheet
+        sheet = product_sheet(connection, published["produit_id"])
+        assert sheet["version"]["numero"] == 1
+        assert sheet["version"]["statut"] == "publiee"
+        assert any(item["libelle"] == "Pénétrabilité" and float(item["valeur"]) == 42 for item in sheet["resultats"])
+        with pytest.raises(FtpDocumentError, match="déjà publiée"):
+            publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+        listed = next(item for item in list_documents(connection) if item["revision"]["id"] == revision_id)
+        assert listed["statut"] == "traitee"
+        assert listed["statut_extraction"] == "interpretee"
+        prepared = prepare_next_version(connection, published["produit_id"], "marco@nge.fr")
+        kept = connection.execute(
+            "SELECT version.statut, resultat.valeur_numerique FROM referentiel.version_technique version JOIN referentiel.resultat resultat ON resultat.version_id = version.id WHERE version.id = %s",
+            (published["version_id"],),
+        ).fetchone()
+        again = product_sheet(connection, published["produit_id"])
     assert published["publie"] is True
+    assert prepared["numero"] == 2
+    assert prepared["statut"] == "brouillon"
+    assert kept[0] == "publiee"
+    assert float(kept[1]) == 42
+    assert again["version"]["numero"] == 1
     assert product[0] == "BB 06 HYDROVIA"
     assert product[1] is True
     assert version[0] == "publiee"

@@ -1328,6 +1328,8 @@ export const ftpDocumentApi = {
     return res.blob()
   },
   products: () => api.get('/referentiel-ftp/produits'),
+  product: (id) => api.get(`/referentiel-ftp/produits/${id}`),
+  prepareVersion: (id) => api.post(`/referentiel-ftp/produits/${id}/versions`, {}),
   organisations: () => api.get('/referentiel-ftp/organisations'),
   addFamily: (body) => api.post('/referentiel-ftp/familles', body),
   addCategory: (body) => api.post('/referentiel-ftp/categories', body),

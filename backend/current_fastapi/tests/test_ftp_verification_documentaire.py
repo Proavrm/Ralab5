@@ -27,6 +27,46 @@ def _ready_sheet(results, series=()):
     }
 
 
+def test_une_composition_documentaire_reste_lisible_sans_devenir_parametre():
+    from app.services.ftp_verification import documentary_series
+    series = documentary_series({
+        "series": [{
+            "original": {"famille_serie": "composition", "libelle": "Constituants"},
+            "points": [
+                {"resolution": "documentaire", "original": {"libelle": "0/2c Rhyolite", "valeur": 17.1, "unite_originale": "% int", "presence": "connue"}},
+                {"resolution": "attente", "original": {"libelle": "Absent", "presence": "absente"}},
+            ],
+        }]
+    })
+    assert series == [{
+        "famille_serie": "composition",
+        "libelle": "Constituants",
+        "points": [{
+            "id": "documentaire-composition-0",
+            "libelle": "0/2c Rhyolite",
+            "presence": "connue",
+            "valeur": 17.1,
+            "unite": "% int",
+            "coordonnees": {},
+        }],
+    }]
+
+
+def test_un_document_a_plusieurs_produits_reste_ouvert_tant_qu_une_decision_manque():
+    from app.services.ftp_verification import treatment_complete
+    assert treatment_complete([{"designation": "Hydrovia"}], 1) is True
+    assert treatment_complete([{"designation": "Hydrovia"}, {"designation": "Autre"}], 1) is False
+    assert treatment_complete([
+        {"designation": "Hydrovia"},
+        {"designation": "Autre", "action": "ecarter"},
+    ], 1) is False
+    assert treatment_complete([
+        {"designation": "Hydrovia", "action": "creer"},
+        {"designation": "Autre", "action": "ecarter"},
+    ], 1) is True
+    assert treatment_complete([{"designation": "Hydrovia"}], 0) is False
+
+
 def test_un_reclassement_documentaire_ne_bloque_plus_la_publication():
     item = {
         "cle": "resultats[36]",

@@ -284,6 +284,33 @@ def get_products(current=Depends(get_current_user)):
         connection.close()
 
 
+@router.get("/produits/{product_id}")
+def get_product(product_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import product_sheet
+        return product_sheet(connection, product_id)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=404, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/produits/{product_id}/versions")
+def post_product_version(product_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "update")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import prepare_next_version
+        return prepare_next_version(connection, product_id, str(current.get("sub") or ""))
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
 @router.get("/organisations")
 def get_organisations(current=Depends(get_current_user)):
     ensure_ftp(authorizations_for_user(current), "view")

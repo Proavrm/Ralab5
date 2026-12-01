@@ -285,7 +285,9 @@ def _snapshot(connection, revision_id: int) -> dict:
         """,
         (revision_id, row[0]),
     ).fetchall()
-    statut = row[17] or "recue"
+    extraction_statut = row[17] or "recue"
+    from app.services.ftp_verification import treatment_statut
+    statut = treatment_statut(connection, int(row[6]), extraction_statut)
     if row[5] is not None:
         family = connection.execute(
             "SELECT code, libelle FROM referentiel.famille WHERE id = %s",
@@ -321,7 +323,8 @@ def _snapshot(connection, revision_id: int) -> dict:
             "date_emission": row[15].isoformat() if row[15] is not None else "",
         },
         "statut": statut,
-        "reprise": statut == "recue",
+        "statut_extraction": extraction_statut,
+        "reprise": extraction_statut == "recue",
         "revisions": [
             {
                 "id": int(item[0]),

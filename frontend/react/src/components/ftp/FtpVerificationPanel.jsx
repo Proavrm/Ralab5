@@ -90,7 +90,7 @@ const SECTIONS = [
   ['fatigue', 'Résistance à la fatigue'],
 ]
 
-export default function FtpVerificationPanel({ dossier, families = [], parameters = [] }) {
+export default function FtpVerificationPanel({ dossier, families = [], parameters = [], onOpenProduct, onReturn }) {
   const access = useFtpAccess()
   const { user } = useAuth()
   const author = user?.email || ''
@@ -110,6 +110,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [enlarged, setEnlarged] = useState(false)
   const [productQuery, setProductQuery] = useState('')
   const [products, setProducts] = useState([])
+  const [publishedProduct, setPublishedProduct] = useState(null)
   const [catalogue, setCatalogue] = useState(parameters)
   const manual = contenu?.origine === 'manuelle' || Number(dossier?.revision?.taille_octets || 0) === 0
 
@@ -143,6 +144,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       setState(loaded)
       setContenu(loaded.contenu)
       setExtractionId(loaded.extraction?.extraction_id || null)
+      setPublishedProduct(loaded.publie ? loaded.produit_id : null)
       setError('')
     }).catch((reason) => {
       if (!cancelled) setError(reason?.message || 'La vérification est indisponible.')
@@ -280,7 +282,9 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       })
       setState(saved)
       setContenu(saved.contenu)
-      await ftpDocumentApi.publishVerification(revisionId, saved.extraction.extraction_id)
+      const published = await ftpDocumentApi.publishVerification(revisionId, saved.extraction.extraction_id)
+      setPublishedProduct(published.produit_id)
+      setState((current) => ({ ...(current || saved), publie: true, produit_id: published.produit_id }))
       setMessage('La fiche a été publiée.')
     } catch (reason) {
       setError(reason?.message || 'La publication a été refusée.')
@@ -305,7 +309,14 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           <Button size="sm" onClick={() => setShowPending((value) => !value)}>
             Afficher les informations restant à vérifier ({pending.length})
           </Button>
-          <Button size="sm" variant="primary" disabled={!access.canValidate || busy || !state?.brouillon} onClick={publish}>Publier la fiche</Button>
+          {publishedProduct ? (
+            <>
+              <Button size="sm" variant="primary" onClick={() => onOpenProduct?.(publishedProduct)}>Consulter la fiche publiée</Button>
+              <Button size="sm" onClick={() => onReturn?.()}>Retour au référentiel</Button>
+            </>
+          ) : (
+            <Button size="sm" variant="primary" disabled={!access.canValidate || busy || !state?.brouillon} onClick={publish}>Publier la fiche</Button>
+          )}
           <Button size="sm" onClick={() => setShowAbsent((value) => !value)}>
             {showAbsent ? 'Masquer les valeurs absentes' : 'Afficher les valeurs absentes'}
           </Button>

@@ -9,6 +9,7 @@ import hashlib
 import json
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from app.services.ftp_catalogue_store import add_parameter, add_synonym, proposals_for
 from app.services.ftp_document_depot import FtpDocumentError
@@ -146,7 +147,8 @@ def open_verification(connection, revision_id: int, extraction_id: int | None = 
             "enregistre_le": draft[1].isoformat() if draft[1] is not None else "",
         },
         "contenu": contenu,
-        "publie": False,
+        "publie": _published_product(connection, int(revision_id)) is not None,
+        "produit_id": _published_product(connection, int(revision_id)),
     }
 
 
@@ -585,6 +587,10 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
     opened = open_verification(connection, revision_id, extraction_id)
     if opened["brouillon"] is None:
         raise FtpDocumentError("Aucun brouillon de vérification.")
+    if opened.get("publie"):
+        raise FtpDocumentError(
+            "Cette vérification est déjà publiée. Consultez la fiche publiée, ou préparez une nouvelle version technique."
+        )
     contenu = opened["contenu"]
     problems = publication_problems(contenu)
     if problems:
@@ -806,6 +812,485 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
     return {"produit_id": product_id, "version_id": version_id, "publie": True}
 
 
+def _published_product(connection, revision_id: int) -> int | None:
+    found = _one(
+        connection,
+        """
+        SELECT version.produit_id
+        FROM referentiel.revision_version lien
+        JOIN referentiel.version_technique version ON version.id = lien.version_id
+        WHERE lien.revision_id = %s AND version.statut = 'publiee'
+        ORDER BY version.numero DESC
+        LIMIT 1
+        """,
+        (int(revision_id),),
+    )
+    return None if found is None else int(found)
+
+
+def _revision_products(connection, revision_id: int) -> list:
+    row = _execute(
+        connection,
+        """
+        SELECT contenu
+        FROM referentiel.verification_brouillon
+        WHERE revision_id = %s
+        ORDER BY enregistre_le DESC
+        LIMIT 1
+        """,
+        (int(revision_id),),
+    ).fetchone()
+    contenu = row[0] if row else None
+    if isinstance(contenu, str):
+        contenu = json.loads(contenu)
+    if isinstance(contenu, dict) and contenu.get("produits"):
+        return list(contenu.get("produits") or [])
+    interpreted = _execute(
+        connection,
+        """
+        SELECT interpretation
+        FROM referentiel.extraction
+        WHERE revision_id = %s AND statut = 'interpretee'
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (int(revision_id),),
+    ).fetchone()
+    data = interpreted[0] if interpreted else None
+    if isinstance(data, str):
+        data = json.loads(data)
+    if isinstance(data, dict):
+        return list(data.get("produits") or [])
+    return []
+
+
+def treatment_complete(products: list, published_count: int) -> bool:
+    """Une révision à plusieurs produits reste ouverte tant qu'une décision manque."""
+    if published_count < 1:
+        return False
+    items = list(products or [])
+    if len(items) <= 1:
+        return True
+    decided = {"creer", "rattacher", "ecarter", "publie"}
+    needing_publication = 0
+    for product in items:
+        action = str((product or {}).get("action") or (product or {}).get("decision") or "")
+        if action not in decided:
+            return False
+        if action in {"creer", "rattacher", "publie"}:
+            needing_publication += 1
+    return published_count >= needing_publication
+
+
+def treatment_statut(connection, revision_id: int, extraction_statut: str) -> str:
+    if extraction_statut == "ecartee":
+        return "ecartee"
+    if extraction_statut != "interpretee":
+        return extraction_statut or "recue"
+    published = int(_one(
+        connection,
+        """
+        SELECT COUNT(*)
+        FROM referentiel.revision_version lien
+        JOIN referentiel.version_technique version ON version.id = lien.version_id
+        WHERE lien.revision_id = %s AND version.statut = 'publiee'
+        """,
+        (int(revision_id),),
+    ) or 0)
+    if treatment_complete(_revision_products(connection, revision_id), published):
+        return "traitee"
+    return "interpretee"
+
+
+def _plain(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    return value
+
+
+def _draft_context(connection, revision_id: int) -> dict:
+    row = _execute(
+        connection,
+        """
+        SELECT contenu
+        FROM referentiel.verification_brouillon
+        WHERE revision_id = %s
+        ORDER BY enregistre_le DESC
+        LIMIT 1
+        """,
+        (int(revision_id),),
+    ).fetchone()
+    contenu = row[0] if row else {}
+    if isinstance(contenu, str):
+        contenu = json.loads(contenu)
+    return contenu if isinstance(contenu, dict) else {}
+
+
+def documentary_series(draft: dict) -> list:
+    """Relit les points documentaires conservés dans le brouillon, sans les transformer en paramètres."""
+    found = []
+    for item in (draft or {}).get("series") or []:
+        original = item.get("original") or {}
+        points = []
+        for index, point in enumerate(item.get("points") or []):
+            if point.get("resolution") != "documentaire":
+                continue
+            value = _merged(point)
+            points.append({
+                "id": f"documentaire-{original.get('famille_serie') or 'serie'}-{index}",
+                "libelle": value.get("libelle") or "",
+                "presence": value.get("presence") or "connue",
+                "valeur": value.get("valeur"),
+                "unite": value.get("unite_originale") or value.get("unite") or "",
+                "coordonnees": value.get("coordonnees") or {},
+            })
+        if points:
+            found.append({
+                "famille_serie": original.get("famille_serie") or "autre",
+                "libelle": original.get("libelle") or "",
+                "points": points,
+            })
+    return found
+
+
+def product_sheet(connection, product_id: int) -> dict:
+    row = _execute(
+        connection,
+        """
+        SELECT p.id, p.nom, p.statut, p.origine_recyclee, f.code, f.libelle, c.code, c.libelle,
+               v.id, v.numero, v.statut
+        FROM referentiel.produit p
+        JOIN referentiel.categorie c ON c.id = p.categorie_id
+        JOIN referentiel.famille f ON f.id = c.famille_id
+        JOIN LATERAL (
+            SELECT id, numero, statut
+            FROM referentiel.version_technique
+            WHERE produit_id = p.id AND statut = 'publiee'
+            ORDER BY numero DESC
+            LIMIT 1
+        ) v ON true
+        WHERE p.id = %s
+        """,
+        (int(product_id),),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Fiche publiée introuvable.")
+    version_id = int(row[8])
+    revision_id = _one(
+        connection,
+        "SELECT revision_id FROM referentiel.revision_version WHERE version_id = %s ORDER BY revision_id DESC LIMIT 1",
+        (version_id,),
+    )
+    draft = _draft_context(connection, int(revision_id)) if revision_id else {}
+    identification = draft.get("identification") or {}
+    fabricants = [item[0] for item in _execute(
+        connection,
+        """
+        SELECT o.nom FROM referentiel.produit_organisation lien
+        JOIN referentiel.organisation o ON o.id = lien.organisation_id
+        WHERE lien.produit_id = %s AND lien.role = 'fabricant'
+        ORDER BY o.nom
+        """,
+        (int(product_id),),
+    ).fetchall()]
+    fournisseurs = [item[0] for item in _execute(
+        connection,
+        """
+        SELECT o.nom FROM referentiel.produit_organisation lien
+        JOIN referentiel.organisation o ON o.id = lien.organisation_id
+        WHERE lien.produit_id = %s AND lien.role = 'fournisseur'
+        ORDER BY o.nom
+        """,
+        (int(product_id),),
+    ).fetchall()]
+    sites = [item[0] for item in _execute(
+        connection,
+        """
+        SELECT s.nom FROM referentiel.produit_site lien
+        JOIN referentiel.site s ON s.id = lien.site_id
+        WHERE lien.produit_id = %s
+        ORDER BY s.nom
+        """,
+        (int(product_id),),
+    ).fetchall()]
+    for actor in draft.get("acteurs") or []:
+        if actor.get("action") in {"attente", "ecarter"} or not str(actor.get("nom") or "").strip():
+            continue
+        name = str(actor["nom"]).strip()
+        if actor.get("role") == "fabricant" and name not in fabricants:
+            fabricants.append(name)
+        elif actor.get("role") == "fournisseur" and name not in fournisseurs:
+            fournisseurs.append(name)
+        elif actor.get("role") == "site" and name not in sites:
+            sites.append(name)
+    formulations = [
+        {"id": int(item[0]), "nom": item[1]}
+        for item in _execute(
+            connection,
+            "SELECT id, nom FROM referentiel.formulation WHERE produit_id = %s ORDER BY nom",
+            (int(product_id),),
+        ).fetchall()
+    ]
+    if not formulations:
+        formulations = [
+            {"id": index + 1, "nom": item.get("designation") or item.get("nom") or "Formulation"}
+            for index, item in enumerate(draft.get("formulations") or [])
+            if item.get("designation") or item.get("nom")
+        ]
+    results = []
+    for item in _execute(
+        connection,
+        """
+        SELECT r.id, r.parametre_libelle_fige, r.nature_valeur, r.presence, r.statut,
+               r.valeur_numerique, r.valeur_texte, r.unite_symbole_fige, r.methode_figee, r.norme_figee,
+               r.operateur
+        FROM referentiel.resultat r
+        WHERE r.version_id = %s AND r.serie_id IS NULL
+        ORDER BY r.id
+        """,
+        (version_id,),
+    ).fetchall():
+        conditions = [
+            {"libelle": condition[0], "valeur": condition[1]}
+            for condition in _execute(
+                connection,
+                """
+                SELECT libelle_fige, valeur_texte
+                FROM referentiel.resultat_condition
+                WHERE resultat_id = %s
+                ORDER BY id
+                """,
+                (int(item[0]),),
+            ).fetchall()
+        ]
+        results.append({
+            "id": int(item[0]),
+            "libelle": item[1],
+            "nature": item[2],
+            "presence": item[3],
+            "statut": item[4],
+            "valeur": _plain(item[5]) if item[5] is not None else item[6],
+            "unite": item[7],
+            "methode": item[8],
+            "norme": item[9],
+            "operateur": item[10],
+            "conditions": conditions,
+        })
+    series = []
+    for item in _execute(
+        connection,
+        """
+        SELECT id, famille_serie, libelle, methode_figee, norme_figee
+        FROM referentiel.serie
+        WHERE version_id = %s
+        ORDER BY id
+        """,
+        (version_id,),
+    ).fetchall():
+        axes = [
+            {"nom": axis[0], "unite": axis[1]}
+            for axis in _execute(
+                connection,
+                "SELECT nom, unite_symbole_fige FROM referentiel.serie_axe WHERE serie_id = %s ORDER BY ordre",
+                (int(item[0]),),
+            ).fetchall()
+        ]
+        points = []
+        for point in _execute(
+            connection,
+            """
+            SELECT id, parametre_libelle_fige, presence, valeur_numerique, valeur_texte, unite_symbole_fige
+            FROM referentiel.resultat
+            WHERE serie_id = %s
+            ORDER BY id
+            """,
+            (int(item[0]),),
+        ).fetchall():
+            coordinates = {}
+            for coordinate in _execute(
+                connection,
+                """
+                SELECT axe.nom, coord.valeur_numerique, coord.valeur_texte
+                FROM referentiel.resultat_coordonnee coord
+                JOIN referentiel.serie_axe axe ON axe.id = coord.axe_id
+                WHERE coord.resultat_id = %s
+                ORDER BY axe.ordre
+                """,
+                (int(point[0]),),
+            ).fetchall():
+                coordinates[coordinate[0]] = _plain(coordinate[1]) if coordinate[1] is not None else coordinate[2]
+            points.append({
+                "id": int(point[0]),
+                "libelle": point[1],
+                "presence": point[2],
+                "valeur": _plain(point[3]) if point[3] is not None else point[4],
+                "unite": point[5],
+                "coordonnees": coordinates,
+            })
+        series.append({
+            "id": int(item[0]),
+            "famille_serie": item[1],
+            "libelle": item[2],
+            "methode": item[3],
+            "norme": item[4],
+            "axes": axes,
+            "points": points,
+        })
+    for extra in documentary_series(draft):
+        current = next(
+            (
+                item for item in series
+                if item["famille_serie"] == extra["famille_serie"] and item["libelle"] == extra["libelle"] and not item["points"]
+            ),
+            None,
+        )
+        if current is not None:
+            current["points"] = extra["points"]
+        else:
+            series.append({
+                "id": extra["libelle"] or extra["famille_serie"],
+                "famille_serie": extra["famille_serie"],
+                "libelle": extra["libelle"],
+                "methode": "",
+                "norme": "",
+                "axes": [],
+                "points": extra["points"],
+            })
+    documents = []
+    if revision_id:
+        document = _execute(
+            connection,
+            """
+            SELECT r.id, r.nom_original, r.numero, d.titre
+            FROM referentiel.revision_documentaire r
+            JOIN referentiel.document d ON d.id = r.document_id
+            WHERE r.id = %s
+            """,
+            (int(revision_id),),
+        ).fetchone()
+        if document:
+            documents.append({
+                "id": int(document[0]),
+                "nom_original": document[1],
+                "numero": int(document[2]),
+                "titre": document[3],
+            })
+    versions = [
+        {
+            "id": int(item[0]),
+            "numero": int(item[1]),
+            "statut": item[2],
+            "date_publication": item[3].isoformat() if item[3] is not None else "",
+        }
+        for item in _execute(
+            connection,
+            """
+            SELECT id, numero, statut, date_publication
+            FROM referentiel.version_technique
+            WHERE produit_id = %s
+            ORDER BY numero
+            """,
+            (int(product_id),),
+        ).fetchall()
+    ]
+    historique = []
+    if revision_id:
+        historique = [
+            {
+                "type": item[0],
+                "auteur": item[1],
+                "survenu_le": item[2].isoformat() if item[2] is not None else "",
+                "detail": item[3],
+            }
+            for item in _execute(
+                connection,
+                """
+                SELECT type_evenement, auteur, survenu_le, detail
+                FROM referentiel.evenement
+                WHERE revision_id = %s OR version_id = %s
+                ORDER BY survenu_le, id
+                """,
+                (int(revision_id), version_id),
+            ).fetchall()
+        ]
+    return {
+        "id": int(row[0]),
+        "nom": row[1],
+        "statut": row[2],
+        "origine_recyclee": bool(row[3]),
+        "famille_code": row[4],
+        "famille_libelle": row[5],
+        "categorie_code": row[6],
+        "categorie_libelle": row[7],
+        "reference": identification.get("reference") or "",
+        "domaine": " ; ".join(str(item) for item in (draft.get("domaines_emploi") or []) if str(item).strip()),
+        "version": {"id": version_id, "numero": int(row[9]), "statut": row[10]},
+        "fabricants": fabricants,
+        "fournisseurs": fournisseurs,
+        "sites": sites,
+        "emetteurs": [
+            str(actor.get("nom")).strip()
+            for actor in (draft.get("acteurs") or [])
+            if actor.get("role") == "emetteur" and actor.get("action") not in {"attente", "ecarter"} and str(actor.get("nom") or "").strip()
+        ],
+        "formulations": formulations,
+        "resultats": results,
+        "series": series,
+        "documents": documents,
+        "versions": versions,
+        "historique": historique,
+    }
+
+
+def prepare_next_version(connection, product_id: int, auteur: str) -> dict:
+    author = str(auteur or "").strip()
+    if not author:
+        raise FtpDocumentError("Auteur de la nouvelle version absent.")
+    current = _execute(
+        connection,
+        """
+        SELECT id, numero
+        FROM referentiel.version_technique
+        WHERE produit_id = %s AND statut = 'publiee'
+        ORDER BY numero DESC
+        LIMIT 1
+        """,
+        (int(product_id),),
+    ).fetchone()
+    if current is None:
+        raise FtpDocumentError("Aucune version publiée à conserver.")
+    revision_id = _one(
+        connection,
+        "SELECT revision_id FROM referentiel.revision_version WHERE version_id = %s ORDER BY revision_id DESC LIMIT 1",
+        (int(current[0]),),
+    )
+    numero = int(_one(
+        connection,
+        "SELECT COALESCE(MAX(numero), 0) + 1 FROM referentiel.version_technique WHERE produit_id = %s",
+        (int(product_id),),
+    ))
+    version_id = int(_execute(
+        connection,
+        """
+        INSERT INTO referentiel.version_technique
+            (produit_id, numero, statut, precedente_id, motif_revision)
+        VALUES (%s, %s, 'brouillon', %s, %s)
+        RETURNING id
+        """,
+        (int(product_id), numero, int(current[0]), "Correction ultérieure, sans modification de la version publiée."),
+    ).fetchone()[0])
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.evenement (version_id, revision_id, type_evenement, auteur, detail)
+        VALUES (%s, %s, 'nouvelle_version', %s, %s)
+        """,
+        (version_id, revision_id, author, f"Version technique {numero} préparée sans modifier la version publiée."),
+    )
+    connection.commit()
+    return {"produit_id": int(product_id), "version_id": version_id, "numero": numero, "statut": "brouillon"}
+
+
 def list_products(connection) -> list[dict]:
     rows = _execute(
         connection,
@@ -815,10 +1300,10 @@ def list_products(connection) -> list[dict]:
         FROM referentiel.produit p
         JOIN referentiel.categorie c ON c.id = p.categorie_id
         JOIN referentiel.famille f ON f.id = c.famille_id
-        LEFT JOIN LATERAL (
+        JOIN LATERAL (
             SELECT numero, statut
             FROM referentiel.version_technique
-            WHERE produit_id = p.id
+            WHERE produit_id = p.id AND statut = 'publiee'
             ORDER BY numero DESC
             LIMIT 1
         ) v ON true

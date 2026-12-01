@@ -28,6 +28,8 @@ const ORIGIN_LABELS = {
 const STATUS_LABELS = {
   recue: 'Reçu',
   interpretee: 'Interprété',
+  traitee: 'Traité',
+  ecartee: 'Écarté',
 }
 
 function formatWhen(value) {
@@ -117,6 +119,7 @@ export default function FtpReferentielPage() {
   }), [parameterFamily, parameterQuery, parameterState, parameters])
 
   const pendingDocuments = useMemo(() => documents.filter((item) => {
+    if (item.statut === 'traitee' || item.statut === 'ecartee') return false
     if (docOrigin && item.document?.origine !== docOrigin) return false
     if (docFamily && item.document?.famille_code !== docFamily) return false
     if (docStatus && item.statut !== docStatus) return false
@@ -187,7 +190,15 @@ export default function FtpReferentielPage() {
         ) : null}
         {dossier ? (
           verifying
-            ? <FtpVerificationPanel dossier={dossier} families={families} parameters={parameters} />
+            ? (
+              <FtpVerificationPanel
+                dossier={dossier}
+                families={families}
+                parameters={parameters}
+                onOpenProduct={(productId) => navigate(`/ftp/produits/${productId}`)}
+                onReturn={() => { setDossier(null); setView('produits'); setRefreshKey((value) => value + 1) }}
+              />
+            )
             : <FtpAnalysePanel dossier={dossier} families={families} />
         ) : (
           <>
@@ -223,6 +234,7 @@ export default function FtpReferentielPage() {
                       versionLabel: item.version ? `${item.version} · ${item.version_statut || ''}` : '—',
                     }))}
                     emptyText="Aucun produit publié dans PostgreSQL."
+                    onRowClick={(row) => navigate(`/ftp/produits/${row.id}`)}
                     columns={[
                       { key: 'nom', label: 'Désignation' },
                       { key: 'famille_libelle', label: 'Famille' },
@@ -265,7 +277,7 @@ export default function FtpReferentielPage() {
                   </Select>
                   <Select value={docStatus} onChange={(event) => setDocStatus(event.target.value)} aria-label="Statut de traitement">
                     <option value="">Statut de traitement</option>
-                    {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    {Object.entries(STATUS_LABELS).filter(([value]) => value === 'recue' || value === 'interpretee').map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </Select>
                 </div>
                 <div className="overflow-hidden rounded border border-border bg-surface">
