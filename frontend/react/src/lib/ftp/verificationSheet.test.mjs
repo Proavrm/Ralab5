@@ -4,6 +4,7 @@ import {
   addConstituent,
   addManualResult,
   addSeriesPoint,
+  cancelReclassify,
   discardEntry,
   granulometryLayout,
   blocksVerification,
@@ -13,6 +14,7 @@ import {
   performanceGroup,
   reclassify,
   removeSeriesPoint,
+  restoreEntry,
   rowEditors,
   retainValue,
   sourceReport,
@@ -166,6 +168,43 @@ test('reclasser une information en identification retire le blocage sans modifie
   const restored = reclassify(moved, 'melange')
   assert.equal(restored.resolution, 'attente')
   assert.equal(blocksVerification(restored), true)
+})
+
+test('une information d’applicabilité reste dans l’essai d’origine et peut être restaurée', () => {
+  const item = {
+    resolution: 'attente',
+    original: { libelle: 'Spécif. Norme', methode: "Résistance à l'orniérage", norme: 'NF EN 12697-22', presence: 'connue', nature: 'information', valeur_texte: 'Sans objet' },
+  }
+  const moved = reclassify(item, 'applicabilite')
+  assert.equal(item.resolution, 'attente')
+  assert.equal(moved.section, 'applicabilite')
+  assert.equal(moved.groupe, 'ornierage')
+  assert.equal(moved.resolution, 'documentaire')
+  assert.equal(blocksVerification(moved), false)
+  const sheet = groupSheet({ resultats: [moved], series: [] })
+  const orni = sheet.performances.find((group) => group.id === 'ornierage')
+  assert.equal(orni.applicability.length, 1)
+  assert.equal(orni.rows.length, 0)
+  const condition = reclassify(item, 'condition')
+  assert.equal(groupSheet({ resultats: [condition], series: [] }).performances.find((group) => group.id === 'ornierage').conditions.length, 1)
+  const cancelled = cancelReclassify(moved)
+  assert.equal(cancelled.section, '')
+  assert.equal(cancelled.resolution, 'attente')
+  assert.equal(groupSheet({ resultats: [cancelled], series: [] }).performances.find((group) => group.id === 'ornierage').rows.length, 1)
+  const legacy = cancelReclassify({ ...item, section: 'documentaire', resolution: 'documentaire' })
+  assert.equal(legacy.section, '')
+  assert.equal(legacy.resolution, 'attente')
+  const validated = { resolution: 'associe', parametre_code: 'itsr', original: { libelle: 'ITSR', presence: 'connue', nature: 'mesure' } }
+  const shifted = reclassify(validated, 'itsr')
+  const undone = cancelReclassify(shifted)
+  assert.equal(undone.resolution, 'associe')
+  assert.equal(undone.parametre_code, 'itsr')
+  const discarded = discardEntry(shifted, 'Hors sujet')
+  assert.equal(shifted.resolution, 'associe')
+  const restored = restoreEntry(discarded)
+  assert.equal(restored.resolution, 'associe')
+  assert.equal(restored.section, 'itsr')
+  assert.equal(cancelReclassify(discarded).resolution, 'associe')
 })
 
 test('les éditeurs de ligne restent fermés tant qu’une action n’est pas choisie', () => {

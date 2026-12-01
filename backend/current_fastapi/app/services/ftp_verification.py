@@ -273,7 +273,7 @@ def create_manual_sheet(connection, auteur: str, designation: str) -> dict:
 
 
 def _outside_catalogue(item: dict) -> bool:
-    return str(item.get("section") or "") in {"documentaire", "condition"}
+    return str(item.get("section") or "") in {"documentaire", "condition", "applicabilite"}
 
 
 def _item_label(item: dict, fallback: str = "Information") -> str:
@@ -311,7 +311,7 @@ def _require_ready(item: dict, label: str) -> None:
         return
     if resolution == "attente":
         raise FtpDocumentError(
-            f"« {label} » est encore en attente. Associez un paramètre du catalogue, reclassez cette information, ou écartez-la."
+            f"« {label} » est encore en attente. Associez un paramètre du catalogue, classez-la comme information d'applicabilité de son essai, ou écartez-la."
         )
     if resolution == "ecarte" and not str(item.get("motif") or "").strip():
         raise FtpDocumentError(f"« {label} » est écartée sans motif. Indiquez le motif, ou annulez l'écart.")

@@ -10,6 +10,7 @@ import {
   addManualResult,
   addSeries,
   addSeriesPoint,
+  cancelReclassify,
   discardEntry,
   granulometryLayout,
   groupSheet,
@@ -18,6 +19,7 @@ import {
   pendingLabels,
   reclassify,
   removeSeriesPoint,
+  restoreEntry,
   retainValue,
   rowEditors,
   retainedValue,
@@ -73,6 +75,7 @@ const SECTIONS = [
   ['documentaire', 'Identification'],
   ['melange', 'Caractéristique technique'],
   ['condition', "Condition d'essai"],
+  ['applicabilite', "Information d'applicabilité"],
   ['duriez', 'Duriez'],
   ['itsr', 'ITSR'],
   ['ornierage', "Résistance à l'orniérage"],
@@ -496,10 +499,10 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           <QuickAdd title="Ajouter une exigence" withGroup onSubmit={(fields) => addResult({ ...fields, section: fields.groupe || 'melange', nature: 'exigence' })} />
         </SectionCard>
 
-        {sheet.performances.filter((group) => group.rows.some((item) => visibleRow(item, showAbsent)) || group.conditions.some((item) => visibleRow(item, showAbsent)) || group.series.some((series) => (series.points || []).some((point) => visibleRow(point, showAbsent)))).map((group) => (
+        {sheet.performances.filter((group) => group.rows.some((item) => visibleRow(item, showAbsent)) || group.conditions.some((item) => visibleRow(item, showAbsent)) || (group.applicability || []).some((item) => visibleRow(item, showAbsent)) || group.series.some((series) => (series.points || []).some((point) => visibleRow(point, showAbsent)))).map((group) => (
           <SectionCard key={group.id} title={group.label}>
             <ResultTable
-              rows={[...group.conditions, ...group.rows].filter((item) => visibleRow(item, showAbsent))}
+              rows={[...(group.applicability || []), ...group.conditions, ...group.rows].filter((item) => visibleRow(item, showAbsent))}
               parameters={catalogue}
               rowAction={rowAction}
               canCreate={access.canUpdate}
@@ -507,11 +510,12 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               onChange={updateCle}
               onCreateParameter={createParameter}
               onValidate={(row) => validateKeys([row])}
-              onValidateAll={() => validateKeys([...group.conditions, ...group.rows].filter((item) => visibleRow(item, showAbsent)))}
+              onValidateAll={() => validateKeys([...(group.applicability || []), ...group.conditions, ...group.rows].filter((item) => visibleRow(item, showAbsent)))}
             />
             <QuickAdd title="Ajouter une mesure" onSubmit={(fields) => addResult({ ...fields, section: group.id, nature: 'mesure' })} />
             <QuickAdd title="Ajouter une exigence" onSubmit={(fields) => addResult({ ...fields, section: group.id, nature: 'exigence' })} />
             <QuickAdd title="Ajouter une condition d'essai" onSubmit={(fields) => addResult({ ...fields, section: 'condition', groupe: group.id, nature: 'information' })} />
+            <QuickAdd title="Ajouter une information d'applicabilité" onSubmit={(fields) => addResult({ ...fields, section: 'applicabilite', groupe: group.id, nature: 'information' })} />
             {group.series.map((series) => (
               <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
             ))}
@@ -589,6 +593,8 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, canCrea
                 <tr className="border-b border-border align-middle">
                   <td className="truncate py-1 pr-2">
                     <span>{item.original?.libelle || item.cle}</span>
+                    {item.section === 'applicabilite' ? <span className="mt-0.5 block truncate text-xs text-text-muted">Information d'applicabilité</span> : null}
+                    {item.section === 'condition' ? <span className="mt-0.5 block truncate text-xs text-text-muted">Condition d'essai</span> : null}
                     {!documentary && suggestion.code ? <span className="mt-0.5 block truncate text-xs text-text-muted">{suggestion.libelle}</span> : null}
                   </td>
                   <td className="truncate py-1 pr-2 text-xs">{[nature.natureLabel, nature.operatorLabel].filter(Boolean).join(' ') || '—'}</td>
@@ -598,7 +604,11 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, canCrea
                     <span>{STATUS_LABEL[verificationStatus(item)]}</span>
                     <button type="button" className="ml-2 text-xs text-nge" onClick={() => onValidate(item)}>Valider</button>
                   </td>
-                  <td className="py-1"><RowActions cle={item.cle} active={rowAction[item.cle]} onToggle={onToggleAction} /></td>
+                  <td className="py-1">
+                    <RowActions cle={item.cle} active={rowAction[item.cle]} onToggle={onToggleAction} />
+                    {item.section ? <button type="button" className="text-xs text-nge" onClick={() => onChange(item.cle, (current) => cancelReclassify(current))}>Annuler le reclassement</button> : null}
+                    {item.resolution === 'ecarte' ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onChange(item.cle, (current) => restoreEntry(current))}>Restaurer</button> : null}
+                  </td>
                 </tr>
                 {open ? (
                   <tr className="border-b border-border">
@@ -724,6 +734,7 @@ function SeriesBlock({ series, showAbsent, parameters, rowAction = {}, onToggleA
                   </td>
                   <td className="py-1">
                     <RowActions cle={point.cle} active={rowAction[point.cle]} onToggle={onToggleAction} actions={[['modifier', 'Modifier'], ['ecarter', 'Écarter'], ['source', 'Consulter la source']]} />
+                    {point.resolution === 'ecarte' ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onChange(point.cle, (current) => restoreEntry(current))}>Restaurer</button> : null}
                   </td>
                 </tr>
                 {open ? (

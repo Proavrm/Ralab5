@@ -47,7 +47,19 @@ def test_une_information_en_attente_nomme_le_libelle_et_l_action():
     assert len(problems) == 1
     assert "Spécif. Norme" in problems[0]
     assert "resultats[36]" not in problems[0]
-    assert "reclassez" in problems[0]
+    assert "applicabilité" in problems[0]
+
+
+def test_une_information_d_applicabilite_reste_hors_catalogue():
+    item = {
+        "cle": "resultats[36]",
+        "resolution": "documentaire",
+        "section": "applicabilite",
+        "groupe": "ornierage",
+        "original": {"libelle": "Spécif. Norme", "presence": "connue", "nature": "information", "valeur_texte": "Sans objet"},
+    }
+    assert needs_confirmation(item) is False
+    assert publication_problems(_ready_sheet([item])) == []
 
 
 def test_deux_mesures_du_meme_parametre_sans_contexte_sont_nommees():

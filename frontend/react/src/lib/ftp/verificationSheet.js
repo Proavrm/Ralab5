@@ -122,7 +122,7 @@ export function valueNature(item) {
 }
 
 export function blocksVerification(item) {
-  if (item?.section === 'documentaire' || item?.section === 'condition') return false
+  if (item?.section === 'documentaire' || item?.section === 'condition' || item?.section === 'applicabilite') return false
   const resolution = item?.resolution || 'attente'
   if (resolution !== 'attente') return false
   if (isAbsent(item) && !isRequirement(item)) return false
@@ -153,7 +153,7 @@ export function verificationStatus(item) {
 }
 
 export function validateRow(item, parameters = []) {
-  if (item?.section === 'documentaire' || item?.section === 'condition' || isDocumentary(item?.original?.libelle) || isConditionRow(item)) {
+  if (item?.section === 'documentaire' || item?.section === 'condition' || item?.section === 'applicabilite' || isDocumentary(item?.original?.libelle) || isConditionRow(item)) {
     return { ...item, resolution: 'documentaire' }
   }
   const suggestion = parameterSuggestion(item, parameters)
@@ -188,8 +188,13 @@ export function retainedValue(item) {
 }
 
 function ensureGroup(groups, group) {
-  if (!groups.has(group.id)) groups.set(group.id, { ...group, rows: [], conditions: [], series: [] })
+  if (!groups.has(group.id)) groups.set(group.id, { ...group, rows: [], conditions: [], applicability: [], series: [] })
   return groups.get(group.id)
+}
+
+function originGroup(item) {
+  if (item?.groupe) return item.groupe
+  return performanceGroup(item)?.id || ''
 }
 
 export function manualIdentity(author, source = '') {
@@ -228,15 +233,41 @@ export function addManualResult(contenu, fields) {
   return { ...contenu, resultats: [...(contenu?.resultats || []), entry] }
 }
 
-export function reclassify(item, section, groupe = '') {
-  const next = { ...item, section, groupe }
-  if (section === 'documentaire' || section === 'condition') {
+export function reclassify(item, section, groupe) {
+  const keepsOrigin = section === 'condition' || section === 'applicabilite'
+  const next = {
+    ...item,
+    section,
+    groupe: groupe || (keepsOrigin ? originGroup(item) : ''),
+    section_precedente: item?.section || '',
+    groupe_precedent: item?.groupe || '',
+    resolution_avant_reclassement: item?.resolution || 'attente',
+  }
+  if (section === 'documentaire' || keepsOrigin) {
     return { ...next, resolution: 'documentaire' }
   }
   if ((item?.resolution || '') === 'documentaire') {
     return { ...next, resolution: 'attente' }
   }
   return next
+}
+
+export function cancelReclassify(item) {
+  if (!item) return item
+  if (Object.prototype.hasOwnProperty.call(item, 'section_precedente') || Object.prototype.hasOwnProperty.call(item, 'resolution_avant_reclassement')) {
+    const next = {
+      ...item,
+      section: item.section_precedente || '',
+      groupe: item.groupe_precedent || '',
+      resolution: item.resolution_avant_reclassement || 'attente',
+    }
+    delete next.section_precedente
+    delete next.groupe_precedent
+    delete next.resolution_avant_reclassement
+    return next
+  }
+  const kept = ['associe', 'connu', 'synonyme', 'cree', 'ecarte'].includes(item.resolution) ? item.resolution : 'attente'
+  return { ...item, section: '', groupe: '', resolution: kept }
 }
 
 export function rowEditors(action) {
@@ -249,7 +280,15 @@ export function rowEditors(action) {
 }
 
 export function discardEntry(item, motif = 'Écarté par l’opérateur') {
-  return { ...item, resolution: 'ecarte', motif }
+  if (item?.resolution === 'ecarte') return { ...item, motif }
+  return { ...item, resolution_avant_ecart: item?.resolution || 'attente', resolution: 'ecarte', motif }
+}
+
+export function restoreEntry(item) {
+  const resolution = item?.resolution_avant_ecart && item.resolution_avant_ecart !== 'ecarte' ? item.resolution_avant_ecart : 'attente'
+  const next = { ...item, resolution, motif: '' }
+  delete next.resolution_avant_ecart
+  return next
 }
 
 function axesFor(family) {
@@ -341,7 +380,7 @@ export function addActor(contenu, fields) {
 }
 
 export function groupSheet(contenu) {
-  const groups = new Map(PERFORMANCE_GROUPS.map((group) => [group.id, { ...group, rows: [], conditions: [], series: [] }]))
+  const groups = new Map(PERFORMANCE_GROUPS.map((group) => [group.id, { ...group, rows: [], conditions: [], applicability: [], series: [] }]))
   const documentary = []
   const mixture = []
   for (const item of contenu?.resultats || []) {
@@ -354,10 +393,12 @@ export function groupSheet(contenu) {
       mixture.push(item)
       continue
     }
-    if (section === 'condition') {
+    if (section === 'condition' || section === 'applicabilite') {
       const forced = PERFORMANCE_GROUPS.find((group) => group.id === item.groupe) || performanceGroup(item)
-      const bucket = forced || { id: 'conditions', label: "Conditions d'essai" }
-      ensureGroup(groups, bucket).conditions.push(item)
+      const bucket = forced || { id: 'conditions', label: section === 'applicabilite' ? "Informations d'applicabilité" : "Conditions d'essai" }
+      const target = ensureGroup(groups, bucket)
+      if (section === 'applicabilite') target.applicability.push(item)
+      else target.conditions.push(item)
       continue
     }
     const forcedGroup = PERFORMANCE_GROUPS.find((group) => group.id === section)
@@ -386,7 +427,7 @@ export function groupSheet(contenu) {
       ensureGroup(groups, definition).series.push(series)
     } else autres.push(series)
   }
-  const performances = [...groups.values()].filter((group) => group.rows.length || group.conditions.length || group.series.length)
+  const performances = [...groups.values()].filter((group) => group.rows.length || group.conditions.length || group.applicability.length || group.series.length)
   return { documentary, mixture, constituents, composition, performances, autres }
 }
 
@@ -463,7 +504,7 @@ export function sourceReport(contenu, parameters = []) {
   const absentes = []
   for (const item of contenu?.resultats || []) {
     const label = item.original?.libelle || item.cle
-    if (item.section === 'documentaire' || item.section === 'condition' || isDocumentary(item.original?.libelle)) continue
+    if (item.section === 'documentaire' || item.section === 'condition' || item.section === 'applicabilite' || isDocumentary(item.original?.libelle)) continue
     if ((item.resolution || 'attente') !== 'attente') continue
     if (isAbsent(item) && !isRequirement(item)) {
       absentes.push(label)
