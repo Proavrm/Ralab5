@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import AdaptiveImage from '@/components/implantation/AdaptiveImage'
 import PdfPageView from '@/components/implantation/PdfPageView'
-import { clampCrop, screenToLocal } from '@/lib/implantation/assemblyModel'
+import { clampCrop, effectiveCrop, screenToLocal } from '@/lib/implantation/assemblyModel'
 import { centerTranslation, fitScale, nextZoom, scaleBarLength, zoomAtPoint, zoomPercent } from '@/lib/implantation/graphicView'
 import { angleArc, formatWorkingDistance, measureFigure, screenConstant } from '@/lib/implantation/measureDisplay'
 
@@ -420,9 +420,21 @@ const GraphicViewport = forwardRef(function GraphicViewport({
             </button>
           ))}
           {showAssembly ? layers.map((layer) => {
-            const activeCrop = layer.id === cropLayerId && cropRect ? cropRect : layer.crop
+            const draftCrop = layer.id === cropLayerId && cropRect ? activeCropRect(cropRect, layer) : null
+            const activeCrop = draftCrop || (layer.crop ? effectiveCrop(layer) : null)
             const cropVisible = activeCrop && layer.contentWidth && layer.contentHeight
               && (activeCrop.x > 0 || activeCrop.y > 0 || activeCrop.width < layer.contentWidth || activeCrop.height < layer.contentHeight)
+            const cropping = tool === 'crop' && layer.id === cropLayerId
+            const frame = cropVisible ? activeCrop : null
+            const selectLayer = (event) => {
+              if (event.button === 1 || tool === 'pan') return
+              event.stopPropagation()
+              if (cropping && layer.matrix) {
+                beginCrop(event, layer)
+                return
+              }
+              onLayerPointerDown?.(layer.id, event, layer.matrix ? localPoint(event, layer.matrix) : null)
+            }
             return (
             <div
               key={layer.id}
@@ -433,21 +445,15 @@ const GraphicViewport = forwardRef(function GraphicViewport({
                 transformOrigin: '0 0',
                 opacity: layer.opacity,
                 zIndex: layer.order,
-                outline: presentation ? 'none' : layerFrame(layer, view.scale),
+                outline: frame || presentation ? 'none' : layerFrame(layer, view.scale),
+                pointerEvents: frame && !cropping ? 'none' : undefined,
               }}
-              onPointerDown={(event) => {
-                if (event.button === 1 || tool === 'pan') return
-                event.stopPropagation()
-                if (tool === 'crop' && layer.id === cropLayerId && layer.matrix) {
-                  beginCrop(event, layer)
-                  return
-                }
-                onLayerPointerDown?.(layer.id, event, layer.matrix ? localPoint(event, layer.matrix) : null)
-              }}
+              onPointerDown={frame && !cropping ? undefined : selectLayer}
             >
               <div
                 style={cropVisible ? {
                   clipPath: `inset(${activeCrop.y}px ${layer.contentWidth - activeCrop.x - activeCrop.width}px ${layer.contentHeight - activeCrop.y - activeCrop.height}px ${activeCrop.x}px)`,
+                  pointerEvents: 'none',
                 } : undefined}
               >
                 {layer.sourceUnavailable ? (
@@ -471,13 +477,30 @@ const GraphicViewport = forwardRef(function GraphicViewport({
                   />
                 )}
               </div>
+              {frame ? (
+                <div
+                  data-layer-frame={layer.id}
+                  className="absolute"
+                  style={{
+                    left: frame.x,
+                    top: frame.y,
+                    width: frame.width,
+                    height: frame.height,
+                    outline: presentation ? 'none' : layerFrame(layer, view.scale),
+                    pointerEvents: cropping ? 'none' : 'auto',
+                  }}
+                  onPointerDown={cropping ? undefined : selectLayer}
+                />
+              ) : null}
               {tool === 'crop' && layer.id === cropLayerId && activeCrop ? (
                 <CropFrame rect={activeCrop} viewScale={view.scale} geometryScale={layer.geometryScale || 1} />
               ) : null}
               {showNames && !presentation && layer.shortName ? (
                 <span
-                  className="pointer-events-none absolute left-1 top-1 z-10 whitespace-nowrap rounded px-1.5 py-0.5 text-[12px] font-semibold shadow"
+                  className="pointer-events-none absolute z-10 whitespace-nowrap rounded px-1.5 py-0.5 text-[12px] font-semibold shadow"
                   style={{
+                    left: (frame?.x || 0) + 4,
+                    top: (frame?.y || 0) + 4,
                     transform: `scale(${1 / ((view.scale || 1) * (layer.geometryScale || 1))})`,
                     transformOrigin: '0 0',
                     background: layer.frame === 'reference' ? '#1f8a4c' : layer.frame === 'mobile' ? '#ffcc00' : '#003170',
@@ -758,6 +781,11 @@ function rectFromPoints(start, end) {
     width: Math.abs(end.x - start.x),
     height: Math.abs(end.y - start.y),
   }
+}
+
+function activeCropRect(crop, layer) {
+  if (!layer.contentWidth || !layer.contentHeight) return crop
+  return clampCrop(crop, layer.contentWidth, layer.contentHeight)
 }
 
 function resizeRect(rect, handle, point) {

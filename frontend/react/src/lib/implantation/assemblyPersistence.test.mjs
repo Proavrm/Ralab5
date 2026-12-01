@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { addCalageMark, applyCalagePreview, calculateCalage, cancelCalagePreview, configureCalage } from './assemblyCalage.js'
-import { addCalage, addLayer, createAssembly, createEditHistory, isStableMatrix, layerMatrix, noteContentSize, pushEdit, redoEdit, undoEdit, updateLayerTransform } from './assemblyModel.js'
+import { addCalage, addLayer, assemblyBounds, createAssembly, createEditHistory, isStableMatrix, layerMatrix, noteContentSize, pushEdit, redoEdit, setLayerCrop, undoEdit, updateLayerTransform } from './assemblyModel.js'
 import { AUTOSAVE_DELAY_MS, assemblyDocument, assemblyFromDocument, failureEvent, shouldAutosave, statusText } from './assemblyPersistence.js'
 
 test('le délai automatique est de huit secondes et ignore la vue', () => {
@@ -61,6 +61,30 @@ test('quatre plans, plusieurs calages, matrices, groupes et calibration surviven
   assert.equal(restored.groups[0].locked, true)
   assert.equal(restored.calibration.factor, 0.25)
   assert.equal(restored.calage.preview, null)
+})
+
+test('enregistrer et rouvrir un recadrage conserve la matrice et les limites visibles', () => {
+  let assembly = createAssembly()
+  assembly = addLayer(assembly, { documentKey: 'PL1.png', name: 'PL1.png', kind: 'image', src: 'Plans/PL1.png', sourcePath: 'Plans/PL1.png', family: 'plan' })
+  assembly = noteContentSize(assembly, assembly.layers[0].id, 400, 200)
+  assembly = updateLayerTransform(assembly, assembly.layers[0].id, { tx: 12, ty: 4, rotation: 25, scale: 1.2 })
+  const matrix = layerMatrix(assembly.layers[0].transform)
+  assembly = setLayerCrop(assembly, assembly.layers[0].id, { x: 40, y: 20, width: 120, height: 70 })
+  const document = assemblyDocument(assembly)
+  for (const key of ['a', 'b', 'c', 'd', 'e', 'f']) {
+    assert.ok(Math.abs(document.layers[0].matrix[key] - matrix[key]) < 1e-6)
+  }
+  assert.equal(document.layers[0].crop.width, 120)
+  let restored = assemblyFromDocument(document)
+  restored = noteContentSize(restored, restored.layers[0].id, 400, 200)
+  const reopened = layerMatrix(restored.layers[0].transform)
+  for (const key of ['a', 'b', 'c', 'd', 'e', 'f']) {
+    assert.ok(Math.abs(matrix[key] - reopened[key]) < 1e-6)
+  }
+  assert.equal(restored.layers[0].crop.x, 40)
+  const bounds = assemblyBounds(restored)
+  assert.ok(bounds.maxX - bounds.minX < 400)
+  assert.ok(bounds.maxY - bounds.minY < 200)
 })
 
 test('rouvrir un assemblage puis ajouter un repère ne réutilise pas un identifiant', () => {

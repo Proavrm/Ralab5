@@ -330,12 +330,14 @@ export function noteContentSize(assembly, layerId, width, height) {
     if (layer.id !== layerId || layer.contentWidth) return layer
     changed = true
     const fresh = layer.transform.tx === 0 && layer.transform.ty === 0 && layer.transform.rotation === 0 && layer.transform.scale === 1
+    const savedCenter = (Number(layer.transform.cx) || 0) !== 0 || (Number(layer.transform.cy) || 0) !== 0
+    const center = defaultTransformCenter({ ...layer, contentWidth: width, contentHeight: height })
     return {
       ...layer,
       contentWidth: width,
       contentHeight: height,
       sourcePath: layer.sourcePath || '',
-      transform: fresh ? { ...layer.transform, cx: width / 2, cy: height / 2 } : layer.transform,
+      transform: fresh && !savedCenter ? { ...layer.transform, ...center } : layer.transform,
     }
   })
   return changed ? { ...assembly, layers } : assembly
@@ -388,11 +390,11 @@ export function setLayerCenter(assembly, layerId, cx, cy) {
 }
 
 export function resetLayerTransform(assembly, layerId) {
-  const layers = assembly.layers.map((layer) => (
-    layer.id === layerId && !isLayerLocked(assembly, layer)
-      ? { ...layer, transform: identityTransform(layer.contentWidth / 2, layer.contentHeight / 2) }
-      : layer
-  ))
+  const layers = assembly.layers.map((layer) => {
+    if (layer.id !== layerId || isLayerLocked(assembly, layer)) return layer
+    const center = defaultTransformCenter(layer)
+    return { ...layer, transform: identityTransform(center.cx, center.cy) }
+  })
   if (layers.every((layer, index) => layer === assembly.layers[index])) return assembly
   return markCalageStale({ ...assembly, layers }, { layerIds: [layerId] })
 }
@@ -402,6 +404,28 @@ export function effectiveCrop(layer) {
   const height = Number(layer?.contentHeight) || 0
   if (!layer?.crop || !width || !height) return { x: 0, y: 0, width, height }
   return clampCrop(layer.crop, width, height)
+}
+
+export function defaultTransformCenter(layer) {
+  const crop = effectiveCrop(layer)
+  if (crop.width > 0 && crop.height > 0) {
+    return { cx: crop.x + crop.width / 2, cy: crop.y + crop.height / 2 }
+  }
+  return {
+    cx: (Number(layer?.contentWidth) || 0) / 2,
+    cy: (Number(layer?.contentHeight) || 0) / 2,
+  }
+}
+
+function sameCenter(transform, cx, cy) {
+  return Math.abs((Number(transform?.cx) || 0) - cx) <= 1e-4
+    && Math.abs((Number(transform?.cy) || 0) - cy) <= 1e-4
+}
+
+function preserveMatrixAt(layer, cx, cy) {
+  if (sameCenter(layer.transform, cx, cy)) return layer
+  const encoded = encodeAffine(layerMatrix(layer.transform), { cx, cy })
+  return encoded ? { ...layer, transform: encoded } : layer
 }
 
 export function clampCrop(crop, width, height) {
@@ -436,7 +460,17 @@ export function setLayerCrop(assembly, layerId, crop) {
     const same = JSON.stringify(layer.crop) === JSON.stringify(stored)
     if (same) return layer
     changed = true
-    return { ...layer, crop: stored }
+    let updated = { ...layer, crop: stored }
+    if (layer.contentWidth > 0 && layer.contentHeight > 0) {
+      const previous = effectiveCrop(layer)
+      const automatic = sameCenter(layer.transform, layer.contentWidth / 2, layer.contentHeight / 2)
+        || sameCenter(layer.transform, previous.x + previous.width / 2, previous.y + previous.height / 2)
+      if (automatic) {
+        const visible = stored || { x: 0, y: 0, width: layer.contentWidth, height: layer.contentHeight }
+        updated = preserveMatrixAt(updated, visible.x + visible.width / 2, visible.y + visible.height / 2)
+      }
+    }
+    return updated
   })
   return changed ? { ...assembly, layers } : assembly
 }
@@ -721,6 +755,14 @@ export function assemblyBounds(assembly) {
     }
   }
   return { minX, minY, maxX, maxY }
+}
+
+export function groupBounds(assembly, groupId) {
+  if (!groupId) return null
+  return assemblyBounds({
+    ...assembly,
+    layers: assembly.layers.filter((layer) => layer.groupId === groupId),
+  })
 }
 
 function groupVisible(assembly, layer) {

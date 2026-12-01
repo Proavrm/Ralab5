@@ -5,16 +5,25 @@ import {
   addLayersToGroup,
   assemblyBounds,
   createAssembly,
+  createEditHistory,
   createGroup,
   decomposeSimilarity,
   dissolveGroup,
+  groupBounds,
   inverseMatrix,
+  layerMatrix,
   multiplyMatrix,
   noteContentSize,
+  pushEdit,
   removeLayersFromGroup,
+  resetLayerCrop,
+  resetLayerTransform,
+  setLayerCenter,
+  setLayerCrop,
   similarityMatrix,
   transformPoint,
   translateGroups,
+  undoEdit,
   updateGroupTransform,
   updateLayerTransform,
   worldMatrix,
@@ -169,6 +178,97 @@ test('les quatre plans de Vienne restent indépendants puis suivent le groupe', 
   assembly.layers.forEach((layer, index) => sameMatrix(moved[index], worldMatrix(layer, null)))
   assert.equal(assembly.referential.calibrated, false)
   assert.equal(assembly.referential.unit, 'px')
+})
+
+function cornerBounds(matrix, rect) {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const [x, y] of [
+    [rect.x, rect.y],
+    [rect.x + rect.width, rect.y],
+    [rect.x + rect.width, rect.y + rect.height],
+    [rect.x, rect.y + rect.height],
+  ]) {
+    const point = transformPoint(matrix, x, y)
+    minX = Math.min(minX, point.x)
+    minY = Math.min(minY, point.y)
+    maxX = Math.max(maxX, point.x)
+    maxY = Math.max(maxY, point.y)
+  }
+  return { minX, minY, maxX, maxY }
+}
+
+test('le recadrage limite le cadre sans déplacer le contenu ni la matrice', () => {
+  let assembly = createAssembly()
+  assembly = addLayer(assembly, { documentKey: 'pl1', name: 'PL1', kind: 'image', src: 'a.png', family: 'plan' })
+  const layerId = assembly.layers[0].id
+  assembly = noteContentSize(assembly, layerId, 400, 200)
+  assembly = updateLayerTransform(assembly, layerId, { rotation: 90, scale: 2, tx: 15, ty: -8 })
+  assembly = createGroup(assembly, 'Plans')
+  assembly = translateGroups(assembly, [assembly.groups[0].id], 30, 12)
+  assembly = updateGroupTransform(assembly, assembly.groups[0].id, { rotation: 20, scale: 1.5 })
+  const before = assembly.layers[0]
+  const beforeMatrix = layerMatrix(before.transform)
+  const kept = transformPoint(worldMatrix(before, assembly.groups[0]), 80, 50)
+  assembly = setLayerCrop(assembly, layerId, { x: 40, y: 20, width: 120, height: 70 })
+  const cropped = assembly.layers[0]
+  sameMatrix(layerMatrix(cropped.transform), beforeMatrix)
+  const after = transformPoint(worldMatrix(cropped, assembly.groups[0]), 80, 50)
+  close(after.x, kept.x)
+  close(after.y, kept.y)
+  close(cropped.transform.cx, 100)
+  close(cropped.transform.cy, 55)
+  const visible = { x: 40, y: 20, width: 120, height: 70 }
+  const world = worldMatrix(cropped, assembly.groups[0])
+  const expected = cornerBounds(world, visible)
+  const bounds = assemblyBounds(assembly)
+  const grouped = groupBounds(assembly, assembly.groups[0].id)
+  for (const box of [bounds, grouped]) {
+    close(box.minX, expected.minX)
+    close(box.minY, expected.minY)
+    close(box.maxX, expected.maxX)
+    close(box.maxY, expected.maxY)
+  }
+  const full = cornerBounds(world, { x: 0, y: 0, width: 400, height: 200 })
+  assert.ok(full.maxX - full.minX > expected.maxX - expected.minX)
+
+  assembly = setLayerCenter(assembly, layerId, 12, 18)
+  const customMatrix = layerMatrix(assembly.layers[0].transform)
+  assembly = setLayerCrop(assembly, layerId, { x: 60, y: 30, width: 80, height: 40 })
+  sameMatrix(layerMatrix(assembly.layers[0].transform), customMatrix)
+  close(assembly.layers[0].transform.cx, 12)
+  close(assembly.layers[0].transform.cy, 18)
+
+  assembly = resetLayerCrop(assembly, layerId)
+  assert.equal(assembly.layers[0].crop, null)
+  sameMatrix(layerMatrix(assembly.layers[0].transform), customMatrix)
+  const restored = assemblyBounds(assembly)
+  const fullBounds = cornerBounds(worldMatrix(assembly.layers[0], assembly.groups[0]), { x: 0, y: 0, width: 400, height: 200 })
+  close(restored.minX, fullBounds.minX)
+  close(restored.maxY, fullBounds.maxY)
+})
+
+test('annuler le recadrage restaure les limites et le centre par défaut', () => {
+  let assembly = createAssembly()
+  assembly = addLayer(assembly, { documentKey: 'pl1', name: 'PL1', kind: 'image', src: 'a.png', family: 'plan' })
+  const layerId = assembly.layers[0].id
+  assembly = noteContentSize(assembly, layerId, 400, 200)
+  let history = createEditHistory(assembly)
+  const before = assembly
+  assembly = setLayerCrop(assembly, layerId, { x: 40, y: 20, width: 120, height: 70 })
+  history = pushEdit(history, before, assembly)
+  const undone = undoEdit(history, assembly)
+  assert.equal(undone.assembly.layers[0].crop, null)
+  close(undone.assembly.layers[0].transform.cx, 200)
+  close(undone.assembly.layers[0].transform.cy, 100)
+  assembly = setLayerCrop(undone.assembly, layerId, { x: 40, y: 20, width: 120, height: 70 })
+  assembly = resetLayerTransform(assembly, layerId)
+  close(assembly.layers[0].transform.cx, 100)
+  close(assembly.layers[0].transform.cy, 55)
+  close(assembly.layers[0].transform.rotation, 0)
+  close(assembly.layers[0].transform.scale, 1)
 })
 
 test('la décomposition retrouve la translation après changement de centre', () => {
