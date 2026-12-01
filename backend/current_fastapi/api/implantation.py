@@ -12,12 +12,16 @@ from pydantic import BaseModel, ConfigDict
 from api.auth import get_current_user
 from app.services.implantation_points import (
     associate_point,
+    attach_revision,
     create_point,
     delete_point,
+    designate_plan_general,
+    list_affaire_points,
     list_points,
     list_published,
     pmt_context,
     prepare_restitution,
+    read_plan_general,
     read_restitution,
     update_point,
 )
@@ -71,6 +75,8 @@ class PointPayload(BaseModel):
     epaisseur_rapport: float | None = None
     taille_texte_rapport: float | None = None
     decalage_libelle_rapport: float | None = None
+    feuille_id: int | None = None
+    objet_cle: str | None = None
 
 
 class AssociationPayload(BaseModel):
@@ -78,6 +84,23 @@ class AssociationPayload(BaseModel):
 
     feuille_id: int | None = None
     objet_cle: str = ""
+
+
+class CreatePointPayload(PointPayload):
+    revision_id: int
+
+
+class RattachementPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    revision_id: int
+
+
+class PlanGeneralPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    representation_id: int
+    revision_id: int
 
 
 class RestitutionPayload(BaseModel):
@@ -150,13 +173,51 @@ def get_published_revision(revision_id: int, _current=Depends(get_current_user))
     return _call(lambda: open_published_revision(revision_id))
 
 
+@router.get("/affaires/{affaire_id}/points")
+def get_affaire_points(
+    affaire_id: int,
+    assemblage_id: int | None = None,
+    revision_id: int | None = None,
+    campagne_id: int | None = None,
+    intervention_id: int | None = None,
+    feuille_id: int | None = None,
+    methodologie: str | None = None,
+    etat: str | None = None,
+    sans_association: bool = False,
+    sans_revision: bool = False,
+    _current=Depends(get_current_user),
+):
+    filters = {
+        "assemblage_id": assemblage_id,
+        "revision_id": revision_id,
+        "campagne_id": campagne_id,
+        "intervention_id": intervention_id,
+        "feuille_id": feuille_id,
+        "methodologie": methodologie or None,
+        "etat": etat or None,
+        "sans_association": sans_association,
+        "sans_revision": sans_revision,
+    }
+    return _call(lambda: list_affaire_points(affaire_id, filters))
+
+
+@router.get("/affaires/{affaire_id}/plan-general")
+def get_plan_general(affaire_id: int, _current=Depends(get_current_user)):
+    return _call(lambda: read_plan_general(affaire_id))
+
+
+@router.put("/affaires/{affaire_id}/plan-general")
+def put_plan_general(affaire_id: int, body: PlanGeneralPayload, current=Depends(get_current_user)):
+    return _call(lambda: designate_plan_general(affaire_id, body.model_dump(), _actor(current)))
+
+
 @router.get("/assemblages/{assemblage_id}/points")
-def get_points(assemblage_id: int, _current=Depends(get_current_user)):
-    return _call(lambda: list_points(assemblage_id))
+def get_points(assemblage_id: int, revision_id: int | None = None, _current=Depends(get_current_user)):
+    return _call(lambda: list_points(assemblage_id, revision_id))
 
 
 @router.post("/assemblages/{assemblage_id}/points", status_code=201)
-def post_point(assemblage_id: int, body: PointPayload, current=Depends(get_current_user)):
+def post_point(assemblage_id: int, body: CreatePointPayload, current=Depends(get_current_user)):
     return _call(lambda: create_point(assemblage_id, body.model_dump(exclude_unset=True), _actor(current)))
 
 
@@ -173,6 +234,11 @@ def remove_point(point_id: int, _current=Depends(get_current_user)):
 @router.post("/points/{point_id}/association")
 def post_association(point_id: int, body: AssociationPayload, current=Depends(get_current_user)):
     return _call(lambda: associate_point(point_id, body.model_dump(), _actor(current)))
+
+
+@router.post("/points/{point_id}/rattachement")
+def post_rattachement(point_id: int, body: RattachementPayload, current=Depends(get_current_user)):
+    return _call(lambda: attach_revision(point_id, body.revision_id, _actor(current)))
 
 
 @router.get("/pmt/feuilles/{feuille_id}")

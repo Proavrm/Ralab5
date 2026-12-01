@@ -13,6 +13,7 @@ from app.services.implantation_ddl_links import (
 )
 from app.services.implantation_ddl_graphic import GRAPHIC_STATEMENTS
 from app.services.implantation_ddl_points import POINT_STATEMENTS
+from app.services.implantation_ddl_revision import REVISION_PLAN_STATEMENTS
 from app.services.implantation_ddl_suite import (
     CALIBRATION,
     CALIBRATION_CONTROL,
@@ -46,6 +47,7 @@ IMPLANTATION_STATEMENTS = (
     CALIBRATION_TRIGGER,
     *POINT_STATEMENTS,
     *GRAPHIC_STATEMENTS,
+    *REVISION_PLAN_STATEMENTS,
 )
 
 

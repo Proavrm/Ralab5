@@ -1,7 +1,8 @@
 """Points d'implantation dans le référentiel de l'affaire.
 
-Un point n'appartient pas à une révision graphique. L'association désigne
-une ligne PMT déjà enregistrée et n'en crée pas une autre.
+Le rattachement à une révision publiée est explicite. Une mise à jour
+graphique ne le change pas. L'association désigne une ligne PMT déjà
+enregistrée et n'en crée pas une autre.
 """
 from __future__ import annotations
 
@@ -44,22 +45,36 @@ def list_published(affaire_id: int) -> list[dict]:
     return [_published_row(row) for row in rows]
 
 
-def list_points(representation_id: int) -> list[dict]:
+def list_points(representation_id: int, revision_id: int | None = None) -> list[dict]:
     with _session() as conn:
         referentiel_id = _referentiel_of(conn, representation_id)
-        return _points(conn, referentiel_id)
+        points = _points(conn, referentiel_id)
+        if revision_id is None:
+            return points
+        _require_published_revision(conn, representation_id, revision_id)
+        selected = int(revision_id)
+        return [point for point in points if point["revision_id"] == selected]
+
+
+def list_affaire_points(affaire_id: int, filters: dict | None = None) -> list[dict]:
+    with _session() as conn:
+        _affaire_exists(conn, affaire_id)
+        points = _affaire_points(conn, affaire_id)
+    return [point for point in points if _matches(point, filters or {})]
 
 
 def create_point(representation_id: int, payload: dict, actor: str) -> dict:
     def work(conn):
         referentiel_id, affaire_id = _published_referentiel(conn, representation_id)
+        revision_id = _require_published_revision(conn, representation_id, payload.get("revision_id"))
         columns = [
-            "referentiel_id", "affaire_rst_id", "client_key", "identification", "symbole",
-            "couleur", "etat", "x", "y", "created_by", "updated_by",
+            "referentiel_id", "affaire_rst_id", "revision_id", "client_key", "identification",
+            "symbole", "couleur", "etat", "x", "y", "created_by", "updated_by",
         ]
         values = [
             referentiel_id,
             affaire_id,
+            revision_id,
             _next_key(conn, referentiel_id),
             _label(payload.get("identification")),
             _symbol(payload.get("symbole")),
@@ -84,6 +99,7 @@ def create_point(representation_id: int, payload: dict, actor: str) -> dict:
             """,
             tuple(values),
         ).fetchone()[0]
+        _attach_business_point(conn, int(point_id), affaire_id, payload, actor)
         return _one(conn, int(point_id))
 
     return _atomic(work)
@@ -115,9 +131,67 @@ def delete_point(point_id: int) -> dict:
     def work(conn):
         current = _owned(conn, point_id)
         if current["objet_kind"]:
-            raise ImplantationError(409, "Ce point est associé à un sondage.")
+            raise ImplantationError(409, "Ce point est déjà associé.")
         conn.execute("DELETE FROM implantation.point WHERE id = ?", (int(point_id),))
         return {"id": int(point_id), "deleted": True}
+
+    return _atomic(work)
+
+
+def attach_revision(point_id: int, revision_id: int, actor: str) -> dict:
+    def work(conn):
+        current = _owned(conn, point_id)
+        if current["revision_id"] is not None:
+            raise ImplantationError(409, "Cette implantation est déjà rattachée à une révision.")
+        revision = _compatible_revision(conn, current, revision_id)
+        before = (current["x"], current["y"], current["feuille_id"], current["objet_cle"], current["objet_kind"])
+        conn.execute(
+            """
+            UPDATE implantation.point
+            SET revision_id = ?, updated_at = now(), updated_by = ?
+            WHERE id = ? AND revision_id IS NULL
+            """,
+            (revision["id"], actor, int(point_id)),
+        )
+        saved = _one(conn, int(point_id))
+        after = (saved["x"], saved["y"], saved["feuille_id"], saved["objet_cle"], saved["objet_kind"])
+        if saved["revision_id"] != revision["id"] or after != before:
+            raise ImplantationError(409, "Le rattachement n'a pas été appliqué.")
+        return saved
+
+    return _atomic(work)
+
+
+def read_plan_general(affaire_id: int) -> dict | None:
+    with _session() as conn:
+        _affaire_exists(conn, affaire_id)
+        return _plan_row(conn, affaire_id)
+
+
+def designate_plan_general(affaire_id: int, payload: dict, actor: str) -> dict:
+    def work(conn):
+        _affaire_exists(conn, affaire_id)
+        revision = _plan_revision(conn, affaire_id, payload.get("representation_id"), payload.get("revision_id"))
+        existing = _plan_row(conn, affaire_id)
+        if existing is None:
+            conn.execute(
+                """
+                INSERT INTO implantation.plan_general (
+                    affaire_rst_id, representation_id, revision_id, created_by, updated_by
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (int(affaire_id), revision["representation_id"], revision["id"], actor, actor),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE implantation.plan_general
+                SET representation_id = ?, revision_id = ?, updated_at = now(), updated_by = ?
+                WHERE affaire_rst_id = ?
+                """,
+                (revision["representation_id"], revision["id"], actor, int(affaire_id)),
+            )
+        return _plan_row(conn, affaire_id)
 
     return _atomic(work)
 
@@ -142,6 +216,7 @@ def pmt_context(feuille_id: int) -> dict:
             "feuille_reference": feuille["reference"],
             "intervention_reference": feuille["intervention_reference"],
             "sondages": feuille["sondages"],
+            "metier": {"code": "PMT", "designation": "Point de mesure PMT"},
             "publications": [_published_row(row) for row in rows],
         }
 
@@ -163,10 +238,10 @@ def associate_point(point_id: int, payload: dict, actor: str) -> dict:
             return _one(conn, int(point_id))
         feuille = _feuille(conn, int(payload.get("feuille_id") or 0))
         if feuille["affaire_id"] != current["affaire_id"]:
-            raise ImplantationError(422, "Le sondage n'appartient pas à l'affaire du plan.")
+            raise ImplantationError(422, "Le point métier n'appartient pas à l'affaire du plan.")
         row = next((item for item in feuille["sondages"] if item["cle"] == cle), None)
         if row is None:
-            raise ImplantationError(422, "Sondage introuvable.")
+            raise ImplantationError(422, "Point métier introuvable.")
         try:
             conn.execute(
                 """
@@ -178,7 +253,7 @@ def associate_point(point_id: int, payload: dict, actor: str) -> dict:
                 (feuille["id"], cle, row["identification"], actor, int(point_id)),
             )
         except DatabaseIntegrityError as exc:
-            raise ImplantationError(409, "Ce sondage est déjà associé.") from exc
+            raise ImplantationError(409, "Ce point métier est déjà implanté.") from exc
         return _one(conn, int(point_id))
 
     return _atomic(work)
@@ -204,11 +279,26 @@ def prepare_restitution(feuille_id: int, revision_id: int, actor: str) -> dict:
         document = _read(conn, 0, revision_id=int(revision_id))
         if int(document["affaire_id"]) != feuille["affaire_id"]:
             raise ImplantationError(422, "La révision publiée n'appartient pas à l'affaire.")
-        points = [
-            point for point in _points(conn, int(document["referentiel_id"]))
+        if document.get("etat") not in (None, "publiee"):
+            raise ImplantationError(422, "La restitution exige une révision publiée.")
+        associated = [
+            point for point in _affaire_points(conn, feuille["affaire_id"])
             if point["feuille_id"] == feuille["id"]
         ]
+        selected_revision = int(document["revision_id"])
+        selected_referentiel = int(document["referentiel_id"])
+        points = [
+            point for point in associated
+            if point["revision_id"] == selected_revision and point["referentiel_id"] == selected_referentiel
+        ]
+        exclus = [
+            _exclusion(point, selected_revision)
+            for point in associated
+            if point["id"] not in {item["id"] for item in points}
+        ]
         if not points:
+            if exclus:
+                raise ImplantationError(422, _exclusion_message(exclus))
             raise ImplantationError(422, "Aucun sondage n'est positionné sur ce plan.")
         existing = conn.execute(
             "SELECT id FROM implantation.restitution WHERE feuille_id = ?",
@@ -260,9 +350,12 @@ def prepare_restitution(feuille_id: int, revision_id: int, actor: str) -> dict:
                     point["decalage_libelle_rapport"],
                 ),
             )
-        return int(feuille["id"])
+        return int(feuille["id"]), exclus
 
-    return read_restitution(_atomic(work))
+    saved_id, exclus = _atomic(work)
+    document = read_restitution(saved_id)
+    document["exclus"] = exclus
+    return document
 
 
 def read_restitution(feuille_id: int) -> dict:
@@ -307,6 +400,183 @@ def read_restitution(feuille_id: int) -> dict:
         return document
 
 
+def _attach_business_point(conn, point_id: int, affaire_id: int, payload: dict, actor: str) -> None:
+    cle = str(payload.get("objet_cle") or "").strip()
+    if not cle:
+        return
+    feuille = _feuille(conn, int(payload.get("feuille_id") or 0))
+    if feuille["affaire_id"] != affaire_id:
+        raise ImplantationError(422, "Le point métier n'appartient pas à l'affaire du plan.")
+    row = next((item for item in feuille["sondages"] if item["cle"] == cle), None)
+    if row is None:
+        raise ImplantationError(422, "Point métier introuvable.")
+    try:
+        conn.execute(
+            """
+            UPDATE implantation.point
+            SET objet_kind = 'pmt_ligne', feuille_id = ?, objet_cle = ?,
+                identification = ?, updated_at = now(), updated_by = ?
+            WHERE id = ?
+            """,
+            (feuille["id"], cle, row["identification"], actor, int(point_id)),
+        )
+    except DatabaseIntegrityError as exc:
+        raise ImplantationError(409, "Ce point métier est déjà implanté.") from exc
+
+
+def _require_published_revision(conn, representation_id: int, revision_id) -> int:
+    if revision_id is None or revision_id == "":
+        raise ImplantationError(422, "Indiquez la révision publiée de l'implantation.")
+    try:
+        selected = int(revision_id)
+    except (TypeError, ValueError):
+        raise ImplantationError(422, "Indiquez la révision publiée de l'implantation.") from None
+    row = conn.execute(
+        """
+        SELECT revision.id
+        FROM implantation.revision AS revision
+        WHERE revision.id = ? AND revision.representation_id = ? AND revision.etat = 'publiee'
+        """,
+        (selected, int(representation_id)),
+    ).fetchone()
+    if row is None:
+        raise ImplantationError(422, "La révision publiée n'appartient pas à cet assemblage.")
+    return int(row["id"])
+
+
+def _compatible_revision(conn, point: dict, revision_id) -> dict:
+    try:
+        selected = int(revision_id)
+    except (TypeError, ValueError):
+        raise ImplantationError(422, "Choisissez une révision publiée compatible.") from None
+    row = conn.execute(
+        """
+        SELECT revision.id, revision.numero, representation.id AS representation_id, representation.nom
+        FROM implantation.revision AS revision
+        JOIN implantation.representation AS representation
+          ON representation.id = revision.representation_id
+        WHERE revision.id = ? AND revision.etat = 'publiee'
+          AND representation.referentiel_id = ? AND representation.affaire_rst_id = ?
+        """,
+        (selected, int(point["referentiel_id"]), int(point["affaire_id"])),
+    ).fetchone()
+    if row is None:
+        raise ImplantationError(422, "Cette révision n'est pas compatible avec l'implantation.")
+    return {
+        "id": int(row["id"]),
+        "numero": int(row["numero"]),
+        "representation_id": int(row["representation_id"]),
+        "nom": row["nom"],
+    }
+
+
+def _plan_revision(conn, affaire_id: int, representation_id, revision_id) -> dict:
+    try:
+        selected_representation = int(representation_id)
+        selected_revision = int(revision_id)
+    except (TypeError, ValueError):
+        raise ImplantationError(422, "Désignez une représentation et une révision publiée.") from None
+    row = conn.execute(
+        """
+        SELECT revision.id, representation.id AS representation_id
+        FROM implantation.revision AS revision
+        JOIN implantation.representation AS representation
+          ON representation.id = revision.representation_id
+        WHERE revision.id = ? AND revision.representation_id = ? AND revision.etat = 'publiee'
+          AND representation.affaire_rst_id = ?
+        """,
+        (selected_revision, selected_representation, int(affaire_id)),
+    ).fetchone()
+    if row is None:
+        raise ImplantationError(422, "Le plan général doit être une révision publiée de l'affaire.")
+    return {"id": int(row["id"]), "representation_id": int(row["representation_id"])}
+
+
+def _plan_row(conn, affaire_id: int) -> dict | None:
+    row = conn.execute(
+        """
+        SELECT plan.affaire_rst_id, plan.representation_id, plan.revision_id,
+               representation.nom, representation.referentiel_id, revision.numero
+        FROM implantation.plan_general AS plan
+        JOIN implantation.representation AS representation ON representation.id = plan.representation_id
+        JOIN implantation.revision AS revision ON revision.id = plan.revision_id
+        WHERE plan.affaire_rst_id = ?
+        """,
+        (int(affaire_id),),
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "affaire_id": int(row["affaire_rst_id"]),
+        "representation_id": int(row["representation_id"]),
+        "revision_id": int(row["revision_id"]),
+        "nom": row["nom"],
+        "referentiel_id": int(row["referentiel_id"]),
+        "numero": int(row["numero"]),
+    }
+
+
+def _affaire_exists(conn, affaire_id: int) -> None:
+    row = conn.execute(
+        "SELECT id FROM affaires_rst WHERE id = ?",
+        (int(affaire_id),),
+    ).fetchone()
+    if row is None:
+        raise ImplantationError(404, "Affaire introuvable.")
+
+
+def _matches(point: dict, filters: dict) -> bool:
+    pairs = (
+        ("assemblage_id", "representation_id"),
+        ("revision_id", "revision_id"),
+        ("campagne_id", "campagne_id"),
+        ("intervention_id", "intervention_id"),
+        ("feuille_id", "feuille_id"),
+        ("methodologie", "code_feuille"),
+        ("etat", "etat"),
+    )
+    for key, field in pairs:
+        expected = filters.get(key)
+        if expected in (None, ""):
+            continue
+        actual = point.get(field)
+        if str("" if actual is None else actual) != str(expected):
+            return False
+    if filters.get("sans_association") and point.get("objet_kind"):
+        return False
+    if filters.get("sans_revision") and point.get("revision_id") is not None:
+        return False
+    return True
+
+
+def _exclusion(point: dict, selected_revision: int) -> dict:
+    if point["revision_id"] is None:
+        motif = "sans_revision"
+        detail = "sans révision"
+    elif point["revision_id"] != selected_revision:
+        motif = "autre_revision"
+        numero = point.get("revision_numero")
+        detail = f"rattachée à la révision n° {numero}" if numero else "rattachée à une autre révision"
+    else:
+        motif = "autre_referentiel"
+        detail = "dans un autre référentiel"
+    return {
+        "id": point["id"],
+        "identification": point["identification"],
+        "motif": motif,
+        "detail": detail,
+        "revision_id": point["revision_id"],
+        "revision_numero": point.get("revision_numero"),
+    }
+
+
+def _exclusion_message(exclus: list[dict]) -> str:
+    details = ", ".join(
+        f"{item['identification'] or 'Sans nom'} ({item['detail']})" for item in exclus
+    )
+    return f"Aucune implantation compatible avec cette révision. Exclues : {details}."
+
+
 def _published_referentiel(conn, representation_id: int) -> tuple[int, int]:
     row = conn.execute(
         """
@@ -336,16 +606,43 @@ def _referentiel_of(conn, representation_id: int) -> int:
 
 
 def _points(conn, referentiel_id: int) -> list[dict]:
+    return _load_points(conn, "point.referentiel_id = ?", (int(referentiel_id),))
+
+
+def _affaire_points(conn, affaire_id: int) -> list[dict]:
+    return _load_points(conn, "point.affaire_rst_id = ?", (int(affaire_id),))
+
+
+def _load_points(conn, clause: str, params: tuple) -> list[dict]:
+    graphic = ", ".join(
+        f"point.{name.strip()}" for name in _GRAPHIC_COLUMNS.split(",") if name.strip()
+    )
     rows = conn.execute(
         f"""
-        SELECT id, client_key, identification, symbole, couleur, etat, x, y,
-               objet_kind, feuille_id, objet_cle, affaire_rst_id,
-               {_GRAPHIC_COLUMNS}
-        FROM implantation.point
-        WHERE referentiel_id = ?
-        ORDER BY id
+        SELECT point.id, point.client_key, point.identification, point.symbole, point.couleur,
+               point.etat, point.x, point.y, point.objet_kind, point.feuille_id, point.objet_cle,
+               point.affaire_rst_id, point.referentiel_id, point.revision_id,
+               revision.numero AS revision_numero,
+               representation.id AS representation_id, representation.nom AS representation_nom,
+               referentiel.libelle AS referentiel_libelle,
+               feuille.reference AS feuille_reference, feuille.code_feuille,
+               feuille.intervention_id, interventions.reference AS intervention_reference,
+               COALESCE(feuille.campagne_id, interventions.campagne_id) AS campagne_id,
+               campagne.reference AS campagne_reference,
+               {graphic}
+        FROM implantation.point AS point
+        LEFT JOIN implantation.revision AS revision ON revision.id = point.revision_id
+        LEFT JOIN implantation.representation AS representation
+          ON representation.id = revision.representation_id
+        LEFT JOIN implantation.referentiel AS referentiel ON referentiel.id = point.referentiel_id
+        LEFT JOIN feuilles_terrain AS feuille ON feuille.id = point.feuille_id
+        LEFT JOIN interventions ON interventions.id = feuille.intervention_id
+        LEFT JOIN campagnes AS campagne
+          ON campagne.id = COALESCE(feuille.campagne_id, interventions.campagne_id)
+        WHERE {clause}
+        ORDER BY point.id
         """,
-        (int(referentiel_id),),
+        params,
     ).fetchall()
     result = []
     for row in rows:
@@ -359,18 +656,10 @@ def _points(conn, referentiel_id: int) -> list[dict]:
 
 
 def _one(conn, point_id: int) -> dict:
-    row = conn.execute(
-        f"""
-        SELECT id, client_key, identification, symbole, couleur, etat, x, y,
-               objet_kind, feuille_id, objet_cle, affaire_rst_id, referentiel_id,
-               {_GRAPHIC_COLUMNS}
-        FROM implantation.point WHERE id = ?
-        """,
-        (int(point_id),),
-    ).fetchone()
-    if row is None:
+    rows = _load_points(conn, "point.id = ?", (int(point_id),))
+    if not rows:
         raise ImplantationError(404, "Point introuvable.")
-    return _public(row)
+    return rows[0]
 
 
 def _owned(conn, point_id: int) -> dict:
@@ -391,6 +680,18 @@ def _public(row) -> dict:
         "feuille_id": None if row["feuille_id"] is None else int(row["feuille_id"]),
         "objet_cle": row["objet_cle"] or "",
         "affaire_id": int(row["affaire_rst_id"]),
+        "referentiel_id": int(row["referentiel_id"]),
+        "referentiel_libelle": row["referentiel_libelle"] or "",
+        "revision_id": None if row["revision_id"] is None else int(row["revision_id"]),
+        "revision_numero": None if row["revision_numero"] is None else int(row["revision_numero"]),
+        "representation_id": None if row["representation_id"] is None else int(row["representation_id"]),
+        "representation_nom": row["representation_nom"] or "",
+        "campagne_id": None if row["campagne_id"] is None else int(row["campagne_id"]),
+        "campagne_reference": row["campagne_reference"] or "",
+        "intervention_id": None if row["intervention_id"] is None else int(row["intervention_id"]),
+        "intervention_reference": row["intervention_reference"] or "",
+        "code_feuille": row["code_feuille"] or "",
+        "feuille_reference": row["feuille_reference"] or "",
         **_graphic_public(row),
     }
 

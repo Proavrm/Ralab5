@@ -66,9 +66,12 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
     assert too_early.value.status == 422
 
     published = publish_assemblage(created["id"], "marco@nge.fr")
+    revision_id = published["publication"]["id"]
     point = create_point(created["id"], {
         "x": 120.5, "y": 40, "identification": "Libre", "symbole": "carre", "couleur": "#1f8a4c",
+        "revision_id": revision_id,
     }, "marco@nge.fr")
+    assert point["revision_id"] == revision_id
     moved = update_point(point["id"], {**point, "x": 130, "y": 44}, "marco@nge.fr")
     assert moved["x"] == 130
     assert moved["y"] == 44
@@ -127,11 +130,17 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
         delete_point(point["id"])
     assert used.value.status == 409
 
-    other = create_point(created["id"], {"x": 1, "y": 2}, "marco@nge.fr")
+    other = create_point(created["id"], {"x": 1, "y": 2, "revision_id": revision_id}, "marco@nge.fr")
     with pytest.raises(ImplantationError) as duplicate:
         associate_point(other["id"], {"feuille_id": feuille_id, "objet_cle": "1"}, "marco@nge.fr")
     assert duplicate.value.status == 409
-    associate_point(other["id"], {"feuille_id": feuille_id, "objet_cle": "2"}, "marco@nge.fr")
+    direct = create_point(created["id"], {
+        "x": 5, "y": 6, "feuille_id": feuille_id, "objet_cle": "2", "revision_id": revision_id,
+    }, "marco@nge.fr")
+    assert direct["objet_kind"] == "pmt_ligne"
+    assert direct["objet_cle"] == "2"
+    assert direct["identification"] == "S2"
+    assert direct["feuille_id"] == feuille_id
 
     frozen = prepare_restitution(feuille_id, published["publication"]["id"], "marco@nge.fr")
     assert frozen["calages"] == []
