@@ -5,6 +5,7 @@ import { clampCrop, effectiveCrop, screenToLocal } from '@/lib/implantation/asse
 import { centerTranslation, fitScale, layerConsumesPointer, nextZoom, scaleBarLength, zoomAtPoint, zoomPercent } from '@/lib/implantation/graphicView'
 import { placeOnPublishedPlan } from '@/lib/implantation/publishedView'
 import { angleArc, formatWorkingDistance, measureFigure, screenConstant } from '@/lib/implantation/measureDisplay'
+import ImplantationMark from '@/components/implantation/ImplantationMark'
 
 function layerFrame(layer, viewScale) {
   const width = (layer.selected ? 3 : 2) / ((viewScale || 1) * (layer.geometryScale || 1))
@@ -664,15 +665,18 @@ const GraphicViewport = forwardRef(function GraphicViewport({
 })
 
 export function PointGlyph({ symbol = 'cercle', color = '#003170', realized = false, selected = false }) {
-  const fill = selected ? '#ffffff' : color
-  const dash = realized ? undefined : '2 2'
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-      {symbol === 'carre' ? <rect x="2" y="2" width="12" height="12" fill={fill} stroke={color} strokeWidth="2" strokeDasharray={dash} /> : null}
-      {symbol === 'triangle' ? <polygon points="8,1.5 15,14.5 1,14.5" fill={fill} stroke={color} strokeWidth="2" strokeDasharray={dash} /> : null}
-      {symbol === 'croix' ? <path d="M3 3 L13 13 M13 3 L3 13" fill="none" stroke={color} strokeWidth="2" strokeDasharray={dash} /> : null}
-      {symbol !== 'carre' && symbol !== 'triangle' && symbol !== 'croix' ? <circle cx="8" cy="8" r="5.5" fill={fill} stroke={color} strokeWidth="2" strokeDasharray={dash} /> : null}
-    </svg>
+    <ImplantationMark
+      symbol={symbol}
+      color={color}
+      realized={realized}
+      selected={selected}
+      size={16}
+      textSize={11}
+      strokeWidth={2}
+      rotation={0}
+      labelVisible={false}
+    />
   )
 }
 
