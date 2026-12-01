@@ -94,9 +94,9 @@ export default function FtpProduitPage() {
               <div><dt className="text-xs text-text-muted">Référence</dt><dd>{product.reference || '—'}</dd></div>
               <div><dt className="text-xs text-text-muted">Famille</dt><dd>{product.familyLabel || product.familyCode}</dd></div>
               <div><dt className="text-xs text-text-muted">Catégorie</dt><dd>{product.categoryLabel || product.categoryCode}</dd></div>
-              <div><dt className="text-xs text-text-muted">Fabricant</dt><dd>{product.manufacturerName || '—'}</dd></div>
-              <div><dt className="text-xs text-text-muted">Fournisseurs</dt><dd>{product.supplierName || '—'}</dd></div>
-              <div><dt className="text-xs text-text-muted">Sites</dt><dd>{product.siteNames?.join(', ') || '—'}</dd></div>
+              <div><dt className="text-xs text-text-muted">Fabricant</dt><dd><ActorLinks items={product.manufacturers} kind="organisations" navigate={navigate} /></dd></div>
+              <div><dt className="text-xs text-text-muted">Fournisseurs</dt><dd><ActorLinks items={product.suppliers} kind="organisations" navigate={navigate} /></dd></div>
+              <div><dt className="text-xs text-text-muted">Sites</dt><dd><ActorLinks items={product.productionSites} kind="sites" navigate={navigate} /></dd></div>
               {product.emitterName ? <div><dt className="text-xs text-text-muted">Émetteur</dt><dd>{product.emitterName}</dd></div> : null}
             </dl>
           </SectionCard>
@@ -158,6 +158,13 @@ export default function FtpProduitPage() {
           </SectionCard>
         ) : null}
 
+        {product.complements?.length ? (
+          <SectionCard title="Informations complémentaires">
+            {product.complements.map((item, index) => (
+              <p key={`${item.code}-${index}`} className="text-sm">{item.code} · {item.valeur || '—'} · {item.provenance} · {item.auteur}</p>
+            ))}
+          </SectionCard>
+        ) : null}
         {shown.has('documents') ? (
           <SectionCard title="Documents sources">
             {documents.map((item) => (
@@ -184,6 +191,13 @@ export default function FtpProduitPage() {
       </FicheMain>
     </FichePageShell>
   )
+}
+
+function ActorLinks({ items = [], kind, navigate }) {
+  if (!items.length) return '—'
+  return items.map((item) => item.id ? (
+    <button key={`${kind}-${item.id}`} type="button" className="mr-2 text-nge" onClick={() => navigate(`/ftp/${kind}/${item.id}`)}>{item.nom}</button>
+  ) : <span key={item.nom} className="mr-2">{item.nom}</span>)
 }
 
 function CurveBlock({ series }) {

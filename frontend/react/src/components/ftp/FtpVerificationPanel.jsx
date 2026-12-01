@@ -36,6 +36,7 @@ import {
   visibleRow,
 } from '@/lib/ftp/verificationSheet'
 import { ftpDocumentApi } from '@/services/api'
+import FtpComplementPanel from '@/components/ftp/FtpComplementPanel'
 
 const STATUS_LABEL = {
   a_verifier: 'À vérifier',
@@ -46,6 +47,8 @@ const STATUS_LABEL = {
 const ROLE_LABEL = {
   laboratoire_essais: "Laboratoire d'essai",
   laboratoire_formulateur: 'Laboratoire formulateur',
+  laboratoire_controle: 'Laboratoire de contrôle',
+  laboratoire_emetteur: 'Laboratoire émetteur',
   fabricant: 'Fabricant',
   fournisseur: 'Fournisseur',
   emetteur: 'Organisation émettrice',
@@ -90,7 +93,7 @@ const SECTIONS = [
   ['fatigue', 'Résistance à la fatigue'],
 ]
 
-export default function FtpVerificationPanel({ dossier, families = [], parameters = [], onOpenProduct, onReturn }) {
+export default function FtpVerificationPanel({ dossier, families = [], parameters = [], organisations = [], sites = [], onOpenProduct, onReturn }) {
   const access = useFtpAccess()
   const { user } = useAuth()
   const author = user?.email || ''
@@ -473,6 +476,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </table>
           <QuickAdd title="Ajouter une organisation ou un laboratoire" withRole onSubmit={(fields) => patch((current) => addActor(current, { ...fields, author, nom: fields.libelle }))} />
         </SectionCard>
+
+        <FtpComplementPanel contenu={contenu} patch={patch} author={author} organisations={organisations} sites={sites} />
 
         {formulation ? (
           <SectionCard title="Formulation">
@@ -880,6 +885,8 @@ function QuickAdd({ title, onSubmit, withRole = false, withFamily = false, withG
         <Select aria-label="Rôle" value={role} onChange={(event) => setRole(event.target.value)}>
           <option value="laboratoire_essais">Laboratoire d'essai</option>
           <option value="laboratoire_formulateur">Laboratoire formulateur</option>
+          <option value="laboratoire_controle">Laboratoire de contrôle</option>
+          <option value="laboratoire_emetteur">Laboratoire émetteur</option>
           <option value="fabricant">Fabricant</option>
           <option value="fournisseur">Fournisseur</option>
           <option value="emetteur">Organisation émettrice</option>

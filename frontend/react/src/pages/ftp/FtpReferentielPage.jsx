@@ -13,10 +13,23 @@ import { ftpDocumentApi } from '@/services/api'
 
 const VIEWS = [
   { id: 'produits', label: 'Produits' },
+  { id: 'organisations', label: 'Organisations' },
+  { id: 'sites', label: 'Sites de production' },
+  { id: 'laboratoires', label: 'Laboratoires' },
+  { id: 'catalogues', label: 'Catalogues' },
   { id: 'attente', label: 'Documents en attente' },
   { id: 'historique', label: 'Historique documentaire' },
-  { id: 'catalogue', label: 'Catalogue des paramètres' },
+  { id: 'catalogue', label: 'Paramètres' },
 ]
+
+const SITE_LABELS = {
+  centrale_enrobage: "Centrale d'enrobage",
+  centrale_beton: 'Centrale à béton',
+  carriere: 'Carrière',
+  usine: 'Usine',
+  recyclage: 'Installation de recyclage',
+  autre: 'Autre installation',
+}
 
 const ORIGIN_LABELS = {
   inconnue: 'Origine inconnue',
@@ -57,6 +70,9 @@ export default function FtpReferentielPage() {
   const [families, setFamilies] = useState([])
   const [parameters, setParameters] = useState([])
   const [products, setProducts] = useState([])
+  const [directory, setDirectory] = useState({ organisations: [], sites: [], laboratoires: [], catalogues: [] })
+  const [finder, setFinder] = useState('')
+  const [found, setFound] = useState([])
   const [organisations, setOrganisations] = useState([])
   const [sites, setSites] = useState([])
   const [catalogueNote, setCatalogueNote] = useState('')
@@ -85,7 +101,8 @@ export default function FtpReferentielPage() {
       ftpDocumentApi.parameters({ }),
       ftpDocumentApi.products(),
       ftpDocumentApi.organisations(),
-    ]).then(([listed, historic, familyList, parameterList, productList, organisationList]) => {
+      ftpDocumentApi.directory(),
+    ]).then(([listed, historic, familyList, parameterList, productList, organisationList, directoryList]) => {
       if (cancelled) return
       setDocuments(listed.documents || [])
       setHistory(historic.historique || [])
@@ -95,6 +112,7 @@ export default function FtpReferentielPage() {
       setProducts(productList.produits || [])
       setOrganisations(organisationList.organisations || [])
       setSites(organisationList.sites || [])
+      setDirectory(directoryList || { organisations: [], sites: [], laboratoires: [], catalogues: [] })
       setLoadError('')
     }).catch((reason) => {
       if (!cancelled) setLoadError(reason?.message || 'Les données PostgreSQL n’ont pas pu être chargées.')
@@ -195,6 +213,8 @@ export default function FtpReferentielPage() {
                 dossier={dossier}
                 families={families}
                 parameters={parameters}
+                organisations={organisations}
+                sites={sites}
                 onOpenProduct={(productId) => navigate(`/ftp/produits/${productId}`)}
                 onReturn={() => { setDossier(null); setView('produits'); setRefreshKey((value) => value + 1) }}
               />
@@ -226,6 +246,19 @@ export default function FtpReferentielPage() {
                     {families.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
                   </Select>
                 </div>
+                <form className="flex flex-wrap items-center gap-2" onSubmit={async (event) => {
+                  event.preventDefault()
+                  const result = await ftpDocumentApi.searchFiches({ q: finder })
+                  setFound(result.resultats || [])
+                }}>
+                  <Input value={finder} onChange={(event) => setFinder(event.target.value)} placeholder="Produit, centrale, code, formulation, document" aria-label="Recherche transversale" />
+                  <Button size="sm" type="submit">Rechercher</Button>
+                </form>
+                {found.map((item) => (
+                  <button key={`${item.kind}-${item.produit_id || item.reference_id}`} type="button" className="block text-left text-sm text-nge" onClick={() => item.produit_id && navigate(`/ftp/produits/${item.produit_id}`)}>
+                    {item.kind === 'version_publiee' ? `${item.nom} · version publiée ${item.version}` : `${item.code} · formule cataloguée${item.utilisable ? '' : ' · sans FTP utilisable'}`}
+                  </button>
+                ))}
                 <div className="overflow-hidden rounded border border-border bg-surface">
                   <Table
                     rows={visibleProducts.map((item) => ({
@@ -261,6 +294,45 @@ export default function FtpReferentielPage() {
                   ))}
                 </div>
               </>
+            ) : null}
+
+            {view === 'organisations' ? (
+              <DirectoryTable
+                rows={directory.organisations}
+                emptyText="Aucune organisation."
+                onRowClick={(row) => navigate(`/ftp/organisations/${row.id}`)}
+                columns={[{ key: 'nom', label: 'Nom' }, { key: 'sigle', label: 'Sigle' }, { key: 'roles', label: 'Rôles' }]}
+                mapRow={(item) => ({ ...item, roles: (item.roles || []).join(', ') || '—' })}
+              />
+            ) : null}
+
+            {view === 'sites' ? (
+              <DirectoryTable
+                rows={directory.sites}
+                emptyText="Aucun site de production."
+                onRowClick={(row) => navigate(`/ftp/sites/${row.id}`)}
+                columns={[{ key: 'nom', label: 'Site' }, { key: 'typeLabel', label: 'Type' }, { key: 'organisation', label: 'Organisation' }]}
+                mapRow={(item) => ({ ...item, typeLabel: SITE_LABELS[item.type_site] || item.type_site, organisation: item.organisation || 'Non renseignée' })}
+              />
+            ) : null}
+
+            {view === 'laboratoires' ? (
+              <DirectoryTable
+                rows={directory.laboratoires}
+                emptyText="Aucun laboratoire."
+                columns={[{ key: 'nom', label: 'Laboratoire' }, { key: 'code', label: 'Code' }, { key: 'origine', label: 'Origine' }]}
+                mapRow={(item) => ({ ...item, origine: item.interne ? 'Interne' : 'Externe' })}
+              />
+            ) : null}
+
+            {view === 'catalogues' ? (
+              <DirectoryTable
+                rows={directory.catalogues}
+                emptyText="Aucun catalogue de production. Le catalogue SEG de 2018 n’est pas importé."
+                onRowClick={(row) => navigate(`/ftp/catalogues/${row.id}`)}
+                columns={[{ key: 'titre', label: 'Catalogue' }, { key: 'indice', label: 'Indice' }, { key: 'organisation', label: 'Émetteur' }, { key: 'disponibilite', label: 'Disponibilité' }]}
+                mapRow={(item) => ({ ...item, disponibilite: item.disponible ? 'Confirmée' : 'Non confirmée' })}
+              />
             ) : null}
 
             {view === 'attente' ? (
@@ -388,5 +460,13 @@ export default function FtpReferentielPage() {
         />
       </Modal>
     </FichePageShell>
+  )
+}
+
+function DirectoryTable({ rows, columns, emptyText, onRowClick, mapRow }) {
+  return (
+    <div className="overflow-hidden rounded border border-border bg-surface">
+      <Table rows={(rows || []).map(mapRow)} columns={columns} emptyText={emptyText} onRowClick={onRowClick} />
+    </div>
   )
 }

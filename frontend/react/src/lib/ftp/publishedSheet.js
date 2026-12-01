@@ -7,6 +7,14 @@ export function formatConditions(conditions) {
     .join(', ')
 }
 
+function actorNames(list) {
+  return (list || []).map((item) => (typeof item === 'string' ? item : item?.nom)).filter(Boolean).join(', ')
+}
+
+function actorRecords(list) {
+  return (list || []).map((item) => (typeof item === 'string' ? { id: null, nom: item } : item)).filter((item) => item?.nom)
+}
+
 function sheetPoint(point) {
   return {
     id: point.id,
@@ -50,9 +58,13 @@ export function toSheetModel(payload) {
     familyLabel: payload.famille_libelle,
     categoryLabel: payload.categorie_libelle,
     reference: payload.reference || '',
-    manufacturerName: (payload.fabricants || []).join(', '),
-    supplierName: (payload.fournisseurs || []).join(', '),
-    siteNames: payload.sites || [],
+    manufacturerName: actorNames(payload.fabricants),
+    supplierName: actorNames(payload.fournisseurs),
+    siteNames: actorNames(payload.sites).split(', ').filter(Boolean),
+    manufacturers: actorRecords(payload.fabricants),
+    suppliers: actorRecords(payload.fournisseurs),
+    productionSites: actorRecords(payload.sites),
+    complements: payload.complements || [],
     emitterName: (payload.emetteurs || []).join(', '),
     formulations: (payload.formulations || []).map((item) => ({ id: item.id, label: item.nom })),
     composition,

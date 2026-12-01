@@ -132,6 +132,9 @@ const RapportTvPage = lazy(() => import('@/pages/rapports/RapportTvPage'))
 const ValiderRapportsPage = lazy(() => import('@/pages/modeles/valider_rapports_page'))
 const FtpReferentielPage = lazy(() => import('@/pages/ftp/FtpReferentielPage'))
 const FtpProduitPage = lazy(() => import('@/pages/ftp/FtpProduitPage'))
+const FtpOrganisationPage = lazy(() => import('@/pages/ftp/FtpAnnuairePage').then((module) => ({ default: module.FtpOrganisationPage })))
+const FtpSitePage = lazy(() => import('@/pages/ftp/FtpAnnuairePage').then((module) => ({ default: module.FtpSitePage })))
+const FtpCataloguePage = lazy(() => import('@/pages/ftp/FtpAnnuairePage').then((module) => ({ default: module.FtpCataloguePage })))
 const FtpVerificationPage = lazy(() => import('@/pages/ftp/FtpVerificationPage'))
 const FtpContexteNeutrePage = lazy(() => import('@/pages/ftp/FtpContexteNeutrePage'))
 const LaboratoiresAdminMockupPage = lazy(() => import('@/pages/mockups/LaboratoiresAdminMockupPage'))
@@ -257,6 +260,9 @@ export default function App() {
                 <Route path="qualite/qsse/documents/view" element={<P><QsseDocumentPreviewPage /></P>} />
                 <Route path="ftp" element={<P><FtpReferentielPage /></P>} />
                 <Route path="ftp/produits/:id" element={<P><FtpProduitPage /></P>} />
+                <Route path="ftp/organisations/:id" element={<P><FtpOrganisationPage /></P>} />
+                <Route path="ftp/sites/:id" element={<P><FtpSitePage /></P>} />
+                <Route path="ftp/catalogues/:id" element={<P><FtpCataloguePage /></P>} />
                 <Route path="ftp/documents/:documentId" element={<P><FtpVerificationPage /></P>} />
                 <Route path="ftp/contexte-neutre" element={<P><FtpContexteNeutrePage /></P>} />
                 <Route path="interventions" element={<P><InterventionsPage /></P>} />
