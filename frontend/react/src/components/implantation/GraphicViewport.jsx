@@ -2,7 +2,8 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import AdaptiveImage from '@/components/implantation/AdaptiveImage'
 import PdfPageView from '@/components/implantation/PdfPageView'
 import { clampCrop, effectiveCrop, screenToLocal } from '@/lib/implantation/assemblyModel'
-import { centerTranslation, fitScale, nextZoom, scaleBarLength, zoomAtPoint, zoomPercent } from '@/lib/implantation/graphicView'
+import { centerTranslation, fitScale, layerConsumesPointer, nextZoom, scaleBarLength, zoomAtPoint, zoomPercent } from '@/lib/implantation/graphicView'
+import { placeOnPublishedPlan } from '@/lib/implantation/publishedView'
 import { angleArc, formatWorkingDistance, measureFigure, screenConstant } from '@/lib/implantation/measureDisplay'
 
 function layerFrame(layer, viewScale) {
@@ -252,9 +253,20 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   function onPointerDown(event) {
     const middle = event.button === 1
     if (middle) event.preventDefault()
-    if (!middle && tool === 'point' && event.button === 0 && !event.target.closest('[data-implantation]')) {
-      const world = worldPoint(event)
-      if (world) onPlaceImplantation?.(world)
+    const node = containerRef.current
+    const rect = node?.getBoundingClientRect()
+    const placed = rect ? placeOnPublishedPlan({
+      tool,
+      button: event.button,
+      onImplantation: Boolean(event.target.closest?.('[data-implantation]')),
+      clientX: event.clientX,
+      clientY: event.clientY,
+      left: rect.left,
+      top: rect.top,
+      view: viewRef.current,
+    }) : null
+    if (placed) {
+      onPlaceImplantation?.(placed)
       return
     }
     if (!(middle || (tool === 'pan' && event.button === 0))) return
@@ -427,7 +439,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
             const cropping = tool === 'crop' && layer.id === cropLayerId
             const frame = cropVisible ? activeCrop : null
             const selectLayer = (event) => {
-              if (event.button === 1 || tool === 'pan') return
+              if (!layerConsumesPointer(tool, event.button)) return
               event.stopPropagation()
               if (cropping && layer.matrix) {
                 beginCrop(event, layer)
@@ -546,6 +558,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
                 if (event.button !== 0 || presentation) return
                 event.stopPropagation()
                 onSelectImplantation?.(point.id)
+                if (tool !== 'move' && tool !== 'point') return
                 const origin = worldPoint(event)
                 const start = { x: point.x, y: point.y }
                 let last = start

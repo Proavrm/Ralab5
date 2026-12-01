@@ -1,21 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
+import { Eye, EyeOff } from 'lucide-react'
+import { PointGlyph } from '@/components/implantation/GraphicViewport'
 import GraphicViewport from '@/components/implantation/GraphicViewport'
 import { AffaireSelectControl, useImplantationAffaire } from '@/components/implantation/ImplantationFrame'
+import ImplantationWorkspace from '@/components/implantation/ImplantationWorkspace'
 import PointImplantationPanel from '@/components/implantation/PointImplantationPanel'
-import { assemblyBounds, noteContentSize } from '@/lib/implantation/assemblyModel'
+import { assemblyBounds, groupById, noteContentSize, transformPoint, worldMatrix } from '@/lib/implantation/assemblyModel'
 import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
-import {
-  displayStoredPointType,
-  formatReadingNumber,
-  historicalEntryTitle,
-  readHistoricalCanvases,
-} from '@/lib/implantation/historicalCanvas'
-import { publishedViewportLayers } from '@/lib/implantation/publishedView'
+import { formatWorkingDistance, measureFigure } from '@/lib/implantation/measureDisplay'
+import { publishedViewportLayers, shownImplantations } from '@/lib/implantation/publishedView'
 import { selectPublished } from '@/lib/implantation/publishedSelection'
-import { buildStorageImageUrl, isStorageImagePath, normalizePlanImagePath } from '@/lib/planImagePaths'
-import { plansImplantationApi } from '@/services/api'
 import {
   associatePoint,
   createPoint,
@@ -28,21 +24,54 @@ import {
   updatePoint,
 } from '@/services/implantationApi'
 
-const VIEWS = [
-  ['registre', 'Registre'],
-  ['graphique', 'Graphique'],
-  ['combinee', 'Combinée'],
-]
-
-function pointId(plan, entry, index) {
-  return `${plan.uid}:${entry.slot}:${index}`
+const SYMBOLS = {
+  cercle: 'Cercle',
+  carre: 'Carré',
+  triangle: 'Triangle',
+  croix: 'Croix',
 }
 
-function imageUrl(path) {
-  const normalized = normalizePlanImagePath(path)
-  if (!normalized || !isStorageImagePath(normalized)) return ''
-  if (!/\.(jpg|jpeg|png|webp|gif|bmp|tif|tiff)$/i.test(normalized)) return ''
-  return buildStorageImageUrl(normalized)
+function BarButton({ children, pressed = false, disabled = false, title, onClick }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-pressed={pressed}
+      title={title}
+      onClick={onClick}
+      className={`rounded-md px-2.5 py-1 text-[12px] font-medium ${
+        disabled
+          ? 'cursor-not-allowed text-text-muted/50'
+          : pressed
+            ? 'bg-nge text-white'
+            : 'text-text hover:bg-[#eef3fa]'
+      }`}
+    >
+      {children}
+    </button>
+  )
+}
+
+function PanelTitle({ children, onCollapse }) {
+  return (
+    <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">{children}</h2>
+      {onCollapse ? (
+        <button type="button" className="text-[11px] font-semibold text-nge" onClick={onCollapse}>Replier</button>
+      ) : null}
+    </div>
+  )
+}
+
+function reading(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return '—'
+  return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(number)
+}
+
+function editingField(target) {
+  const tag = target?.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable
 }
 
 export default function ImplantationsPage() {
@@ -52,22 +81,30 @@ export default function ImplantationsPage() {
   const feuilleId = Number(params.get('feuille')) || null
   const requestedRepresentation = params.get('representation') || ''
   const requestedRevision = params.get('revision') || ''
-  const view = VIEWS.some(([id]) => id === params.get('vue')) ? params.get('vue') : 'combinee'
-  const [planUid, setPlanUid] = useState('')
-  const [entrySlot, setEntrySlot] = useState('')
-  const [pointKey, setPointKey] = useState('')
-  const [campagne, setCampagne] = useState('')
-  const [statut, setStatut] = useState('')
-  const [typeFilter, setTypeFilter] = useState('')
-  const [historyOpen, setHistoryOpen] = useState(false)
   const affaireUid = selected?.uid
+  const workspaceRef = useRef(null)
+  const viewportRef = useRef(null)
+  const [leftWidth, setLeftWidth] = useState(300)
+  const [rightWidth, setRightWidth] = useState(320)
+  const [leftOpen, setLeftOpen] = useState(true)
+  const [rightOpen, setRightOpen] = useState(true)
+  const [tool, setTool] = useState('select')
+  const [viewState, setViewState] = useState({ zoomPercent: 100, scale: 1 })
+  const [measure, setMeasure] = useState([])
   const [publishedAssembly, setPublishedAssembly] = useState(null)
   const [points, setPoints] = useState([])
   const [selectedPointId, setSelectedPointId] = useState(null)
+  const [hiddenIds, setHiddenIds] = useState(() => new Set())
   const [pointError, setPointError] = useState('')
   const [pointNotice, setPointNotice] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [historyVersion, setHistoryVersion] = useState(0)
   const pointsRef = useRef(points)
+  const dragOrigin = useRef(null)
+  const historyRef = useRef({ past: [], future: [] })
+  const measureRef = useRef(measure)
   pointsRef.current = points
+  measureRef.current = measure
 
   const publicationsQuery = useQuery({
     queryKey: ['implantation-publications', affaireUid],
@@ -80,6 +117,7 @@ export default function ImplantationsPage() {
     representationId: Number(requestedRepresentation) || null,
     revisionId: Number(requestedRevision) || null,
   }), [publications, requestedRepresentation, requestedRevision])
+  const selectedGroup = choice.groups.find((group) => group.representationId === choice.representationId) || null
   const pmtQuery = useQuery({
     queryKey: ['implantation-pmt', feuilleId],
     queryFn: () => pmtImplantationContext(feuilleId),
@@ -117,39 +155,34 @@ export default function ImplantationsPage() {
   useEffect(() => {
     if (Array.isArray(pointsQuery.data)) setPoints(pointsQuery.data)
   }, [pointsQuery.data])
+  useEffect(() => {
+    historyRef.current = { past: [], future: [] }
+    setHistoryVersion((value) => value + 1)
+    setHiddenIds(new Set())
+    setSelectedPointId(null)
+    setMeasure([])
+  }, [choice.representationId])
 
-  const plansQuery = useQuery({
-    queryKey: ['implantation-plans', affaireUid],
-    queryFn: () => plansImplantationApi.list({ affaire_id: Number(affaireUid) }),
-    enabled: Boolean(affaireUid),
-  })
-  const plans = Array.isArray(plansQuery.data) ? plansQuery.data : []
-  const campagnes = [...new Set(plans.map((plan) => plan.campagne_reference).filter(Boolean))]
-  const statuts = [...new Set(plans.map((plan) => plan.statut).filter(Boolean))]
-  const visiblePlans = plans.filter((plan) => (
-    (!campagne || plan.campagne_reference === campagne)
-    && (!statut || plan.statut === statut)
-  ))
-  const activePlan = visiblePlans.find((plan) => String(plan.uid) === planUid) || visiblePlans[0] || null
-  const history = activePlan ? readHistoricalCanvases(activePlan) : null
-  const entries = (history?.entries || []).filter((entry) => entry.pointCount > 0 || entry.imagePath)
-  const activeEntry = entries.find((entry) => entry.slot === entrySlot) || entries[0] || null
-  const background = imageUrl(activeEntry?.imagePath || activePlan?.fond_plan || '')
-  const rows = useMemo(() => {
-    if (!activePlan || !activeEntry) return []
-    return activeEntry.points.map((point, index) => ({
-      id: pointId(activePlan, activeEntry, index),
-      code: point.code || 'Sans code',
-      type: displayStoredPointType(point.type),
-      x: point.x,
-      y: point.y,
-    })).filter((point) => !typeFilter || point.type === typeFilter)
-  }, [activePlan, activeEntry, typeFilter])
-  const types = [...new Set((activeEntry?.points || []).map((point) => displayStoredPointType(point.type)).filter(Boolean))]
-  const pointTotal = plans.reduce((sum, plan) => (
-    sum + readHistoricalCanvases(plan).entries.reduce((inner, entry) => inner + entry.pointCount, 0)
-  ), 0)
-  const markers = background ? rows.map((point) => ({ id: point.id, x: point.x, y: point.y, label: point.code })) : []
+  const shown = useMemo(() => shownImplantations(points, hiddenIds), [points, hiddenIds])
+  const selectedPoint = points.find((point) => point.id === selectedPointId) || null
+  const factor = publishedAssembly?.calibration?.factor > 0 ? publishedAssembly.calibration.factor : null
+  const ready = Boolean(choice.revisionId)
+  const canUndo = historyVersion >= 0 && historyRef.current.past.length > 0
+  const canRedo = historyRef.current.future.length > 0
+
+  function noteHistory() {
+    setHistoryVersion((value) => value + 1)
+  }
+
+  function pushHistory(command) {
+    historyRef.current.past.push(command)
+    historyRef.current.future = []
+    noteHistory()
+  }
+
+  function replacePoint(saved) {
+    setPoints((current) => current.map((point) => (point.id === saved.id ? saved : point)))
+  }
 
   function choosePublication(representationId, revisionId) {
     const next = new URLSearchParams(params)
@@ -162,12 +195,33 @@ export default function ImplantationsPage() {
 
   function chooseRepresentation(representationId) {
     const group = choice.groups.find((item) => item.representationId === representationId)
-    const revision = group?.revisions.at(-1)
-    choosePublication(representationId, revision?.revisionId || null)
+    choosePublication(representationId, group?.revisions.at(-1)?.revisionId || null)
+  }
+
+  function toggleHidden(pointId) {
+    setHiddenIds((current) => {
+      const next = new Set(current)
+      if (next.has(pointId)) next.delete(pointId)
+      else next.add(pointId)
+      return next
+    })
+  }
+
+  function onMeasure(layerId, event, local) {
+    if (tool !== 'mesure' || event.button !== 0 || !local || !publishedAssembly) return
+    const layer = publishedAssembly.layers.find((item) => item.id === layerId)
+    if (!layer) return
+    const point = transformPoint(worldMatrix(layer, groupById(publishedAssembly, layer.groupId)), local.x, local.y)
+    setMeasure((current) => [...current, point].slice(-3))
   }
 
   async function placePoint(world) {
-    if (!choice.representationId) return
+    if (!choice.representationId) {
+      setPointError('Aucune représentation publiée : l’implantation n’est pas créée.')
+      return
+    }
+    if (saving) return
+    setSaving(true)
     try {
       const created = await createPoint(choice.representationId, {
         x: world.x,
@@ -180,44 +234,117 @@ export default function ImplantationsPage() {
       setPoints((current) => [...current, created])
       setSelectedPointId(created.id)
       setPointError('')
+      const placed = { ...created }
+      pushHistory({
+        async undo() {
+          await deletePoint(placed.id)
+          setPoints((current) => current.filter((point) => point.id !== placed.id))
+          setSelectedPointId((current) => (current === placed.id ? null : current))
+        },
+        async redo() {
+          const again = await createPoint(choice.representationId, {
+            x: placed.x,
+            y: placed.y,
+            identification: placed.identification,
+            symbole: placed.symbole,
+            couleur: placed.couleur,
+            etat: placed.etat,
+          })
+          placed.id = again.id
+          setPoints((current) => [...current, again])
+          setSelectedPointId(again.id)
+        },
+      })
     } catch (error) {
       setPointError(error.message || 'Le point n’a pas été ajouté.')
+    } finally {
+      setSaving(false)
     }
   }
 
   async function movePoint(id, coords, commitMove) {
+    if (!commitMove) {
+      if (!dragOrigin.current || dragOrigin.current.id !== id) {
+        const current = pointsRef.current.find((point) => point.id === id)
+        if (current) dragOrigin.current = { ...current }
+      }
+      setPoints((current) => current.map((point) => (point.id === id ? { ...point, x: coords.x, y: coords.y } : point)))
+      return
+    }
+    const before = dragOrigin.current?.id === id ? dragOrigin.current : pointsRef.current.find((point) => point.id === id)
+    dragOrigin.current = null
     setPoints((current) => current.map((point) => (point.id === id ? { ...point, x: coords.x, y: coords.y } : point)))
-    if (!commitMove) return
-    const current = pointsRef.current.find((point) => point.id === id)
+    if (saving || !before || (before.x === coords.x && before.y === coords.y)) return
+    setSaving(true)
     try {
-      const saved = await updatePoint(id, { ...(current || {}), x: coords.x, y: coords.y })
-      setPoints((current) => current.map((point) => (point.id === id ? saved : point)))
+      const saved = await updatePoint(id, { ...before, x: coords.x, y: coords.y })
+      replacePoint(saved)
       setPointError('')
+      const previous = { ...before }
+      pushHistory({
+        async undo() {
+          replacePoint(await updatePoint(previous.id, previous))
+        },
+        async redo() {
+          replacePoint(await updatePoint(previous.id, { ...previous, x: coords.x, y: coords.y }))
+        },
+      })
     } catch (error) {
+      replacePoint(before)
       setPointError(error.message || 'Le déplacement n’a pas été enregistré.')
+    } finally {
+      setSaving(false)
     }
   }
 
   async function changePoint(point, patch) {
+    const previous = { ...point }
     const next = { ...point, ...patch }
-    setPoints((current) => current.map((item) => (item.id === point.id ? next : item)))
+    replacePoint(next)
+    setSaving(true)
     try {
       const saved = await updatePoint(point.id, next)
-      setPoints((current) => current.map((item) => (item.id === point.id ? saved : item)))
+      replacePoint(saved)
       setPointError('')
+      pushHistory({
+        async undo() {
+          replacePoint(await updatePoint(previous.id, previous))
+        },
+        async redo() {
+          replacePoint(await updatePoint(previous.id, saved))
+        },
+      })
     } catch (error) {
+      replacePoint(previous)
       setPointError(error.message || 'La modification n’a pas été enregistrée.')
+    } finally {
+      setSaving(false)
     }
   }
 
   async function linkSondage(point, cle) {
     if (!feuilleId) return
+    const previous = { ...point }
+    setSaving(true)
     try {
       const saved = await associatePoint(point.id, { feuille_id: feuilleId, objet_cle: cle })
-      setPoints((current) => current.map((item) => (item.id === point.id ? saved : item)))
+      replacePoint(saved)
       setPointError('')
+      pushHistory({
+        async undo() {
+          const restored = previous.objet_cle
+            ? await associatePoint(previous.id, { feuille_id: previous.feuille_id, objet_cle: previous.objet_cle })
+            : await associatePoint(previous.id, { feuille_id: feuilleId, objet_cle: '' })
+          replacePoint(restored)
+        },
+        async redo() {
+          replacePoint(await associatePoint(point.id, { feuille_id: feuilleId, objet_cle: cle }))
+        },
+      })
     } catch (error) {
       setPointError(error.message || 'Le sondage n’a pas été associé.')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -227,18 +354,65 @@ export default function ImplantationsPage() {
       return
     }
     if (!window.confirm(`Supprimer le point ${point.identification || ''} ?`.trim())) return
+    const snapshot = { ...point }
+    setSaving(true)
     try {
       await deletePoint(point.id)
       setPoints((current) => current.filter((item) => item.id !== point.id))
-      setSelectedPointId(null)
+      setSelectedPointId((current) => (current === point.id ? null : current))
       setPointError('')
+      pushHistory({
+        async undo() {
+          const again = await createPoint(choice.representationId, {
+            x: snapshot.x,
+            y: snapshot.y,
+            identification: snapshot.identification,
+            symbole: snapshot.symbole,
+            couleur: snapshot.couleur,
+            etat: snapshot.etat,
+          })
+          snapshot.id = again.id
+          setPoints((current) => [...current, again])
+          setSelectedPointId(again.id)
+        },
+        async redo() {
+          await deletePoint(snapshot.id)
+          setPoints((current) => current.filter((item) => item.id !== snapshot.id))
+          setSelectedPointId((current) => (current === snapshot.id ? null : current))
+        },
+      })
     } catch (error) {
       setPointError(error.message || 'Le point n’a pas été supprimé.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function runHistory(direction) {
+    const source = direction === 'undo' ? historyRef.current.past : historyRef.current.future
+    const command = source.pop()
+    if (!command || saving) {
+      if (command) source.push(command)
+      return
+    }
+    const target = direction === 'undo' ? historyRef.current.future : historyRef.current.past
+    setSaving(true)
+    try {
+      await command[direction]()
+      target.push(command)
+      setPointError('')
+    } catch (error) {
+      source.push(command)
+      setPointError(error.message || 'L’opération n’a pas abouti.')
+    } finally {
+      setSaving(false)
+      noteHistory()
     }
   }
 
   async function prepareRestitution() {
     if (!feuilleId || !choice.revisionId) return
+    setSaving(true)
     try {
       const saved = await prepareImplantationRestitution(feuilleId, choice.revisionId)
       setPointError('')
@@ -246,293 +420,195 @@ export default function ImplantationsPage() {
     } catch (error) {
       setPointNotice('')
       setPointError(error.message || 'La restitution n’a pas été enregistrée.')
+    } finally {
+      setSaving(false)
     }
   }
 
-  function setView(next) {
-    const updated = new URLSearchParams(params)
-    updated.set('vue', next)
-    setParams(updated, { replace: true })
-  }
+  useEffect(() => {
+    function onKey(event) {
+      if (editingField(event.target)) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
+        event.preventDefault()
+        void runHistory('undo')
+        return
+      }
+      if ((event.ctrlKey || event.metaKey) && (event.key.toLowerCase() === 'y' || (event.key.toLowerCase() === 'z' && event.shiftKey))) {
+        event.preventDefault()
+        void runHistory('redo')
+        return
+      }
+      if (event.key === 'Escape' && measureRef.current.length) {
+        event.preventDefault()
+        setMeasure((current) => current.slice(0, -1))
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [saving])
 
-  const showRegister = view !== 'graphique'
-  const showGraphic = view !== 'registre'
+  const figure = measureFigure(measure)
+  const measureText = measure.length
+    ? [figure.distance != null ? formatWorkingDistance(figure.distance, factor) : '', figure.angle ? `${reading(figure.angle.degrees)} °` : ''].filter(Boolean).join(' · ')
+    : ''
 
   return (
-    <div className="-mx-[var(--app-main-px)] -mt-[var(--app-main-pt)] min-h-full bg-[#f3f6fb]">
-      <header className="flex flex-wrap items-center gap-3 bg-nge px-3 py-2 text-white">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-nge-yellow">Implantation</p>
-          <h1 className="text-base font-semibold">Implantations</h1>
-        </div>
-        <div className="min-w-0 flex-1">
-          <AffaireSelectControl {...affaireState} id="implantation-registre-affaire" tone="light" />
-        </div>
-      </header>
-
-      <div className="flex flex-col gap-3 px-3 py-3">
-        {!selected ? <p className="rounded-lg border border-dashed border-border bg-white px-4 py-6 text-sm text-text-muted">Choisissez une affaire pour consulter ses implantations.</p> : null}
-        {plansQuery.isError ? <p className="text-sm text-red-700">La lecture des implantations a échoué.</p> : null}
-        {selected ? (
-          <>
-            <article className="rounded-xl border border-border bg-white">
-              <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border px-4 py-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-text">Représentation publiée</h2>
-                  <p className="mt-0.5 text-[12px] text-text-muted">Le fond affiché est celui de la révision publiée, avec ses calques et son recadrage.</p>
-                </div>
-                {choice.groups.length ? (
-                  <div className="flex flex-wrap gap-2">
-                    <label className="flex flex-col gap-1 text-[12px] text-text-muted">
-                      Assemblage
-                      <select
-                        aria-label="Assemblage publié"
-                        className="rounded-md border border-border bg-white px-2 py-1 text-sm text-text"
-                        value={choice.representationId || ''}
-                        onChange={(event) => chooseRepresentation(Number(event.target.value))}
-                      >
-                        {choice.groups.map((group) => (
-                          <option key={group.representationId} value={group.representationId}>{group.name}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="flex flex-col gap-1 text-[12px] text-text-muted">
-                      Révision publiée
-                      <select
-                        aria-label="Révision publiée"
-                        className="rounded-md border border-border bg-white px-2 py-1 text-sm text-text"
-                        value={choice.revisionId || ''}
-                        onChange={(event) => choosePublication(choice.representationId, Number(event.target.value))}
-                      >
-                        {(choice.groups.find((group) => group.representationId === choice.representationId)?.revisions || []).map((revision) => (
-                          <option key={revision.revisionId} value={revision.revisionId}>{`Publiée n° ${revision.numero}`}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                ) : null}
-              </header>
-              {publicationsQuery.isError ? <p className="px-4 py-4 text-sm text-red-700">La lecture des publications a échoué.</p> : null}
-              {!choice.revisionId && publicationsQuery.isSuccess ? <p className="px-4 py-6 text-sm text-text-muted">Aucune représentation publiée pour cette affaire.</p> : null}
-              {choice.revisionId ? (
-                <div className="grid min-h-[520px] lg:grid-cols-[minmax(0,1fr)_320px]">
-                  <div className="h-[520px] border-b border-border lg:border-b-0 lg:border-r">
-                    <GraphicViewport
-                      key={choice.revisionId}
-                      layers={publishedViewportLayers(publishedAssembly)}
-                      contentBounds={assemblyBounds(publishedAssembly || { layers: [] })}
-                      autoFit
-                      tool="point"
-                      showNames={false}
-                      label="Révision publiée indisponible."
-                      instruction="Cliquez sur le plan publié pour ajouter un point."
-                      notice={pointError}
-                      onLayerContentSize={(id, width, height) => setPublishedAssembly((current) => (current ? noteContentSize(current, id, width, height) : current))}
-                      implantations={points}
-                      selectedImplantationId={selectedPointId || ''}
-                      onSelectImplantation={setSelectedPointId}
-                      onPlaceImplantation={placePoint}
-                      onMoveImplantation={movePoint}
-                      metricFactor={publishedAssembly?.calibration?.factor > 0 ? publishedAssembly.calibration.factor : null}
-                    />
-                  </div>
-                  <PointImplantationPanel
-                    points={points}
-                    selectedId={selectedPointId}
-                    publications={(choice.groups.find((group) => group.representationId === choice.representationId)?.revisions || []).map((revision) => ({ id: revision.revisionId, numero: revision.numero }))}
-                    revisionId={choice.revisionId}
-                    onRevision={(revisionId) => choosePublication(choice.representationId, revisionId)}
-                    onSelect={setSelectedPointId}
-                    onChange={changePoint}
-                    onDelete={removePoint}
-                    sondages={pmtQuery.data?.sondages || []}
-                    onAssociate={feuilleId ? linkSondage : null}
-                    onPrepare={feuilleId ? prepareRestitution : null}
-                    error={pointError}
-                    notice={pointNotice}
-                  />
-                </div>
-              ) : null}
-            </article>
-
-            <button
-              type="button"
-              className="w-fit rounded-full border border-border bg-white px-3 py-1 text-sm font-semibold text-text"
-              aria-expanded={historyOpen || (publicationsQuery.isSuccess && !choice.revisionId)}
-              onClick={() => setHistoryOpen((value) => !value)}
+    <ImplantationWorkspace
+      workspaceRef={workspaceRef}
+      title="Implantations"
+      leftLabel="Implantations"
+      rightLabel="Propriétés"
+      leftWidth={leftWidth}
+      rightWidth={rightWidth}
+      setLeftWidth={setLeftWidth}
+      setRightWidth={setRightWidth}
+      leftOpen={leftOpen}
+      rightOpen={rightOpen}
+      setLeftOpen={setLeftOpen}
+      setRightOpen={setRightOpen}
+      affaire={(
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="min-w-[220px] flex-1">
+            <AffaireSelectControl {...affaireState} id="implantation-atelier-affaire" tone="light" />
+          </div>
+          <label className="flex items-center gap-1 text-[12px] text-white">
+            Assemblage
+            <select
+              aria-label="Assemblage publié"
+              className="max-w-[220px] rounded bg-white px-2 py-1 text-[13px] text-[#172033]"
+              value={choice.representationId || ''}
+              disabled={!choice.groups.length}
+              onChange={(event) => chooseRepresentation(Number(event.target.value))}
             >
-              Anciens canevas
-            </button>
-            {historyOpen || (publicationsQuery.isSuccess && !choice.revisionId) ? (
-            <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <article className="rounded-xl border border-border bg-white px-4 py-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Plans associés</p>
-                <p className="mt-1 text-[28px] font-black tabular-nums text-nge">{plans.length}</p>
-              </article>
-              <article className="rounded-xl border border-border bg-white px-4 py-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Points implantés</p>
-                <p className="mt-1 text-[28px] font-black tabular-nums text-nge">{pointTotal}</p>
-              </article>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {VIEWS.map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setView(id)}
-                  className={`rounded-full px-3 py-1 text-[13px] ${view === id ? 'bg-nge text-white' : 'border border-border bg-white text-text'}`}
-                >
-                  {label}
-                </button>
+              {choice.groups.length === 0 ? <option value="">Aucune publication</option> : null}
+              {choice.groups.map((group) => (
+                <option key={group.representationId} value={group.representationId}>{group.name}</option>
               ))}
-              {campagnes.length > 0 ? (
-                <select value={campagne} onChange={(event) => setCampagne(event.target.value)} className="rounded-md border border-border bg-white px-2 py-1 text-[13px]" aria-label="Campagne">
-                  <option value="">Toutes les campagnes</option>
-                  {campagnes.map((item) => <option key={item} value={item}>{item}</option>)}
-                </select>
-              ) : null}
-              {statuts.length > 0 ? (
-                <select value={statut} onChange={(event) => setStatut(event.target.value)} className="rounded-md border border-border bg-white px-2 py-1 text-[13px]" aria-label="Statut">
-                  <option value="">Tous les statuts</option>
-                  {statuts.map((item) => <option key={item} value={item}>{item}</option>)}
-                </select>
-              ) : null}
-              {types.length > 0 ? (
-                <select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} className="rounded-md border border-border bg-white px-2 py-1 text-[13px]" aria-label="Type de point">
-                  <option value="">Tous les types</option>
-                  {types.map((item) => <option key={item} value={item}>{item}</option>)}
-                </select>
-              ) : null}
-            </div>
-
-            {visiblePlans.length === 0 ? <p className="rounded-lg border border-dashed border-border bg-white px-4 py-6 text-sm text-text-muted">Aucun ancien canevas pour cette affaire.</p> : null}
-
-            {visiblePlans.length > 1 ? (
-              <select
-                value={activePlan ? String(activePlan.uid) : ''}
-                onChange={(event) => {
-                  setPlanUid(event.target.value)
-                  setEntrySlot('')
-                  setPointKey('')
-                }}
-                className="max-w-xl rounded-md border border-border bg-white px-2 py-1.5 text-sm"
-                aria-label="Plan"
-              >
-                {visiblePlans.map((plan) => (
-                  <option key={plan.uid} value={plan.uid}>{plan.reference || `Plan ${plan.uid}`}</option>
-                ))}
-              </select>
-            ) : null}
-
-            {activePlan ? (
-              <article className="rounded-xl border border-border bg-white">
-                <header className="flex flex-wrap items-start justify-between gap-2 border-b border-border px-4 py-3">
-                  <div className="min-w-0">
-                    <h2 className="truncate text-sm font-semibold text-text">{activePlan.reference || 'Plan sans référence'}</h2>
-                    <p className="mt-0.5 text-[12px] text-text-muted">
-                      {[activePlan.titre, activePlan.demande_reference ? `Demande ${activePlan.demande_reference}` : '', activePlan.intervention_reference ? `Intervention ${activePlan.intervention_reference}` : '', activePlan.campagne_reference ? `Campagne ${activePlan.campagne_reference}` : ''].filter(Boolean).join(' · ')}
-                    </p>
-                  </div>
-                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900">{history.provenanceLabel}</span>
-                </header>
-
-                {entries.length > 1 ? (
-                  <div className="flex flex-wrap gap-1 border-b border-border px-4 py-2">
-                    {entries.map((entry) => (
-                      <button
-                        key={entry.slot}
-                        type="button"
-                        onClick={() => {
-                          setEntrySlot(entry.slot)
-                          setPointKey('')
-                        }}
-                        className={`rounded-full px-2.5 py-1 text-[12px] ${activeEntry?.slot === entry.slot ? 'bg-[#e7eef8] font-semibold text-nge' : 'text-text-muted'}`}
-                      >
-                        {historicalEntryTitle(entry)}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-
-                <div className={showGraphic && showRegister ? 'grid gap-0 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.9fr)]' : ''}>
-                  {showGraphic ? (
-                    <div className="h-[480px] min-h-[320px] border-b border-border lg:border-b-0 lg:border-r">
-                      {background ? (
-                        <GraphicViewport
-                          kind="image"
-                          src={background}
-                          markers={markers}
-                          selectedMarkerId={pointKey}
-                          onSelectMarker={setPointKey}
-                          tool="pan"
-                        />
-                      ) : (
-                        <p className="grid h-full place-items-center px-6 text-center text-sm text-text-muted">
-                          Le fond d’origine n’est pas identifiable. Les positions restent dans le registre.
-                        </p>
-                      )}
-                    </div>
-                  ) : null}
-                  {showRegister ? (
-                    <div className="overflow-x-hidden">
-                      {rows.length === 0 ? <p className="px-4 py-6 text-sm text-text-muted">Aucun point enregistré.</p> : (
-                        <table className="w-full text-left text-[13px]">
-                          <thead className="text-[11px] uppercase tracking-wide text-text-muted">
-                            <tr>
-                              <th className="px-4 py-2 font-semibold">Point</th>
-                              <th className="px-3 py-2 font-semibold">Type</th>
-                              <th className="px-3 py-2 font-semibold">X (%)</th>
-                              <th className="px-3 py-2 font-semibold">Y (%)</th>
-                              <th className="px-3 py-2 font-semibold">Fiabilité</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {rows.map((point) => (
-                              <tr
-                                key={point.id}
-                                className={`cursor-pointer border-t border-[#eef1f6] ${pointKey === point.id ? 'bg-[#e7eef8]' : 'hover:bg-[#f8fafc]'}`}
-                                onClick={() => setPointKey(point.id)}
-                              >
-                                <td className="px-4 py-2 font-semibold text-nge">{point.code}</td>
-                                <td className="px-3 py-2">{point.type || 'Type non renseigné'}</td>
-                                <td className="px-3 py-2 tabular-nums">{formatReadingNumber(point.x)}</td>
-                                <td className="px-3 py-2 tabular-nums">{formatReadingNumber(point.y)}</td>
-                                <td className="px-3 py-2 text-text-muted">Non renseignée</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-                    </div>
-                  ) : null}
-                </div>
-
-                <details className="border-t border-border px-4 py-2 text-[12px] text-text-muted">
-                  <summary className="cursor-pointer font-medium text-text">Détails techniques</summary>
-                  <ul className="mt-2 flex flex-col gap-2">
-                    {(history?.entries || []).map((entry) => (
-                      <li key={entry.slot}>
-                        <p>{entry.technicalSlot}</p>
-                        {entry.imagePath ? <p className="break-all">{entry.imagePath}</p> : <p>Fond non enregistré</p>}
-                        {entry.points.map((point, index) => (
-                          <p key={`${entry.slot}-${index}`}>{point.code || 'Sans code'} · x {String(point.x)} · y {String(point.y)}</p>
-                        ))}
-                        {entry.hasCalibration ? <p>Une ligne d’échelle est enregistrée.</p> : null}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              </article>
-            ) : null}
-            </>
-            ) : (
-              <p className="rounded-lg border border-dashed border-border bg-white px-4 py-3 text-sm text-text-muted">Les anciens canevas restent consultables, séparément des représentations publiées.</p>
-            )}
-          </>
-        ) : null}
-      </div>
-    </div>
+            </select>
+          </label>
+          <label className="flex items-center gap-1 text-[12px] text-white">
+            Révision
+            <select
+              aria-label="Révision publiée"
+              className="rounded bg-white px-2 py-1 text-[13px] text-[#172033]"
+              value={choice.revisionId || ''}
+              disabled={!selectedGroup}
+              onChange={(event) => choosePublication(choice.representationId, Number(event.target.value))}
+            >
+              {(selectedGroup?.revisions || []).map((revision) => (
+                <option key={revision.revisionId} value={revision.revisionId}>{`Publiée n° ${revision.numero}`}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      toolbar={(
+        <>
+          <BarButton pressed={tool === 'select'} disabled={!ready} title="Sélectionner une implantation" onClick={() => setTool('select')}>Sélection</BarButton>
+          <BarButton pressed={tool === 'move'} disabled={!ready} title="Déplacer l’implantation sélectionnée" onClick={() => setTool('move')}>Déplacement</BarButton>
+          <BarButton pressed={tool === 'pan'} disabled={!ready} title="Déplacer la vue, sans modifier le plan" onClick={() => setTool('pan')}>Vue</BarButton>
+          <span className="mx-1 h-4 w-px bg-border" />
+          <BarButton disabled={!ready} title="Zoom avant" onClick={() => viewportRef.current?.zoomIn()}>Zoom +</BarButton>
+          <BarButton disabled={!ready} title="Zoom arrière" onClick={() => viewportRef.current?.zoomOut()}>Zoom −</BarButton>
+          <BarButton disabled={!ready} title="Ajuster le plan publié à la fenêtre" onClick={() => viewportRef.current?.fit()}>Ajuster</BarButton>
+          <BarButton pressed={viewState.overview} disabled={!ready} title="Vue d’ensemble" onClick={() => viewportRef.current?.toggleOverview()}>Vue d’ensemble</BarButton>
+          <BarButton disabled={!ready} title="Plein écran" onClick={() => viewportRef.current?.toggleFullscreen()}>Plein écran</BarButton>
+          <span className="mx-1 h-4 w-px bg-border" />
+          <BarButton pressed={tool === 'mesure'} disabled={!ready} title="Mesurer une distance ou un angle, sans modifier le fond" onClick={() => setTool('mesure')}>Mesurer</BarButton>
+          <BarButton pressed={tool === 'point'} disabled={!ready} title="Ajouter une implantation sur le plan publié" onClick={() => setTool('point')}>Ajouter une implantation</BarButton>
+          <BarButton disabled={measure.length === 0} title="Effacer les mesures temporaires" onClick={() => setMeasure([])}>Effacer</BarButton>
+          <BarButton disabled={!canUndo || saving} title="Annuler la dernière implantation" onClick={() => { void runHistory('undo') }}>Annuler</BarButton>
+          <BarButton disabled={!canRedo || saving} title="Rétablir l’implantation annulée" onClick={() => { void runHistory('redo') }}>Rétablir</BarButton>
+        </>
+      )}
+      left={(
+        <div className="flex min-h-0 flex-1 flex-col">
+          <PanelTitle onCollapse={() => setLeftOpen(false)}>Implantations</PanelTitle>
+          <ul className="min-h-0 flex-1 overflow-auto px-2 py-2">
+            {points.length === 0 ? <li className="px-1 py-2 text-[13px] text-text-muted">Aucune implantation dans ce référentiel.</li> : null}
+            {points.map((point) => {
+              const hidden = hiddenIds.has(point.id)
+              const active = point.id === selectedPointId
+              return (
+                <li key={point.id} className={`mb-1 flex items-center gap-2 rounded px-2 py-1.5 ${active ? 'bg-[#e7eef8]' : 'bg-white'}`}>
+                  <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => setSelectedPointId(point.id)}>
+                    <PointGlyph symbol={point.symbole} color={point.couleur} realized={point.etat === 'realise'} selected={active} />
+                    <span className="min-w-0">
+                      <span className="block truncate text-[13px] font-semibold text-[#172033]">{point.identification || 'Sans nom'}</span>
+                      <span className="block truncate text-[11px] text-text-muted">{point.client_key} · {SYMBOLS[point.symbole] || point.symbole} · {point.etat === 'realise' ? 'Réalisée' : 'Prévisionnelle'}</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    title={hidden ? 'Afficher l’implantation' : 'Masquer l’implantation'}
+                    aria-pressed={!hidden}
+                    className="grid h-6 w-6 shrink-0 place-items-center rounded text-[#003170] hover:bg-[#e7eef8]"
+                    onClick={() => toggleHidden(point.id)}
+                  >
+                    {hidden ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
+      center={(
+        <GraphicViewport
+          ref={viewportRef}
+          key={choice.revisionId || 'sans-publication'}
+          layers={ready ? publishedViewportLayers(publishedAssembly) : []}
+          contentBounds={assemblyBounds(publishedAssembly || { layers: [] })}
+          autoFit
+          tool={ready ? tool : 'select'}
+          showNames={false}
+          fullscreenTarget={workspaceRef}
+          onState={setViewState}
+          onLayerPointerDown={tool === 'mesure' ? onMeasure : undefined}
+          onLayerContentSize={(id, width, height) => setPublishedAssembly((current) => (current ? noteContentSize(current, id, width, height) : current))}
+          implantations={shown}
+          selectedImplantationId={selectedPointId || ''}
+          onSelectImplantation={setSelectedPointId}
+          onPlaceImplantation={tool === 'point' ? placePoint : undefined}
+          onMoveImplantation={movePoint}
+          measures={measure}
+          metricFactor={factor}
+          instruction={tool === 'point' ? 'Cliquez sur le plan publié pour ajouter une implantation.' : ''}
+          notice={pointError}
+          label={selected ? 'Aucune représentation publiée pour cette affaire.' : 'Sélectionnez une affaire.'}
+        />
+      )}
+      right={(
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+          <PanelTitle onCollapse={() => setRightOpen(false)}>Propriétés</PanelTitle>
+          {selectedPoint ? (
+            <PointImplantationPanel
+              points={points}
+              selectedId={selectedPointId}
+              showRevision={false}
+              showList={false}
+              onChange={changePoint}
+              onDelete={removePoint}
+              sondages={pmtQuery.data?.sondages || []}
+              onAssociate={feuilleId ? linkSondage : null}
+              onPrepare={feuilleId ? prepareRestitution : null}
+              error={pointError}
+              notice={pointNotice}
+            />
+          ) : (
+            <p className="px-3 py-3 text-[13px] text-text-muted">Sélectionnez une implantation pour afficher ses propriétés et ses associations.</p>
+          )}
+        </div>
+      )}
+      status={(
+        <>
+          <span className="min-w-0 truncate">{choice.referentielId ? `Référentiel n° ${choice.referentielId}` : 'Aucun référentiel publié'}</span>
+          <span className="min-w-0 truncate">{selectedPoint ? `X ${reading(selectedPoint.x)} · Y ${reading(selectedPoint.y)}` : (measureText || 'Coordonnées —')}</span>
+          <span className="min-w-0 truncate">{factor ? `Calibration ${reading(factor)} m/px` : 'Calibration absente'}</span>
+          <span>Zoom {viewState.zoomPercent ?? 100} %</span>
+          <span>{saving ? 'Enregistrement…' : pointError ? 'Non enregistré' : 'Enregistré'}</span>
+        </>
+      )}
+    />
   )
 }

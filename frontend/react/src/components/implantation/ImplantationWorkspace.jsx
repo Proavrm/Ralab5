@@ -45,6 +45,8 @@ export default function ImplantationWorkspace({
   setLeftOpen,
   setRightOpen,
   workspaceRef,
+  leftLabel = 'Documents',
+  rightLabel = 'Propriétés',
 }) {
   const localRef = useRef(null)
   const rootRef = workspaceRef || localRef
@@ -72,7 +74,7 @@ export default function ImplantationWorkspace({
           </aside>
         ) : (
           <button type="button" className="w-7 shrink-0 border-r border-border bg-white text-[11px] font-semibold text-nge [writing-mode:vertical-rl]" onClick={() => setLeftOpen(true)}>
-            Documents
+            {leftLabel}
           </button>
         )}
         {leftOpen ? (
@@ -94,7 +96,7 @@ export default function ImplantationWorkspace({
           </aside>
         ) : (
           <button type="button" className="w-7 shrink-0 border-l border-border bg-white text-[11px] font-semibold text-nge [writing-mode:vertical-rl]" onClick={() => setRightOpen(true)}>
-            Propriétés
+            {rightLabel}
           </button>
         )}
       </div>

@@ -20,32 +20,38 @@ export default function PointImplantationPanel({
   onPrepare,
   error = '',
   notice = '',
+  showRevision = true,
+  showList = true,
 }) {
   const selected = points.find((point) => point.id === selectedId) || null
   return (
     <div className="flex flex-col gap-2 px-2 py-2 text-[13px] text-[#172033]">
-      <label className="flex flex-col gap-1">
-        Révision publiée
-        <select className="rounded border border-border bg-white px-2 py-1" value={revisionId || ''} onChange={(event) => onRevision?.(Number(event.target.value))}>
-          {publications.map((item) => (
-            <option key={item.id} value={item.id}>{`Publiée n° ${item.numero}`}</option>
-          ))}
-        </select>
-      </label>
-      <p>Cliquez sur le plan pour ajouter un point. Le zoom ne change pas ses coordonnées.</p>
+      {showRevision ? (
+        <label className="flex flex-col gap-1">
+          Révision publiée
+          <select className="rounded border border-border bg-white px-2 py-1" value={revisionId || ''} onChange={(event) => onRevision?.(Number(event.target.value))}>
+            {publications.map((item) => (
+              <option key={item.id} value={item.id}>{`Publiée n° ${item.numero}`}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      <p>Le fond publié n’est pas modifiable. Le zoom ne change pas les coordonnées.</p>
       {notice ? <p>{notice}</p> : null}
       {error ? <p className="font-semibold text-red-800">{error}</p> : null}
       {onPrepare ? <button type="button" className="rounded border border-border px-2 py-1" onClick={onPrepare}>Préparer la restitution du rapport</button> : null}
-      <ul className="flex max-h-40 flex-col gap-1 overflow-auto">
-        {points.length === 0 ? <li className="text-text-muted">Aucun point.</li> : null}
-        {points.map((point) => (
-          <li key={point.id}>
-            <button type="button" className={`w-full rounded px-2 py-1 text-left ${point.id === selectedId ? 'bg-[#e7eef8]' : 'bg-white'}`} onClick={() => onSelect?.(point.id)}>
-              {point.identification || 'Sans nom'} · {point.x.toFixed(1)}, {point.y.toFixed(1)}
-            </button>
-          </li>
-        ))}
-      </ul>
+      {showList ? (
+        <ul className="flex max-h-40 flex-col gap-1 overflow-auto">
+          {points.length === 0 ? <li className="text-text-muted">Aucun point.</li> : null}
+          {points.map((point) => (
+            <li key={point.id}>
+              <button type="button" className={`w-full rounded px-2 py-1 text-left ${point.id === selectedId ? 'bg-[#e7eef8]' : 'bg-white'}`} onClick={() => onSelect?.(point.id)}>
+                {point.identification || 'Sans nom'} · {point.x.toFixed(1)}, {point.y.toFixed(1)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {selected ? (
         <div className="flex flex-col gap-2 border-t border-border pt-2">
           <label className="flex flex-col gap-1">

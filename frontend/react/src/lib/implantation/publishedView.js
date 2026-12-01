@@ -1,4 +1,10 @@
 import { cssMatrix, groupById, transformAxes, worldMatrix } from './assemblyModel.js'
+import { layerConsumesPointer } from './graphicView.js'
+
+export function placeOnPublishedPlan({ tool, button = 0, onImplantation = false, clientX, clientY, left, top, view }) {
+  if (button !== 0 || tool !== 'point' || onImplantation || layerConsumesPointer(tool, button)) return null
+  return worldFromPointer({ clientX, clientY, left, top, view })
+}
 
 export function worldFromPointer({ clientX, clientY, left, top, view }) {
   const scale = Number(view?.scale) || 1
@@ -36,6 +42,11 @@ export function publishedViewportLayers(assembly) {
       showFrame: false,
     }]
   })
+}
+
+export function shownImplantations(points, hiddenIds) {
+  const hidden = hiddenIds instanceof Set ? hiddenIds : new Set(hiddenIds || [])
+  return (points || []).filter((point) => !hidden.has(point.id))
 }
 
 export function pointLegend(points) {

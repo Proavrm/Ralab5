@@ -47,6 +47,16 @@ export function screenDeltaToAssembly(dx, dy, viewScale) {
   return { x: dx / scale, y: dy / scale }
 }
 
+/**
+ * Le fond publié, même recadré, ne doit pas avaler l’outil d’ajout.
+ * La vue et le bouton milieu laissent aussi l’événement remonter.
+ * Mesure, sélection et déplacement continuent de recevoir le clic du calque.
+ */
+export function layerConsumesPointer(tool, button = 0) {
+  if (button === 1 || tool === 'pan' || tool === 'point') return false
+  return true
+}
+
 export function scaleBarLength(viewScale, { metersPerPixel = null } = {}) {
   const scale = Number(viewScale) || 1
   const worldTarget = 120 / scale
