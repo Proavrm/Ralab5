@@ -196,8 +196,8 @@ export default function FtpProduitPage() {
 function ActorLinks({ items = [], kind, navigate }) {
   if (!items.length) return '—'
   return items.map((item) => item.id ? (
-    <button key={`${kind}-${item.id}`} type="button" className="mr-2 text-nge" onClick={() => navigate(`/ftp/${kind}/${item.id}`)}>{item.nom}</button>
-  ) : <span key={item.nom} className="mr-2">{item.nom}</span>)
+    <button key={`${kind}-${item.id}`} type="button" className="mr-2 text-nge" onClick={() => navigate(`/ftp/${kind}/${item.id}`)}>{item.libelle || item.nom}</button>
+  ) : <span key={item.nom} className="mr-2">{item.libelle || item.nom}</span>)
 }
 
 function CurveBlock({ series }) {

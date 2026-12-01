@@ -460,6 +460,11 @@ def register(connection, stored: dict, author: str, metadata: dict | None = None
                     _famille(connection, metadata.get("famille_id")),
                 ),
             ).fetchone()[0]
+            if _optional_text(metadata.get("usage")) == "justificatif":
+                connection.execute(
+                    "UPDATE referentiel.document SET usage = 'justificatif' WHERE id = %s",
+                    (int(document_id),),
+                )
             numero = 1
         else:
             document_id = int(found[0])

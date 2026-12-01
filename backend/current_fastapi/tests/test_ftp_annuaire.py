@@ -166,3 +166,36 @@ def test_un_document_rattache_nest_pas_duplique(database_url):
         assert first["stockage_chemin"] == second["stockage_chemin"] == "originals/mpe.pdf"
         assert connection.execute("SELECT count(*) FROM referentiel.revision_documentaire WHERE empreinte_sha256 = %s", (digest,)).fetchone()[0] == 1
         assert connection.execute("SELECT count(*) FROM referentiel.document_lien WHERE revision_id = %s", (revision_id,)).fetchone()[0] == 2
+
+
+def test_le_sigle_reste_distinct_et_le_fournisseur_de_site_ne_cree_pas_de_ftp(database_url):
+    from app.services.ftp_annuaire import add_site_organisation, list_directory, organisation_label, update_site
+
+    assert organisation_label(
+        "Société des Enrobés du Genevois", "SEG", "Société des Enrobés du Genevois",
+    ) == "SEG — Société des Enrobés du Genevois"
+    with psycopg.connect(_native(database_url)) as connection:
+        directory = list_directory(connection)
+        chene = next(item for item in directory["sites"] if item["nom"] == "Chêne-en-Semine")
+        assert chene["organisation"] == "SEG — Société des Enrobés du Genevois"
+        assert chene["sigle"] == "SEG"
+        assert chene["raison_sociale"] == "Société des Enrobés du Genevois"
+        sec = next(item for item in directory["organisations"] if item["sigle"] == "SEC")
+        assert sec["libelle"] == "SEC — Société des Enrobés Clermontois"
+        assert sec["raison_sociale"] == "Société des Enrobés Clermontois"
+        assert sec["nom"] == "Société des Enrobés Clermontois"
+        versions = connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0]
+        product_links = connection.execute("SELECT count(*) FROM referentiel.produit_organisation").fetchone()[0]
+        sheet = update_site(connection, chene["id"], {"localisation": "Haute-Savoie"}, "essai")
+        assert sheet["localisation"] == "Haute-Savoie"
+        assert "Chêne-en-Semine" in sheet["adresse"]
+        nge = next(item for item in directory["organisations"] if item["nom"] == "NGE")
+        supplied = add_site_organisation(
+            connection, chene["id"], {"organisation_id": nge["id"], "role": "fournisseur"}, "essai",
+        )
+        assert any(item["id"] == nge["id"] and item["role"] == "fournisseur" for item in supplied["organisations"])
+        assert connection.execute("SELECT count(*) FROM referentiel.produit_organisation").fetchone()[0] == product_links
+        assert connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0] == versions
+        assert connection.execute(
+            "SELECT count(*) FROM referentiel.produit_site WHERE site_id = %s", (chene["id"],),
+        ).fetchone()[0] == 0

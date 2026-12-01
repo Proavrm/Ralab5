@@ -1007,26 +1007,9 @@ def product_sheet(connection, product_id: int) -> dict:
     )
     draft = _draft_context(connection, int(revision_id)) if revision_id else {}
     identification = draft.get("identification") or {}
-    fabricants = [{"id": int(item[0]), "nom": item[1]} for item in _execute(
-        connection,
-        """
-        SELECT o.id, o.nom FROM referentiel.produit_organisation lien
-        JOIN referentiel.organisation o ON o.id = lien.organisation_id
-        WHERE lien.produit_id = %s AND lien.role = 'fabricant'
-        ORDER BY o.nom
-        """,
-        (int(product_id),),
-    ).fetchall()]
-    fournisseurs = [{"id": int(item[0]), "nom": item[1]} for item in _execute(
-        connection,
-        """
-        SELECT o.id, o.nom FROM referentiel.produit_organisation lien
-        JOIN referentiel.organisation o ON o.id = lien.organisation_id
-        WHERE lien.produit_id = %s AND lien.role = 'fournisseur'
-        ORDER BY o.nom
-        """,
-        (int(product_id),),
-    ).fetchall()]
+    from app.services.ftp_annuaire import _product_organisations
+    fabricants = _product_organisations(connection, int(product_id), "fabricant")
+    fournisseurs = _product_organisations(connection, int(product_id), "fournisseur")
     sites = [{"id": int(item[0]), "nom": item[1]} for item in _execute(
         connection,
         """
@@ -1345,7 +1328,7 @@ def list_products(connection) -> list[dict]:
         JOIN referentiel.categorie c ON c.id = p.categorie_id
         JOIN referentiel.famille f ON f.id = c.famille_id
         JOIN LATERAL (
-            SELECT numero, statut
+            SELECT numero, statut, id
             FROM referentiel.version_technique
             WHERE produit_id = p.id AND statut = 'publiee'
             ORDER BY numero DESC
@@ -1354,9 +1337,38 @@ def list_products(connection) -> list[dict]:
         ORDER BY p.nom
         """,
     ).fetchall()
-    return [
-        {
-            "id": int(row[0]),
+    products = []
+    for row in rows:
+        product_id = int(row[0])
+        version_id = int(row[10])
+        revision_id = _one(
+            connection,
+            "SELECT revision_id FROM referentiel.revision_version WHERE version_id = %s ORDER BY revision_id DESC LIMIT 1",
+            (version_id,),
+        )
+        draft = _draft_context(connection, int(revision_id)) if revision_id else {}
+        identification = draft.get("identification") or {}
+        formulations = [
+            item[0]
+            for item in _execute(connection, "SELECT nom FROM referentiel.formulation WHERE produit_id = %s ORDER BY nom", (product_id,)).fetchall()
+        ]
+        sites = [
+            {"id": int(item[0]), "nom": item[1]}
+            for item in _execute(
+                connection,
+                """
+                SELECT s.id, s.nom FROM referentiel.produit_site lien
+                JOIN referentiel.site s ON s.id = lien.site_id
+                WHERE lien.produit_id = %s ORDER BY s.nom
+                """,
+                (product_id,),
+            ).fetchall()
+        ]
+        from app.services.ftp_annuaire import _product_organisations
+        fabricants = _product_organisations(connection, product_id, "fabricant")
+        fournisseurs = _product_organisations(connection, product_id, "fournisseur")
+        products.append({
+            "id": product_id,
             "nom": row[1],
             "statut": row[2],
             "origine_recyclee": bool(row[3]),
@@ -1366,9 +1378,15 @@ def list_products(connection) -> list[dict]:
             "categorie_libelle": row[7],
             "version": row[8],
             "version_statut": row[9],
-        }
-        for row in rows
-    ]
+            "reference": identification.get("reference") or "",
+            "formulation": " · ".join(formulations),
+            "centrale": " · ".join(item["nom"] for item in sites),
+            "fournisseur": " · ".join(item["libelle"] for item in fournisseurs),
+            "fabricants": fabricants,
+            "fournisseurs": fournisseurs,
+            "sites": sites,
+        })
+    return products
 
 
 def list_organisations(connection) -> dict:

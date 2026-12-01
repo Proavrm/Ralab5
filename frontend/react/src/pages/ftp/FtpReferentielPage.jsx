@@ -9,16 +9,15 @@ import FtpAnalysePanel from '@/components/ftp/FtpAnalysePanel'
 import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
 import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
 import { useFtpAccess } from '@/lib/ftp/access'
+import { matchesOrganisation, organisationLabel } from '@/lib/ftp/organisationLabel'
 import { ftpDocumentApi } from '@/services/api'
 
 const VIEWS = [
   { id: 'produits', label: 'Produits' },
   { id: 'organisations', label: 'Organisations' },
   { id: 'sites', label: 'Sites de production' },
-  { id: 'laboratoires', label: 'Laboratoires' },
   { id: 'catalogues', label: 'Catalogues' },
-  { id: 'attente', label: 'Documents en attente' },
-  { id: 'historique', label: 'Historique documentaire' },
+  { id: 'documents', label: 'Documents' },
   { id: 'catalogue', label: 'Paramètres' },
 ]
 
@@ -62,6 +61,12 @@ export default function FtpReferentielPage() {
   const [view, setView] = useState('produits')
   const [query, setQuery] = useState('')
   const [family, setFamily] = useState('')
+  const [category, setCategory] = useState('')
+  const [fabricantId, setFabricantId] = useState('')
+  const [fournisseurId, setFournisseurId] = useState('')
+  const [siteId, setSiteId] = useState('')
+  const [productStatus, setProductStatus] = useState('')
+  const [directoryQuery, setDirectoryQuery] = useState('')
   const [depositOpen, setDepositOpen] = useState(false)
   const [revisionTarget, setRevisionTarget] = useState('')
   const [dossier, setDossier] = useState(null)
@@ -71,7 +76,6 @@ export default function FtpReferentielPage() {
   const [parameters, setParameters] = useState([])
   const [products, setProducts] = useState([])
   const [directory, setDirectory] = useState({ organisations: [], sites: [], laboratoires: [], catalogues: [] })
-  const [finder, setFinder] = useState('')
   const [found, setFound] = useState([])
   const [organisations, setOrganisations] = useState([])
   const [sites, setSites] = useState([])
@@ -120,12 +124,43 @@ export default function FtpReferentielPage() {
     return () => { cancelled = true }
   }, [dossier, refreshKey])
 
+  const categories = useMemo(() => {
+    const source = family ? families.filter((item) => item.code === family) : families
+    return source.flatMap((item) => (item.categories || []).map((entry) => ({ ...entry, key: `${item.code}-${entry.code}` })))
+  }, [families, family])
+
   const visibleProducts = useMemo(() => products.filter((item) => {
     if (family && item.famille_code !== family) return false
+    if (category && item.categorie_code !== category) return false
+    if (fabricantId && !(item.fabricants || []).some((actor) => String(actor.id) === fabricantId)) return false
+    if (fournisseurId && !(item.fournisseurs || []).some((actor) => String(actor.id) === fournisseurId)) return false
+    if (siteId && !(item.sites || []).some((actor) => String(actor.id) === siteId)) return false
+    if (productStatus && item.statut !== productStatus) return false
     const needle = query.trim().toLowerCase()
     if (!needle) return true
-    return `${item.nom} ${item.categorie_libelle || ''}`.toLowerCase().includes(needle)
-  }), [family, products, query])
+    return [item.nom, item.reference, item.formulation, item.centrale, item.fournisseur, item.version, item.famille_libelle, item.categorie_libelle]
+      .join(' ')
+      .toLowerCase()
+      .includes(needle)
+  }), [category, fabricantId, family, fournisseurId, productStatus, products, query, siteId])
+
+  useEffect(() => {
+    if (view !== 'produits') return undefined
+    let cancelled = false
+    const handle = setTimeout(() => {
+      ftpDocumentApi.searchFiches({
+        q: query,
+        famille: family,
+        categorie: category,
+        fabricant: fabricantId,
+        fournisseur: fournisseurId,
+        site: siteId,
+      }).then((result) => {
+        if (!cancelled) setFound((result.resultats || []).filter((item) => item.kind === 'reference_catalogue'))
+      }).catch(() => { if (!cancelled) setFound([]) })
+    }, 250)
+    return () => { cancelled = true; clearTimeout(handle) }
+  }, [category, fabricantId, family, fournisseurId, query, siteId, view])
 
   const visibleParameters = useMemo(() => parameters.filter((item) => {
     if (parameterFamily && !(item.familles || []).some((entry) => entry.code === parameterFamily)) return false
@@ -239,90 +274,92 @@ export default function FtpReferentielPage() {
 
             {view === 'produits' ? (
               <>
-                <div className="grid gap-2 md:grid-cols-2">
-                  <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Désignation" aria-label="Recherche de produit" />
-                  <Select value={family} onChange={(event) => setFamily(event.target.value)} aria-label="Famille">
+                <div className="grid gap-2 md:grid-cols-3">
+                  <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Désignation, sigle, centrale, code, formulation" aria-label="Recherche" />
+                  <Select value={family} onChange={(event) => { setFamily(event.target.value); setCategory('') }} aria-label="Famille">
                     <option value="">Famille</option>
                     {families.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
                   </Select>
+                  <Select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="Catégorie">
+                    <option value="">Catégorie</option>
+                    {categories.map((item) => <option key={item.key} value={item.code}>{item.libelle}</option>)}
+                  </Select>
+                  <Select value={fabricantId} onChange={(event) => setFabricantId(event.target.value)} aria-label="Fabricant">
+                    <option value="">Fabricant</option>
+                    {directory.organisations.map((item) => <option key={item.id} value={item.id}>{organisationLabel(item)}</option>)}
+                  </Select>
+                  <Select value={fournisseurId} onChange={(event) => setFournisseurId(event.target.value)} aria-label="Fournisseur">
+                    <option value="">Fournisseur</option>
+                    {directory.organisations.map((item) => <option key={item.id} value={item.id}>{organisationLabel(item)}</option>)}
+                  </Select>
+                  <Select value={siteId} onChange={(event) => setSiteId(event.target.value)} aria-label="Site de production">
+                    <option value="">Site de production</option>
+                    {directory.sites.map((item) => <option key={item.id} value={item.id}>{item.nom}</option>)}
+                  </Select>
+                  <Select value={productStatus} onChange={(event) => setProductStatus(event.target.value)} aria-label="Statut">
+                    <option value="">Statut</option>
+                    <option value="actif">Actif</option>
+                    <option value="archive">Archivé</option>
+                  </Select>
                 </div>
-                <form className="flex flex-wrap items-center gap-2" onSubmit={async (event) => {
-                  event.preventDefault()
-                  const result = await ftpDocumentApi.searchFiches({ q: finder })
-                  setFound(result.resultats || [])
-                }}>
-                  <Input value={finder} onChange={(event) => setFinder(event.target.value)} placeholder="Produit, centrale, code, formulation, document" aria-label="Recherche transversale" />
-                  <Button size="sm" type="submit">Rechercher</Button>
-                </form>
-                {found.map((item) => (
-                  <button key={`${item.kind}-${item.produit_id || item.reference_id}`} type="button" className="block text-left text-sm text-nge" onClick={() => item.produit_id && navigate(`/ftp/produits/${item.produit_id}`)}>
-                    {item.kind === 'version_publiee' ? `${item.nom} · version publiée ${item.version}` : `${item.code} · formule cataloguée${item.utilisable ? '' : ' · sans FTP utilisable'}`}
-                  </button>
-                ))}
                 <div className="overflow-hidden rounded border border-border bg-surface">
                   <Table
                     rows={visibleProducts.map((item) => ({
                       ...item,
-                      recyclee: item.origine_recyclee ? 'Oui' : 'Non',
-                      versionLabel: item.version ? `${item.version} · ${item.version_statut || ''}` : '—',
+                      reference: item.reference || '—',
+                      formulation: item.formulation || '—',
+                      centrale: item.centrale || '—',
+                      fournisseur: item.fournisseur || '—',
+                      versionLabel: item.version ? String(item.version) : '—',
                     }))}
                     emptyText="Aucun produit publié dans PostgreSQL."
                     onRowClick={(row) => navigate(`/ftp/produits/${row.id}`)}
                     columns={[
                       { key: 'nom', label: 'Désignation' },
-                      { key: 'famille_libelle', label: 'Famille' },
-                      { key: 'categorie_libelle', label: 'Catégorie' },
-                      { key: 'recyclee', label: 'Origine recyclée' },
+                      { key: 'reference', label: 'Référence' },
+                      { key: 'formulation', label: 'Formulation' },
+                      { key: 'centrale', label: 'Centrale' },
+                      { key: 'fournisseur', label: 'Fournisseur' },
                       { key: 'versionLabel', label: 'Version' },
-                      { key: 'statut', label: 'Statut' },
                     ]}
                   />
                 </div>
-                <div className="grid gap-4 lg:grid-cols-3">
-                  {[
-                    ['Fabricants', organisations.filter((item) => item.roles.includes('fabricant'))],
-                    ['Fournisseurs', organisations.filter((item) => item.roles.includes('fournisseur'))],
-                    ['Sites de production', sites],
-                  ].map(([title, list]) => (
-                    <section key={title} className="rounded border border-border bg-surface">
-                      <h2 className="border-b border-border px-3 py-2 text-sm font-medium">{title}</h2>
-                      {list.length === 0 ? <p className="px-3 py-2 text-sm text-text-muted">Aucune fiche publiée.</p> : null}
-                      {list.map((item) => (
-                        <p key={`${title}-${item.id}`} className="border-b border-border px-3 py-2 text-sm last:border-0">{item.nom}{item.organisation ? ` · ${item.organisation}` : ''}</p>
-                      ))}
-                    </section>
-                  ))}
-                </div>
+                {query.trim() || fabricantId || fournisseurId || siteId ? found.map((item) => (
+                  <button key={`catalogue-${item.reference_id}`} type="button" className="block text-left text-sm text-nge" onClick={() => item.produit_id && navigate(`/ftp/produits/${item.produit_id}`)}>
+                    {`${item.code} · formule cataloguée${item.utilisable ? '' : ' · sans FTP utilisable'}${item.site ? ` · ${item.site}` : ''}`}
+                  </button>
+                )) : null}
               </>
             ) : null}
 
             {view === 'organisations' ? (
-              <DirectoryTable
-                rows={directory.organisations}
-                emptyText="Aucune organisation."
-                onRowClick={(row) => navigate(`/ftp/organisations/${row.id}`)}
-                columns={[{ key: 'nom', label: 'Nom' }, { key: 'sigle', label: 'Sigle' }, { key: 'roles', label: 'Rôles' }]}
-                mapRow={(item) => ({ ...item, roles: (item.roles || []).join(', ') || '—' })}
-              />
+              <>
+                <Input value={directoryQuery} onChange={(event) => setDirectoryQuery(event.target.value)} placeholder="Sigle ou raison sociale" aria-label="Recherche d'organisation" />
+                <DirectoryTable
+                  rows={directory.organisations.filter((item) => matchesOrganisation(item, directoryQuery))}
+                  emptyText="Aucune organisation."
+                  onRowClick={(row) => navigate(`/ftp/organisations/${row.id}`)}
+                  columns={[{ key: 'libelle', label: 'Organisation' }, { key: 'roles', label: 'Rôles' }]}
+                  mapRow={(item) => ({ ...item, libelle: organisationLabel(item), roles: (item.roles || []).join(', ') || '—' })}
+                />
+              </>
             ) : null}
 
             {view === 'sites' ? (
-              <DirectoryTable
-                rows={directory.sites}
-                emptyText="Aucun site de production."
-                onRowClick={(row) => navigate(`/ftp/sites/${row.id}`)}
-                columns={[{ key: 'nom', label: 'Site' }, { key: 'typeLabel', label: 'Type' }, { key: 'organisation', label: 'Organisation' }]}
-                mapRow={(item) => ({ ...item, typeLabel: SITE_LABELS[item.type_site] || item.type_site, organisation: item.organisation || 'Non renseignée' })}
-              />
-            ) : null}
-
-            {view === 'laboratoires' ? (
-              <DirectoryTable
-                rows={directory.laboratoires}
-                emptyText="Aucun laboratoire."
-                columns={[{ key: 'nom', label: 'Laboratoire' }, { key: 'code', label: 'Code' }, { key: 'origine', label: 'Origine' }]}
-                mapRow={(item) => ({ ...item, origine: item.interne ? 'Interne' : 'Externe' })}
-              />
+              <>
+                <Input value={directoryQuery} onChange={(event) => setDirectoryQuery(event.target.value)} placeholder="Site, sigle ou raison sociale" aria-label="Recherche de site" />
+                <DirectoryTable
+                  rows={directory.sites.filter((item) => {
+                    const needle = directoryQuery.trim().toLowerCase()
+                    if (!needle) return true
+                    return `${item.nom} ${item.organisation || ''} ${item.sigle || ''} ${item.raison_sociale || ''}`.toLowerCase().includes(needle)
+                  })}
+                  emptyText="Aucun site de production."
+                  onRowClick={(row) => navigate(`/ftp/sites/${row.id}`)}
+                  columns={[{ key: 'nom', label: 'Site' }, { key: 'typeLabel', label: 'Type' }, { key: 'organisation', label: 'Organisation' }]}
+                  mapRow={(item) => ({ ...item, typeLabel: SITE_LABELS[item.type_site] || item.type_site, organisation: item.organisation || 'Non renseignée' })}
+                />
+              </>
             ) : null}
 
             {view === 'catalogues' ? (
@@ -331,11 +368,13 @@ export default function FtpReferentielPage() {
                 emptyText="Aucun catalogue de production. Le catalogue SEG de 2018 n’est pas importé."
                 onRowClick={(row) => navigate(`/ftp/catalogues/${row.id}`)}
                 columns={[{ key: 'titre', label: 'Catalogue' }, { key: 'indice', label: 'Indice' }, { key: 'organisation', label: 'Émetteur' }, { key: 'disponibilite', label: 'Disponibilité' }]}
-                mapRow={(item) => ({ ...item, disponibilite: item.disponible ? 'Confirmée' : 'Non confirmée' })}
+                mapRow={(item) => ({ ...item, organisation: item.organisation || '—', disponibilite: item.disponible ? 'Confirmée' : 'Non confirmée' })}
               />
             ) : null}
 
-            {view === 'attente' ? (
+            {view === 'documents' ? (
+              <div className="flex flex-col gap-4">
+                <h2 className="text-sm font-medium">Documents en attente</h2>
               <div className="flex flex-col gap-3">
                 <div className="grid gap-2 md:grid-cols-4">
                   <Input value={docQuery} onChange={(event) => setDocQuery(event.target.value)} placeholder="Nom du document" aria-label="Recherche de document" />
@@ -374,10 +413,8 @@ export default function FtpReferentielPage() {
                   ))}
                 </div>
               </div>
-            ) : null}
-
-            {view === 'historique' ? (
-              <div className="overflow-hidden rounded border border-border bg-surface">
+                <h2 className="text-sm font-medium">Historique documentaire</h2>
+                <div className="overflow-hidden rounded border border-border bg-surface">
                 {history.length === 0 ? <p className="px-3 py-4 text-sm text-text-muted">Aucun événement documentaire.</p> : null}
                 {history.map((item, index) => (
                   <p key={`${item.survenu_le}-${index}`} className="border-b border-border px-3 py-2 text-sm last:border-0">
@@ -387,6 +424,7 @@ export default function FtpReferentielPage() {
                     </span>
                   </p>
                 ))}
+                </div>
               </div>
             ) : null}
 

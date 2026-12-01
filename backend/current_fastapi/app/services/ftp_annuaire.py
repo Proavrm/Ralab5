@@ -109,6 +109,18 @@ def _text(value) -> str:
     return str(value or "").strip()
 
 
+def organisation_label(nom: str = "", sigle: str = "", raison_sociale: str = "") -> str:
+    """Affiche le sigle et la raison sociale sans remplacer l'un par l'autre."""
+    short = _text(sigle)
+    legal = _text(raison_sociale)
+    name = _text(nom)
+    if short and legal and short.casefold() != legal.casefold():
+        return f"{short} — {legal}"
+    if short and name and short.casefold() != name.casefold() and not legal:
+        return f"{short} — {name}"
+    return legal or short or name
+
+
 def _commit(connection) -> None:
     if hasattr(connection, "commit"):
         connection.commit()
@@ -357,11 +369,13 @@ def list_directory(connection) -> dict:
         """,
     ):
         item = grouped.setdefault(int(row[0]), {
-            "id": int(row[0]), "nom": row[1], "sigle": row[2], "raison_sociale": row[3],
+            "id": int(row[0]), "nom": row[1], "sigle": row[2] or "", "raison_sociale": row[3] or "",
             "actif": bool(row[4]), "roles": [],
         })
         if row[5]:
             item["roles"].append(row[5])
+    for item in grouped.values():
+        item["libelle"] = organisation_label(item["nom"], item["sigle"], item["raison_sociale"])
     organisations = list(grouped.values())
     sites = [
         {
@@ -370,13 +384,15 @@ def list_directory(connection) -> dict:
             "type_site": row[2],
             "adresse": row[3],
             "actif": bool(row[4]),
-            "organisation": row[5] or "",
-            "organisation_id": None if row[6] is None else int(row[6]),
+            "organisation": organisation_label(row[5], row[6], row[7]),
+            "sigle": row[6] or "",
+            "raison_sociale": row[7] or "",
+            "organisation_id": None if row[8] is None else int(row[8]),
         }
         for row in _rows(
             connection,
             """
-            SELECT s.id, s.nom, s.type_site, s.adresse, s.actif, o.nom, s.organisation_id
+            SELECT s.id, s.nom, s.type_site, s.adresse, s.actif, o.nom, o.sigle, o.raison_sociale, s.organisation_id
             FROM referentiel.site s
             LEFT JOIN referentiel.organisation o ON o.id = s.organisation_id
             ORDER BY s.nom
@@ -403,12 +419,14 @@ def list_directory(connection) -> dict:
             "date_edition": row[3].isoformat() if row[3] else "",
             "statut": row[4],
             "disponible": bool(row[5]),
-            "organisation": row[6] or "",
+            "organisation": organisation_label(row[6], row[7], row[8]),
+            "sigle": row[7] or "",
+            "raison_sociale": row[8] or "",
         }
         for row in _rows(
             connection,
             """
-            SELECT c.id, c.titre, c.indice, c.date_edition, c.statut, c.disponible, o.nom
+            SELECT c.id, c.titre, c.indice, c.date_edition, c.statut, c.disponible, o.nom, o.sigle, o.raison_sociale
             FROM referentiel.catalogue_production c
             LEFT JOIN referentiel.organisation o ON o.id = c.organisation_id
             ORDER BY c.titre
@@ -456,9 +474,10 @@ def organisation_sheet(connection, organisation_id: int) -> dict:
     documents = _linked_documents(connection, "organisation_id", int(organisation_id))
     history = _history(connection, "organisation_id", int(organisation_id))
     return {
-        "id": int(row[0]), "nom": row[1], "code": row[2], "raison_sociale": row[3],
-        "nom_commercial": row[4], "sigle": row[5], "adresse": row[6], "telephone": row[7],
+        "id": int(row[0]), "nom": row[1], "code": row[2], "raison_sociale": row[3] or "",
+        "nom_commercial": row[4], "sigle": row[5] or "", "adresse": row[6], "telephone": row[7],
         "courriel": row[8], "actif": bool(row[9]), "roles": roles, "contacts": contacts,
+        "libelle": organisation_label(row[1], row[5], row[3]),
         "sites": sites, "documents": documents, "historique": history,
     }
 
@@ -467,7 +486,8 @@ def site_sheet(connection, site_id: int) -> dict:
     row = _execute(
         connection,
         """
-        SELECT s.id, s.nom, s.type_site, s.adresse, s.localisation, s.actif, s.organisation_id, o.nom
+        SELECT s.id, s.nom, s.type_site, s.adresse, s.localisation, s.actif, s.organisation_id,
+               o.nom, o.sigle, o.raison_sociale
         FROM referentiel.site s
         LEFT JOIN referentiel.organisation o ON o.id = s.organisation_id
         WHERE s.id = %s
@@ -477,11 +497,18 @@ def site_sheet(connection, site_id: int) -> dict:
     if row is None:
         raise FtpDocumentError("Site introuvable.")
     organisations = [
-        {"id": int(item[0]), "nom": item[1], "role": item[2]}
+        {
+            "id": int(item[0]),
+            "nom": item[1],
+            "sigle": item[2] or "",
+            "raison_sociale": item[3] or "",
+            "libelle": organisation_label(item[1], item[2], item[3]),
+            "role": item[4],
+        }
         for item in _rows(
             connection,
             """
-            SELECT o.id, o.nom, lien.role
+            SELECT o.id, o.nom, o.sigle, o.raison_sociale, lien.role
             FROM referentiel.site_organisation lien
             JOIN referentiel.organisation o ON o.id = lien.organisation_id
             WHERE lien.site_id = %s
@@ -492,14 +519,15 @@ def site_sheet(connection, site_id: int) -> dict:
     ]
     informations = [
         {
-            "code": item[0], "valeur": item[1], "unite": item[2], "portee": item[3],
-            "source_titre": item[4], "source_indice": item[5],
-            "source_date": item[6].isoformat() if item[6] else "",
+            "id": int(item[0]),
+            "code": item[1], "valeur": item[2], "unite": item[3], "portee": item[4],
+            "source_titre": item[5], "source_indice": item[6],
+            "source_date": item[7].isoformat() if item[7] else "",
         }
         for item in _rows(
             connection,
             """
-            SELECT code, valeur, unite, portee, source_titre, source_indice, source_date
+            SELECT id, code, valeur, unite, portee, source_titre, source_indice, source_date
             FROM referentiel.site_information
             WHERE site_id = %s
             ORDER BY source_date NULLS LAST, code
@@ -522,18 +550,44 @@ def site_sheet(connection, site_id: int) -> dict:
             (int(site_id),),
         )
     ]
+    formulations = [
+        {"id": int(item[0]), "nom": item[1], "produit_id": int(item[2]), "produit": item[3]}
+        for item in _rows(
+            connection,
+            """
+            SELECT DISTINCT f.id, f.nom, p.id, p.nom
+            FROM referentiel.formulation f
+            JOIN referentiel.produit p ON p.id = f.produit_id
+            LEFT JOIN referentiel.produit_site ps ON ps.produit_id = p.id AND ps.site_id = %s
+            LEFT JOIN referentiel.formulation_site fs ON fs.formulation_id = f.id AND fs.site_id = %s
+            WHERE ps.produit_id IS NOT NULL OR fs.formulation_id IS NOT NULL
+            ORDER BY f.nom
+            """,
+            (int(site_id), int(site_id)),
+        )
+    ]
     return {
         "id": int(row[0]), "nom": row[1], "type_site": row[2], "adresse": row[3],
         "localisation": row[4], "actif": bool(row[5]),
         "organisation_id": None if row[6] is None else int(row[6]),
-        "organisation": row[7] or "",
+        "organisation": organisation_label(row[7], row[8], row[9]),
+        "sigle": row[8] or "",
+        "raison_sociale": row[9] or "",
+        "telephone": _information_value(informations, "telephone"),
+        "courriel": _information_value(informations, "courriel"),
         "organisations": organisations,
         "informations": informations,
         "catalogues": catalogues,
         "produits": products,
+        "formulations": formulations,
         "documents": _linked_documents(connection, "site_id", int(site_id)),
         "historique": _history(connection, "site_id", int(site_id)),
     }
+
+
+def _information_value(informations: list[dict], code: str) -> str:
+    verified = [item["valeur"] for item in informations if item["code"] == code and item["portee"] == "verifiee"]
+    return verified[-1] if verified else ""
 
 
 def site_catalogues(connection, site_id: int) -> list[dict]:
@@ -541,7 +595,7 @@ def site_catalogues(connection, site_id: int) -> list[dict]:
     for row in _rows(
         connection,
         """
-        SELECT c.id, c.titre, c.indice, c.date_edition, c.statut, c.disponible, o.nom
+        SELECT c.id, c.titre, c.indice, c.date_edition, c.statut, c.disponible, o.nom, o.sigle, o.raison_sociale
         FROM referentiel.catalogue_site lien
         JOIN referentiel.catalogue_production c ON c.id = lien.catalogue_id
         LEFT JOIN referentiel.organisation o ON o.id = c.organisation_id
@@ -557,7 +611,9 @@ def site_catalogues(connection, site_id: int) -> list[dict]:
             "date_edition": row[3].isoformat() if row[3] else "",
             "statut": row[4],
             "disponible": bool(row[5]),
-            "organisation": row[6] or "",
+            "organisation": organisation_label(row[6], row[7], row[8]),
+            "sigle": row[7] or "",
+            "raison_sociale": row[8] or "",
             "references": _references(connection, int(row[0]), int(site_id)),
         })
     return catalogues
@@ -605,7 +661,8 @@ def catalogue_sheet(connection, catalogue_id: int) -> dict:
     row = _execute(
         connection,
         """
-        SELECT c.id, c.titre, c.indice, c.date_edition, c.statut, c.disponible, c.organisation_id, o.nom
+        SELECT c.id, c.titre, c.indice, c.date_edition, c.statut, c.disponible, c.organisation_id,
+               o.nom, o.sigle, o.raison_sociale
         FROM referentiel.catalogue_production c
         LEFT JOIN referentiel.organisation o ON o.id = c.organisation_id
         WHERE c.id = %s
@@ -641,7 +698,9 @@ def catalogue_sheet(connection, catalogue_id: int) -> dict:
         "date_edition": row[3].isoformat() if row[3] else "",
         "statut": row[4], "disponible": bool(row[5]),
         "organisation_id": None if row[6] is None else int(row[6]),
-        "organisation": row[7] or "",
+        "organisation": organisation_label(row[7], row[8], row[9]),
+        "sigle": row[8] or "",
+        "raison_sociale": row[9] or "",
         "sites": sites,
         "editions": editions,
         "references": _references(connection, int(catalogue_id)),
@@ -811,6 +870,168 @@ def add_site_information(connection, site_id: int, payload: dict, auteur: str) -
     return site_sheet(connection, int(site_id))
 
 
+def update_site(connection, site_id: int, payload: dict, auteur: str) -> dict:
+    if _one(connection, "SELECT id FROM referentiel.site WHERE id = %s", (int(site_id),)) is None:
+        raise FtpDocumentError("Site introuvable.")
+    if "nom" in payload and not _text(payload.get("nom")):
+        raise FtpDocumentError("Nom de site absent.")
+    if "type_site" in payload and _text(payload.get("type_site")) not in SITE_TYPES:
+        raise FtpDocumentError("Type de site inconnu.")
+    assignments = []
+    values = []
+    for key in ("nom", "type_site", "adresse", "localisation"):
+        if key in payload:
+            assignments.append(f"{key} = %s")
+            values.append(_text(payload.get(key)))
+    if "actif" in payload:
+        assignments.append("actif = %s")
+        values.append(bool(payload.get("actif")))
+    if assignments:
+        values.append(int(site_id))
+        try:
+            _execute(connection, f"UPDATE referentiel.site SET {', '.join(assignments)} WHERE id = %s", tuple(values))
+        except Exception as exc:
+            if getattr(exc, "sqlstate", None) == "23505":
+                raise FtpDocumentError("Un site de cette organisation porte déjà ce nom.") from exc
+            raise
+    for code in ("telephone", "courriel"):
+        if code in payload:
+            _upsert_verified_information(connection, int(site_id), code, _text(payload.get(code)))
+    _event(connection, auteur, "Identification du site mise à jour.", site_id=int(site_id))
+    _commit(connection)
+    return site_sheet(connection, int(site_id))
+
+
+def _upsert_verified_information(connection, site_id: int, code: str, valeur: str) -> None:
+    if not valeur:
+        return
+    found = _one(
+        connection,
+        """
+        SELECT id FROM referentiel.site_information
+        WHERE site_id = %s AND code = %s AND portee = 'verifiee'
+        ORDER BY id DESC LIMIT 1
+        """,
+        (site_id, code),
+    )
+    if found is None:
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.site_information (site_id, code, valeur, portee)
+            VALUES (%s, %s, %s, 'verifiee')
+            """,
+            (site_id, code, valeur),
+        )
+        return
+    _execute(
+        connection,
+        "UPDATE referentiel.site_information SET valeur = %s WHERE id = %s AND site_id = %s",
+        (valeur, int(found), site_id),
+    )
+
+
+def update_site_information(connection, site_id: int, information_id: int, payload: dict, auteur: str) -> dict:
+    found = _one(
+        connection,
+        "SELECT id FROM referentiel.site_information WHERE id = %s AND site_id = %s",
+        (int(information_id), int(site_id)),
+    )
+    if found is None:
+        raise FtpDocumentError("Caractéristique introuvable.")
+    valeur = _text(payload.get("valeur"))
+    if not valeur:
+        raise FtpDocumentError("Valeur de caractéristique absente.")
+    portee = _text(payload.get("portee")) or None
+    if portee is not None and portee not in {"documentaire", "verifiee"}:
+        raise FtpDocumentError("Portée d'information inconnue.")
+    _execute(
+        connection,
+        """
+        UPDATE referentiel.site_information
+        SET valeur = %s, unite = %s, portee = COALESCE(%s, portee)
+        WHERE id = %s AND site_id = %s
+        """,
+        (valeur, _text(payload.get("unite")), portee, int(information_id), int(site_id)),
+    )
+    _event(connection, auteur, "Caractéristique mise à jour.", site_id=int(site_id))
+    _commit(connection)
+    return site_sheet(connection, int(site_id))
+
+
+def change_site_organisation(connection, site_id: int, payload: dict, auteur: str) -> dict:
+    organisation_id = int(payload.get("organisation_id"))
+    role = _text(payload.get("role")) or "exploitant"
+    previous = _text(payload.get("ancien_role"))
+    if previous and previous != role:
+        _execute(
+            connection,
+            """
+            DELETE FROM referentiel.site_organisation
+            WHERE site_id = %s AND organisation_id = %s AND role = %s
+            """,
+            (int(site_id), organisation_id, previous),
+        )
+    _link_site(connection, int(site_id), organisation_id, role)
+    if role == "exploitant":
+        _execute(
+            connection,
+            "UPDATE referentiel.site SET organisation_id = %s WHERE id = %s",
+            (organisation_id, int(site_id)),
+        )
+    _event(connection, auteur, "Rôle d'organisation modifié.", site_id=int(site_id), organisation_id=organisation_id)
+    _commit(connection)
+    return site_sheet(connection, int(site_id))
+
+
+def remove_site_organisation(connection, site_id: int, payload: dict, auteur: str) -> dict:
+    organisation_id = int(payload.get("organisation_id"))
+    role = _text(payload.get("role"))
+    _execute(
+        connection,
+        """
+        DELETE FROM referentiel.site_organisation
+        WHERE site_id = %s AND organisation_id = %s AND role = %s
+        """,
+        (int(site_id), organisation_id, role),
+    )
+    current = _one(connection, "SELECT organisation_id FROM referentiel.site WHERE id = %s", (int(site_id),))
+    if current is not None and int(current) == organisation_id and role == "exploitant":
+        replacement = _one(
+            connection,
+            """
+            SELECT organisation_id FROM referentiel.site_organisation
+            WHERE site_id = %s AND role = 'exploitant'
+            ORDER BY organisation_id LIMIT 1
+            """,
+            (int(site_id),),
+        )
+        _execute(
+            connection,
+            "UPDATE referentiel.site SET organisation_id = %s WHERE id = %s",
+            (replacement, int(site_id)),
+        )
+    _event(connection, auteur, "Organisation retirée du site.", site_id=int(site_id), organisation_id=organisation_id)
+    _commit(connection)
+    return site_sheet(connection, int(site_id))
+
+
+def link_site_product(connection, site_id: int, payload: dict, auteur: str) -> dict:
+    product_id = int(payload.get("produit_id"))
+    if _one(connection, "SELECT id FROM referentiel.site WHERE id = %s", (int(site_id),)) is None:
+        raise FtpDocumentError("Site introuvable.")
+    if _one(connection, "SELECT id FROM referentiel.produit WHERE id = %s", (product_id,)) is None:
+        raise FtpDocumentError("FTP introuvable.")
+    _execute(
+        connection,
+        "INSERT INTO referentiel.produit_site (produit_id, site_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+        (product_id, int(site_id)),
+    )
+    _event(connection, auteur, "FTP associée au site.", site_id=int(site_id))
+    _commit(connection)
+    return site_sheet(connection, int(site_id))
+
+
 def create_external_laboratory(connection, payload: dict, auteur: str) -> dict:
     nom = _text(payload.get("nom"))
     if not nom:
@@ -877,6 +1098,41 @@ def create_catalogue(connection, payload: dict, auteur: str) -> dict:
     _event(connection, auteur, "Catalogue enregistré.", catalogue_id=catalogue_id, organisation_id=payload.get("organisation_id"))
     _commit(connection)
     return catalogue_sheet(connection, catalogue_id)
+
+
+def update_catalogue(connection, catalogue_id: int, payload: dict, auteur: str) -> dict:
+    if _one(connection, "SELECT id FROM referentiel.catalogue_production WHERE id = %s", (int(catalogue_id),)) is None:
+        raise FtpDocumentError("Catalogue introuvable.")
+    if "titre" in payload and not _text(payload.get("titre")):
+        raise FtpDocumentError("Titre de catalogue absent.")
+    if "statut" in payload and _text(payload.get("statut")) not in {"brouillon", "documentaire", "confirme", "archive"}:
+        raise FtpDocumentError("Statut de catalogue inconnu.")
+    if "titre" in payload:
+        _execute(connection, "UPDATE referentiel.catalogue_production SET titre = %s WHERE id = %s", (_text(payload.get("titre")), int(catalogue_id)))
+    if "indice" in payload:
+        _execute(connection, "UPDATE referentiel.catalogue_production SET indice = %s WHERE id = %s", (_text(payload.get("indice")), int(catalogue_id)))
+    if "date_edition" in payload:
+        _execute(connection, "UPDATE referentiel.catalogue_production SET date_edition = %s WHERE id = %s", (_date(payload.get("date_edition")), int(catalogue_id)))
+    if "statut" in payload:
+        _execute(connection, "UPDATE referentiel.catalogue_production SET statut = %s WHERE id = %s", (_text(payload.get("statut")), int(catalogue_id)))
+    if "disponible" in payload:
+        _execute(connection, "UPDATE referentiel.catalogue_production SET disponible = %s WHERE id = %s", (bool(payload.get("disponible")), int(catalogue_id)))
+    if "organisation_id" in payload:
+        organisation_id = payload.get("organisation_id")
+        _execute(
+            connection,
+            "UPDATE referentiel.catalogue_production SET organisation_id = %s WHERE id = %s",
+            (None if organisation_id in (None, "") else int(organisation_id), int(catalogue_id)),
+        )
+    for site_id in payload.get("sites") or []:
+        _execute(
+            connection,
+            "INSERT INTO referentiel.catalogue_site (catalogue_id, site_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (int(catalogue_id), int(site_id)),
+        )
+    _event(connection, auteur, "Catalogue mis à jour.", catalogue_id=int(catalogue_id))
+    _commit(connection)
+    return catalogue_sheet(connection, int(catalogue_id))
 
 
 def add_reference(connection, catalogue_id: int, payload: dict, auteur: str) -> dict:
@@ -966,6 +1222,66 @@ def link_document(connection, payload: dict, auteur: str) -> dict:
     return {"revision_id": revision_id, "empreinte_sha256": stored[0], "stockage_chemin": stored[1], "nature": nature}
 
 
+def list_revisions(connection, query: str = "") -> dict:
+    needle = _text(query)
+    clause = ""
+    params: tuple = ()
+    if needle:
+        clause = "WHERE r.nom_original ILIKE %s OR d.titre ILIKE %s"
+        params = (f"%{needle}%", f"%{needle}%")
+    rows = _rows(
+        connection,
+        f"""
+        SELECT r.id, r.nom_original, d.titre, d.usage
+        FROM referentiel.revision_documentaire r
+        JOIN referentiel.document d ON d.id = r.document_id
+        {clause}
+        ORDER BY r.date_depot DESC, r.id DESC
+        LIMIT 40
+        """,
+        params,
+    )
+    return {
+        "revisions": [
+            {"id": int(row[0]), "nom_original": row[1], "titre": row[2], "usage": row[3]}
+            for row in rows
+        ]
+    }
+
+
+def _product_organisations(connection, product_id: int, role: str) -> list[dict]:
+    return [
+        {
+            "id": int(item[0]),
+            "nom": item[1],
+            "sigle": item[2] or "",
+            "raison_sociale": item[3] or "",
+            "libelle": organisation_label(item[1], item[2], item[3]),
+        }
+        for item in _rows(
+            connection,
+            """
+            SELECT o.id, o.nom, o.sigle, o.raison_sociale
+            FROM referentiel.produit_organisation lien
+            JOIN referentiel.organisation o ON o.id = lien.organisation_id
+            WHERE lien.produit_id = %s AND lien.role = %s
+            ORDER BY o.nom
+            """,
+            (int(product_id), role),
+        )
+    ]
+
+
+def _actor_choice(value, identities: list[dict], texts: list[str]) -> bool:
+    token = _text(value)
+    if not token:
+        return True
+    if token in {str(item.get("id")) for item in identities}:
+        return True
+    lowered = token.casefold()
+    return any(lowered in _text(text).casefold() for text in texts)
+
+
 def search_fiches(connection, filters: dict) -> dict:
     """Prépare le sélecteur. Une référence sans version publiée n'est pas utilisable."""
     needle = _text(filters.get("q")).lower()
@@ -985,23 +1301,49 @@ def search_fiches(connection, filters: dict) -> dict:
     ):
         product_id = int(row[0])
         version_id = int(row[7])
-        fabricants = [item[0] for item in _rows(connection, "SELECT o.nom FROM referentiel.produit_organisation lien JOIN referentiel.organisation o ON o.id = lien.organisation_id WHERE lien.produit_id = %s AND lien.role = 'fabricant'", (product_id,))]
-        fournisseurs = [item[0] for item in _rows(connection, "SELECT o.nom FROM referentiel.produit_organisation lien JOIN referentiel.organisation o ON o.id = lien.organisation_id WHERE lien.produit_id = %s AND lien.role = 'fournisseur'", (product_id,))]
-        sites = [item[0] for item in _rows(connection, "SELECT s.nom FROM referentiel.produit_site lien JOIN referentiel.site s ON s.id = lien.site_id WHERE lien.produit_id = %s", (product_id,))]
+        fabricants = _product_organisations(connection, product_id, "fabricant")
+        fournisseurs = _product_organisations(connection, product_id, "fournisseur")
+        sites = [
+            {"id": int(item[0]), "nom": item[1], "libelle": item[1]}
+            for item in _rows(connection, "SELECT s.id, s.nom FROM referentiel.produit_site lien JOIN referentiel.site s ON s.id = lien.site_id WHERE lien.produit_id = %s", (product_id,))
+        ]
+        site_orgs = _rows(
+            connection,
+            """
+            SELECT o.nom, o.sigle, o.raison_sociale
+            FROM referentiel.produit_site lien
+            JOIN referentiel.site_organisation so ON so.site_id = lien.site_id
+            JOIN referentiel.organisation o ON o.id = so.organisation_id
+            WHERE lien.produit_id = %s
+            """,
+            (product_id,),
+        )
         formulations = [item[0] for item in _rows(connection, "SELECT nom FROM referentiel.formulation WHERE produit_id = %s", (product_id,))]
         documents = [item[0] for item in _rows(connection, "SELECT r.nom_original FROM referentiel.revision_version lien JOIN referentiel.revision_documentaire r ON r.id = lien.revision_id WHERE lien.version_id = %s", (version_id,))]
-        blob = " ".join([row[1], row[2], row[3], row[4], row[5], *fabricants, *fournisseurs, *sites, *formulations, *documents]).lower()
+        actor_text = [
+            *(item["libelle"] for item in fabricants),
+            *(item["sigle"] for item in fabricants),
+            *(item["raison_sociale"] for item in fabricants),
+            *(item["libelle"] for item in fournisseurs),
+            *(item["sigle"] for item in fournisseurs),
+            *(item["raison_sociale"] for item in fournisseurs),
+            *(item["nom"] for item in sites),
+            *(organisation_label(item[0], item[1], item[2]) for item in site_orgs),
+            *(item[1] or "" for item in site_orgs),
+            *(item[2] or "" for item in site_orgs),
+        ]
+        blob = " ".join([row[1], row[2], row[3], row[4], row[5], *actor_text, *formulations, *documents]).lower()
         if family and row[2] != family:
             continue
         if category and row[4] != category:
             continue
         if needle and needle not in blob:
             continue
-        if filters.get("fabricant") and _text(filters.get("fabricant")).lower() not in " ".join(fabricants).lower():
+        if not _actor_choice(filters.get("fabricant"), fabricants, [item["libelle"] for item in fabricants] + [item["sigle"] for item in fabricants] + [item["raison_sociale"] for item in fabricants] + [item["nom"] for item in fabricants]):
             continue
-        if filters.get("fournisseur") and _text(filters.get("fournisseur")).lower() not in " ".join(fournisseurs).lower():
+        if not _actor_choice(filters.get("fournisseur"), fournisseurs, [item["libelle"] for item in fournisseurs] + [item["sigle"] for item in fournisseurs] + [item["raison_sociale"] for item in fournisseurs]):
             continue
-        if filters.get("site") and _text(filters.get("site")).lower() not in " ".join(sites).lower():
+        if not _actor_choice(filters.get("site"), sites, [item["nom"] for item in sites]):
             continue
         results.append({
             "kind": "version_publiee",
@@ -1014,9 +1356,9 @@ def search_fiches(connection, filters: dict) -> dict:
             "categorie": row[5],
             "version": int(row[6]),
             "version_id": version_id,
-            "fabricants": fabricants,
-            "fournisseurs": fournisseurs,
-            "sites": sites,
+            "fabricants": [item["libelle"] for item in fabricants],
+            "fournisseurs": [item["libelle"] for item in fournisseurs],
+            "sites": [item["nom"] for item in sites],
             "formulations": formulations,
             "documents": documents,
         })
@@ -1024,7 +1366,7 @@ def search_fiches(connection, filters: dict) -> dict:
         connection,
         """
         SELECT r.id, r.code, r.appellation_francaise, r.designation_commerciale, r.disponible,
-               r.version_id, r.produit_id, s.nom, c.titre, v.statut
+               r.version_id, r.produit_id, s.nom, c.titre, v.statut, s.id
         FROM referentiel.reference_production r
         JOIN referentiel.catalogue_production c ON c.id = r.catalogue_id
         LEFT JOIN referentiel.site s ON s.id = r.site_id
@@ -1036,7 +1378,10 @@ def search_fiches(connection, filters: dict) -> dict:
         blob = " ".join(str(part or "") for part in row).lower()
         if needle and needle not in blob:
             continue
-        if filters.get("site") and _text(filters.get("site")).lower() not in str(row[7] or "").lower():
+        site_filter = _text(filters.get("site"))
+        site_name = str(row[7] or "")
+        site_identity = "" if row[10] is None else str(int(row[10]))
+        if site_filter and site_filter != site_identity and site_filter.casefold() not in site_name.casefold():
             continue
         if filters.get("code") and _text(filters.get("code")).lower() != str(row[1]).lower():
             continue

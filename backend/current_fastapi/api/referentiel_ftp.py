@@ -432,6 +432,118 @@ def post_site_information(site_id: int, body: dict = Body(...), current=Depends(
     return _annuaire_call("update", lambda connection, author: add_site_information(connection, site_id, body, author), current)
 
 
+@router.patch("/sites/{site_id}")
+def patch_site(site_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import update_site
+    return _annuaire_call("update", lambda connection, author: update_site(connection, site_id, body, author), current)
+
+
+@router.patch("/sites/{site_id}/informations/{information_id}")
+def patch_site_information(site_id: int, information_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import update_site_information
+    return _annuaire_call(
+        "update",
+        lambda connection, author: update_site_information(connection, site_id, information_id, body, author),
+        current,
+    )
+
+
+@router.patch("/sites/{site_id}/organisations")
+def patch_site_organisation(site_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import change_site_organisation
+    return _annuaire_call("update", lambda connection, author: change_site_organisation(connection, site_id, body, author), current)
+
+
+@router.post("/sites/{site_id}/organisations/retrait")
+def post_site_organisation_removal(site_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import remove_site_organisation
+    return _annuaire_call("update", lambda connection, author: remove_site_organisation(connection, site_id, body, author), current)
+
+
+@router.post("/sites/{site_id}/produits")
+def post_site_product(site_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import link_site_product
+    return _annuaire_call("update", lambda connection, author: link_site_product(connection, site_id, body, author), current)
+
+
+def _deposit_linked(file: UploadFile, nature: str, target: dict, sheet, current):
+    from app.services.ftp_annuaire import DOCUMENT_NATURES, link_document
+    chosen = str(nature or "autre").strip() or "autre"
+    if chosen not in DOCUMENT_NATURES:
+        raise HTTPException(status_code=400, detail="Nature documentaire inconnue.")
+    ensure_ftp(authorizations_for_user(current), "create")
+    author = str(current.get("sub") or "").strip()
+    connection = open_domain("core")
+    try:
+        deposited = complete_deposit(
+            connection,
+            storage_root(),
+            file.file,
+            file.filename or "",
+            author,
+            {"usage": "justificatif", "titre": file.filename or "", "origine": "inconnue", "confidentialite": "interne"},
+        )
+        link_document(connection, {"revision_id": deposited["revision"]["id"], "nature": chosen, **target}, author)
+        return sheet(connection)
+    except FtpStorageError as exc:
+        raise HTTPException(status_code=500, detail=exc.message) from exc
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/sites/{site_id}/documents")
+def post_site_document(
+    site_id: int,
+    file: UploadFile = File(...),
+    nature: str = Form("autre"),
+    current=Depends(get_current_user),
+):
+    from app.services.ftp_annuaire import site_sheet
+    return _deposit_linked(file, nature, {"site_id": site_id}, lambda connection: site_sheet(connection, site_id), current)
+
+
+@router.post("/organisations/{organisation_id}/documents")
+def post_organisation_document(
+    organisation_id: int,
+    file: UploadFile = File(...),
+    nature: str = Form("autre"),
+    current=Depends(get_current_user),
+):
+    from app.services.ftp_annuaire import organisation_sheet
+    return _deposit_linked(
+        file, nature, {"organisation_id": organisation_id},
+        lambda connection: organisation_sheet(connection, organisation_id), current,
+    )
+
+
+@router.post("/catalogues/{catalogue_id}/documents")
+def post_catalogue_document(
+    catalogue_id: int,
+    file: UploadFile = File(...),
+    nature: str = Form("autre"),
+    current=Depends(get_current_user),
+):
+    from app.services.ftp_annuaire import catalogue_sheet
+    return _deposit_linked(
+        file, nature, {"catalogue_id": catalogue_id},
+        lambda connection: catalogue_sheet(connection, catalogue_id), current,
+    )
+
+
+@router.get("/revisions-disponibles")
+def get_available_revisions(q: str = "", current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_annuaire import list_revisions
+        return list_revisions(connection, q)
+    finally:
+        connection.close()
+
+
 @router.post("/laboratoires-externes")
 def post_external_laboratory(body: dict = Body(...), current=Depends(get_current_user)):
     from app.services.ftp_annuaire import create_external_laboratory
@@ -455,6 +567,12 @@ def get_catalogue(catalogue_id: int, current=Depends(get_current_user)):
 def post_catalogue(body: dict = Body(...), current=Depends(get_current_user)):
     from app.services.ftp_annuaire import create_catalogue
     return _annuaire_call("create", lambda connection, author: create_catalogue(connection, body, author), current)
+
+
+@router.patch("/catalogues/{catalogue_id}")
+def patch_catalogue(catalogue_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import update_catalogue
+    return _annuaire_call("update", lambda connection, author: update_catalogue(connection, catalogue_id, body, author), current)
 
 
 @router.post("/catalogues/{catalogue_id}/references")
