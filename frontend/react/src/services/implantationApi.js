@@ -46,6 +46,10 @@ export function listAssemblages(affaireId) {
   return call('GET', `/implantation/affaires/${affaireId}/assemblages`)
 }
 
+export function listPublications(affaireId) {
+  return call('GET', `/implantation/affaires/${affaireId}/publications`)
+}
+
 export function createAssemblage(affaireId, document) {
   return call('POST', `/implantation/affaires/${affaireId}/assemblages`, document)
 }

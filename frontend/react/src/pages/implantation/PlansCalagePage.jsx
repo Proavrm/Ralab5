@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Eye, EyeOff, Folder, FolderPlus, Lock, LockOpen, Pencil, Ungroup, X } from 'lucide-react'
 import CalagePanel from '@/components/implantation/CalagePanel'
@@ -244,6 +244,7 @@ function editedCrop(layer, cropDraft, patch) {
 }
 
 export default function PlansCalagePage() {
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const feuilleId = Number(searchParams.get('feuille')) || null
   const affaireState = useImplantationAffaire()
@@ -909,7 +910,18 @@ export default function PlansCalagePage() {
           {tool === 'repere' ? <BarButton pressed={isolateCalage} title="N’afficher que la référence et l’élément mobile" onClick={() => setIsolateCalage((value) => !value)}>Isoler</BarButton> : null}
           {tool === 'repere' ? <BarButton pressed={splitCalage} title="Voir le plan mobile et le plan de référence côte à côte" onClick={() => setSplitCalage((value) => !value)}>Côte à côte</BarButton> : null}
           <BarButton pressed={tool === 'mesure'} title="Mesurer une distance, un angle ou des coordonnées" onClick={() => { setTool('mesure'); setRightTab('calage') }}>Mesurer</BarButton>
-          <BarButton pressed={implanting} disabled={!publications.length} title={publications.length ? 'Implanter des points sur la révision publiée' : 'Publiez le plan avant d’implanter un point.'} onClick={() => setImplanting((value) => { const next = !value; setTool(next ? 'point' : 'select'); return next })}>Implanter</BarButton>
+          <BarButton pressed={implanting} disabled={!publications.length} title={publications.length ? 'Ouvrir cette révision publiée dans Implantations' : 'Publiez le plan avant d’implanter un point.'} onClick={() => {
+            const revision = revisionId || publications.at(-1)?.id
+            if (!affaireUid || !record.persistence.id || !revision) return
+            if (dirtyRef.current && !window.confirm(leaveWarning(record.persistence.id))) return
+            const search = new URLSearchParams({
+              affaire: String(affaireUid),
+              representation: String(record.persistence.id),
+              revision: String(revision),
+            })
+            if (feuilleId) search.set('feuille', String(feuilleId))
+            navigate(`/implantation/registre?${search}`)
+          }}>Implanter</BarButton>
           <BarButton title="Effacer les mesures temporaires" disabled={measure.length === 0} onClick={() => setMeasure([])}>Effacer</BarButton>
           <BarButton title="Annuler la dernière opération" disabled={!history.past.length} onClick={undo}>Annuler</BarButton>
           <BarButton title="Rétablir l’opération annulée" disabled={!history.future.length} onClick={redo}>Rétablir</BarButton>
