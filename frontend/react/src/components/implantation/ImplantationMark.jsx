@@ -1,8 +1,12 @@
+import { resolveGraphicColors } from '@/lib/implantation/graphicStyle'
 import { historicalGlyphStyle, labelStyle, symbolById } from '@/lib/implantation/symbolLibrary'
 
 export default function ImplantationMark({
   symbol = 'cercle',
   color = '#003170',
+  strokeColor = null,
+  fillColor = null,
+  textColor = null,
   filled = null,
   size = historicalGlyphStyle().size,
   strokeWidth = historicalGlyphStyle().strokeWidth,
@@ -13,13 +17,16 @@ export default function ImplantationMark({
   labelPosition = 'est',
   labelOffset = 4,
   textRotation = 0,
+  labelBackdrop = true,
   realized = false,
   selected = false,
 }) {
+  const colors = resolveGraphicColors({ color, strokeColor, fillColor, textColor })
   const glyph = (
     <GlyphSvg
       symbol={symbol}
-      color={color}
+      stroke={colors.stroke}
+      fill={colors.fill}
       filled={filled}
       size={size}
       strokeWidth={strokeWidth}
@@ -33,8 +40,14 @@ export default function ImplantationMark({
     <span className="relative inline-block align-middle">
       {glyph}
       <span
-        className="pointer-events-none whitespace-nowrap rounded bg-white/95 px-1 font-semibold text-[#172033] shadow-sm"
-        style={{ ...labelStyle(labelPosition, labelOffset, textRotation), fontSize: textSize }}
+        className="pointer-events-none whitespace-nowrap rounded px-1 font-semibold"
+        style={{
+          ...labelStyle(labelPosition, labelOffset, textRotation),
+          fontSize: textSize,
+          color: colors.text,
+          background: labelBackdrop ? 'rgba(255,255,255,0.95)' : 'transparent',
+          boxShadow: labelBackdrop ? '0 1px 2px rgba(23,32,51,0.18)' : 'none',
+        }}
       >
         {identification}
       </span>
@@ -42,7 +55,7 @@ export default function ImplantationMark({
   )
 }
 
-function GlyphSvg({ symbol, color, filled, size, strokeWidth, rotation, realized, selected }) {
+function GlyphSvg({ symbol, stroke, fill, filled, size, strokeWidth, rotation, realized, selected }) {
   const definition = symbolById(symbol)
   const useFill = filled == null ? definition.filled : Boolean(filled)
   const dash = realized ? undefined : '2 2'
@@ -59,9 +72,8 @@ function GlyphSvg({ symbol, color, filled, size, strokeWidth, rotation, realized
         <Shape
           key={`${definition.id}-${index}`}
           shape={shape}
-          color={color}
-          filled={shape.fill === false ? false : useFill}
-          selected={selected}
+          stroke={stroke}
+          fill={shape.fill === false || !useFill ? 'none' : (selected ? '#ffffff' : fill)}
           strokeWidth={strokeWidth}
           dash={dash}
         />
@@ -70,9 +82,8 @@ function GlyphSvg({ symbol, color, filled, size, strokeWidth, rotation, realized
   )
 }
 
-function Shape({ shape, color, filled, selected, strokeWidth, dash }) {
-  const paint = filled ? (selected ? '#ffffff' : color) : 'none'
-  const common = { fill: paint, stroke: color, strokeWidth, strokeDasharray: dash }
+function Shape({ shape, stroke, fill, strokeWidth, dash }) {
+  const common = { fill, stroke, strokeWidth, strokeDasharray: dash }
   if (shape.type === 'rect') return <rect x={shape.x} y={shape.y} width={shape.width} height={shape.height} {...common} />
   if (shape.type === 'polygon') return <polygon points={shape.points} {...common} />
   if (shape.type === 'path') return <path d={shape.d} {...common} />

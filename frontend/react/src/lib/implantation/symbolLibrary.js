@@ -4,6 +4,9 @@ export const PERSISTED_GRAPHIC_FIELDS = Object.freeze(['symbole', 'couleur', 'et
 
 export const DEMONSTRATION_GRAPHIC_FIELDS = Object.freeze([
   'filled',
+  'strokeColor',
+  'fillColor',
+  'textColor',
   'size',
   'strokeWidth',
   'rotation',
@@ -116,7 +119,29 @@ export function historicalGlyphStyle() {
     labelPosition: 'est',
     labelOffset: 4,
     filled: null,
+    strokeColor: null,
+    fillColor: null,
+    textColor: null,
   }
+}
+
+/** Le viewport dessine le libellé. Le glyphe ne le répète pas. */
+export function historicalHostLabel() {
+  const glyphSizePx = historicalGlyphStyle().size
+  const cssLeftPx = 20
+  const offsetPx = cssLeftPx - glyphSizePx
+  return Object.freeze({
+    drawnBy: 'viewport',
+    glyphDrawsLabel: false,
+    visibleWhenIdentification: true,
+    position: offsetPx >= 0 ? 'est' : 'ouest',
+    offsetPx: Math.abs(offsetPx),
+    textSizePx: historicalGlyphStyle().textSize,
+    textColor: '#172033',
+    glyphSizePx,
+    cssLeftClass: 'left-5',
+    cssLeftPx,
+  })
 }
 
 export function demoGraphicStyle() {
@@ -124,6 +149,9 @@ export function demoGraphicStyle() {
     persistence: 'demonstration',
     symbol: 'cercle',
     color: '#003170',
+    strokeColor: null,
+    fillColor: null,
+    textColor: null,
     filled: true,
     size: 16,
     strokeWidth: 2,

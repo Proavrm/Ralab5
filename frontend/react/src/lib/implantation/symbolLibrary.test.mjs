@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import test from 'node:test'
 import {
   DEMONSTRATION_GRAPHIC_FIELDS,
@@ -7,6 +8,7 @@ import {
   SYMBOLS,
   demoGraphicStyle,
   historicalGlyphStyle,
+  historicalHostLabel,
   labelStyle,
   resetGraphicStyle,
   symbolById,
@@ -62,6 +64,36 @@ test('les quatre symboles historiques conservent leur géométrie', () => {
   assert.equal(historical.strokeWidth, 2)
   assert.equal(historical.labelVisible, false)
   assert.equal(historical.rotation, 0)
+  assert.equal(historical.strokeColor, null)
+  assert.equal(historical.fillColor, null)
+  assert.equal(historical.textColor, null)
+})
+
+test('le libellé historique reste à l’est et le glyphe ne le redessine pas', () => {
+  const host = historicalHostLabel()
+  assert.equal(host.glyphDrawsLabel, false)
+  assert.equal(host.visibleWhenIdentification, true)
+  assert.equal(host.position, 'est')
+  assert.equal(host.offsetPx, 4)
+  assert.equal(host.textSizePx, 11)
+  assert.equal(host.textColor, '#172033')
+  assert.equal(host.cssLeftPx - host.glyphSizePx, host.offsetPx)
+  const placed = labelStyle(host.position, host.offsetPx, 0)
+  assert.equal(placed.left, '100%')
+  assert.equal(placed.top, '50%')
+  assert.equal(placed.transform, 'translate(4px, -50%)')
+
+  const viewport = fs.readFileSync(new URL('../../components/implantation/GraphicViewport.jsx', import.meta.url), 'utf8')
+  const usage = viewport.slice(viewport.indexOf('implantations.map'), viewport.indexOf('<MeasureOverlay'))
+  const glyph = viewport.slice(viewport.indexOf('export function PointGlyph'), viewport.indexOf('function MeasureOverlay'))
+  assert.match(usage, /point\.identification \?/)
+  assert.match(usage, /absolute left-5 top-1\/2 -translate-y-1\/2/)
+  assert.match(usage, /text-\[11px\]/)
+  assert.match(usage, /text-\[#172033\]/)
+  assert.equal(usage.includes('labelVisible'), false)
+  assert.match(glyph, /labelVisible=\{false\}/)
+  assert.equal(glyph.includes('<span'), false)
+  assert.equal(glyph.includes('width="16"'), false)
 })
 
 test('le libellé se place sur huit directions et la démonstration se réinitialise', () => {
