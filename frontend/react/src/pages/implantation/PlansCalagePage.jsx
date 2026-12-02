@@ -80,8 +80,10 @@ import { familyLabel, mergeGraphicSources } from '@/lib/implantation/graphicSour
 import { screenDeltaToAssembly } from '@/lib/implantation/graphicView'
 import { buildStorageImageUrl, normalizePlanImagePath } from '@/lib/planImagePaths'
 import PointImplantationPanel from '@/components/implantation/PointImplantationPanel'
+import PublicationDialog from '@/components/implantation/PublicationDialog'
 import useImplantationPersistence from '@/components/implantation/useImplantationPersistence'
 import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
+import { nextPublicationNumber, publicationOptionLabel } from '@/lib/implantation/publicationLabel'
 import { publishedViewportLayers } from '@/lib/implantation/publishedView'
 import { affairesApi, plansImplantationApi } from '@/services/api'
 import { associatePoint, createPoint, deletePoint, listPoints, openPublishedRevision, pmtImplantationContext, prepareImplantationRestitution, updatePoint } from '@/services/implantationApi'
@@ -256,6 +258,9 @@ export default function PlansCalagePage() {
   const [tool, setTool] = useState('select')
   const [implanting, setImplanting] = useState(false)
   const [revisionId, setRevisionId] = useState(null)
+  const [publicationDialog, setPublicationDialog] = useState(null)
+  const [publicationError, setPublicationError] = useState('')
+  const [publicationBusy, setPublicationBusy] = useState(false)
   const [publishedAssembly, setPublishedAssembly] = useState(null)
   const [points, setPoints] = useState([])
   const [selectedPointId, setSelectedPointId] = useState(null)
@@ -834,7 +839,10 @@ export default function PlansCalagePage() {
         ? ` Implantations associées exclues : ${exclus.map((item) => `${item.identification || 'Sans nom'} (${item.detail})`).join(', ')}.`
         : ''
       setPointError('')
-      setPointNotice(`Restitution enregistrée, révision publiée n° ${saved.revision_numero}.${excluded}`)
+      const label = String(saved?.publication_nom || '').trim()
+        ? publicationOptionLabel(saved)
+        : `révision publiée n° ${saved.revision_numero}`
+      setPointNotice(`Restitution enregistrée, ${label}.${excluded}`)
     } catch (error) {
       setPointNotice('')
       setPointError(error.message || 'La restitution n’a pas été enregistrée.')
@@ -882,7 +890,21 @@ export default function PlansCalagePage() {
     })
   }
 
+  const namedPublication = (implanting && publications.find((item) => item.id === revisionId)) || publications.at(-1) || null
+
+  async function confirmPublication(values) {
+    setPublicationBusy(true)
+    setPublicationError('')
+    const result = publicationDialog?.mode === 'edit'
+      ? await record.namePublication(publicationDialog.revision.id, values)
+      : await record.publish(values)
+    setPublicationBusy(false)
+    if (result?.ok) setPublicationDialog(null)
+    else setPublicationError(result?.message || 'La publication n’a pas abouti.')
+  }
+
   return (
+    <>
     <ImplantationWorkspace
       workspaceRef={workspaceRef}
       title="Plans & Calage"
@@ -892,8 +914,9 @@ export default function PlansCalagePage() {
           <button type="button" onClick={() => { if (!dirtyRef.current || window.confirm(leaveWarning(record.persistence.id))) askName('Nom du nouvel assemblage', (name) => { void record.createNamed(name, { blank: true }) }) }}>Nouveau</button>
           <button type="button" onClick={() => { void record.refresh() }}>Ouvrir</button>
           <button type="button" onClick={() => { if (record.persistence.id) void record.save(); else askName('Nom de l’assemblage', (name) => { void record.createNamed(name) }) }}>Enregistrer</button>
-          <button type="button" disabled={!record.persistence.id || dirty} title={dirty ? 'Enregistrez le brouillon avant de publier.' : 'Publier une révision figée. Le brouillon reste modifiable.'} onClick={() => { void record.publish() }}>Publier</button>
-          <span className="text-white/80">{record.persistence.id ? 'Brouillon' : 'Non enregistré'}{record.persistence.publications?.length ? ` · Publiée n° ${record.persistence.publications.at(-1).numero}` : ''}</span>
+          <button type="button" disabled={!record.persistence.id || dirty} title={dirty ? 'Enregistrez le brouillon avant de publier.' : 'Publier une révision figée. Le brouillon reste modifiable.'} onClick={() => { setPublicationError(''); setPublicationDialog({ mode: 'publish' }) }}>Publier</button>
+          <span className="max-w-[18rem] truncate text-white/80">{record.persistence.id ? 'Brouillon' : 'Non enregistré'}{publications.length ? ` · ${publicationOptionLabel(publications.at(-1))}` : ''}</span>
+          <button type="button" disabled={!namedPublication} title="Renseigner ou modifier le nom et la description de la publication" onClick={() => { setPublicationError(''); setPublicationDialog({ mode: 'edit', revision: namedPublication }) }}>Nom</button>
           <button type="button" disabled={!record.persistence.id} onClick={() => askName('Nom de la copie', (name) => { void record.saveCurrentAs(name) })}>Enregistrer sous</button>
           <button type="button" disabled={!record.persistence.id} onClick={() => askName('Nouveau nom', (name) => { void record.rename(name) })}>Renommer</button>
           {record.catalogOpen ? (
@@ -1474,5 +1497,18 @@ export default function PlansCalagePage() {
         </>
       )}
     />
+    <PublicationDialog
+      open={Boolean(publicationDialog)}
+      mode={publicationDialog?.mode || 'publish'}
+      assemblageName={record.persistence.name}
+      numero={publicationDialog?.mode === 'edit' ? publicationDialog.revision?.numero : nextPublicationNumber(publications)}
+      initialName={publicationDialog?.mode === 'edit' ? publicationDialog.revision?.nom : ''}
+      initialDescription={publicationDialog?.mode === 'edit' ? publicationDialog.revision?.description : ''}
+      error={publicationError}
+      busy={publicationBusy}
+      onCancel={() => setPublicationDialog(null)}
+      onConfirm={(values) => { void confirmPublication(values) }}
+    />
+    </>
   )
 }

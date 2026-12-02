@@ -15,13 +15,16 @@ import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
 import { formatWorkingDistance, measureFigure } from '@/lib/implantation/measureDisplay'
 import { publishedViewportLayers, shownImplantations } from '@/lib/implantation/publishedView'
 import { formatCoordinate } from '@/lib/implantation/graphicStyle'
+import PublicationDialog from '@/components/implantation/PublicationDialog'
 import { filterChoices, filterImplantations } from '@/lib/implantation/implantationFilters'
+import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
 import { selectPublished } from '@/lib/implantation/publishedSelection'
 import {
   associatePoint,
   attachPointRevision,
   createPoint,
   deletePoint,
+  describePublication,
   designatePlanGeneral,
   listAffairePoints,
   listPoints,
@@ -104,6 +107,8 @@ export default function ImplantationsPage() {
   const [pointNotice, setPointNotice] = useState('')
   const [saving, setSaving] = useState(false)
   const [historyVersion, setHistoryVersion] = useState(0)
+  const [publicationDialog, setPublicationDialog] = useState(null)
+  const [publicationError, setPublicationError] = useState('')
   const pointsRef = useRef(points)
   const graphicSave = useRef(null)
   const dragOrigin = useRef(null)
@@ -137,6 +142,7 @@ export default function ImplantationsPage() {
     revisionId: Number(requestedRevision) || null,
   }), [publications, requestedRepresentation, requestedRevision])
   const selectedGroup = choice.groups.find((group) => group.representationId === choice.representationId) || null
+  const selectedRevision = (selectedGroup?.revisions || []).find((item) => item.revisionId === choice.revisionId) || null
   const pmtQuery = useQuery({
     queryKey: ['implantation-pmt', feuilleId],
     queryFn: () => pmtImplantationContext(feuilleId),
@@ -559,7 +565,10 @@ export default function ImplantationsPage() {
         ? ` Implantations associées exclues : ${exclus.map((item) => `${item.identification || 'Sans nom'} (${item.detail})`).join(', ')}.`
         : ''
       setPointError('')
-      setPointNotice(`Restitution enregistrée, révision publiée n° ${saved.revision_numero}.${excluded}`)
+      const label = String(saved?.publication_nom || '').trim()
+        ? publicationOptionLabel(saved)
+        : `révision publiée n° ${saved.revision_numero}`
+      setPointNotice(`Restitution enregistrée, ${label}.${excluded}`)
     } catch (error) {
       setPointNotice('')
       setPointError(error.message || 'La restitution n’a pas été enregistrée.')
@@ -632,7 +641,38 @@ export default function ImplantationsPage() {
     ? [figure.distance != null ? formatWorkingDistance(figure.distance, factor) : '', figure.angle ? `${reading(figure.angle.degrees)} °` : ''].filter(Boolean).join(' · ')
     : ''
 
+  async function renamePublication(values) {
+    if (!publicationDialog?.revisionId) return
+    setSaving(true)
+    setPublicationError('')
+    try {
+      await describePublication(publicationDialog.revisionId, values)
+      await queryClient.invalidateQueries({ queryKey: ['implantation-publications', affaireUid] })
+      await queryClient.invalidateQueries({ queryKey: ['implantation-plan-general', affaireUid] })
+      await queryClient.invalidateQueries({ queryKey: ['implantation-affaire-points', affaireUid] })
+      await queryClient.invalidateQueries({ queryKey: ['implantation-points'] })
+      setPublicationDialog(null)
+    } catch (error) {
+      setPublicationError(error.message || 'Le nom n’a pas été enregistré.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function askPublicationName(revision, assemblageName) {
+    if (!revision) return
+    setPublicationError('')
+    setPublicationDialog({
+      revisionId: revision.revisionId,
+      numero: revision.numero,
+      nom: revision.publication_nom || '',
+      description: revision.description || '',
+      assemblageName,
+    })
+  }
+
   return (
+    <>
     <ImplantationWorkspace
       workspaceRef={workspaceRef}
       title="Implantations"
@@ -681,13 +721,14 @@ export default function ImplantationsPage() {
               onChange={(event) => choosePublication(choice.representationId, Number(event.target.value))}
             >
               {(selectedGroup?.revisions || []).map((revision) => (
-                <option key={revision.revisionId} value={revision.revisionId}>{`Publiée n° ${revision.numero}`}</option>
+                <option key={revision.revisionId} value={revision.revisionId}>{publicationOptionLabel(revision)}</option>
               ))}
             </select>
+            <button type="button" className="rounded bg-white px-2 py-1 text-[12px] text-[#172033] disabled:opacity-50" disabled={!selectedRevision} onClick={() => askPublicationName(selectedRevision, selectedGroup?.name || '')}>Nom</button>
           </label>
           </>
           ) : (
-            <PlanGeneralControl plan={plan} groups={choice.groups} saving={saving} onDesignate={savePlan} />
+            <PlanGeneralControl plan={plan} groups={choice.groups} saving={saving} onDesignate={savePlan} onRename={askPublicationName} />
           )}
         </div>
       )}
@@ -732,7 +773,7 @@ export default function ImplantationsPage() {
                     <PointGlyph symbol={point.symbole} color={point.couleur} realized={point.etat === 'realise'} selected={active} />
                     <span className="min-w-0">
                       <span className="block truncate text-[13px] font-semibold text-[#172033]">{point.identification || 'Sans nom'}</span>
-                      <span className="block truncate text-[11px] text-text-muted">{point.representation_nom || point.client_key} · {point.revision_numero ? `n° ${point.revision_numero}` : 'sans révision'}</span>
+                      <span className="block truncate text-[11px] text-text-muted">{point.representation_nom || point.client_key} · {publicationOptionLabel(point) || 'sans révision'}</span>
                     </span>
                   </button>
                   {viewMode === 'revision' ? (
@@ -844,10 +885,23 @@ export default function ImplantationsPage() {
         </>
       )}
     />
+    <PublicationDialog
+      open={Boolean(publicationDialog)}
+      mode="edit"
+      assemblageName={publicationDialog?.assemblageName || ''}
+      numero={publicationDialog?.numero}
+      initialName={publicationDialog?.nom || ''}
+      initialDescription={publicationDialog?.description || ''}
+      error={publicationError}
+      busy={saving}
+      onCancel={() => setPublicationDialog(null)}
+      onConfirm={(values) => { void renamePublication(values) }}
+    />
+    </>
   )
 }
 
-function PlanGeneralControl({ plan, groups, saving, onDesignate }) {
+function PlanGeneralControl({ plan, groups, saving, onDesignate, onRename }) {
   const [representationId, setRepresentationId] = useState(plan?.representation_id || groups[0]?.representationId || '')
   const [revisionId, setRevisionId] = useState(plan?.revision_id || '')
   const group = groups.find((item) => item.representationId === Number(representationId)) || null
@@ -864,18 +918,19 @@ function PlanGeneralControl({ plan, groups, saving, onDesignate }) {
   const chosen = group?.revisions.find((item) => item.revisionId === Number(revisionId))
   return (
     <div className="flex flex-wrap items-center gap-1 text-[12px] text-white">
-      <span>{plan ? `${plan.nom} · publiée n° ${plan.numero}` : 'Aucun plan général'}</span>
+      <span>{plan ? publicationOptionLabel(plan, { suffix: plan.nom }) : 'Aucun plan général'}</span>
       <select aria-label="Représentation du plan général" className="max-w-[180px] rounded bg-white px-2 py-1 text-[13px] text-[#172033]" value={representationId || ''} onChange={(event) => { setRepresentationId(Number(event.target.value)); setRevisionId('') }}>
         {groups.map((item) => <option key={item.representationId} value={item.representationId}>{item.name}</option>)}
       </select>
       <select aria-label="Révision du plan général" className="rounded bg-white px-2 py-1 text-[13px] text-[#172033]" value={revisionId || ''} onChange={(event) => setRevisionId(Number(event.target.value))}>
         <option value="">Révision</option>
-        {(group?.revisions || []).map((item) => <option key={item.revisionId} value={item.revisionId}>{`Publiée n° ${item.numero}`}</option>)}
+        {(group?.revisions || []).map((item) => <option key={item.revisionId} value={item.revisionId}>{publicationOptionLabel(item)}</option>)}
       </select>
+      <button type="button" className="rounded bg-white px-2 py-1 text-[12px] text-[#172033] disabled:opacity-50" disabled={!chosen} onClick={() => onRename?.(chosen, group?.name || '')}>Nom</button>
       <button type="button" className="rounded bg-white px-2 py-1 text-[12px] text-[#172033] disabled:opacity-50" disabled={saving || !representationId || !revisionId} onClick={() => onDesignate(representationId, revisionId)}>
         {plan ? 'Remplacer le plan général' : 'Désigner le plan général'}
       </button>
-      {chosen ? <span className="text-[11px]">Révision n° {chosen.numero}</span> : null}
+      {chosen ? <span className="text-[11px]">{publicationOptionLabel(chosen)}</span> : null}
     </div>
   )
 }
@@ -898,9 +953,9 @@ function UnattachedSection({ points, publications, saving, onSelect, onAttach })
             <p className="text-[11px] text-text-muted">Référentiel n° {point.referentiel_id} · X {formatCoordinate(point.x)} · Y {formatCoordinate(point.y)}</p>
             <select aria-label={`Révision pour ${point.identification || 'implantation'}`} className="mt-1 w-full rounded border border-border px-1 py-1 text-[12px]" value={selected} onChange={(event) => { setDrafts((current) => ({ ...current, [point.id]: event.target.value })); setPending(null) }}>
               <option value="">Choisir une révision</option>
-              {options.map((item) => <option key={item.revision_id} value={item.revision_id}>{`${item.nom} · publiée n° ${item.numero}`}</option>)}
+              {options.map((item) => <option key={item.revision_id} value={item.revision_id}>{publicationOptionLabel(item, { suffix: item.nom })}</option>)}
             </select>
-            {confirming ? <p className="mt-1 text-[11px] text-[#172033]">Rattacher à « {option.nom} », révision publiée n° {option.numero}. Les coordonnées et l’association métier restent inchangées.</p> : null}
+            {confirming ? <p className="mt-1 text-[11px] text-[#172033]">Rattacher à « {option.nom} », {publicationOptionLabel(option)}. Les coordonnées et l’association métier restent inchangées.</p> : null}
             <button type="button" className="mt-1 rounded border border-border px-2 py-1 text-[12px] disabled:opacity-50" disabled={!option || saving} onClick={() => { if (!confirming) { setPending(point.id); return }; void onAttach(point, option.revision_id) }}>
               {confirming ? 'Confirmer le rattachement' : 'Rattacher'}
             </button>

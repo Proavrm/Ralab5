@@ -14,6 +14,7 @@ import {
 import {
   ImplantationRequestError,
   createAssemblage,
+  describePublication,
   listAssemblages,
   openAssemblage,
   renameAssemblage,
@@ -157,24 +158,48 @@ export default function useImplantationPersistence({
     }
   }
 
-  async function publish() {
+  async function publish(metadata) {
     const meta = persistenceRef.current
-    if (!meta.id || flight.current || dirtyRef.current) return false
+    if (!meta.id || flight.current || dirtyRef.current) return { ok: false, message: 'Enregistrez le brouillon avant de publier.' }
     flight.current = true
     applyPersistence({ ...meta, status: 'saving', error: '' })
     try {
-      const result = await publishAssemblage(meta.id)
+      const result = await publishAssemblage(meta.id, metadata)
       applyPersistence({
         ...persistenceRef.current,
         status: 'saved',
         error: '',
         publications: result.publications || [],
       })
-      setNotice(`Révision n° ${result.publication?.numero || ''} publiée. Le brouillon reste modifiable.`)
-      return true
+      const published = result.publication || {}
+      setNotice(published.nom
+        ? `${published.nom} · Rév. ${published.numero} publiée. Le brouillon reste modifiable.`
+        : `Révision n° ${published.numero || ''} publiée. Le brouillon reste modifiable.`)
+      return { ok: true }
     } catch (error) {
       fail(error)
-      return false
+      return { ok: false, message: error.message || 'La publication n’a pas abouti.' }
+    } finally {
+      flight.current = false
+    }
+  }
+
+  async function namePublication(revisionId, metadata) {
+    const meta = persistenceRef.current
+    if (!meta.id || flight.current) return { ok: false, message: 'Publication indisponible.' }
+    flight.current = true
+    try {
+      const result = await describePublication(revisionId, metadata)
+      applyPersistence({
+        ...persistenceRef.current,
+        publications: (persistenceRef.current.publications || []).map((item) => (
+          item.id === result.id ? { ...item, nom: result.nom, description: result.description } : item
+        )),
+      })
+      setNotice(result.nom ? `${result.nom} enregistré.` : `Publiée n° ${result.numero}`)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, message: error.message || 'Le nom n’a pas été enregistré.' }
     } finally {
       flight.current = false
     }
@@ -287,6 +312,7 @@ export default function useImplantationPersistence({
     statusLabel: statusText(persistence, dirty),
     save: () => save('manuel'),
     publish,
+    namePublication,
     createNamed,
     saveCurrentAs,
     rename,

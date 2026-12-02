@@ -1,4 +1,5 @@
 import { formatCoordinate } from '@/lib/implantation/graphicStyle'
+import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
 import { symbolById } from '@/lib/implantation/symbolLibrary'
 
 function Line({ label, value }) {
@@ -25,7 +26,7 @@ export default function PointConsultation({ point, onOpenOrigin }) {
       <Line label="Couleur" value={point.couleur} />
       <Line label="Référentiel" value={point.referentiel_libelle ? `${point.referentiel_libelle} · n° ${point.referentiel_id}` : `n° ${point.referentiel_id}`} />
       <Line label="Assemblage" value={point.representation_nom} />
-      <Line label="Révision" value={point.revision_numero ? `Publiée n° ${point.revision_numero}` : ''} />
+      <Line label="Révision" value={publicationOptionLabel(point)} />
       <Line label="Campagne" value={point.campagne_reference} />
       <Line label="Intervention" value={point.intervention_reference} />
       <Line label="Méthodologie" value={point.code_feuille} />

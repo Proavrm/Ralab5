@@ -25,7 +25,7 @@ from app.services.implantation_points import (
     read_restitution,
     update_point,
 )
-from app.services.implantation_store import ImplantationError, create_assemblage, list_affaire_disponibilite, list_assemblages, open_assemblage, open_published_revision, publish_assemblage, rename_assemblage, save_assemblage, save_assemblage_as
+from app.services.implantation_store import ImplantationError, create_assemblage, describe_publication, list_affaire_disponibilite, list_assemblages, open_assemblage, open_published_revision, publish_assemblage, rename_assemblage, save_assemblage, save_assemblage_as
 
 router = APIRouter()
 
@@ -48,6 +48,13 @@ class RenamePayload(BaseModel):
 
     nom: str = ""
     write_version: int | None = None
+
+
+class PublicationPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    nom: str = ""
+    description: str = ""
 
 
 class PointPayload(BaseModel):
@@ -149,8 +156,8 @@ def put_assemblage(assemblage_id: int, body: AssemblagePayload, current=Depends(
 
 
 @router.post("/assemblages/{assemblage_id}/publier")
-def post_publish(assemblage_id: int, current=Depends(get_current_user)):
-    return _call(lambda: publish_assemblage(assemblage_id, _actor(current)))
+def post_publish(assemblage_id: int, body: PublicationPayload, current=Depends(get_current_user)):
+    return _call(lambda: publish_assemblage(assemblage_id, _actor(current), body.model_dump()))
 
 
 @router.post("/assemblages/{assemblage_id}/enregistrer-sous", status_code=201)
@@ -171,6 +178,11 @@ def get_publications(affaire_id: int, _current=Depends(get_current_user)):
 @router.get("/revisions/{revision_id}")
 def get_published_revision(revision_id: int, _current=Depends(get_current_user)):
     return _call(lambda: open_published_revision(revision_id))
+
+
+@router.patch("/revisions/{revision_id}")
+def patch_publication(revision_id: int, body: PublicationPayload, current=Depends(get_current_user)):
+    return _call(lambda: describe_publication(revision_id, body.model_dump()))
 
 
 @router.get("/affaires/{affaire_id}/points")

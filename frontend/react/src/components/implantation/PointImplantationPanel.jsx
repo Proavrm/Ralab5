@@ -13,6 +13,7 @@ import {
   markPropsFromPoint,
   pointGraphicPatch,
 } from '@/lib/implantation/graphicStyle'
+import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
 import { symbolById } from '@/lib/implantation/symbolLibrary'
 
 const STYLES = demonstrationStyles()
@@ -61,7 +62,7 @@ export default function PointImplantationPanel({
           Révision publiée
           <select className="rounded border border-border bg-white px-2 py-1" value={revisionId || ''} onChange={(event) => onRevision?.(Number(event.target.value))}>
             {publications.map((item) => (
-              <option key={item.id} value={item.id}>{`Publiée n° ${item.numero}`}</option>
+              <option key={item.id} value={item.id}>{publicationOptionLabel(item)}</option>
             ))}
           </select>
         </label>

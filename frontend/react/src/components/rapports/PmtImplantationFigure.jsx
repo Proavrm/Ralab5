@@ -4,6 +4,7 @@ import GraphicViewport, { PointGlyph } from '@/components/implantation/GraphicVi
 import { assemblyBounds, noteContentSize } from '@/lib/implantation/assemblyModel'
 import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
 import { readImplantationRestitution } from '@/services/implantationApi'
+import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
 import { publishedViewportLayers } from '@/lib/implantation/publishedView'
 
 export default function PmtImplantationFigure({ feuilleId }) {
@@ -29,7 +30,7 @@ export default function PmtImplantationFigure({ feuilleId }) {
   const factor = assembly.calibration?.factor > 0 ? assembly.calibration.factor : null
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '2mm', height: '150mm' }}>
-      <div style={{ fontSize: '8pt' }}>{query.data.nom} · révision publiée n° {query.data.revision_numero}</div>
+      <div style={{ fontSize: '8pt' }}>{String(query.data.publication_nom || '').trim() ? publicationOptionLabel(query.data) : `${query.data.nom} · révision publiée n° ${query.data.revision_numero}`}</div>
       <div style={{ display: 'flex', gap: '4mm', flex: 1, minHeight: 0 }}>
       <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
         <GraphicViewport

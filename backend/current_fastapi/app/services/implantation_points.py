@@ -34,7 +34,9 @@ def list_published(affaire_id: int) -> list[dict]:
         rows = conn.execute(
             """
             SELECT representation.id AS representation_id, representation.nom,
-                   representation.referentiel_id, revision.id AS revision_id, revision.numero
+                   representation.referentiel_id, revision.id AS revision_id, revision.numero,
+                   revision.nom AS publication_nom, revision.description AS publication_description,
+                   revision.saved_at
             FROM implantation.representation
             JOIN implantation.revision ON revision.representation_id = representation.id
             WHERE representation.affaire_rst_id = ? AND revision.etat = 'publiee'
@@ -202,7 +204,9 @@ def pmt_context(feuille_id: int) -> dict:
         rows = conn.execute(
             """
             SELECT representation.id AS representation_id, representation.nom,
-                   representation.referentiel_id, revision.id AS revision_id, revision.numero
+                   representation.referentiel_id, revision.id AS revision_id, revision.numero,
+                   revision.nom AS publication_nom, revision.description AS publication_description,
+                   revision.saved_at
             FROM implantation.representation
             JOIN implantation.revision ON revision.representation_id = representation.id
             WHERE representation.affaire_rst_id = ? AND revision.etat = 'publiee'
@@ -496,7 +500,9 @@ def _plan_row(conn, affaire_id: int) -> dict | None:
     row = conn.execute(
         """
         SELECT plan.affaire_rst_id, plan.representation_id, plan.revision_id,
-               representation.nom, representation.referentiel_id, revision.numero
+               representation.nom, representation.referentiel_id, revision.numero,
+               revision.nom AS publication_nom, revision.description AS publication_description,
+               revision.saved_at
         FROM implantation.plan_general AS plan
         JOIN implantation.representation AS representation ON representation.id = plan.representation_id
         JOIN implantation.revision AS revision ON revision.id = plan.revision_id
@@ -513,6 +519,9 @@ def _plan_row(conn, affaire_id: int) -> dict | None:
         "nom": row["nom"],
         "referentiel_id": int(row["referentiel_id"]),
         "numero": int(row["numero"]),
+        "publication_nom": row["publication_nom"] or "",
+        "publication_description": row["publication_description"] or "",
+        "saved_at": None if row["saved_at"] is None else row["saved_at"].isoformat(),
     }
 
 
@@ -622,7 +631,8 @@ def _load_points(conn, clause: str, params: tuple) -> list[dict]:
         SELECT point.id, point.client_key, point.identification, point.symbole, point.couleur,
                point.etat, point.x, point.y, point.objet_kind, point.feuille_id, point.objet_cle,
                point.affaire_rst_id, point.referentiel_id, point.revision_id,
-               revision.numero AS revision_numero,
+               revision.numero AS revision_numero, revision.nom AS revision_nom,
+               revision.description AS revision_description, revision.saved_at AS revision_saved_at,
                representation.id AS representation_id, representation.nom AS representation_nom,
                referentiel.libelle AS referentiel_libelle,
                feuille.reference AS feuille_reference, feuille.code_feuille,
@@ -684,6 +694,9 @@ def _public(row) -> dict:
         "referentiel_libelle": row["referentiel_libelle"] or "",
         "revision_id": None if row["revision_id"] is None else int(row["revision_id"]),
         "revision_numero": None if row["revision_numero"] is None else int(row["revision_numero"]),
+        "revision_nom": row["revision_nom"] or "",
+        "revision_description": row["revision_description"] or "",
+        "revision_saved_at": None if row["revision_saved_at"] is None else row["revision_saved_at"].isoformat(),
         "representation_id": None if row["representation_id"] is None else int(row["representation_id"]),
         "representation_nom": row["representation_nom"] or "",
         "campagne_id": None if row["campagne_id"] is None else int(row["campagne_id"]),
@@ -807,6 +820,9 @@ def _published_row(row) -> dict:
         "referentiel_id": int(row["referentiel_id"]),
         "revision_id": int(row["revision_id"]),
         "numero": int(row["numero"]),
+        "publication_nom": row["publication_nom"] or "",
+        "publication_description": row["publication_description"] or "",
+        "saved_at": None if row["saved_at"] is None else row["saved_at"].isoformat(),
     }
 
 

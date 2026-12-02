@@ -36,6 +36,9 @@ def list_intervention_representations(intervention_id: int) -> dict:
                 "nom": published["nom"] if published else _nom(conn, representation_id),
                 "revision_id": None if published is None else published["revision_id"],
                 "revision_numero": None if published is None else published["numero"],
+                "publication_nom": "" if published is None else published["publication_nom"],
+                "publication_description": "" if published is None else published["description"],
+                "saved_at": None if published is None else published["saved_at"],
                 "etat": "publiee" if published else "sans révision publiée",
                 "liee": representation_id in direct,
                 "feuilles": users,
@@ -134,7 +137,8 @@ def _direct(conn, intervention_id: int) -> list[int]:
 def _latest_published(conn, representation_id: int, affaire_id: int) -> dict | None:
     row = conn.execute(
         """
-        SELECT representation.nom, revision.id AS revision_id, revision.numero
+        SELECT representation.nom, revision.id AS revision_id, revision.numero,
+               revision.nom AS publication_nom, revision.description, revision.saved_at
         FROM implantation.representation
         JOIN implantation.revision ON revision.representation_id = representation.id
         WHERE representation.id = ? AND representation.affaire_rst_id = ? AND revision.etat = 'publiee'
@@ -145,7 +149,14 @@ def _latest_published(conn, representation_id: int, affaire_id: int) -> dict | N
     ).fetchone()
     if row is None:
         return None
-    return {"nom": row["nom"], "revision_id": int(row["revision_id"]), "numero": int(row["numero"])}
+    return {
+        "nom": row["nom"],
+        "revision_id": int(row["revision_id"]),
+        "numero": int(row["numero"]),
+        "publication_nom": row["publication_nom"] or "",
+        "description": row["description"] or "",
+        "saved_at": None if row["saved_at"] is None else row["saved_at"].isoformat(),
+    }
 
 
 def _nom(conn, representation_id: int) -> str:

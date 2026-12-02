@@ -83,8 +83,8 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
 
     created = create_assemblage(affaire, _plan(document_id, "Plan principal"), "marco@nge.fr")
     document = created
-    for _ in range(5):
-        document = publish_assemblage(created["id"], "marco@nge.fr")
+    for index in range(5):
+        document = publish_assemblage(created["id"], "marco@nge.fr", {"nom": f"Publication {index + 2}"})
     revision_4 = next(item for item in document["publications"] if item["numero"] == 4)
     revision_6 = next(item for item in document["publications"] if item["numero"] == 6)
 
@@ -125,14 +125,14 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
     assert list_points(created["id"], revision_6["id"])[0]["id"] == placed["id"]
 
     other = create_assemblage(affaire, _plan(document_id, "Plan autre"), "marco@nge.fr")
-    other_published = publish_assemblage(other["id"], "marco@nge.fr")
+    other_published = publish_assemblage(other["id"], "marco@nge.fr", {"nom": "Publication autre"})
     outside = create_point(other["id"], {
         "x": 1, "y": 2, "identification": "Hors plan", "revision_id": other_published["publication"]["id"],
     }, "marco@nge.fr")
     plan = designate_plan_general(affaire, {
         "representation_id": created["id"], "revision_id": revision_6["id"],
     }, "marco@nge.fr")
-    publish_assemblage(created["id"], "marco@nge.fr")
+    publish_assemblage(created["id"], "marco@nge.fr", {"nom": "Publication ultérieure"})
     persisted = read_plan_general(affaire)
     assert persisted["revision_id"] == plan["revision_id"] == revision_6["id"]
     assert persisted["representation_id"] == created["id"]

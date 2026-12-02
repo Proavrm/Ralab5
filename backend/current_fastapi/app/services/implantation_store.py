@@ -144,8 +144,12 @@ def save_assemblage_as(assemblage_id: int, payload: dict, actor: str) -> dict:
     return _atomic(work)
 
 
-def publish_assemblage(assemblage_id: int, actor: str) -> dict:
+def publish_assemblage(assemblage_id: int, actor: str, payload: dict | None = None) -> dict:
     """Fige le brouillon enregistré. Le brouillon reste ouvert pour la révision suivante."""
+    meta = payload or {}
+    name = _publication_name(meta.get("nom"), required=True)
+    note = _publication_note(meta.get("description"))
+
     def work(conn):
         current = _lock_draft(conn, assemblage_id)
         count = conn.execute(
@@ -161,11 +165,11 @@ def publish_assemblage(assemblage_id: int, actor: str) -> dict:
         published_id = int(conn.execute(
             """
             INSERT INTO implantation.revision (
-                representation_id, numero, etat, write_version, saved_at, saved_by
-            ) VALUES (?, ?, 'publiee', 1, now(), ?)
+                representation_id, numero, etat, write_version, saved_at, saved_by, nom, description
+            ) VALUES (?, ?, 'publiee', 1, now(), ?, ?, ?)
             RETURNING id
             """,
-            (current["representation_id"], int(numero), actor),
+            (current["representation_id"], int(numero), actor, name, note),
         ).fetchone()[0])
         _clone_revision(conn, current["revision_id"], published_id)
         document = _read(conn, assemblage_id)
@@ -173,6 +177,65 @@ def publish_assemblage(assemblage_id: int, actor: str) -> dict:
         return document
 
     return _atomic(work)
+
+
+def describe_publication(revision_id: int, payload: dict) -> dict:
+    """Met à jour le nom et la description. Aucune révision ni géométrie n'est écrite."""
+    name = _publication_name((payload or {}).get("nom"), required=False)
+    note = _publication_note((payload or {}).get("description"))
+
+    def work(conn):
+        row = conn.execute(
+            """
+            SELECT id, representation_id, etat
+            FROM implantation.revision
+            WHERE id = ?
+            FOR UPDATE
+            """,
+            (int(revision_id),),
+        ).fetchone()
+        if row is None:
+            raise ImplantationError(404, "Révision introuvable.")
+        if row["etat"] != "publiee":
+            raise ImplantationError(409, "Seule une révision publiée peut être nommée.")
+        before = conn.execute(
+            "SELECT count(*) AS n FROM implantation.revision WHERE representation_id = ?",
+            (int(row["representation_id"]),),
+        ).fetchone()["n"]
+        conn.execute(
+            """
+            UPDATE implantation.revision
+            SET nom = ?, description = ?
+            WHERE id = ? AND etat = 'publiee'
+            """,
+            (name, note, int(revision_id)),
+        )
+        after = conn.execute(
+            "SELECT count(*) AS n FROM implantation.revision WHERE representation_id = ?",
+            (int(row["representation_id"]),),
+        ).fetchone()["n"]
+        if int(after) != int(before):
+            raise ImplantationError(409, "Le nom d'une publication ne crée pas de révision.")
+        found = next(item for item in _publications(conn, int(row["representation_id"])) if item["id"] == int(revision_id))
+        return found
+
+    return _atomic(work)
+
+
+def _publication_name(value, *, required: bool) -> str:
+    name = str(value or "").strip()
+    if required and not name:
+        raise ImplantationError(422, "Indiquez le nom de la publication.")
+    if len(name) > 160:
+        raise ImplantationError(422, "Le nom de la publication dépasse 160 caractères.")
+    return name
+
+
+def _publication_note(value) -> str:
+    note = str(value or "").strip()
+    if len(note) > 2000:
+        raise ImplantationError(422, "La description dépasse 2000 caractères.")
+    return note
 
 
 def _clone_revision(conn, source_id: int, target_id: int) -> None:
@@ -573,7 +636,8 @@ def _read(conn, assemblage_id: int, *, revision_id: int | None = None) -> dict:
                representation.referentiel_id, referentiel.libelle AS referentiel_libelle,
                referentiel.nature AS referentiel_nature,
                revision.id AS revision_id, revision.numero AS revision_numero,
-               revision.etat, revision.write_version, revision.saved_at
+               revision.etat, revision.write_version, revision.saved_at,
+               revision.nom AS publication_nom, revision.description AS publication_description
         FROM implantation.representation
         JOIN implantation.referentiel ON referentiel.id = representation.referentiel_id
         JOIN implantation.revision ON revision.representation_id = representation.id
@@ -754,6 +818,8 @@ def _read(conn, assemblage_id: int, *, revision_id: int | None = None) -> dict:
         "referentiel_nature": head["referentiel_nature"],
         "revision_id": int(head["revision_id"]),
         "revision_numero": int(head["revision_numero"]),
+        "publication_nom": head["publication_nom"] or "",
+        "publication_description": head["publication_description"] or "",
         "etat": head["etat"],
         "write_version": int(head["write_version"]),
         "saved_at": None if head["saved_at"] is None else head["saved_at"].isoformat(),
@@ -768,7 +834,7 @@ def _read(conn, assemblage_id: int, *, revision_id: int | None = None) -> dict:
 def _publications(conn, representation_id: int) -> list[dict]:
     rows = conn.execute(
         """
-        SELECT id, numero, saved_at, saved_by
+        SELECT id, numero, nom, description, saved_at, saved_by
         FROM implantation.revision
         WHERE representation_id = ? AND etat = 'publiee'
         ORDER BY numero
@@ -779,6 +845,8 @@ def _publications(conn, representation_id: int) -> list[dict]:
         {
             "id": int(row["id"]),
             "numero": int(row["numero"]),
+            "nom": row["nom"] or "",
+            "description": row["description"] or "",
             "saved_at": None if row["saved_at"] is None else row["saved_at"].isoformat(),
             "saved_by": row["saved_by"] or "",
         }

@@ -93,14 +93,14 @@ def test_publication_fige_un_calque_sans_calage_ni_calibration(db_path):
     assert created["etat"] == "brouillon"
     assert created["publications"] == []
     assert created["calibration"] is None
-    published = publish_assemblage(created["id"], "marco@nge.fr")
+    published = publish_assemblage(created["id"], "marco@nge.fr", {"nom": "Publication de test"})
     assert published["etat"] == "brouillon"
     assert published["publication"]["numero"] == 2
     assert [item["numero"] for item in published["publications"]] == [2]
     changed = _plan_graphique(created["layers"][0]["document_id"])
     changed["layers"][0]["matrix"]["e"] = 40
     save_assemblage(created["id"], {**changed, "write_version": published["write_version"]}, "marco@nge.fr")
-    again = publish_assemblage(created["id"], "marco@nge.fr")
+    again = publish_assemblage(created["id"], "marco@nge.fr", {"nom": "Publication suivante"})
     assert [item["numero"] for item in again["publications"]] == [2, 3]
     with connect_db() as conn:
         rows = conn.execute(

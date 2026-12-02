@@ -65,7 +65,7 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
         create_point(created["id"], {"x": 10, "y": 20, "identification": "A"}, "marco@nge.fr")
     assert too_early.value.status == 422
 
-    published = publish_assemblage(created["id"], "marco@nge.fr")
+    published = publish_assemblage(created["id"], "marco@nge.fr", {"nom": "Publication de test"})
     revision_id = published["publication"]["id"]
     point = create_point(created["id"], {
         "x": 120.5, "y": 40, "identification": "Libre", "symbole": "carre", "couleur": "#1f8a4c",
@@ -114,7 +114,7 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
     changed = _plan(document_id)
     changed["layers"][0]["matrix"]["e"] = 80
     save_assemblage(created["id"], {**changed, "write_version": published["write_version"]}, "marco@nge.fr")
-    publish_assemblage(created["id"], "marco@nge.fr")
+    publish_assemblage(created["id"], "marco@nge.fr", {"nom": "Publication suivante"})
     reopened = list_points(created["id"])
     assert len(reopened) == 1
     assert reopened[0]["id"] == point["id"]

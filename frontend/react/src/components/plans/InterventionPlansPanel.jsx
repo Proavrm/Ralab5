@@ -11,6 +11,7 @@ import {
     listInterventionRepresentations,
     listPublications,
 } from '@/services/implantationApi'
+import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
 
 function buildPlanCreatePath({
     interventionId,
@@ -353,7 +354,7 @@ function RepresentationBlock({
                             <div className="min-w-0">
                                 <div className="text-[13px] font-medium text-text">{item.nom || `Représentation ${item.representation_id}`}</div>
                                 <div className="text-[11px] text-text-muted">
-                                    {item.revision_numero ? `Révision publiée n° ${item.revision_numero}` : 'Sans révision publiée'}
+                                    {item.revision_numero ? publicationOptionLabel(item) : 'Sans révision publiée'}
                                     {` · ${item.etat === 'publiee' ? 'Publiée' : item.etat}`}
                                     {item.liee ? '' : ' · utilisée par une feuille'}
                                     {item.feuilles?.length ? ` · ${item.feuilles.map((feuille) => feuille.reference || feuille.code).filter(Boolean).join(', ')}` : ''}
@@ -404,7 +405,7 @@ function RepresentationModal({ publications, linkedIds, associatingId, onClose, 
                             <div key={item.representation_id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-bg px-3 py-2.5">
                                 <div className="min-w-0">
                                     <div className="truncate text-sm font-medium text-text">{item.nom}</div>
-                                    <div className="text-xs text-text-muted">Révision publiée n° {item.numero}</div>
+                                    <div className="text-xs text-text-muted">{publicationOptionLabel(item)}</div>
                                 </div>
                                 <Button
                                     size="sm"

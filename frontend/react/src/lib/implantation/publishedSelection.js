@@ -24,7 +24,13 @@ export function groupPublications(rows) {
       groups.push(group)
     }
     if (!group.revisions.some((item) => item.revisionId === revisionId)) {
-      group.revisions.push({ revisionId, numero: Number(row.numero) || 0 })
+      group.revisions.push({
+        revisionId,
+        numero: Number(row.numero) || 0,
+        publication_nom: String(row.publication_nom || '').trim(),
+        description: String(row.publication_description || '').trim(),
+        saved_at: row.saved_at || '',
+      })
     }
   }
   for (const group of groups) {

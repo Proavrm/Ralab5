@@ -62,8 +62,12 @@ export function saveAssemblage(assemblageId, document) {
   return call('PUT', `/implantation/assemblages/${assemblageId}`, document)
 }
 
-export function publishAssemblage(assemblageId) {
-  return call('POST', `/implantation/assemblages/${assemblageId}/publier`)
+export function publishAssemblage(assemblageId, body) {
+  return call('POST', `/implantation/assemblages/${assemblageId}/publier`, body)
+}
+
+export function describePublication(revisionId, body) {
+  return call('PATCH', `/implantation/revisions/${revisionId}`, body)
 }
 
 export function saveAssemblageAs(assemblageId, document) {
