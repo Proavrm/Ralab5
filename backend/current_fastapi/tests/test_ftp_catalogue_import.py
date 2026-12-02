@@ -245,3 +245,41 @@ def test_les_codes_json_restent_entiers_et_un_emetteur_inconnu_est_seulement_pro
         assert recognized["identite"]["organisation_id"] is not None
         assert recognized["identite"]["propositions_organisation"] == []
         assert recognized["references"][0]["code"] == "100 P"
+
+
+def test_retirer_une_association_conserve_le_code_et_ne_cree_pas_de_ftp(database_url):
+    from app.services.ftp_annuaire import add_reference, attach_existing_ftp, detach_reference_ftp
+    with psycopg.connect(_native(database_url)) as connection:
+        catalogue, site_id = _catalogue(connection)
+        reference = add_reference(connection, catalogue["id"], {"code": "143 PA 30", "site_id": site_id}, "marco@nge.fr")
+        category = connection.execute(
+            """
+            SELECT c.id FROM referentiel.categorie c
+            JOIN referentiel.famille f ON f.id = c.famille_id
+            WHERE f.code = 'bitumineux' AND c.code = 'enrobes'
+            """
+        ).fetchone()[0]
+        product_id = connection.execute(
+            "INSERT INTO referentiel.produit (categorie_id, nom) VALUES (%s, %s) RETURNING id",
+            (category, "FTP déjà publiée pour retrait"),
+        ).fetchone()[0]
+        connection.execute(
+            """
+            INSERT INTO referentiel.version_technique
+                (produit_id, numero, statut, publiee_par, date_publication, date_validation)
+            VALUES (%s, 1, 'publiee', 'marco@nge.fr', now(), now())
+            """,
+            (product_id,),
+        )
+        connection.commit()
+        versions = connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0]
+        linked = attach_existing_ftp(connection, catalogue["id"], reference["id"], product_id, "marco@nge.fr")
+        attached = next(item for item in linked["references"] if item["code"] == "143 PA 30")
+        assert attached["produit_id"] == product_id
+        removed = detach_reference_ftp(connection, catalogue["id"], reference["id"], "marco@nge.fr")
+        kept = next(item for item in removed["references"] if item["id"] == reference["id"])
+        assert kept["code"] == "143 PA 30"
+        assert kept["produit_id"] is None
+        assert kept["version_id"] is None
+        assert connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0] == versions
+        assert connection.execute("SELECT numero_ftp FROM referentiel.produit WHERE id = %s", (product_id,)).fetchone()[0] is not None

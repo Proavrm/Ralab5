@@ -4,7 +4,8 @@ import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import Modal from '@/components/ui/Modal'
 import CatalogueImportPanel from '@/components/ftp/CatalogueImportPanel'
-import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
+import CatalogueReferences from '@/components/ftp/CatalogueReferences'
+import { catalogueCounters } from '@/lib/ftp/catalogueColumns'
 import { FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/components/layout/FicheLayout'
 import { organisationLabel } from '@/lib/ftp/organisationLabel'
 import { ftpDocumentApi } from '@/services/api'
@@ -477,21 +478,10 @@ function CatalogueBody({ item, reload, report = () => {} }) {
   const origin = catalogueOrigin(searchParams)
   const { editing, setEditing, commit } = useEditor(item, reload, report)
   const [form, setForm] = useState(null)
-  const [code, setCode] = useState('')
-  const [appellation, setAppellation] = useState('')
-  const [siteId, setSiteId] = useState(item.sites?.[0]?.id || '')
   const [sites, setSites] = useState([])
   const [linkSite, setLinkSite] = useState('')
   const [nature, setNature] = useState('catalogue_production')
-  const [query, setQuery] = useState('')
-  const [products, setProducts] = useState([])
-  const [productId, setProductId] = useState('')
-  const [depositReference, setDepositReference] = useState(null)
-  const [editingReference, setEditingReference] = useState(null)
-  const [linkReferenceId, setLinkReferenceId] = useState('')
-  useEffect(() => {
-    ftpDocumentApi.products().then((loaded) => setProducts(loaded.produits || [])).catch(() => setProducts([]))
-  }, [item.id])
+  const counters = catalogueCounters(item.references || [])
   useEffect(() => {
     if (!editing) return
     ftpDocumentApi.directory().then((loaded) => setSites(loaded.sites || []))
@@ -506,20 +496,39 @@ function CatalogueBody({ item, reload, report = () => {} }) {
     })
     setEditing(true)
   }
-  async function openOriginal() {
+  async function originalBlob() {
     const revision = item.documents?.[0]
-    if (!revision) return
+    if (!revision) return null
+    return { blob: await ftpDocumentApi.original(revision.revision_id), name: revision.nom_original || item.titre || 'catalogue' }
+  }
+  async function openOriginal() {
     try {
-      const blob = await ftpDocumentApi.original(revision.revision_id)
-      window.open(URL.createObjectURL(blob), '_blank', 'noopener')
+      const loaded = await originalBlob()
+      if (!loaded) return
+      window.open(URL.createObjectURL(loaded.blob), '_blank', 'noopener')
     } catch (reason) {
       report(reason?.message || 'Le document original n’a pas pu être ouvert.')
+    }
+  }
+  async function downloadOriginal() {
+    try {
+      const loaded = await originalBlob()
+      if (!loaded) return
+      const url = URL.createObjectURL(loaded.blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = loaded.name
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (reason) {
+      report(reason?.message || 'Le document original n’a pas pu être téléchargé.')
     }
   }
   return (
     <>
       <div className="mb-3 flex flex-wrap justify-end gap-2">
-        {item.documents?.length ? <Button size="sm" type="button" onClick={openOriginal}>Consulter le document original</Button> : null}
+        {item.documents?.length ? <Button size="sm" type="button" onClick={openOriginal}>Ouvrir le document original</Button> : null}
+        {item.documents?.length ? <Button size="sm" type="button" onClick={downloadOriginal}>Télécharger le document original</Button> : null}
         {!item.references?.length && !item.documents?.length ? (
           <Button size="sm" type="button" onClick={() => {
             if (!window.confirm(`Supprimer le catalogue « ${item.titre} » ? Cette confirmation concerne un catalogue vide.`)) return
@@ -559,12 +568,19 @@ function CatalogueBody({ item, reload, report = () => {} }) {
               </div>
             </form>
           ) : (
+            <>
             <dl className="grid gap-3 text-sm sm:grid-cols-2">
-              <div><dt className="text-xs text-text-muted">Indice</dt><dd>{item.indice || '—'}</dd></div>
-              <div><dt className="text-xs text-text-muted">Édition</dt><dd>{item.date_edition || '—'}</dd></div>
-              <div><dt className="text-xs text-text-muted">Émetteur</dt><dd>{item.organisation || '—'}</dd></div>
-              <div><dt className="text-xs text-text-muted">Disponibilité</dt><dd>{item.disponible ? 'Confirmée' : 'Non confirmée comme actuelle'}</dd></div>
+              <div><dt className="text-xs text-text-muted">Titre</dt><dd>{item.titre}</dd></div>
+              {item.organisation ? <div><dt className="text-xs text-text-muted">Émetteur</dt><dd>{item.organisation}</dd></div> : null}
+              {item.sites?.length ? <div><dt className="text-xs text-text-muted">Site</dt><dd>{item.sites.map((site) => site.nom).join(', ')}</dd></div> : null}
+              {item.date_edition ? <div><dt className="text-xs text-text-muted">Date d’édition</dt><dd>{item.date_edition}</dd></div> : null}
+              {item.indice ? <div><dt className="text-xs text-text-muted">Indice</dt><dd>{item.indice}</dd></div> : null}
+              <div><dt className="text-xs text-text-muted">Références</dt><dd>{counters.total}</dd></div>
+              <div><dt className="text-xs text-text-muted">Avec FTP</dt><dd>{counters.avecFtp}</dd></div>
+              <div><dt className="text-xs text-text-muted">Sans FTP</dt><dd>{counters.sansFtp}</dd></div>
             </dl>
+            {item.disponible ? null : <p className="mt-2 text-xs text-text-muted">La disponibilité actuelle n’est pas déduite du catalogue.</p>}
+            </>
           )}
           {item.editions?.length ? (
             <div className="mt-3">
@@ -591,78 +607,7 @@ function CatalogueBody({ item, reload, report = () => {} }) {
         </SectionCard>
         <div className="lg:col-span-2">
           <SectionCard title="Références de production">
-            <Input aria-label="Recherche de référence" value={query} placeholder="Code, désignation, famille, site" onChange={(event) => setQuery(event.target.value)} />
-            {item.references?.filter((reference) => {
-              const needle = query.trim().toLowerCase()
-              if (!needle) return true
-              return `${reference.code} ${reference.appellation_francaise} ${reference.designation_commerciale} ${reference.famille} ${reference.categorie} ${reference.site_nom}`.toLowerCase().includes(needle)
-            }).map((reference) => (
-              <div key={reference.id} className="mt-2 border-t border-border pt-2 text-sm">
-                {editingReference?.id === reference.id ? (
-                  <form className="grid gap-2 md:grid-cols-3" onSubmit={(event) => {
-                    event.preventDefault()
-                    commit(async () => {
-                      const saved = await ftpDocumentApi.updateReference(item.id, reference.id, editingReference)
-                      setEditingReference(null)
-                      return saved
-                    })
-                  }}>
-                    <Input aria-label="Code à modifier" value={editingReference.code || ''} onChange={(event) => setEditingReference({ ...editingReference, code: event.target.value })} />
-                    <Input aria-label="Désignation à modifier" value={editingReference.appellation_francaise || ''} onChange={(event) => setEditingReference({ ...editingReference, appellation_francaise: event.target.value })} />
-                    <Input aria-label="Famille à modifier" value={editingReference.famille || ''} onChange={(event) => setEditingReference({ ...editingReference, famille: event.target.value })} />
-                    <Input aria-label="Catégorie à modifier" value={editingReference.categorie || ''} onChange={(event) => setEditingReference({ ...editingReference, categorie: event.target.value })} />
-                    <Input aria-label="Liant à modifier" value={editingReference.liant || ''} onChange={(event) => setEditingReference({ ...editingReference, liant: event.target.value })} />
-                    <Input aria-label="Complément à modifier" value={editingReference.complement || ''} onChange={(event) => setEditingReference({ ...editingReference, complement: event.target.value })} />
-                    <Button size="sm" type="submit">Enregistrer la référence</Button>
-                  </form>
-                ) : (
-                  <>
-                    <p>{reference.code} · {reference.appellation_francaise || 'désignation absente'}{reference.famille ? ` · ${reference.famille}` : ''}{reference.site_nom ? ` · ${reference.site_nom}` : ''}</p>
-                    <p className="text-xs text-text-muted">{reference.identifiant || (reference.version_id ? 'FTP rattachée' : 'sans FTP')}{reference.disponible ? '' : ' · disponibilité non déduite du catalogue'}</p>
-                    <div className="mt-1 flex flex-wrap gap-2">
-                      <Button size="sm" type="button" onClick={() => setEditingReference({ ...reference })}>Modifier</Button>
-                      {reference.produit_id ? <Button size="sm" type="button" onClick={() => navigate(`/ftp/produits/${reference.produit_id}`)}>Consulter la FTP</Button> : null}
-                      {!reference.version_id ? <Button size="sm" type="button" onClick={() => setDepositReference(reference)}>Déposer une FTP</Button> : null}
-                    </div>
-                  </>
-                )}
-              </div>
-            ))}
-            {!item.references?.length ? <p className="mt-2 text-sm text-text-muted">Aucune référence.</p> : null}
-            <form className="mt-2 grid gap-2 md:grid-cols-4" onSubmit={(event) => {
-                event.preventDefault()
-                commit(async () => {
-                  await ftpDocumentApi.addReference(item.id, { code, appellation_francaise: appellation, site_id: siteId || null })
-                  setCode('')
-                  setAppellation('')
-                  return ftpDocumentApi.catalogue(item.id)
-                })
-              }}>
-                <Input aria-label="Code de production" value={code} placeholder="Code" onChange={(event) => setCode(event.target.value)} />
-                <Input aria-label="Appellation française" value={appellation} placeholder="Appellation française" onChange={(event) => setAppellation(event.target.value)} />
-                <Select aria-label="Site de la référence" value={siteId} onChange={(event) => setSiteId(event.target.value)}>
-                  <option value="">Site</option>
-                  {item.sites?.map((site) => <option key={site.id} value={site.id}>{site.nom}</option>)}
-                </Select>
-                <Button size="sm" type="submit" disabled={!code.trim()}>Ajouter la référence</Button>
-              </form>
-            {item.references?.some((reference) => !reference.version_id) ? (
-              <form className="mt-2 flex flex-wrap gap-2" onSubmit={(event) => {
-                event.preventDefault()
-                if (!linkReferenceId || !productId) return
-                commit(() => ftpDocumentApi.attachReferenceFtp(item.id, Number(linkReferenceId), Number(productId)))
-              }}>
-                <Select aria-label="Référence sans FTP" value={linkReferenceId} onChange={(event) => setLinkReferenceId(event.target.value)}>
-                  <option value="">Référence sans FTP</option>
-                  {item.references.filter((reference) => !reference.version_id).map((reference) => <option key={reference.id} value={reference.id}>{reference.code}</option>)}
-                </Select>
-                <Select aria-label="FTP existante à rattacher" value={productId} onChange={(event) => setProductId(event.target.value)}>
-                  <option value="">FTP publiée</option>
-                  {products.map((product) => <option key={product.id} value={product.id}>{product.identifiant ? `${product.identifiant} · ${product.nom}` : product.nom}</option>)}
-                </Select>
-                <Button size="sm" type="submit" disabled={!productId || !linkReferenceId}>Associer la FTP existante</Button>
-              </form>
-            ) : null}
+            <CatalogueReferences item={item} commit={commit} report={report} navigate={navigate} />
           </SectionCard>
         </div>
         <div className="lg:col-span-2">
@@ -670,10 +615,6 @@ function CatalogueBody({ item, reload, report = () => {} }) {
         </div>
       </div>
       <History items={item.historique} />
-      <Modal open={Boolean(depositReference)} onClose={() => setDepositReference(null)} title={depositReference ? `Déposer une FTP pour ${depositReference.code}` : 'Déposer une FTP'}>
-        <p className="mb-2 text-sm text-text-muted">Le dépôt réutilise le parcours FTP. Il ne publie pas de version et ne recopie pas le catalogue.</p>
-        <FtpDepotPanel onDeposited={() => setDepositReference(null)} />
-      </Modal>
     </>
   )
 }

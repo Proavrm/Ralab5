@@ -619,6 +619,16 @@ def post_reference_ftp(catalogue_id: int, reference_id: int, body: dict = Body(.
     )
 
 
+@router.delete("/catalogues/{catalogue_id}/references/{reference_id}/ftp")
+def delete_reference_ftp(catalogue_id: int, reference_id: int, current=Depends(get_current_user)):
+    from app.services.ftp_annuaire import detach_reference_ftp
+    return _annuaire_call(
+        "update",
+        lambda connection, author: detach_reference_ftp(connection, catalogue_id, reference_id, author),
+        current,
+    )
+
+
 @router.post("/catalogues/import/excel")
 def post_new_catalogue_excel(file: UploadFile = File(...), current=Depends(get_current_user)):
     ensure_ftp(authorizations_for_user(current), "create")

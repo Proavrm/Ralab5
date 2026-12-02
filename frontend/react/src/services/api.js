@@ -1356,6 +1356,7 @@ export const ftpDocumentApi = {
   addReference: (id, body) => api.post(`/referentiel-ftp/catalogues/${id}/references`, body),
   updateReference: (id, referenceId, body) => api.patch(`/referentiel-ftp/catalogues/${id}/references/${referenceId}`, body),
   attachReferenceFtp: (id, referenceId, produitId) => api.post(`/referentiel-ftp/catalogues/${id}/references/${referenceId}/ftp`, { produit_id: produitId }),
+  detachReferenceFtp: (id, referenceId) => api.delete(`/referentiel-ftp/catalogues/${id}/references/${referenceId}/ftp`),
   previewCatalogueExcel: (id, file) => api.postForm(`/referentiel-ftp/catalogues/${id}/import/excel`, buildImportFormData(file)),
   previewCatalogueFile: (file) => api.postForm('/referentiel-ftp/catalogues/import/excel', buildImportFormData(file)),
   controlCatalogueImport: (id, resultat) => api.post(`/referentiel-ftp/catalogues/${id}/import/controle`, { resultat }),

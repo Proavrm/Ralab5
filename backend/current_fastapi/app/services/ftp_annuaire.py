@@ -1363,6 +1363,45 @@ def attach_existing_ftp(connection, catalogue_id: int, reference_id: int, produi
     return catalogue_sheet(connection, int(catalogue_id))
 
 
+def detach_reference_ftp(connection, catalogue_id: int, reference_id: int, auteur: str) -> dict:
+    """Retire l'association. Le code et les versions techniques restent en place."""
+    found = _execute(
+        connection,
+        """
+        SELECT id, code, produit_id, version_id
+        FROM referentiel.reference_production
+        WHERE id = %s AND catalogue_id = %s
+        """,
+        (int(reference_id), int(catalogue_id)),
+    ).fetchone()
+    if found is None:
+        raise FtpDocumentError("Référence de production introuvable.")
+    if found[2] is None and found[3] is None:
+        raise FtpDocumentError("Cette référence n'a pas de FTP associée.")
+    code = found[1]
+    versions = _one(connection, "SELECT count(*) FROM referentiel.version_technique")
+    _execute(
+        connection,
+        """
+        UPDATE referentiel.reference_production
+        SET produit_id = NULL, version_id = NULL
+        WHERE id = %s AND catalogue_id = %s
+        """,
+        (int(reference_id), int(catalogue_id)),
+    )
+    kept = _execute(
+        connection,
+        "SELECT code, produit_id, version_id FROM referentiel.reference_production WHERE id = %s",
+        (int(reference_id),),
+    ).fetchone()
+    after = _one(connection, "SELECT count(*) FROM referentiel.version_technique")
+    if kept is None or kept[0] != code or kept[1] is not None or kept[2] is not None or int(after or 0) != int(versions or 0):
+        raise FtpDocumentError("Le retrait n'a pas conservé le code de production.")
+    _event(connection, auteur, f"Association FTP retirée de {code}. Le code de production n'a pas été modifié.", catalogue_id=int(catalogue_id))
+    _commit(connection)
+    return catalogue_sheet(connection, int(catalogue_id))
+
+
 def link_document(connection, payload: dict, auteur: str) -> dict:
     revision_id = int(payload.get("revision_id"))
     nature = _text(payload.get("nature")) or "autre"
