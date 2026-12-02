@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import Modal from '@/components/ui/Modal'
@@ -7,6 +7,7 @@ import Table from '@/components/ui/Table'
 import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
 import FtpAnalysePanel from '@/components/ftp/FtpAnalysePanel'
 import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
+import CatalogueImportPanel from '@/components/ftp/CatalogueImportPanel'
 import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
 import { useFtpAccess } from '@/lib/ftp/access'
 import { matchesOrganisation, organisationLabel } from '@/lib/ftp/organisationLabel'
@@ -57,8 +58,12 @@ function codeFrom(label) {
 
 export default function FtpReferentielPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const access = useFtpAccess()
-  const [view, setView] = useState('produits')
+  const [view, setView] = useState(() => {
+    const asked = searchParams.get('vue')
+    return VIEWS.some((item) => item.id === asked) ? asked : 'produits'
+  })
   const [query, setQuery] = useState('')
   const [family, setFamily] = useState('')
   const [category, setCategory] = useState('')
@@ -81,6 +86,8 @@ export default function FtpReferentielPage() {
   const [sites, setSites] = useState([])
   const [catalogueNote, setCatalogueNote] = useState('')
   const [catalogueTitle, setCatalogueTitle] = useState('')
+  const [catalogueManual, setCatalogueManual] = useState(false)
+  const [catalogueImport, setCatalogueImport] = useState(false)
   const [docQuery, setDocQuery] = useState('')
   const [docOrigin, setDocOrigin] = useState('')
   const [docFamily, setDocFamily] = useState('')
@@ -365,24 +372,38 @@ export default function FtpReferentielPage() {
 
             {view === 'catalogues' ? (
               <>
-              <form className="flex flex-wrap gap-2" onSubmit={async (event) => {
-                event.preventDefault()
-                if (!catalogueTitle.trim()) return
-                try {
-                  const created = await ftpDocumentApi.createCatalogue({ titre: catalogueTitle.trim(), statut: 'brouillon', disponible: false })
-                  setCatalogueTitle('')
-                  navigate(`/ftp/catalogues/${created.id}`)
-                } catch (reason) {
-                  setLoadError(reason?.message || 'Le catalogue n’a pas été créé.')
-                }
-              }}>
-                <Input aria-label="Titre du nouveau catalogue" value={catalogueTitle} placeholder="Titre du catalogue" onChange={(event) => setCatalogueTitle(event.target.value)} />
-                <Button size="sm" type="submit" disabled={!catalogueTitle.trim()}>Créer le catalogue</Button>
-              </form>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" type="button" onClick={() => setCatalogueImport(true)}>Importer un catalogue</Button>
+                <Button size="sm" type="button" onClick={() => setCatalogueManual((open) => !open)}>Créer un catalogue manuellement</Button>
+              </div>
+              {catalogueManual ? (
+                <form className="flex flex-wrap gap-2" onSubmit={async (event) => {
+                  event.preventDefault()
+                  if (!catalogueTitle.trim()) return
+                  try {
+                    const created = await ftpDocumentApi.createCatalogue({ titre: catalogueTitle.trim(), statut: 'brouillon', disponible: false })
+                    setCatalogueTitle('')
+                    navigate(`/ftp/catalogues/${created.id}?origine=catalogues`)
+                  } catch (reason) {
+                    setLoadError(reason?.message || 'Le catalogue n’a pas été créé.')
+                  }
+                }}>
+                  <Input aria-label="Titre du nouveau catalogue" value={catalogueTitle} placeholder="Titre du catalogue" onChange={(event) => setCatalogueTitle(event.target.value)} />
+                  <Button size="sm" type="submit" disabled={!catalogueTitle.trim()}>Créer le catalogue</Button>
+                  <Button size="sm" type="button" onClick={() => setCatalogueManual(false)}>Annuler</Button>
+                </form>
+              ) : null}
+              <Modal open={catalogueImport} onClose={() => setCatalogueImport(false)} title="Importer un catalogue">
+                <CatalogueImportPanel
+                  onCancel={() => setCatalogueImport(false)}
+                  onImported={(saved) => navigate(`/ftp/catalogues/${saved.id}?origine=catalogues`)}
+                  report={setLoadError}
+                />
+              </Modal>
               <DirectoryTable
                 rows={directory.catalogues}
                 emptyText="Aucun catalogue de production."
-                onRowClick={(row) => navigate(`/ftp/catalogues/${row.id}`)}
+                onRowClick={(row) => navigate(`/ftp/catalogues/${row.id}?origine=catalogues`)}
                 columns={[{ key: 'titre', label: 'Catalogue' }, { key: 'indice', label: 'Indice' }, { key: 'organisation', label: 'Émetteur' }, { key: 'disponibilite', label: 'Disponibilité' }]}
                 mapRow={(item) => ({ ...item, organisation: item.organisation || '—', disponibilite: item.disponible ? 'Confirmée' : 'Non confirmée' })}
               />

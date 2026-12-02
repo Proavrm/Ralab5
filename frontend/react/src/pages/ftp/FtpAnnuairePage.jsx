@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import Modal from '@/components/ui/Modal'
@@ -63,8 +63,15 @@ export function FtpSitePage() {
   return <AnnuaireFiche load={ftpDocumentApi.site} title="Site de production" render={(item, reload, report) => <SiteBody item={item} reload={reload} report={report} />} />
 }
 
+function catalogueOrigin(params) {
+  if (params.get('origine') === 'site' && params.get('site')) {
+    return { href: `/ftp/sites/${params.get('site')}`, label: 'Site de production' }
+  }
+  return { href: '/ftp?vue=catalogues', label: 'Catalogues' }
+}
+
 export function FtpCataloguePage() {
-  return <AnnuaireFiche load={ftpDocumentApi.catalogue} title="Catalogue de production" render={(item, reload, report) => <CatalogueBody item={item} reload={reload} report={report} />} />
+  return <AnnuaireFiche load={ftpDocumentApi.catalogue} title="Catalogue de production" origin={catalogueOrigin} render={(item, reload, report) => <CatalogueBody item={item} reload={reload} report={report} />} />
 }
 
 function heading(item) {
@@ -73,9 +80,11 @@ function heading(item) {
   return organisationLabel(item) || item.nom
 }
 
-function AnnuaireFiche({ load, title, render }) {
+function AnnuaireFiche({ load, title, render, origin }) {
   const { id } = useParams()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
+  const back = origin ? origin(searchParams) : { href: '/ftp', label: 'Référentiel FTP' }
   const [item, setItem] = useState(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -86,14 +95,14 @@ function AnnuaireFiche({ load, title, render }) {
   if (!item) {
     return (
       <FichePageShell>
-        <FicheTopbar eyebrow="Référentiels techniques" title={title} backLabel="Référentiel FTP" onBack={() => navigate('/ftp')} />
+        <FicheTopbar eyebrow="Référentiels techniques" title={title} backLabel={back.label} onBack={() => navigate(back.href)} />
         <FicheMain><p className="text-sm text-text-muted">{error || 'Ouverture de la fiche.'}</p></FicheMain>
       </FichePageShell>
     )
   }
   return (
     <FichePageShell>
-      <FicheTopbar eyebrow="Référentiels techniques" title={heading(item)} subtitle={item.type_site ? SITE_LABELS[item.type_site] : item.indice || ''} backLabel="Référentiel FTP" onBack={() => navigate('/ftp')} />
+      <FicheTopbar eyebrow="Référentiels techniques" title={heading(item)} subtitle={item.type_site ? SITE_LABELS[item.type_site] : item.indice || ''} backLabel={back.label} onBack={() => navigate(back.href)} />
       <FicheMain>
         {error ? <p className="text-sm text-red-700">{error}</p> : null}
         {render(item, (loaded) => setItem(loaded), (message) => setError(message || ''))}
@@ -233,6 +242,8 @@ function SiteBody({ item, reload, report = () => {} }) {
   const [supplierId, setSupplierId] = useState('')
   const [fact, setFact] = useState({ code: '', valeur: '', unite: '', portee: 'verifiee' })
   const [catalogue, setCatalogue] = useState({ titre: '', indice: '', date_edition: '' })
+  const [manualOpen, setManualOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const [productId, setProductId] = useState('')
   const [nature, setNature] = useState('autre')
   useEffect(() => {
@@ -366,25 +377,40 @@ function SiteBody({ item, reload, report = () => {} }) {
         </SectionCard>
         <SectionCard title="Catalogues de production">
           {item.catalogues?.map((entry) => (
-            <button key={entry.id} type="button" className="block text-sm text-nge" onClick={() => navigate(`/ftp/catalogues/${entry.id}`)}>{entry.titre}{entry.organisation ? ` · ${entry.organisation}` : ''}</button>
+            <button key={entry.id} type="button" className="block text-sm text-nge" onClick={() => navigate(`/ftp/catalogues/${entry.id}?origine=site&site=${item.id}`)}>{entry.titre}{entry.organisation ? ` · ${entry.organisation}` : ''}</button>
           ))}
           {!item.catalogues?.length ? <p className="text-sm text-text-muted">Aucun catalogue de production.</p> : null}
-          {editing ? (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" type="button" onClick={() => setImportOpen(true)}>Importer un catalogue</Button>
+            <Button size="sm" type="button" onClick={() => setManualOpen((open) => !open)}>Créer un catalogue manuellement</Button>
+          </div>
+          {manualOpen ? (
             <form className="mt-2 grid gap-2" onSubmit={(event) => {
               event.preventDefault()
               commit(async () => {
                 const created = await ftpDocumentApi.createCatalogue({ ...catalogue, sites: [item.id], statut: 'brouillon', disponible: false })
                 setCatalogue({ titre: '', indice: '', date_edition: '' })
-                navigate(`/ftp/catalogues/${created.id}`)
+                navigate(`/ftp/catalogues/${created.id}?origine=site&site=${item.id}`)
                 return null
               })
             }}>
               <Input aria-label="Titre du catalogue" value={catalogue.titre} placeholder="Titre du catalogue" onChange={(event) => setCatalogue({ ...catalogue, titre: event.target.value })} />
-              <Input aria-label="Indice du catalogue" value={catalogue.indice} placeholder="Indice" onChange={(event) => setCatalogue({ ...catalogue, indice: event.target.value })} />
+              <Input aria-label="Indice du catalogue" value={catalogue.indice} placeholder="Indice, facultatif" onChange={(event) => setCatalogue({ ...catalogue, indice: event.target.value })} />
               <Input aria-label="Date d'édition" type="date" value={catalogue.date_edition} onChange={(event) => setCatalogue({ ...catalogue, date_edition: event.target.value })} />
-              <Button size="sm" type="submit" disabled={!catalogue.titre.trim()}>Ajouter un catalogue</Button>
+              <div className="flex gap-2">
+                <Button size="sm" type="submit" disabled={!catalogue.titre.trim()}>Créer le catalogue</Button>
+                <Button size="sm" type="button" onClick={() => setManualOpen(false)}>Annuler</Button>
+              </div>
             </form>
           ) : null}
+          <Modal open={importOpen} onClose={() => setImportOpen(false)} title="Importer un catalogue">
+            <CatalogueImportPanel
+              siteContexte={{ id: item.id, nom: item.nom }}
+              onCancel={() => setImportOpen(false)}
+              onImported={(saved) => navigate(`/ftp/catalogues/${saved.id}?origine=site&site=${item.id}`)}
+              report={report}
+            />
+          </Modal>
         </SectionCard>
         <SectionCard title="Produits et formulations">
           {item.produits?.map((product) => (
@@ -447,6 +473,8 @@ function Characteristic({ entry, editing, onSave }) {
 
 function CatalogueBody({ item, reload, report = () => {} }) {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const origin = catalogueOrigin(searchParams)
   const { editing, setEditing, commit } = useEditor(item, reload, report)
   const [form, setForm] = useState(null)
   const [code, setCode] = useState('')
@@ -497,7 +525,7 @@ function CatalogueBody({ item, reload, report = () => {} }) {
             if (!window.confirm(`Supprimer le catalogue « ${item.titre} » ? Cette confirmation concerne un catalogue vide.`)) return
             commit(async () => {
               await ftpDocumentApi.deleteCatalogue(item.id)
-              navigate('/ftp')
+              navigate(origin.href)
               return null
             })
           }}>Supprimer le catalogue vide</Button>
@@ -510,7 +538,11 @@ function CatalogueBody({ item, reload, report = () => {} }) {
           {editing && form ? (
             <form className="grid gap-2" onSubmit={(event) => {
               event.preventDefault()
-              commit(() => ftpDocumentApi.updateCatalogue(item.id, form))
+              commit(async () => {
+                await ftpDocumentApi.updateCatalogue(item.id, form)
+                navigate(origin.href)
+                return null
+              })
             }}>
               <Input aria-label="Titre" value={form.titre} onChange={(event) => setForm({ ...form, titre: event.target.value })} />
               <Input aria-label="Indice" value={form.indice} placeholder="Indice" onChange={(event) => setForm({ ...form, indice: event.target.value })} />
@@ -521,7 +553,10 @@ function CatalogueBody({ item, reload, report = () => {} }) {
                 <option value="confirme">Confirmé</option>
                 <option value="archive">Archivé</option>
               </Select>
-              <Button size="sm" type="submit">Enregistrer</Button>
+              <div className="flex gap-2">
+                <Button size="sm" type="submit">Enregistrer</Button>
+                <Button size="sm" type="button" onClick={() => navigate(origin.href)}>Annuler</Button>
+              </div>
             </form>
           ) : (
             <dl className="grid gap-3 text-sm sm:grid-cols-2">

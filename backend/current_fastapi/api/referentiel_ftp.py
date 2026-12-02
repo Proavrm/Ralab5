@@ -619,6 +619,38 @@ def post_reference_ftp(catalogue_id: int, reference_id: int, body: dict = Body(.
     )
 
 
+@router.post("/catalogues/import/excel")
+def post_new_catalogue_excel(file: UploadFile = File(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "create")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_catalogue_import import preview_excel
+        return preview_excel(connection, file.file.read())
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/catalogues/import/controle")
+def post_new_catalogue_control(body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "create")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_catalogue_import import control_catalogue_json
+        return control_catalogue_json(connection, body.get("resultat") if isinstance(body, dict) else None)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/catalogues/import")
+def post_new_catalogue_import(body: dict = Body(...), current=Depends(get_current_user)):
+    from app.services.ftp_catalogue_import import begin_catalogue_import
+    return _annuaire_call("create", lambda connection, author: begin_catalogue_import(connection, body, author), current)
+
+
 @router.post("/catalogues/{catalogue_id}/import/excel")
 def post_catalogue_excel(catalogue_id: int, file: UploadFile = File(...), current=Depends(get_current_user)):
     ensure_ftp(authorizations_for_user(current), "create")

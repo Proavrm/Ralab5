@@ -21,6 +21,8 @@ from app.services.ftp_annuaire import (
     _rows,
     _text,
     catalogue_sheet,
+    create_catalogue,
+    link_document,
 )
 from app.services.ftp_document_depot import FtpDocumentError
 
@@ -393,3 +395,58 @@ def commit_catalogue_import(connection, catalogue_id: int, payload: dict, auteur
     sheet = catalogue_sheet(connection, int(catalogue_id))
     sheet["avertissements"] = warnings
     return sheet
+
+
+def _chosen_organisation(connection, payload: dict, identity: dict, warnings: list[str]):
+    if identity["organisation_id"]:
+        return identity["organisation_id"]
+    raw = payload.get("organisation_id")
+    if raw in (None, ""):
+        return None
+    found = _one(connection, "SELECT id FROM referentiel.organisation WHERE id = %s", (int(raw),))
+    if found is None:
+        warnings.append("L'émetteur choisi n'existe pas. Aucune organisation n'a été créée.")
+        return None
+    return int(found)
+
+
+def begin_catalogue_import(connection, payload: dict, auteur: str) -> dict:
+    """Crée le catalogue au moment de la validation, sans fiche vide préalable."""
+    warnings = []
+    identity = _identity(connection, payload, warnings)
+    titre = identity["titre"] or _blank(payload.get("titre"))
+    if not titre:
+        raise FtpDocumentError("Titre de catalogue absent. Aucun titre n'a été inventé.")
+    site_ids = []
+    for raw_id in [*(payload.get("sites") or []), *identity["sites"]]:
+        if raw_id in (None, ""):
+            continue
+        site_id = int(raw_id)
+        if site_id not in site_ids:
+            site_ids.append(site_id)
+    created = create_catalogue(connection, {
+        "titre": titre,
+        "indice": identity["indice"],
+        "date_edition": identity["date_edition"],
+        "organisation_id": _chosen_organisation(connection, payload, identity, warnings),
+        "sites": site_ids,
+        "statut": "brouillon",
+        "disponible": False,
+    }, auteur)
+    saved = commit_catalogue_import(connection, created["id"], {
+        "references": payload.get("references") or [],
+        "sites": site_ids,
+    }, auteur)
+    revision_id = payload.get("revision_id")
+    if revision_id not in (None, ""):
+        try:
+            link_document(connection, {
+                "revision_id": int(revision_id),
+                "catalogue_id": created["id"],
+                "nature": "catalogue_production",
+            }, auteur)
+            saved = catalogue_sheet(connection, created["id"])
+        except FtpDocumentError as exc:
+            warnings.append(exc.message)
+    saved["avertissements"] = warnings + list(saved.get("avertissements") or [])
+    return saved

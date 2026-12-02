@@ -8,6 +8,7 @@ from openpyxl import Workbook
 
 from app.services.ftp_annuaire import create_catalogue, delete_empty_catalogue
 from app.services.ftp_catalogue_import import (
+    begin_catalogue_import,
     commit_catalogue_import,
     control_catalogue_json,
     preview_excel,
@@ -138,6 +139,43 @@ def test_le_json_laisse_vides_les_informations_absentes_et_une_reedition_conserv
         assert connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0] == versions
         with pytest.raises(FtpDocumentError):
             attach_existing_ftp(connection, catalogue["id"], kept["id"], product_id, "marco@nge.fr")
+
+
+def test_l_import_cree_le_catalogue_sans_date_ni_emetteur_inventes(database_url):
+    with psycopg.connect(_native(database_url)) as connection:
+        site_id = connection.execute("SELECT id FROM referentiel.site ORDER BY id LIMIT 1").fetchone()[0]
+        organisations = connection.execute("SELECT count(*) FROM referentiel.organisation").fetchone()[0]
+        versions = connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0]
+        sites = connection.execute("SELECT count(*) FROM referentiel.site").fetchone()[0]
+        saved = begin_catalogue_import(connection, {
+            "titre": "Catalogue lu sur site",
+            "sites": [site_id],
+            "references": [{"code": "GNT 0/31", "appellation_francaise": "Grave", "famille": "granulats", "site_id": site_id}],
+        }, "marco@nge.fr")
+        assert saved["titre"] == "Catalogue lu sur site"
+        assert saved["date_edition"] == ""
+        assert saved["indice"] == ""
+        assert saved["organisation_id"] is None
+        assert saved["disponible"] is False
+        assert saved["references"][0]["site_id"] == site_id
+        assert saved["references"][0]["liant"] == ""
+        assert connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0] == versions
+        assert connection.execute("SELECT count(*) FROM referentiel.organisation").fetchone()[0] == organisations
+        assert connection.execute("SELECT count(*) FROM referentiel.site").fetchone()[0] == sites
+        with pytest.raises(FtpDocumentError):
+            begin_catalogue_import(connection, {"references": [{"code": "SANS"}]}, "marco@nge.fr")
+        dated = begin_catalogue_import(connection, {
+            "titre": "Catalogue daté",
+            "indice": "A",
+            "date_edition": "2018-05-14",
+            "emetteur": "Emetteur inconnu",
+            "references": [{"code": "100", "appellation_francaise": "BBSG"}],
+        }, "marco@nge.fr")
+        assert dated["date_edition"] == "2018-05-14"
+        assert dated["indice"] == "A"
+        assert dated["organisation_id"] is None
+        assert any("émetteur" in item for item in dated["avertissements"])
+        assert connection.execute("SELECT count(*) FROM referentiel.organisation").fetchone()[0] == organisations
 
 
 def test_un_catalogue_vide_se_supprime_apres_confirmation_et_le_prompt_ne_contacte_personne(database_url):
