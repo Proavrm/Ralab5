@@ -192,8 +192,8 @@ function labelDirection(position) {
   return directions[position] || directions.est
 }
 
-export function textWidthMm(text, fontPt) {
-  return String(text).length * 0.5 * fontPt * (25.4 / 72)
+export function textWidthMm(text, fontPt, largeurEm = 0.5) {
+  return String(text).length * largeurEm * fontPt * (25.4 / 72)
 }
 
 function boxOutside(box, frame) {

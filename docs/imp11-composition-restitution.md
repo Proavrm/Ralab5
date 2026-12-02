@@ -7,12 +7,13 @@ Les têtes Alembic lues dans `ralab5_beta` sont `0027_ftp_numero` et `0029_impl_
 Les contrats et les fonctions pures vivent dans `frontend/react/src/lib/implantation/` :
 
 - `restitutionContract.js` : `ralab5.profil_graphique` et `ralab5.composition_restitution`, version 1.
+- `pmtAnnexeProfiles.js` : famille `pmt.annexe`, dimensions mesurées.
 - `restitutionProjection.js` : projection, inverse, centrage, ajustement, hors cadre, libellés coupés, pas de facteur.
 - `restitutionGraphic.js` : résolution IMP09-D.
 - `restitutionLegend.js` : regroupement et hauteur.
 - `compositionReadiness.js` : le snapshot IMP10-05 est une condition d'atelier, pas une preuve serveur.
 
-Les profils d'essai sont fictifs (`profil_id` `fictif-commun`). Les dimensions réelles restent à fournir par PMT08. Historique et Concept 03 lisent la même composition.
+Les profils d'essai restent fictifs (`profil_id` `fictif-commun`). Les profils mesurés sont `pmt.annexe.portrait` et `pmt.annexe.paysage`, version 1, dans `pmtAnnexeProfiles.js`. Historique (`actuel`) et Concept 03 (`concept03`) lisent la même composition.
 
 ## Convention géométrique
 
@@ -24,11 +25,16 @@ Le pas important ajoute ou retire 10 pas. La saisie directe remplace le facteur 
 
 Le repli historique, indépendant du navigateur, est `16 × 25,4 / 96` mm, `2 × 25,4 / 96` mm, `11 × 72 / 96` pt et `4 × 25,4 / 96` mm.
 La mesure de texte de légende est `ralab5.mesure_texte` version 1 : largeur = nombre de caractères × 0,5 × corps en points × 25,4 / 72.
+Elle est provisoire. La police cible de l'annexe PMT est Century Gothic, sans mesure réelle des glyphes pour l'instant.
 Elle ne lit pas le navigateur. Le catalogue de symboles est celui de `symbolLibrary.js`.
 
 ## Composition commune
 
-Le plan est le même dans Historique et dans Concept 03. `UNIQUE (feuille_id)` garde une seule composition ouverte par feuille, avec plusieurs vues. Aucune colonne de modèle de rapport. Le couple `profil_id` / `profil_version` porte les contraintes physiques. Changer de modèle de rapport ne relit pas et n'invalide pas la composition. Aucune duplication ni conversion entre modèles.
+Le plan est le même dans Historique et dans Concept 03. `UNIQUE (feuille_id)` garde une seule composition ouverte par feuille, avec plusieurs vues. Aucune colonne de modèle de rapport. `profil_id` porte la famille `pmt.annexe`. Chaque vue porte `pmt.annexe.portrait` ou `pmt.annexe.paysage`. Changer de modèle de rapport ne relit pas et n'invalide pas la composition. Aucune duplication ni conversion entre modèles.
+
+La zone nominale est celle du profil : 182,67 × 203,42 mm en portrait, 269,67 × 116,42 mm en paysage. La zone effective est fournie par le moteur de rapports et peut différer, notamment si le cartouche s'allonge. Implantation ne recalcule pas cette hauteur. Le cadre est la zone effective, après une seule déduction de la légende et de son espacement. Les réservations mesurées restent documentaires. Une composition enregistrée conserve sa zone effective, son centre, son facteur et son cadre. Une zone disponible différente déclenche `a_verifier` sans les modifier. La restitution officielle copie les dimensions effectivement utilisées.
+
+La légende initiale, à confirmer en recette, est sous le plan, en Century Gothic 8 pt. La ligne vaut le maximum entre 3,67 mm, 4 mm, la taille réelle du symbole et la hauteur du texte. Une légende vide ne consomme ni hauteur ni espacement.
 
 ## Intégrité
 
@@ -138,6 +144,8 @@ CREATE TABLE implantation.composition_vue (
     orientation text NOT NULL,
     page_largeur_mm numeric NOT NULL,
     page_hauteur_mm numeric NOT NULL,
+    zone_nominale_largeur_mm numeric NOT NULL,
+    zone_nominale_hauteur_mm numeric NOT NULL,
     zone_largeur_mm numeric NOT NULL,
     zone_hauteur_mm numeric NOT NULL,
     cadre_largeur_mm numeric NOT NULL,
@@ -145,6 +153,13 @@ CREATE TABLE implantation.composition_vue (
     legende_mode text NOT NULL,
     legende_espacement_mm numeric NOT NULL,
     legende_hauteur_mm numeric NOT NULL,
+    legende_interligne_mm numeric NOT NULL DEFAULT 0,
+    legende_gouttiere_mm numeric NOT NULL DEFAULT 0,
+    legende_espacement_symbole_mm numeric NOT NULL DEFAULT 0,
+    legende_hauteur_ligne_mm numeric NOT NULL,
+    legende_hauteur_entree_min_mm numeric NOT NULL DEFAULT 0,
+    legende_police text NOT NULL DEFAULT '',
+    legende_corps_pt numeric,
     centre_x double precision NOT NULL,
     centre_y double precision NOT NULL,
     facteur_projection double precision NOT NULL,
@@ -165,10 +180,15 @@ CREATE TABLE implantation.composition_vue (
     CONSTRAINT vue_orientation CHECK (orientation IN ('portrait', 'paysage')),
     CONSTRAINT vue_mesures CHECK (
         page_largeur_mm > 0 AND page_hauteur_mm > 0
+        AND zone_nominale_largeur_mm > 0 AND zone_nominale_hauteur_mm > 0
         AND zone_largeur_mm > 0 AND zone_hauteur_mm > 0
         AND cadre_largeur_mm > 0 AND cadre_hauteur_mm > 0
         AND cadre_largeur_mm <= zone_largeur_mm AND cadre_hauteur_mm <= zone_hauteur_mm
         AND legende_espacement_mm >= 0 AND legende_hauteur_mm >= 0
+        AND legende_interligne_mm >= 0 AND legende_gouttiere_mm >= 0
+        AND legende_espacement_symbole_mm >= 0 AND legende_hauteur_ligne_mm > 0
+        AND legende_hauteur_entree_min_mm >= 0
+        AND (legende_corps_pt IS NULL OR legende_corps_pt > 0)
         AND facteur_projection > 0 AND facteur_projection <= 1e6
         AND unite_facteur = 'mm_par_unite_referentiel'
         AND rotation_presentation_deg BETWEEN -180 AND 180
@@ -330,6 +350,8 @@ CREATE TABLE implantation.restitution_vue (
     orientation text NOT NULL,
     page_largeur_mm numeric NOT NULL,
     page_hauteur_mm numeric NOT NULL,
+    zone_nominale_largeur_mm numeric NOT NULL,
+    zone_nominale_hauteur_mm numeric NOT NULL,
     zone_largeur_mm numeric NOT NULL,
     zone_hauteur_mm numeric NOT NULL,
     cadre_largeur_mm numeric NOT NULL,
@@ -337,6 +359,13 @@ CREATE TABLE implantation.restitution_vue (
     legende_mode text NOT NULL,
     legende_espacement_mm numeric NOT NULL,
     legende_hauteur_mm numeric NOT NULL,
+    legende_interligne_mm numeric NOT NULL DEFAULT 0,
+    legende_gouttiere_mm numeric NOT NULL DEFAULT 0,
+    legende_espacement_symbole_mm numeric NOT NULL DEFAULT 0,
+    legende_hauteur_ligne_mm numeric NOT NULL,
+    legende_hauteur_entree_min_mm numeric NOT NULL DEFAULT 0,
+    legende_police text NOT NULL DEFAULT '',
+    legende_corps_pt numeric,
     centre_x double precision NOT NULL,
     centre_y double precision NOT NULL,
     facteur_projection double precision NOT NULL,
@@ -355,10 +384,15 @@ CREATE TABLE implantation.restitution_vue (
         REFERENCES implantation.revision (id, representation_id) ON DELETE RESTRICT,
     CONSTRAINT restitution_vue_mesures CHECK (
         page_largeur_mm > 0 AND page_hauteur_mm > 0
+        AND zone_nominale_largeur_mm > 0 AND zone_nominale_hauteur_mm > 0
         AND zone_largeur_mm > 0 AND zone_hauteur_mm > 0
         AND cadre_largeur_mm > 0 AND cadre_hauteur_mm > 0
         AND cadre_largeur_mm <= zone_largeur_mm AND cadre_hauteur_mm <= zone_hauteur_mm
         AND legende_espacement_mm >= 0 AND legende_hauteur_mm >= 0
+        AND legende_interligne_mm >= 0 AND legende_gouttiere_mm >= 0
+        AND legende_espacement_symbole_mm >= 0 AND legende_hauteur_ligne_mm > 0
+        AND legende_hauteur_entree_min_mm >= 0
+        AND (legende_corps_pt IS NULL OR legende_corps_pt > 0)
         AND facteur_projection > 0 AND facteur_projection <= 1e6
         AND unite_facteur = 'mm_par_unite_referentiel'
         AND rotation_presentation_deg BETWEEN -180 AND 180
@@ -479,4 +513,6 @@ L'enregistrement d'un brouillon compare `write_version`. Un conflit de version n
 La clé primaire d'un point copié est son identification, pas le point vivant.
 Les implantations de travail peuvent changer ou disparaître du contexte courant. Les lignes `restitution_*` déjà écrites ne changent pas.
 
-PMT08 doit encore fournir, pour chaque orientation du profil commun, les millimètres de page et de zone utile, les réservations, l'espacement, la hauteur de ligne, l'interligne, la gouttière et, s'ils l'imposent, la hauteur de légende réservée.
+`zone_largeur_mm` et `zone_hauteur_mm` sont la zone effective enregistrée. `zone_nominale_*` conserve le profil et ne sert pas à recalculer le cadre. Les réservations ne sont pas des colonnes déduites.
+
+PMT08 doit encore transmettre, à chaque préparation, la zone effective réellement disponible, puis confirmer en recette la légende Century Gothic. La transaction documentaire qui fige plusieurs vues reste à coordonner. La mesure provisoire des textes devra être remplacée par une mesure de la police utilisée.

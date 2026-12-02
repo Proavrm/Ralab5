@@ -8,6 +8,8 @@ export const TEXT_MEASURE = Object.freeze({
   contrat: 'ralab5.mesure_texte',
   version: 1,
   largeurEm: 0.5,
+  police: null,
+  statut: 'provisoire',
 })
 
 export const RENDERING_ENGINE = Object.freeze({
@@ -58,12 +60,12 @@ export function composeLegend({ points = [], zone, legende }) {
   const reserved = legende?.hauteur_reservee_mm
   const mode = reserved == null ? 'calculee' : 'reservee'
   const spacing = Number(legende?.espacement_mm) || 0
-  const line = Number(legende?.hauteur_ligne_mm) || 0
   const gap = Number(legende?.interligne_mm) || 0
   const gutter = Number(legende?.gouttiere_mm) || 0
+  const symbolGap = Number(legende?.espacement_symbole_mm)
   const content = groups.length === 0
     ? { hauteur_mm: 0, lignes: [] }
-    : wrapLegend(groups, zone.largeur, line, gap, gutter)
+    : wrapLegend(groups, zone.largeur, legende, gap, gutter, Number.isFinite(symbolGap) ? symbolGap : 0)
   const used = groups.length === 0 ? 0 : (mode === 'reservee' ? reserved : content.hauteur_mm)
   const hauteur = zone.hauteur - (groups.length === 0 ? 0 : spacing) - used
   const depassement = (mode === 'reservee' && content.hauteur_mm > reserved) || hauteur <= 0
@@ -76,15 +78,21 @@ export function composeLegend({ points = [], zone, legende }) {
     depassement,
     lignes: content.lignes,
     cadre_mm: { largeur: zone.largeur, hauteur },
+    mesure: {
+      contrat: TEXT_MEASURE.contrat,
+      version: TEXT_MEASURE.version,
+      police: legende?.police || null,
+      statut: 'provisoire',
+    },
   }
 }
 
-function wrapLegend(groups, width, line, gap, gutter) {
+function wrapLegend(groups, width, legende, gap, gutter, symbolGap) {
   const lignes = []
   let current = []
   let used = 0
   for (const group of groups) {
-    const itemWidth = group.taille_mm + gutter + textWidthMm(group.signification, group.texte_pt)
+    const itemWidth = group.taille_mm + symbolGap + textWidthMm(group.signification, group.texte_pt, TEXT_MEASURE.largeurEm)
     const next = used === 0 ? itemWidth : used + gutter + itemWidth
     if (current.length > 0 && next > width) {
       lignes.push(current)
@@ -96,10 +104,19 @@ function wrapLegend(groups, width, line, gap, gutter) {
     }
   }
   if (current.length) lignes.push(current)
-  return {
-    lignes,
-    hauteur_mm: lignes.length * line + Math.max(0, lignes.length - 1) * gap,
-  }
+  const hauteur_mm = lignes.reduce((sum, row) => sum + entryHeight(row, legende), 0) + Math.max(0, lignes.length - 1) * gap
+  return { lignes, hauteur_mm }
+}
+
+function entryHeight(entries, legende) {
+  const typographic = Number(legende?.hauteur_ligne_mm) || 0
+  const minimum = Number(legende?.hauteur_entree_min_mm) || 0
+  const configured = Number(legende?.taille_symbole_mm) || 0
+  const content = entries.reduce((max, group) => {
+    const textHeight = (group.texte_pt * 25.4) / 72
+    return Math.max(max, group.taille_mm, textHeight)
+  }, 0)
+  return Math.max(typographic, minimum, configured, content)
 }
 
 function significationOf(point) {

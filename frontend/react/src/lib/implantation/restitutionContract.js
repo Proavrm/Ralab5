@@ -1,4 +1,9 @@
-/** Contrats versionnés de composition. Les dimensions PMT ne sont pas codées ici. */
+/** Contrats versionnés de composition. Les millimètres PMT vivent dans pmtAnnexeProfiles.js. */
+
+export const COMPOSITION_IDENTITY = Object.freeze({
+  unique: Object.freeze(['feuille_id']),
+  modele: false,
+})
 
 export const PROFILE_CONTRACT = 'ralab5.profil_graphique'
 export const COMPOSITION_CONTRACT = 'ralab5.composition_restitution'
@@ -105,12 +110,57 @@ export function validateOrientation(entry, path = 'profil', errors = []) {
   positive(entry.legende?.hauteur_ligne_mm, `${path}.legende.hauteur_ligne_mm`, errors)
   nonnegative(entry.legende?.interligne_mm, `${path}.legende.interligne_mm`, errors)
   nonnegative(entry.legende?.gouttiere_mm, `${path}.legende.gouttiere_mm`, errors)
+  if (entry.legende?.espacement_symbole_mm != null) nonnegative(entry.legende.espacement_symbole_mm, `${path}.legende.espacement_symbole_mm`, errors)
+  if (entry.legende?.hauteur_entree_min_mm != null) nonnegative(entry.legende.hauteur_entree_min_mm, `${path}.legende.hauteur_entree_min_mm`, errors)
+  if (entry.legende?.taille_symbole_mm != null) positive(entry.legende.taille_symbole_mm, `${path}.legende.taille_symbole_mm`, errors)
+  if (entry.legende?.corps_pt != null) positive(entry.legende.corps_pt, `${path}.legende.corps_pt`, errors)
+  if (entry.legende?.police != null && !text(entry.legende.police)) errors.push(`${path}.legende.police`)
+  for (const key of ['ecart_sous_en_tete', 'ecart_avant_cartouche', 'tampon_visa_largeur_mm', 'tampon_visa_hauteur_mm']) {
+    if (entry.reservations_mm?.[key] != null) nonnegative(entry.reservations_mm[key], `${path}.reservations.${key}`, errors)
+  }
   if (entry.rendu?.fond !== 'blanc' || entry.rendu?.legende_laterale !== false) errors.push(`${path}.rendu`)
   return result(errors)
 }
 
 export function officialProfileUsable(entry) {
   return validateOrientation(entry).ok
+}
+
+export function assessEffectiveZone(view, available) {
+  const recorded = view?.zone_effective_mm || view?.zone_composition_mm
+  const compatible = sameSize(recorded, available)
+  return {
+    compatible,
+    controle: compatible ? 'conforme' : 'a_verifier',
+    centre_referentiel: { ...view.centre_referentiel },
+    facteur_projection: view.facteur_projection,
+    cadre_mm: { ...view.cadre_mm },
+    zone_effective_mm: { ...recorded },
+    zone_nominale_mm: view.zone_nominale_mm ? { ...view.zone_nominale_mm } : null,
+  }
+}
+
+export function freezeViewDimensions(view) {
+  return {
+    zone_nominale_mm: { ...view.zone_nominale_mm },
+    zone_effective_mm: { ...(view.zone_effective_mm || view.zone_composition_mm) },
+    cadre_mm: { ...view.cadre_mm },
+    centre_referentiel: { ...view.centre_referentiel },
+    facteur_projection: view.facteur_projection,
+    rotation_presentation_deg: view.rotation_presentation_deg,
+  }
+}
+
+function sameProfileFamily(view, document) {
+  if (view?.profil_version !== document.profil_version) return false
+  if (view?.profil_id === document.profil_id) return true
+  return view?.profil_famille === document.profil_id
+    && typeof view?.profil_id === 'string'
+    && view.profil_id.startsWith(`${document.profil_id}.`)
+}
+
+function sameSize(left, right) {
+  return !!left && !!right && Math.abs(left.largeur - right.largeur) < 0.01 && Math.abs(left.hauteur - right.hauteur) < 0.01
 }
 
 export function validateComposition(document) {
@@ -133,9 +183,7 @@ export function validateComposition(document) {
   else {
     document.vues.forEach((view, index) => validateView(view, `vues[${index}]`, errors))
     document.vues.forEach((view, index) => {
-      if (view?.profil_id !== document.profil_id || view?.profil_version !== document.profil_version) {
-        errors.push(`vues[${index}].profil_commun`)
-      }
+      if (!sameProfileFamily(view, document)) errors.push(`vues[${index}].profil_commun`)
       if (view?.affaire_rst_id !== document.affaire_rst_id) errors.push(`vues[${index}].affaire`)
     })
   }
@@ -157,6 +205,15 @@ export function validateView(view, path = 'vue', errors = []) {
   positive(view.page_mm?.hauteur, `${path}.page.hauteur`, errors)
   positive(view.zone_composition_mm?.largeur, `${path}.zone.largeur`, errors)
   positive(view.zone_composition_mm?.hauteur, `${path}.zone.hauteur`, errors)
+  if (view.zone_effective_mm) {
+    positive(view.zone_effective_mm.largeur, `${path}.zone_effective.largeur`, errors)
+    positive(view.zone_effective_mm.hauteur, `${path}.zone_effective.hauteur`, errors)
+    if (!sameSize(view.zone_effective_mm, view.zone_composition_mm)) errors.push(`${path}.zone_effective`)
+  }
+  if (view.zone_nominale_mm) {
+    positive(view.zone_nominale_mm.largeur, `${path}.zone_nominale.largeur`, errors)
+    positive(view.zone_nominale_mm.hauteur, `${path}.zone_nominale.hauteur`, errors)
+  }
   positive(view.cadre_mm?.largeur, `${path}.cadre.largeur`, errors)
   positive(view.cadre_mm?.hauteur, `${path}.cadre.hauteur`, errors)
   finite(view.centre_referentiel?.x, `${path}.centre.x`, errors)
