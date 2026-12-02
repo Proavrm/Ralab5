@@ -58,6 +58,8 @@ export function toSheetModel(payload) {
     familyLabel: payload.famille_libelle,
     categoryLabel: payload.categorie_libelle,
     reference: payload.reference || '',
+    identifiant: payload.identifiant || '',
+    sourceIndex: (payload.documents || []).map((item) => item.indice_texte).filter(Boolean).join(', '),
     manufacturerName: actorNames(payload.fabricants),
     supplierName: actorNames(payload.fournisseurs),
     siteNames: actorNames(payload.sites).split(', ').filter(Boolean),
@@ -72,7 +74,7 @@ export function toSheetModel(payload) {
     documents: payload.documents || [],
     versions: (payload.versions || []).map((item) => ({
       id: item.id,
-      label: `Version ${item.numero}`,
+      label: item.identifiant || `Révision ${item.numero}`,
       status: item.statut,
       validFrom: item.date_publication || '',
     })),
@@ -83,7 +85,7 @@ export function toSheetModel(payload) {
     })),
     domaineEmploi: payload.domaine || '',
     status: payload.version?.statut || payload.statut,
-    versionLabel: payload.version ? `Version ${payload.version.numero}` : '',
+    versionLabel: payload.identifiant || '',
   }
   const values = (payload.resultats || []).map((item) => ({
     id: item.id,

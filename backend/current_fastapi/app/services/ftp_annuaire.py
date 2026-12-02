@@ -21,6 +21,13 @@ DOCUMENT_NATURES = {
     "declaration_performances", "plan_controle", "liste_fournisseurs",
     "catalogue_production", "technique", "autre",
 }
+def ftp_identifiant(numero_ftp, revision) -> str:
+    """FTPxxx.xx : numéro permanent du produit et indice de la version technique."""
+    if numero_ftp in (None, "") or revision in (None, ""):
+        return ""
+    return f"FTP{int(numero_ftp):03d}.{int(revision):02d}"
+
+
 LAB_ROLES = {
     "laboratoire_essais": "essais",
     "laboratoire_formulateur": "formulateur",
@@ -648,6 +655,7 @@ def _references(connection, catalogue_id: int, site_id: int | None = None) -> li
             "complement": item[18] or "",
             "site_nom": item[19] or "",
             "produit_nom": item[20] or "",
+            "identifiant": ftp_identifiant(item[21], item[22]),
         }
         for item in _rows(
             connection,
@@ -656,7 +664,14 @@ def _references(connection, catalogue_id: int, site_id: int | None = None) -> li
                    r.designation_commerciale, r.groupe, r.liant, r.niveau_etude,
                    r.granularite, r.classe, r.disponible, r.produit_id, r.version_id, r.site_id,
                    r.reference_normative, r.famille, r.categorie, r.taux_recyclage, r.complement,
-                   COALESCE(s.nom, ''), COALESCE(p.nom, '')
+                   COALESCE(s.nom, ''), COALESCE(p.nom, ''), p.numero_ftp,
+                   (
+                       SELECT v.numero
+                       FROM referentiel.version_technique v
+                       WHERE v.produit_id = p.id AND v.statut = 'publiee'
+                       ORDER BY v.numero DESC
+                       LIMIT 1
+                   )
             FROM referentiel.reference_production r
             LEFT JOIN referentiel.site s ON s.id = r.site_id
             LEFT JOIN referentiel.produit p ON p.id = r.produit_id
@@ -1463,16 +1478,23 @@ def search_fiches(connection, filters: dict) -> dict:
     for row in _rows(
         connection,
         """
-        SELECT p.id, p.nom, f.code, f.libelle, c.code, c.libelle, v.numero, v.id
+        SELECT p.id, p.nom, f.code, f.libelle, c.code, c.libelle, v.numero, v.id, p.numero_ftp
         FROM referentiel.produit p
         JOIN referentiel.categorie c ON c.id = p.categorie_id
         JOIN referentiel.famille f ON f.id = c.famille_id
-        JOIN referentiel.version_technique v ON v.produit_id = p.id AND v.statut = 'publiee'
-        ORDER BY p.nom, v.numero DESC
+        JOIN LATERAL (
+            SELECT numero, id
+            FROM referentiel.version_technique
+            WHERE produit_id = p.id AND statut = 'publiee'
+            ORDER BY numero DESC
+            LIMIT 1
+        ) v ON true
+        ORDER BY p.numero_ftp, p.nom
         """,
     ):
         product_id = int(row[0])
         version_id = int(row[7])
+        identifiant = ftp_identifiant(row[8], row[6])
         fabricants = _product_organisations(connection, product_id, "fabricant")
         fournisseurs = _product_organisations(connection, product_id, "fournisseur")
         sites = [
@@ -1504,7 +1526,7 @@ def search_fiches(connection, filters: dict) -> dict:
             *(item[1] or "" for item in site_orgs),
             *(item[2] or "" for item in site_orgs),
         ]
-        blob = " ".join([row[1], row[2], row[3], row[4], row[5], *actor_text, *formulations, *documents]).lower()
+        blob = " ".join([identifiant, row[1], row[2], row[3], row[4], row[5], *actor_text, *formulations, *documents]).lower()
         if family and row[2] != family:
             continue
         if category and row[4] != category:
@@ -1528,6 +1550,8 @@ def search_fiches(connection, filters: dict) -> dict:
             "categorie": row[5],
             "version": int(row[6]),
             "version_id": version_id,
+            "numero_ftp": int(row[8]),
+            "identifiant": identifiant,
             "fabricants": [item["libelle"] for item in fabricants],
             "fournisseurs": [item["libelle"] for item in fournisseurs],
             "sites": [item["nom"] for item in sites],
@@ -1538,16 +1562,19 @@ def search_fiches(connection, filters: dict) -> dict:
         connection,
         """
         SELECT r.id, r.code, r.appellation_francaise, r.designation_commerciale, r.disponible,
-               r.version_id, r.produit_id, s.nom, c.titre, v.statut, s.id
+               r.version_id, r.produit_id, s.nom, c.titre, v.statut, s.id,
+               p.numero_ftp, v.numero
         FROM referentiel.reference_production r
         JOIN referentiel.catalogue_production c ON c.id = r.catalogue_id
         LEFT JOIN referentiel.site s ON s.id = r.site_id
         LEFT JOIN referentiel.version_technique v ON v.id = r.version_id
+        LEFT JOIN referentiel.produit p ON p.id = r.produit_id
         ORDER BY r.code
         """,
     ):
         published = row[9] == "publiee"
-        blob = " ".join(str(part or "") for part in row).lower()
+        identifiant = ftp_identifiant(row[11], row[12]) if row[9] == "publiee" else ""
+        blob = " ".join([*(str(part or "") for part in row), identifiant]).lower()
         if needle and needle not in blob:
             continue
         site_filter = _text(filters.get("site"))
@@ -1569,6 +1596,7 @@ def search_fiches(connection, filters: dict) -> dict:
             "produit_id": None if row[6] is None else int(row[6]),
             "site": row[7] or "",
             "catalogue": row[8],
+            "identifiant": identifiant,
         })
     return {"resultats": results}
 

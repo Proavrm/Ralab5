@@ -19,9 +19,10 @@ DATABASE = "ralab5_beta_tmp_ftp_verification"
 
 
 def _upgrade_ftp(url: str) -> None:
-    completed = _alembic(url, "upgrade", "0022_ftp_organisations_sites")
-    if completed.returncode != 0:
-        raise AssertionError((completed.stderr or "") + (completed.stdout or ""))
+    for revision in ("0022_ftp_organisations_sites", "0027_ftp_numero"):
+        completed = _alembic(url, "upgrade", revision)
+        if completed.returncode != 0:
+            raise AssertionError((completed.stderr or "") + (completed.stdout or ""))
 
 
 @pytest.fixture(scope="module")
@@ -123,6 +124,8 @@ def test_resume_keeps_a_proposal_until_explicit_publication(database_url, root):
         sheet = product_sheet(connection, published["produit_id"])
         assert sheet["version"]["numero"] == 1
         assert sheet["version"]["statut"] == "publiee"
+        assert sheet["identifiant"] == f"FTP{int(sheet['numero_ftp']):03d}.01"
+        assert sheet["identifiant"] != sheet["reference"]
         assert any(item["libelle"] == "Pénétrabilité" and float(item["valeur"]) == 42 for item in sheet["resultats"])
         with pytest.raises(FtpDocumentError, match="déjà publiée"):
             publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
@@ -135,6 +138,10 @@ def test_resume_keeps_a_proposal_until_explicit_publication(database_url, root):
             (published["version_id"],),
         ).fetchone()
         again = product_sheet(connection, published["produit_id"])
+        assert again["numero_ftp"] == sheet["numero_ftp"]
+        assert again["identifiant"] == sheet["identifiant"]
+        assert again["version"]["statut"] == "publiee"
+        assert any(item["numero"] == 2 and item["statut"] == "brouillon" for item in again["versions"])
     assert published["publie"] is True
     assert prepared["numero"] == 2
     assert prepared["statut"] == "brouillon"

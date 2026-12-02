@@ -82,7 +82,7 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
               <p className="text-sm">{catalogue.titre}{catalogue.disponible ? '' : ' · non confirmé comme disponible'}</p>
               {(catalogue.references || []).map((reference) => (
                 <button key={reference.id} type="button" className="block text-left text-sm text-nge" onClick={() => chooseReference(catalogue, reference)}>
-                  {reference.code} · {reference.appellation_francaise || 'sans appellation'}{reference.version_id ? ' · FTP publiée' : ' · formule cataloguée'}
+                  {reference.code} · {reference.appellation_francaise || 'sans appellation'}{reference.identifiant ? ` · ${reference.identifiant}` : reference.version_id ? ' · FTP publiée' : ' · formule cataloguée'}
                 </button>
               ))}
             </div>

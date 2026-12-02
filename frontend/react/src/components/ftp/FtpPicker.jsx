@@ -13,6 +13,7 @@ import {
   statusLabel,
 } from '@/lib/ftp/demoData'
 import { useFtpDemo } from '@/lib/ftp/FtpDemoProvider'
+import { ftpDocumentApi } from '@/services/api'
 
 const STEPS = [
   { id: 'recherche', label: 'Recherche' },
@@ -50,6 +51,8 @@ export default function FtpPicker({
   const [formulationId, setFormulationId] = useState('')
   const [checked, setChecked] = useState([])
   const [revision, setRevision] = useState(null)
+  const [live, setLive] = useState([])
+  const [liveId, setLiveId] = useState('')
 
   useEffect(() => {
     if (!open) return
@@ -61,7 +64,19 @@ export default function FtpPicker({
     setFormulationId('')
     setChecked([])
     setRevision(null)
+    setLiveId('')
   }, [open, familyCode])
+
+  useEffect(() => {
+    if (!open) return undefined
+    let cancelled = false
+    const handle = setTimeout(() => {
+      ftpDocumentApi.searchFiches({ q: query, famille: family }).then((result) => {
+        if (!cancelled) setLive((result.resultats || []).filter((item) => item.kind === 'version_publiee'))
+      }).catch(() => { if (!cancelled) setLive([]) })
+    }, 200)
+    return () => { cancelled = true; clearTimeout(handle) }
+  }, [open, query, family])
 
   const results = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -84,6 +99,24 @@ export default function FtpPicker({
   }
 
   function confirmExisting() {
+    const chosenLive = live.find((item) => String(item.version_id) === liveId)
+    if (chosenLive && mode !== 'multiple') {
+      onSelect?.({
+        selection: [{
+          product_id: chosenLive.produit_id,
+          formulation_id: null,
+          technical_version_id: chosenLive.version_id,
+          document_revision_id: '',
+          designation: chosenLive.nom,
+          identifiant: chosenLive.identifiant,
+          family_code: chosenLive.famille_code,
+          status: 'publiee',
+          captured_values: [],
+        }],
+      })
+      onClose?.()
+      return
+    }
     const chosenIds = mode === 'multiple' ? checked : [productId]
     const selection = mode === 'multiple'
       ? demo.products
@@ -125,12 +158,21 @@ export default function FtpPicker({
               </Select>
             </div>
             <div className="overflow-hidden rounded border border-border">
+              {live.map((item) => (
+                <label key={`live-${item.version_id}`} className="flex items-center gap-3 border-b border-border px-3 py-2 text-sm last:border-0">
+                  <input type="radio" name="ftp-product" checked={liveId === String(item.version_id)} onChange={() => { setLiveId(String(item.version_id)); setProductId('') }} />
+                  <span className="min-w-0 flex-1">
+                    <span className="font-medium text-text">{item.identifiant}</span>
+                    <span className="mt-0.5 block text-xs text-text-muted">{item.nom} · {item.famille} · dernière révision publiée</span>
+                  </span>
+                </label>
+              ))}
               {results.map((item) => (
                 <label key={item.id} className="flex items-center gap-3 border-b border-border px-3 py-2 text-sm last:border-0">
                   {mode === 'multiple' ? (
                     <input type="checkbox" checked={checked.includes(item.id)} onChange={() => toggleChecked(item.id)} />
                   ) : (
-                    <input type="radio" name="ftp-product" checked={productId === item.id} onChange={() => setProductId(item.id)} />
+                    <input type="radio" name="ftp-product" checked={productId === item.id} onChange={() => { setProductId(item.id); setLiveId('') }} />
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="font-medium text-text">{item.designation}</span>
@@ -138,7 +180,7 @@ export default function FtpPicker({
                   </span>
                 </label>
               ))}
-              {results.length === 0 ? <p className="px-3 py-6 text-sm text-text-muted">Aucun produit ne correspond.</p> : null}
+              {results.length === 0 && live.length === 0 ? <p className="px-3 py-6 text-sm text-text-muted">Aucun produit ne correspond.</p> : null}
             </div>
             {product ? (
               <div className="grid gap-3 border-t border-border pt-3 md:grid-cols-2">
@@ -172,7 +214,7 @@ export default function FtpPicker({
             ) : null}
             <div className="flex flex-wrap justify-end gap-2">
               <Button onClick={() => setStep('depot')} disabled={!access.canCreate}>Déposer</Button>
-              <Button variant="primary" onClick={confirmExisting} disabled={mode === 'multiple' ? checked.length === 0 : !product}>Sélectionner</Button>
+              <Button variant="primary" onClick={confirmExisting} disabled={mode === 'multiple' ? checked.length === 0 : !product && !liveId}>Sélectionner</Button>
             </div>
             {!access.canCreate ? <p className="text-xs text-text-muted">Le dépôt demande le droit Créer.</p> : null}
           </div>

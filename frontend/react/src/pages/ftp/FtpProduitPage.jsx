@@ -47,7 +47,7 @@ export default function FtpProduitPage() {
       const created = await ftpDocumentApi.prepareVersion(id)
       const loaded = await ftpDocumentApi.product(id)
       setPayload(loaded)
-      setNotice(`Version technique ${created.numero} préparée. La version publiée n’a pas été modifiée.`)
+      setNotice(`Révision interne ${String(created.numero).padStart(2, '0')} préparée. Le numéro FTP n’a pas changé.`)
     } catch (reason) {
       setError(reason?.message || 'La nouvelle version n’a pas été préparée.')
     } finally {
@@ -78,7 +78,7 @@ export default function FtpProduitPage() {
       <FicheTopbar
         eyebrow={`${product.familyLabel || product.familyCode} · ${product.categoryLabel || product.categoryCode}`}
         title={product.designation}
-        subtitle={product.versionLabel || 'Fiche technique'}
+        subtitle={product.identifiant || 'Fiche technique'}
         backLabel="Référentiel FTP"
         onBack={() => navigate('/ftp')}
       >
@@ -91,7 +91,9 @@ export default function FtpProduitPage() {
         {shown.has('identification') ? (
           <SectionCard title="Identification et acteurs">
             <dl className="grid gap-3 text-sm sm:grid-cols-2">
-              <div><dt className="text-xs text-text-muted">Référence</dt><dd>{product.reference || '—'}</dd></div>
+              <div><dt className="text-xs text-text-muted">Numéro FTP</dt><dd>{product.identifiant || '—'}</dd></div>
+              <div><dt className="text-xs text-text-muted">Référence fabricant</dt><dd>{product.reference || '—'}</dd></div>
+              <div><dt className="text-xs text-text-muted">Indice du document source</dt><dd>{product.sourceIndex || '—'}</dd></div>
               <div><dt className="text-xs text-text-muted">Famille</dt><dd>{product.familyLabel || product.familyCode}</dd></div>
               <div><dt className="text-xs text-text-muted">Catégorie</dt><dd>{product.categoryLabel || product.categoryCode}</dd></div>
               <div><dt className="text-xs text-text-muted">Fabricant</dt><dd><ActorLinks items={product.manufacturers} kind="organisations" navigate={navigate} /></dd></div>
@@ -168,7 +170,7 @@ export default function FtpProduitPage() {
         {shown.has('documents') ? (
           <SectionCard title="Documents sources">
             {documents.map((item) => (
-              <p key={item.id} className="text-sm">{item.nom_original} · révision {item.numero}</p>
+              <p key={item.id} className="text-sm">{item.nom_original}{item.indice_texte ? ` · indice document ${item.indice_texte}` : ''}</p>
             ))}
           </SectionCard>
         ) : null}
@@ -177,7 +179,7 @@ export default function FtpProduitPage() {
           <SectionCard title="Historique des versions et utilisations">
             {product.versions?.length ? (
               <div className="border-b border-border py-2">
-                <p className="text-sm font-medium">Versions</p>
+                <p className="text-sm font-medium">Révisions internes</p>
                 {product.versions.map((item) => (
                   <p key={item.id} className="mt-1 text-sm text-text-muted">{item.label} · {statusLabel(item.status)} · {item.validFrom || '—'}</p>
                 ))}

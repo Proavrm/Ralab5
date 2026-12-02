@@ -618,7 +618,7 @@ function CatalogueBody({ item, reload, report = () => {} }) {
                 ) : (
                   <>
                     <p>{reference.code} · {reference.appellation_francaise || 'désignation absente'}{reference.famille ? ` · ${reference.famille}` : ''}{reference.site_nom ? ` · ${reference.site_nom}` : ''}</p>
-                    <p className="text-xs text-text-muted">{reference.version_id ? 'FTP rattachée' : 'sans FTP'}{reference.disponible ? '' : ' · disponibilité non déduite du catalogue'}</p>
+                    <p className="text-xs text-text-muted">{reference.identifiant || (reference.version_id ? 'FTP rattachée' : 'sans FTP')}{reference.disponible ? '' : ' · disponibilité non déduite du catalogue'}</p>
                     <div className="mt-1 flex flex-wrap gap-2">
                       <Button size="sm" type="button" onClick={() => setEditingReference({ ...reference })}>Modifier</Button>
                       {reference.produit_id ? <Button size="sm" type="button" onClick={() => navigate(`/ftp/produits/${reference.produit_id}`)}>Consulter la FTP</Button> : null}
@@ -658,7 +658,7 @@ function CatalogueBody({ item, reload, report = () => {} }) {
                 </Select>
                 <Select aria-label="FTP existante à rattacher" value={productId} onChange={(event) => setProductId(event.target.value)}>
                   <option value="">FTP publiée</option>
-                  {products.map((product) => <option key={product.id} value={product.id}>{product.nom}</option>)}
+                  {products.map((product) => <option key={product.id} value={product.id}>{product.identifiant ? `${product.identifiant} · ${product.nom}` : product.nom}</option>)}
                 </Select>
                 <Button size="sm" type="submit" disabled={!productId || !linkReferenceId}>Associer la FTP existante</Button>
               </form>

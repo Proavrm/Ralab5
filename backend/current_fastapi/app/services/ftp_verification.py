@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from app.services.ftp_catalogue_store import add_parameter, add_synonym, proposals_for
 from app.services.ftp_document_depot import FtpDocumentError
+from app.services.ftp_annuaire import ftp_identifiant
 from app.services.ftp_extraction import list_extractions
 
 LC2_CODES = {"lc2", "lc²", "lc2 nge"}
@@ -982,7 +983,7 @@ def product_sheet(connection, product_id: int) -> dict:
         connection,
         """
         SELECT p.id, p.nom, p.statut, p.origine_recyclee, f.code, f.libelle, c.code, c.libelle,
-               v.id, v.numero, v.statut
+               v.id, v.numero, v.statut, p.numero_ftp
         FROM referentiel.produit p
         JOIN referentiel.categorie c ON c.id = p.categorie_id
         JOIN referentiel.famille f ON f.id = c.famille_id
@@ -1168,7 +1169,7 @@ def product_sheet(connection, product_id: int) -> dict:
         document = _execute(
             connection,
             """
-            SELECT r.id, r.nom_original, r.numero, d.titre
+            SELECT r.id, r.nom_original, r.numero, d.titre, COALESCE(r.indice_texte, '')
             FROM referentiel.revision_documentaire r
             JOIN referentiel.document d ON d.id = r.document_id
             WHERE r.id = %s
@@ -1181,6 +1182,7 @@ def product_sheet(connection, product_id: int) -> dict:
                 "nom_original": document[1],
                 "numero": int(document[2]),
                 "titre": document[3],
+                "indice_texte": document[4] or "",
             })
     versions = [
         {
@@ -1188,6 +1190,7 @@ def product_sheet(connection, product_id: int) -> dict:
             "numero": int(item[1]),
             "statut": item[2],
             "date_publication": item[3].isoformat() if item[3] is not None else "",
+            "identifiant": ftp_identifiant(row[11], item[1]),
         }
         for item in _execute(
             connection,
@@ -1231,7 +1234,9 @@ def product_sheet(connection, product_id: int) -> dict:
         "categorie_libelle": row[7],
         "reference": identification.get("reference") or "",
         "domaine": " ; ".join(str(item) for item in (draft.get("domaines_emploi") or []) if str(item).strip()),
-        "version": {"id": version_id, "numero": int(row[9]), "statut": row[10]},
+        "numero_ftp": int(row[11]),
+        "identifiant": ftp_identifiant(row[11], row[9]),
+        "version": {"id": version_id, "numero": int(row[9]), "statut": row[10], "identifiant": ftp_identifiant(row[11], row[9])},
         "fabricants": fabricants,
         "fournisseurs": fournisseurs,
         "sites": sites,
@@ -1323,7 +1328,7 @@ def list_products(connection) -> list[dict]:
         connection,
         """
         SELECT p.id, p.nom, p.statut, p.origine_recyclee, f.code, f.libelle, c.code, c.libelle,
-               v.numero, v.statut
+               v.numero, v.statut, v.id, p.numero_ftp
         FROM referentiel.produit p
         JOIN referentiel.categorie c ON c.id = p.categorie_id
         JOIN referentiel.famille f ON f.id = c.famille_id
@@ -1334,13 +1339,14 @@ def list_products(connection) -> list[dict]:
             ORDER BY numero DESC
             LIMIT 1
         ) v ON true
-        ORDER BY p.nom
+        ORDER BY p.numero_ftp, p.nom
         """,
     ).fetchall()
     products = []
     for row in rows:
         product_id = int(row[0])
         version_id = int(row[10])
+        identifiant = ftp_identifiant(row[11], row[8])
         revision_id = _one(
             connection,
             "SELECT revision_id FROM referentiel.revision_version WHERE version_id = %s ORDER BY revision_id DESC LIMIT 1",
@@ -1378,6 +1384,8 @@ def list_products(connection) -> list[dict]:
             "categorie_libelle": row[7],
             "version": row[8],
             "version_statut": row[9],
+            "numero_ftp": int(row[11]),
+            "identifiant": identifiant,
             "reference": identification.get("reference") or "",
             "formulation": " · ".join(formulations),
             "centrale": " · ".join(item["nom"] for item in sites),

@@ -146,7 +146,7 @@ export default function FtpReferentielPage() {
     if (productStatus && item.statut !== productStatus) return false
     const needle = query.trim().toLowerCase()
     if (!needle) return true
-    return [item.nom, item.reference, item.formulation, item.centrale, item.fournisseur, item.version, item.famille_libelle, item.categorie_libelle]
+    return [item.identifiant, item.nom, item.reference, item.formulation, item.centrale, item.fournisseur, item.famille_libelle, item.categorie_libelle]
       .join(' ')
       .toLowerCase()
       .includes(needle)
@@ -283,7 +283,7 @@ export default function FtpReferentielPage() {
             {view === 'produits' ? (
               <>
                 <div className="grid gap-2 md:grid-cols-3">
-                  <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Désignation, sigle, centrale, code, formulation" aria-label="Recherche" />
+                  <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Numéro FTP, désignation, référence fabricant" aria-label="Recherche" />
                   <Select value={family} onChange={(event) => { setFamily(event.target.value); setCategory('') }} aria-label="Famille">
                     <option value="">Famille</option>
                     {families.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
@@ -314,27 +314,27 @@ export default function FtpReferentielPage() {
                   <Table
                     rows={visibleProducts.map((item) => ({
                       ...item,
+                      identifiant: item.identifiant || '—',
                       reference: item.reference || '—',
                       formulation: item.formulation || '—',
                       centrale: item.centrale || '—',
                       fournisseur: item.fournisseur || '—',
-                      versionLabel: item.version ? String(item.version) : '—',
                     }))}
                     emptyText="Aucun produit publié dans PostgreSQL."
                     onRowClick={(row) => navigate(`/ftp/produits/${row.id}`)}
                     columns={[
+                      { key: 'identifiant', label: 'N° FTP' },
                       { key: 'nom', label: 'Désignation' },
-                      { key: 'reference', label: 'Référence' },
+                      { key: 'reference', label: 'Référence fabricant' },
                       { key: 'formulation', label: 'Formulation' },
                       { key: 'centrale', label: 'Centrale' },
                       { key: 'fournisseur', label: 'Fournisseur' },
-                      { key: 'versionLabel', label: 'Version' },
                     ]}
                   />
                 </div>
                 {query.trim() || fabricantId || fournisseurId || siteId ? found.map((item) => (
                   <button key={`catalogue-${item.reference_id}`} type="button" className="block text-left text-sm text-nge" onClick={() => item.produit_id && navigate(`/ftp/produits/${item.produit_id}`)}>
-                    {`${item.code} · formule cataloguée${item.utilisable ? '' : ' · sans FTP utilisable'}${item.site ? ` · ${item.site}` : ''}`}
+                    {`${item.identifiant ? `${item.identifiant} · ` : ''}${item.code} · formule cataloguée${item.utilisable ? '' : ' · sans FTP utilisable'}${item.site ? ` · ${item.site}` : ''}`}
                   </button>
                 )) : null}
               </>
