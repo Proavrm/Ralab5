@@ -32,7 +32,7 @@ export function referenceColumns(references = []) {
   }
   if (distinctValues(references, 'site_nom').size > 1) columns.push({ key: 'site_nom', label: 'Site' })
   if (distinctValues(references, 'famille').size > 1) columns.push({ key: 'famille', label: 'Famille' })
-  if (references.some((row) => filled(row.identifiant))) columns.push({ key: 'identifiant', label: 'N° FTP' })
+  columns.push({ key: 'identifiant', label: 'N° FTP' })
   return columns
 }
 

@@ -1,8 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useMemo, useState } from 'react'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
-import Modal from '@/components/ui/Modal'
 import Table from '@/components/ui/Table'
 import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
 import { referenceColumns } from '@/lib/ftp/catalogueColumns'
@@ -44,12 +42,10 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
   const [category, setCategory] = useState('')
   const [ftpPresence, setFtpPresence] = useState('')
   const [selectedId, setSelectedId] = useState(null)
-  const [menuId, setMenuId] = useState(null)
-  const [editing, setEditing] = useState(null)
-  const [attaching, setAttaching] = useState(null)
+  const [draft, setDraft] = useState(null)
   const [productId, setProductId] = useState('')
   const [products, setProducts] = useState([])
-  const [deposit, setDeposit] = useState(null)
+  const [depositOpen, setDepositOpen] = useState(false)
   const [code, setCode] = useState('')
   const [appellation, setAppellation] = useState('')
   const [siteId, setSiteId] = useState(item.sites?.[0]?.id || '')
@@ -68,12 +64,11 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
       .toLowerCase()
       .includes(needle)
   }), [category, ftpPresence, gamme, query, references])
-  const columns = referenceColumns(visible).map((column) => (
-    column.key === 'code'
-      ? { ...column, render: (value) => <span className="whitespace-nowrap">{value}</span> }
-      : column
-  ))
-  const selected = references.find((reference) => reference.id === selectedId) || null
+  const columns = referenceColumns(visible).map((column) => {
+    if (column.key === 'code') return { ...column, render: (value) => <span className="whitespace-nowrap">{value}</span> }
+    if (column.key === 'identifiant') return { ...column, render: (value) => value || '—' }
+    return column
+  })
 
   useEffect(() => {
     ftpDocumentApi.products().then((loaded) => setProducts(loaded.produits || [])).catch(() => setProducts([]))
@@ -83,17 +78,24 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
     return reference?.site_nom || item.sites?.find((site) => site.id === reference?.site_id)?.nom || (item.sites?.length === 1 ? item.sites[0].nom : '')
   }
 
-  async function linkDeposit(response) {
+  function toggleRow(row) {
+    setDraft(null)
+    setDepositOpen(false)
+    setProductId('')
+    setSelectedId((current) => (current === row.id ? null : row.id))
+  }
+
+  async function linkDeposit(response, reference) {
     const revisionId = response?.revision?.id
-    if (!revisionId || !deposit) return
+    if (!revisionId || !reference) return
     await ftpDocumentApi.linkDocument({
       revision_id: revisionId,
       nature: 'technique',
       catalogue_id: item.id,
-      reference_id: deposit.id,
-      ...(deposit.site_id || item.sites?.[0]?.id ? { site_id: deposit.site_id || item.sites?.[0]?.id } : {}),
+      reference_id: reference.id,
+      ...(reference.site_id || item.sites?.[0]?.id ? { site_id: reference.site_id || item.sites?.[0]?.id } : {}),
     })
-    setDeposit(null)
+    setDepositOpen(false)
   }
 
   return (
@@ -117,45 +119,31 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
       <div className="overflow-hidden rounded border border-border bg-surface">
         <Table
           rows={visible}
-          columns={[
-            ...columns,
-            {
-              key: 'actions',
-              label: '',
-              sortable: false,
-              render: (_value, row) => (
-                <ReferenceMenu
-                  reference={row}
-                  open={menuId === row.id}
-                  onToggle={() => setMenuId((current) => (current === row.id ? null : row.id))}
-                  onClose={() => setMenuId(null)}
-                  onConsult={() => setSelectedId(row.id)}
-                  onEdit={() => setEditing({ ...row })}
-                  onAttach={() => { setAttaching(row); setProductId('') }}
-                  onDeposit={() => setDeposit(row)}
-                  onOpenFtp={() => navigate(`/ftp/produits/${row.produit_id}`)}
-                  onDetach={() => {
-                    if (!window.confirm(`Retirer l'association de ${row.code} ? Le code de production n'est pas modifié.`)) return
-                    commit(() => ftpDocumentApi.detachReferenceFtp(item.id, row.id))
-                  }}
-                />
-              ),
-            },
-          ]}
+          columns={columns}
           emptyText="Aucune référence pour ce filtre."
-          onRowClick={(row) => { setSelectedId(row.id); setMenuId(null) }}
+          expandedRowId={selectedId}
+          onRowClick={toggleRow}
+          renderExpanded={(row) => (
+            <ReferenceDetail
+              reference={references.find((item) => item.id === row.id) || row}
+              draft={draft?.id === row.id ? draft : null}
+              setDraft={setDraft}
+              siteLabel={siteName(row)}
+              products={products}
+              productId={productId}
+              setProductId={setProductId}
+              depositOpen={depositOpen && selectedId === row.id}
+              setDepositOpen={setDepositOpen}
+              catalogueTitle={item.titre}
+              catalogueId={item.id}
+              commit={commit}
+              report={report}
+              navigate={navigate}
+              onLinkDeposit={(response) => linkDeposit(response, row)}
+            />
+          )}
         />
       </div>
-      {selected ? (
-        <dl className="grid gap-3 rounded border border-border bg-surface p-3 text-sm sm:grid-cols-2">
-          <div><dt className="text-xs text-text-muted">Code de production</dt><dd>{selected.code}</dd></div>
-          {EDIT_FIELDS.filter(([key]) => detailValue(selected, key)).map(([key, label]) => (
-            <div key={key}><dt className="text-xs text-text-muted">{label}</dt><dd>{detailValue(selected, key)}</dd></div>
-          ))}
-          {siteName(selected) ? <div><dt className="text-xs text-text-muted">Site</dt><dd>{siteName(selected)}</dd></div> : null}
-          <div><dt className="text-xs text-text-muted">FTP associée</dt><dd>{selected.identifiant || 'Aucune'}</dd></div>
-        </dl>
-      ) : null}
       <form className="grid gap-2 md:grid-cols-4" onSubmit={(event) => {
         event.preventDefault()
         commit(async () => {
@@ -173,38 +161,53 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
         </Select>
         <Button size="sm" type="submit" disabled={!code.trim()}>Ajouter la référence</Button>
       </form>
-      <Modal open={Boolean(editing)} onClose={() => setEditing(null)} title={editing ? `Modifier ${editing.code}` : 'Modifier'} size="xl">
-        {editing ? (
-          <form className="grid gap-2 md:grid-cols-2" onSubmit={(event) => {
-            event.preventDefault()
-            const body = Object.fromEntries(EDIT_FIELDS.map(([key]) => [key, editing[key] || '']))
-            commit(async () => {
-              const saved = await ftpDocumentApi.updateReference(item.id, editing.id, body)
-              setEditing(null)
-              return saved
-            })
-          }}>
-            <p className="text-sm md:col-span-2">Code de production : {editing.code}</p>
-            {EDIT_FIELDS.map(([key, label]) => (
-              <Input key={key} aria-label={label} value={editing[key] || ''} placeholder={label} onChange={(event) => setEditing({ ...editing, [key]: event.target.value })} />
-            ))}
-            <div className="flex gap-2 md:col-span-2">
-              <Button size="sm" type="submit">Enregistrer</Button>
-              <Button size="sm" type="button" onClick={() => setEditing(null)}>Annuler</Button>
-            </div>
-          </form>
-        ) : null}
-      </Modal>
-      <Modal open={Boolean(attaching)} onClose={() => setAttaching(null)} title={attaching ? `Associer une FTP à ${attaching.code}` : 'Associer une FTP'}>
-        {attaching ? (
-          <form className="flex flex-col gap-2" onSubmit={(event) => {
+    </div>
+  )
+}
+
+function ReferenceDetail({
+  reference, draft, setDraft, siteLabel, products, productId, setProductId,
+  depositOpen, setDepositOpen, catalogueTitle, catalogueId, commit, report, navigate, onLinkDeposit,
+}) {
+  const linked = Boolean(reference.version_id || reference.produit_id)
+  return (
+    <div className="flex flex-col gap-3" onClick={(event) => event.stopPropagation()}>
+      {draft ? (
+        <form className="grid gap-2 md:grid-cols-2" onSubmit={(event) => {
+          event.preventDefault()
+          const body = Object.fromEntries(EDIT_FIELDS.map(([key]) => [key, draft[key] || '']))
+          commit(async () => {
+            const saved = await ftpDocumentApi.updateReference(catalogueId, reference.id, body)
+            setDraft(null)
+            return saved
+          })
+        }}>
+          <p className="text-sm md:col-span-2">Code de production : {reference.code}</p>
+          {EDIT_FIELDS.map(([key, label]) => (
+            <Input key={key} aria-label={label} value={draft[key] || ''} placeholder={label} onChange={(event) => setDraft({ ...draft, [key]: event.target.value })} />
+          ))}
+          <div className="flex gap-2 md:col-span-2">
+            <Button size="sm" type="submit">Enregistrer</Button>
+            <Button size="sm" type="button" onClick={() => setDraft(null)}>Annuler</Button>
+          </div>
+        </form>
+      ) : (
+        <dl className="grid gap-3 text-sm sm:grid-cols-2">
+          <div><dt className="text-xs text-text-muted">Code de production</dt><dd>{reference.code}</dd></div>
+          {EDIT_FIELDS.filter(([key]) => detailValue(reference, key)).map(([key, label]) => (
+            <div key={key}><dt className="text-xs text-text-muted">{label}</dt><dd>{detailValue(reference, key)}</dd></div>
+          ))}
+          {siteLabel ? <div><dt className="text-xs text-text-muted">Site</dt><dd>{siteLabel}</dd></div> : null}
+          <div><dt className="text-xs text-text-muted">FTP associée</dt><dd>{reference.identifiant || 'Aucune'}</dd></div>
+        </dl>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {draft ? null : <Button size="sm" type="button" onClick={() => setDraft({ ...reference })}>Modifier</Button>}
+        {linked ? null : (
+          <form className="flex flex-wrap gap-2" onSubmit={(event) => {
             event.preventDefault()
             if (!productId) return
-            commit(async () => {
-              const saved = await ftpDocumentApi.attachReferenceFtp(item.id, attaching.id, Number(productId))
-              setAttaching(null)
-              return saved
-            })
+            commit(() => ftpDocumentApi.attachReferenceFtp(catalogueId, reference.id, Number(productId)))
           }}>
             <Select aria-label="FTP existante à rattacher" value={productId} onChange={(event) => setProductId(event.target.value)}>
               <option value="">FTP publiée</option>
@@ -212,56 +215,28 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
             </Select>
             <Button size="sm" type="submit" disabled={!productId}>Associer la FTP existante</Button>
           </form>
+        )}
+        {linked ? null : <Button size="sm" type="button" onClick={() => setDepositOpen((open) => !open)}>Déposer une nouvelle FTP</Button>}
+        {reference.produit_id ? <Button size="sm" type="button" onClick={() => navigate(`/ftp/produits/${reference.produit_id}`)}>Consulter la FTP associée</Button> : null}
+        {linked ? (
+          <Button size="sm" type="button" onClick={() => {
+            if (!window.confirm(`Retirer l'association de ${reference.code} ? Le code de production n'est pas modifié.`)) return
+            commit(() => ftpDocumentApi.detachReferenceFtp(catalogueId, reference.id))
+          }}>Retirer une association</Button>
         ) : null}
-      </Modal>
-      <Modal open={Boolean(deposit)} onClose={() => setDeposit(null)} title={deposit ? `Déposer une FTP pour ${deposit.code}` : 'Déposer une FTP'} size="xl">
-        {deposit ? (
-          <>
-            <p className="mb-2 text-sm">Catalogue {item.titre}. {siteName(deposit) ? `Site ${siteName(deposit)}. ` : ''}Code de production {deposit.code}. Aucune FTP n’est créée par ce dépôt.</p>
-            <FtpDepotPanel onDeposited={async (response) => {
-              try {
-                await linkDeposit(response)
-              } catch (reason) {
-                report(reason?.message || 'Le document est conservé, mais le lien avec la référence n’a pas été enregistré.')
-              }
-            }} />
-          </>
-        ) : null}
-      </Modal>
-    </div>
-  )
-}
-
-function ReferenceMenu({ reference, open, onToggle, onClose, onConsult, onEdit, onAttach, onDeposit, onOpenFtp, onDetach }) {
-  const anchor = useRef(null)
-  const [box, setBox] = useState(null)
-  const linked = Boolean(reference.version_id || reference.produit_id)
-  useEffect(() => {
-    if (!open || !anchor.current) return undefined
-    const rect = anchor.current.getBoundingClientRect()
-    setBox({ top: rect.bottom + 4, left: Math.max(8, rect.right - 240) })
-    return undefined
-  }, [open])
-  const actions = [
-    ['Consulter la référence', onConsult],
-    ['Modifier', onEdit],
-    ...(!linked ? [['Associer une FTP existante', onAttach], ['Déposer une nouvelle FTP', onDeposit]] : []),
-    ...(reference.produit_id ? [['Consulter la FTP associée', onOpenFtp]] : []),
-    ...(linked ? [['Retirer une association', onDetach]] : []),
-  ]
-  return (
-    <span ref={anchor} onClick={(event) => event.stopPropagation()}>
-      <Button size="sm" type="button" aria-label={`Actions ${reference.code}`} aria-expanded={open} onClick={onToggle}>Actions</Button>
-      {open && box ? createPortal(
-        <div className="fixed z-[80] min-w-60 rounded border border-border bg-surface p-1 shadow" style={{ top: box.top, left: box.left }}>
-          {actions.map(([label, action]) => (
-            <button key={label} type="button" className="block w-full rounded px-2 py-1 text-left text-sm hover:bg-bg" onClick={() => { onClose(); action() }}>
-              {label}
-            </button>
-          ))}
-        </div>,
-        document.body,
+      </div>
+      {depositOpen ? (
+        <div>
+          <p className="mb-2 text-sm">Catalogue {catalogueTitle}. {siteLabel ? `Site ${siteLabel}. ` : ''}Code de production {reference.code}. Aucune FTP n’est créée par ce dépôt.</p>
+          <FtpDepotPanel onDeposited={async (response) => {
+            try {
+              await onLinkDeposit(response)
+            } catch (reason) {
+              report(reason?.message || 'Le document est conservé, mais le lien avec la référence n’a pas été enregistré.')
+            }
+          }} />
+        </div>
       ) : null}
-    </span>
+    </div>
   )
 }
