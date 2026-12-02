@@ -119,6 +119,21 @@ def _blank(value) -> str:
     return text
 
 
+def _production_code(value) -> str:
+    """Conserve le code tel qu'il est extrait : espaces, lettres, chiffres et suffixes."""
+    if value is None or isinstance(value, bool):
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        text = str(int(value))
+    else:
+        text = str(value)
+    if text.casefold() in {"null", "none"}:
+        return ""
+    if text.strip() == "":
+        return ""
+    return text
+
+
 def _liant(raw: dict) -> str:
     explicit = _blank(raw.get("liant"))
     if explicit:
@@ -150,8 +165,31 @@ def _match_organisation(connection, label: str) -> int | None:
     return None
 
 
+def _propose_organisations(connection, label: str) -> list[dict]:
+    """Propose des organisations existantes sans les associer."""
+    folded = _fold(label)
+    if not folded:
+        return []
+    proposals = []
+    for item in _rows(
+        connection,
+        "SELECT id, nom, COALESCE(sigle, ''), COALESCE(raison_sociale, '') FROM referentiel.organisation ORDER BY nom",
+    ):
+        fields = [part for part in (_fold(item[1]), _fold(item[2]), _fold(item[3])) if len(part) >= 3]
+        if any(part == folded for part in fields):
+            continue
+        if any(part in folded or folded in part for part in fields):
+            proposals.append({
+                "id": int(item[0]),
+                "nom": item[1],
+                "sigle": item[2] or "",
+                "raison_sociale": item[3] or "",
+            })
+    return proposals
+
+
 def _reference_from_map(raw: dict, sites: list[tuple[int, str]], warnings: list[str], line: int) -> dict | None:
-    code = _blank(raw.get("code"))
+    code = _production_code(raw.get("code"))
     if not code:
         warnings.append(f"Ligne {line} ignorée : code de production absent.")
         return None
@@ -172,6 +210,7 @@ def _reference_from_map(raw: dict, sites: list[tuple[int, str]], warnings: list[
 def _identity(connection, payload: dict, warnings: list[str]) -> dict:
     emetteur = _blank(payload.get("emetteur"))
     organisation_id = _match_organisation(connection, emetteur) if emetteur else None
+    proposals = [] if organisation_id or not emetteur else _propose_organisations(connection, emetteur)
     if emetteur and organisation_id is None:
         warnings.append(f"L'émetteur « {emetteur} » n'est pas reconnu. Aucune organisation n'a été créée.")
     sites = _known_sites(connection)
@@ -199,6 +238,7 @@ def _identity(connection, payload: dict, warnings: list[str]) -> dict:
         "date_edition": date_edition,
         "emetteur": emetteur,
         "organisation_id": organisation_id,
+        "propositions_organisation": proposals,
         "sites": site_ids,
     }
 
@@ -352,7 +392,7 @@ def commit_catalogue_import(connection, catalogue_id: int, payload: dict, auteur
             (int(catalogue_id), after[0] or "", after[1], "Édition importée."),
         )
     for reference in payload.get("references") or []:
-        code = _blank(reference.get("code"))
+        code = _production_code(reference.get("code"))
         if not code:
             continue
         site_id = reference.get("site_id")

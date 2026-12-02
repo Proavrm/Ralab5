@@ -393,7 +393,7 @@ export default function FtpReferentielPage() {
                   <Button size="sm" type="button" onClick={() => setCatalogueManual(false)}>Annuler</Button>
                 </form>
               ) : null}
-              <Modal open={catalogueImport} onClose={() => setCatalogueImport(false)} title="Importer un catalogue">
+              <Modal open={catalogueImport} onClose={() => setCatalogueImport(false)} title="Importer un catalogue" size="4xl">
                 <CatalogueImportPanel
                   onCancel={() => setCatalogueImport(false)}
                   onImported={(saved) => navigate(`/ftp/catalogues/${saved.id}?origine=catalogues`)}

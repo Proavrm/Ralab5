@@ -403,7 +403,7 @@ function SiteBody({ item, reload, report = () => {} }) {
               </div>
             </form>
           ) : null}
-          <Modal open={importOpen} onClose={() => setImportOpen(false)} title="Importer un catalogue">
+          <Modal open={importOpen} onClose={() => setImportOpen(false)} title="Importer un catalogue" size="4xl">
             <CatalogueImportPanel
               siteContexte={{ id: item.id, nom: item.nom }}
               onCancel={() => setImportOpen(false)}

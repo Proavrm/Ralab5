@@ -156,6 +156,7 @@ def build_catalogue_prompt(connection, revision_id: int) -> dict:
             "- Ne déduis pas qu'une référence est disponible aujourd'hui.",
             "- Ne crée pas de fiche technique et ne recopie pas une FTP déjà connue.",
             "- Conserve le libellé du document. Ne convertis pas une unité et ne normalise pas un code.",
+            "- Recopie chaque code de production intégralement, avec ses espaces, ses lettres, ses chiffres et ses suffixes. Ne le tronque pas et ne le fusionne pas avec un autre code.",
             "- Un site ou un émetteur non écrit n'est pas deviné à partir d'un logo.",
             "- Recopie revision_id, nom_original et empreinte_sha256 exactement comme dans le contexte.",
         ]),

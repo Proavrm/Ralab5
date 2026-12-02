@@ -206,3 +206,42 @@ def test_un_catalogue_vide_se_supprime_apres_confirmation_et_le_prompt_ne_contac
         assert "N'invente aucune valeur" in prompt["prompt"]
         assert str(revision_id) in prompt["prompt"]
         assert prompt["nom_original"] == "catalogue.pdf"
+        assert "espaces" in prompt["prompt"]
+
+
+def test_les_codes_json_restent_entiers_et_un_emetteur_inconnu_est_seulement_propose(database_url):
+    from app.services.ftp_annuaire import add_reference, ensure_organisation
+    codes = ["BB 0/10", "BB 0/10 P", "BBSG  0/14", "100 P", "EME2 0/20 10/20"]
+    with psycopg.connect(_native(database_url)) as connection:
+        catalogue, _site_id = _catalogue(connection)
+        original = add_reference(
+            connection, catalogue["id"], {"code": "CODE ORIGINAL", "appellation_francaise": "Inchangée"}, "marco@nge.fr",
+        )
+        ensure_organisation(connection, "Société d'enrobage du Genevois", "emetteur", sigle="SEG")
+        before = connection.execute(
+            "SELECT code, appellation_francaise FROM referentiel.reference_production WHERE id = %s",
+            (original["id"],),
+        ).fetchone()
+        controlled = control_catalogue_json(connection, {
+            "emetteur": "SEG – catalogue 2024",
+            "references": [{"code": code, "designation": "Formule"} for code in codes],
+        })
+        assert [item["code"] for item in controlled["references"]] == codes
+        assert controlled["identite"]["organisation_id"] is None
+        assert any(item["sigle"] == "SEG" for item in controlled["identite"]["propositions_organisation"])
+        kept = connection.execute(
+            "SELECT code, appellation_francaise FROM referentiel.reference_production WHERE id = %s",
+            (original["id"],),
+        ).fetchone()
+        assert tuple(kept) == tuple(before)
+        saved = commit_catalogue_import(
+            connection, catalogue["id"], {"references": controlled["references"]}, "marco@nge.fr",
+        )
+        stored = [item["code"] for item in saved["references"]]
+        assert stored.count("CODE ORIGINAL") == 1
+        for code in codes:
+            assert stored.count(code) == 1
+        recognized = control_catalogue_json(connection, {"emetteur": "SEG", "references": [{"code": "100 P"}]})
+        assert recognized["identite"]["organisation_id"] is not None
+        assert recognized["identite"]["propositions_organisation"] == []
+        assert recognized["references"][0]["code"] == "100 P"
