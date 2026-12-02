@@ -62,6 +62,8 @@ def list_affaire_points(affaire_id: int, filters: dict | None = None) -> list[di
     with _session() as conn:
         _affaire_exists(conn, affaire_id)
         points = _affaire_points(conn, affaire_id)
+        from app.services.implantation_spatial import annotate_points
+        annotate_points(conn, points)
     return [point for point in points if _matches(point, filters or {})]
 
 

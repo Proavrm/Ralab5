@@ -9,6 +9,8 @@ export default function PublicationDialog({
   initialDescription = '',
   error = '',
   busy = false,
+  origine = false,
+  divergences = [],
   onCancel,
   onConfirm,
 }) {
@@ -27,8 +29,9 @@ export default function PublicationDialog({
 
   function submit(event) {
     event.preventDefault()
+    const decision = event.nativeEvent?.submitter?.value || (origine ? 'valider_origine' : '')
     if (publishing && !trimmed) return
-    onConfirm?.({ nom: trimmed, description: description.trim() })
+    onConfirm?.({ nom: trimmed, description: description.trim(), decision })
   }
 
   return (
@@ -65,6 +68,12 @@ export default function PublicationDialog({
               onChange={(event) => setDescription(event.target.value)}
             />
           </label>
+          {publishing && origine ? (
+            <p className="text-[12px] text-text-muted">Ce premier document définit l’origine du référentiel. Aucun calage par points n’est demandé.</p>
+          ) : null}
+          {publishing && divergences.length ? (
+            <p className="text-[12px] text-text-muted">Le brouillon s’écarte de la transformation de référence. Reprenez la transformation connue ou validez le recalage. Les publications déjà figées restent inchangées.</p>
+          ) : null}
           <p className="text-[12px] text-text-muted">
             {publishing
               ? 'Le nom est obligatoire. Il est indépendant du nom de l’assemblage.'
@@ -74,9 +83,16 @@ export default function PublicationDialog({
         </div>
         <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
           <button type="button" className="rounded border border-border px-3 py-1 text-[13px]" onClick={onCancel}>Annuler</button>
-          <button type="submit" className="rounded bg-[#172033] px-3 py-1 text-[13px] text-white disabled:opacity-50" disabled={busy || (publishing && !trimmed)}>
-            {publishing ? 'Publier' : 'Enregistrer'}
-          </button>
+          {publishing && divergences.length ? (
+            <>
+              <button type="submit" value="reprendre" className="rounded border border-border px-3 py-1 text-[13px] disabled:opacity-50" disabled={busy || !trimmed}>Reprendre la transformation connue</button>
+              <button type="submit" value="valider_recalage" className="rounded bg-[#172033] px-3 py-1 text-[13px] text-white disabled:opacity-50" disabled={busy || !trimmed}>Valider le recalage</button>
+            </>
+          ) : (
+            <button type="submit" value={origine ? 'valider_origine' : ''} className="rounded bg-[#172033] px-3 py-1 text-[13px] text-white disabled:opacity-50" disabled={busy || (publishing && !trimmed)}>
+              {publishing ? (origine ? 'Valider l’origine et publier' : 'Publier') : 'Enregistrer'}
+            </button>
+          )}
         </div>
       </form>
     </div>

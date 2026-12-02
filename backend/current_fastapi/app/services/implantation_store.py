@@ -13,6 +13,15 @@ from app.services.demande_document_storage_service import (
     normalize_stored_path,
 )
 from app.services.implantation_matrix import assert_stable_matrix
+from app.services.implantation_spatial import (
+    annotate_layers,
+    apply_publication_decision,
+    cancel_recalage,
+    designate_publication,
+    prepare_save,
+    validate_origin,
+    validate_recalage,
+)
 
 _WRITE = "implantation_write"
 
@@ -91,9 +100,11 @@ def create_assemblage(affaire_id: int, payload: dict, actor: str) -> dict:
         ).fetchone()[0]
         representation_id = _insert_representation(conn, referentiel_id, affaire["id"], name, actor)
         revision_id = _insert_revision(conn, representation_id)
-        _replace_contents(conn, affaire, representation_id, revision_id, payload, actor)
+        notices = _replace_contents(conn, affaire, representation_id, revision_id, payload, actor)
         _trace(conn, representation_id, "creation", actor, name)
-        return _read(conn, representation_id)
+        document = _read(conn, representation_id)
+        document["spatial_notices"] = notices
+        return document
 
     return _atomic(work)
 
@@ -112,10 +123,12 @@ def save_assemblage(assemblage_id: int, payload: dict, actor: str) -> dict:
         if current["etat"] != "brouillon":
             raise ImplantationError(409, "Cette révision n'est pas un brouillon.")
         affaire = _affaire(conn, current["affaire_rst_id"])
-        _replace_contents(conn, affaire, current["representation_id"], current["revision_id"], payload, actor)
+        notices = _replace_contents(conn, affaire, current["representation_id"], current["revision_id"], payload, actor)
         if _text(payload.get("origine"), "manuel") != "auto":
             _trace(conn, current["representation_id"], "enregistrement", actor, current["nom"])
-        return _read(conn, assemblage_id)
+        document = _read(conn, assemblage_id)
+        document["spatial_notices"] = notices
+        return document
 
     return _atomic(work)
 
@@ -137,9 +150,67 @@ def save_assemblage_as(assemblage_id: int, payload: dict, actor: str) -> dict:
         document["groups"] = payload.get("groups", source["groups"])
         document["calages"] = payload.get("calages", source["calages"])
         document["calibration"] = payload.get("calibration", source["calibration"])
-        _replace_contents(conn, affaire, representation_id, revision_id, document, actor)
+        notices = _replace_contents(conn, affaire, representation_id, revision_id, document, actor)
         _trace(conn, representation_id, "enregistrer_sous", actor, name)
-        return _read(conn, representation_id)
+        created = _read(conn, representation_id)
+        created["spatial_notices"] = notices
+        return created
+
+    return _atomic(work)
+
+
+def create_specific_plan(revision_id: int, payload: dict, actor: str) -> dict:
+    """Nouveau brouillon dans le même référentiel, sans recopier les implantations."""
+    def work(conn):
+        source = _read(conn, 0, revision_id=int(revision_id))
+        name = _name(payload.get("nom"))
+        representation_id = _insert_representation(
+            conn, source["referentiel_id"], source["affaire_id"], name, actor,
+        )
+        draft_id = _insert_revision(conn, representation_id)
+        affaire = _affaire(conn, source["affaire_id"])
+        document = {
+            "layers": [{**layer, "conserver_matrice": True, "spatial_edit": False} for layer in source["layers"]],
+            "groups": source["groups"],
+            "calages": source["calages"],
+            "calibration": source["calibration"],
+        }
+        notices = _replace_contents(conn, affaire, representation_id, draft_id, document, actor)
+        _trace(conn, representation_id, "creation", actor, name)
+        created = _read(conn, representation_id)
+        created["spatial_notices"] = notices
+        return created
+
+    return _atomic(work)
+
+
+def validate_spatial_origin(assemblage_id: int, actor: str) -> dict:
+    def work(conn):
+        validate_origin(conn, assemblage_id, actor)
+        return _read(conn, assemblage_id)
+
+    return _atomic(work)
+
+
+def validate_spatial_recalage(assemblage_id: int, actor: str) -> dict:
+    def work(conn):
+        validate_recalage(conn, assemblage_id, actor)
+        return _read(conn, assemblage_id)
+
+    return _atomic(work)
+
+
+def cancel_spatial_recalage(assemblage_id: int) -> dict:
+    def work(conn):
+        cancel_recalage(conn, assemblage_id)
+        return _read(conn, assemblage_id)
+
+    return _atomic(work)
+
+
+def designate_spatial_reference(revision_id: int, actor: str) -> dict:
+    def work(conn):
+        return designate_publication(conn, revision_id, actor)
 
     return _atomic(work)
 
@@ -158,6 +229,12 @@ def publish_assemblage(assemblage_id: int, actor: str, payload: dict | None = No
         ).fetchone()["n"]
         if int(count) < 1:
             raise ImplantationError(422, "Le plan publié doit contenir un calque.")
+        decision = str(meta.get("decision") or "").strip()
+        if decision not in {"", "reprendre", "valider_recalage", "valider_origine"}:
+            raise ImplantationError(422, "Décision de publication inconnue.")
+        apply_publication_decision(
+            conn, int(current["referentiel_id"]), int(current["revision_id"]), decision, actor,
+        )
         numero = conn.execute(
             "SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM implantation.revision WHERE representation_id = ?",
             (current["representation_id"],),
@@ -257,14 +334,16 @@ def _clone_revision(conn, source_id: int, target_id: int) -> None:
             revision_id, representation_id, client_key, nom, role, kind, ordre,
             visible, opacity, locked, groupe_id, document_id, demande_id, document_version,
             page_number, source_name, source_path, a, b, c, d, e, f, center_x, center_y,
-            crop_x, crop_y, crop_width, crop_height
+            crop_x, crop_y, crop_width, crop_height, empreinte_sha256, largeur_native,
+            hauteur_native, transformation_reference_id, reprise
         )
         SELECT ?, source.representation_id, source.client_key, source.nom, source.role, source.kind,
                source.ordre, source.visible, source.opacity, source.locked, target_group.id,
                source.document_id, source.demande_id, source.document_version, source.page_number,
                source.source_name, source.source_path, source.a, source.b, source.c, source.d,
                source.e, source.f, source.center_x, source.center_y, source.crop_x, source.crop_y,
-               source.crop_width, source.crop_height
+               source.crop_width, source.crop_height, source.empreinte_sha256, source.largeur_native,
+               source.hauteur_native, source.transformation_reference_id, source.reprise
         FROM implantation.calque AS source
         LEFT JOIN implantation.groupe AS source_group ON source_group.id = source.groupe_id
         LEFT JOIN implantation.groupe AS target_group
@@ -434,18 +513,20 @@ def _insert_revision(conn, representation_id: int) -> int:
     ).fetchone()[0])
 
 
-def _replace_contents(conn, affaire: dict, representation_id: int, revision_id: int, payload: dict, actor: str) -> None:
+def _replace_contents(conn, affaire: dict, representation_id: int, revision_id: int, payload: dict, actor: str) -> list[str]:
     if payload.get("preview") or any(item.get("preview") for item in payload.get("calages") or []):
         raise ImplantationError(422, "L'aperçu de calage n'est pas enregistré.")
     referentiel_id = int(conn.execute(
         "SELECT referentiel_id FROM implantation.representation WHERE id = ?",
         (representation_id,),
     ).fetchone()[0])
+    groups = _groups(payload.get("groups") or [])
+    layers = _layers(conn, affaire, payload.get("layers") or [], {group["client_key"] for group in groups})
+    notices = prepare_save(conn, referentiel_id, revision_id, layers, groups)
     conn.execute("DELETE FROM implantation.calque WHERE revision_id = ?", (revision_id,))
     conn.execute("DELETE FROM implantation.repere WHERE revision_id = ?", (revision_id,))
     conn.execute("DELETE FROM implantation.calage WHERE revision_id = ?", (revision_id,))
     conn.execute("DELETE FROM implantation.groupe WHERE revision_id = ?", (revision_id,))
-    groups = _groups(payload.get("groups") or [])
     group_ids = {}
     for group in groups:
         group_ids[group["client_key"]] = int(conn.execute(
@@ -461,7 +542,7 @@ def _replace_contents(conn, affaire: dict, representation_id: int, revision_id: 
                 group["visible"], group["locked"], *group["matrix"], group["center_x"], group["center_y"],
             ),
         ).fetchone()[0])
-    for layer in _layers(conn, affaire, payload.get("layers") or [], set(group_ids)):
+    for layer in layers:
         conn.execute(
             """
             INSERT INTO implantation.calque (
@@ -469,8 +550,13 @@ def _replace_contents(conn, affaire: dict, representation_id: int, revision_id: 
                 visible, opacity, locked, groupe_id, document_id, demande_id,
                 document_version, page_number, source_name, source_path,
                 a, b, c, d, e, f, center_x, center_y,
-                crop_x, crop_y, crop_width, crop_height
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                crop_x, crop_y, crop_width, crop_height,
+                empreinte_sha256, largeur_native, hauteur_native,
+                transformation_reference_id, reprise
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?
+            )
             """,
             (
                 revision_id, representation_id, layer["client_key"], layer["nom"], layer["role"],
@@ -479,6 +565,8 @@ def _replace_contents(conn, affaire: dict, representation_id: int, revision_id: 
                 layer["document_version"], layer["page_number"], layer["source_name"], layer["source_path"],
                 *layer["matrix"], layer["center_x"], layer["center_y"],
                 layer["crop_x"], layer["crop_y"], layer["crop_width"], layer["crop_height"],
+                layer.get("empreinte_sha256") or "", layer.get("largeur_native"), layer.get("hauteur_native"),
+                layer.get("transformation_reference_id"), bool(layer.get("reprise")),
             ),
         )
     for calage in _calages(payload.get("calages") or []):
@@ -536,6 +624,7 @@ def _replace_contents(conn, affaire: dict, representation_id: int, revision_id: 
         """,
         (actor, representation_id),
     )
+    return notices
 
 
 def _write_calibration(conn, referentiel_id: int, representation_id: int, revision_id: int, calibration, actor: str) -> None:
@@ -673,7 +762,9 @@ def _read(conn, assemblage_id: int, *, revision_id: int | None = None) -> dict:
                calque.document_id, calque.demande_id, calque.document_version, calque.page_number,
                calque.source_name, calque.source_path, calque.a, calque.b, calque.c, calque.d,
                calque.e, calque.f, calque.center_x, calque.center_y,
-               calque.crop_x, calque.crop_y, calque.crop_width, calque.crop_height
+               calque.crop_x, calque.crop_y, calque.crop_width, calque.crop_height,
+               calque.empreinte_sha256, calque.largeur_native, calque.hauteur_native,
+               calque.transformation_reference_id, calque.reprise
         FROM implantation.calque
         LEFT JOIN implantation.groupe ON groupe.id = calque.groupe_id
         WHERE calque.revision_id = ?
@@ -706,6 +797,11 @@ def _read(conn, assemblage_id: int, *, revision_id: int | None = None) -> dict:
                 "x": row["crop_x"], "y": row["crop_y"],
                 "width": row["crop_width"], "height": row["crop_height"],
             },
+            "empreinte_sha256": row["empreinte_sha256"] or "",
+            "largeur_native": row["largeur_native"],
+            "hauteur_native": row["hauteur_native"],
+            "transformation_reference_id": None if row["transformation_reference_id"] is None else int(row["transformation_reference_id"]),
+            "reprise": bool(row["reprise"]),
         })
     calages = []
     for row in conn.execute(
@@ -809,6 +905,7 @@ def _read(conn, assemblage_id: int, *, revision_id: int | None = None) -> dict:
                 "delta_meters": check["delta_meters"],
             },
         }
+    spatial = annotate_layers(conn, int(head["referentiel_id"]), layers)
     return {
         "id": int(head["id"]),
         "nom": head["nom"],
@@ -828,6 +925,9 @@ def _read(conn, assemblage_id: int, *, revision_id: int | None = None) -> dict:
         "calages": calages,
         "calibration": calibration,
         "publications": _publications(conn, int(head["id"])),
+        "origine_a_valider": spatial["origine_a_valider"],
+        "divergences": spatial["divergences"],
+        "spatial_notices": [],
     }
 
 
@@ -920,6 +1020,8 @@ def _layers(conn, affaire: dict, rows: list, group_keys: set[str]) -> list[dict]
             "crop_y": crop_values[1],
             "crop_width": crop_values[2],
             "crop_height": crop_values[3],
+            "spatial_edit": bool(row.get("spatial_edit")),
+            "conserver_matrice": bool(row.get("conserver_matrice")),
         })
     return result
 

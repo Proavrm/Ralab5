@@ -23,6 +23,7 @@ import {
   similarityMatrix,
   transformPoint,
   translateGroups,
+  translateLayers,
   undoEdit,
   updateGroupTransform,
   updateLayerTransform,
@@ -269,6 +270,25 @@ test('annuler le recadrage restaure les limites et le centre par défaut', () =>
   close(assembly.layers[0].transform.cy, 55)
   close(assembly.layers[0].transform.rotation, 0)
   close(assembly.layers[0].transform.scale, 1)
+})
+
+test('une transformation validée bloque la translation et laisse le recadrage libre', () => {
+  let assembly = createAssembly()
+  assembly = addLayer(assembly, { documentKey: 'pl1', name: 'PL1', kind: 'image', src: 'a.png', family: 'plan' })
+  const layerId = assembly.layers[0].id
+  assembly = noteContentSize(assembly, layerId, 400, 200)
+  assembly = {
+    ...assembly,
+    layers: assembly.layers.map((layer) => ({ ...layer, spatial: { protege: true, statut: 'reference' } })),
+  }
+  const before = layerMatrix(assembly.layers[0].transform)
+  const blocked = translateLayers(assembly, [layerId], 10, 20)
+  sameMatrix(layerMatrix(blocked.layers[0].transform), before)
+  const cropped = setLayerCrop(blocked, layerId, { x: 1, y: 2, width: 10, height: 12 })
+  assert.equal(cropped.layers[0].crop.width, 10)
+  sameMatrix(layerMatrix(cropped.layers[0].transform), before)
+  const opened = translateLayers({ ...assembly, spatialEditIds: [layerId] }, [layerId], 10, 20)
+  close(opened.layers[0].transform.tx, assembly.layers[0].transform.tx + 10)
 })
 
 test('la décomposition retrouve la translation après changement de centre', () => {

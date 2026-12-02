@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { createAssembly, createEditHistory, markPersisted } from '@/lib/implantation/assemblyModel'
 import {
   AUTOSAVE_DELAY_MS,
+  applySpatialResult,
   assemblyDocument,
   assemblyFromDocument,
   failureEvent,
@@ -19,9 +20,12 @@ import {
   openAssemblage,
   renameAssemblage,
   AFFAIRE_AVAILABILITY_KEY,
+  cancelSpatialRecalage,
   publishAssemblage,
   saveAssemblage,
   saveAssemblageAs,
+  validateSpatialOrigin,
+  validateSpatialRecalage,
 } from '@/services/implantationApi'
 
 const STORAGE_KEY = 'ralab.implantation.assemblage'
@@ -86,8 +90,11 @@ export default function useImplantationPersistence({
       savedAt: document.saved_at,
       error: '',
       publications: Array.isArray(document.publications) ? document.publications : [],
+      origineAValider: Boolean(document.origine_a_valider),
+      divergences: document.divergences || [],
     })
-    setNotice('')
+    const reprise = (document.layers || []).some((layer) => layer.spatial?.statut === 'reprise')
+    setNotice(reprise ? 'Positionnement spatial repris.' : (document.spatial_notices || [])[0] || '')
   }
 
   function fail(error) {
@@ -114,18 +121,26 @@ export default function useImplantationPersistence({
       })
       const changed = JSON.stringify(assemblyDocument(assemblyRef.current)) !== JSON.stringify(sent)
       if (!changed) setHistory((history) => markPersisted(history, assemblyRef.current))
-      applyPersistence(persistenceReducer(
-        { ...persistenceRef.current, status: 'saving' },
-        {
-          type: 'saved',
-          id: result.id,
-          writeVersion: result.write_version,
-          name: result.nom,
-          savedAt: result.saved_at,
-          dirty: changed,
-        },
-      ))
-      setNotice('')
+      applyPersistence({
+        ...persistenceReducer(
+          { ...persistenceRef.current, status: 'saving' },
+          {
+            type: 'saved',
+            id: result.id,
+            writeVersion: result.write_version,
+            name: result.nom,
+            savedAt: result.saved_at,
+            dirty: changed,
+          },
+        ),
+        origineAValider: Boolean(result.origine_a_valider),
+        divergences: result.divergences || [],
+      })
+      if (result.spatial_notices?.length) setNotice(result.spatial_notices[0])
+      else if (!(result.layers || []).some((layer) => layer.spatial?.statut === 'reprise')) setNotice('')
+      const synced = applySpatialResult(assemblyRef.current, result)
+      assemblyRef.current = synced
+      setAssembly(synced)
       rejectedSignature.current = ''
       refreshAvailability()
       return true
@@ -165,12 +180,7 @@ export default function useImplantationPersistence({
     applyPersistence({ ...meta, status: 'saving', error: '' })
     try {
       const result = await publishAssemblage(meta.id, metadata)
-      applyPersistence({
-        ...persistenceRef.current,
-        status: 'saved',
-        error: '',
-        publications: result.publications || [],
-      })
+      adopt(result)
       const published = result.publication || {}
       setNotice(published.nom
         ? `${published.nom} · Rév. ${published.numero} publiée. Le brouillon reste modifiable.`
@@ -219,6 +229,26 @@ export default function useImplantationPersistence({
     } catch (error) {
       fail(error)
       return false
+    } finally {
+      flight.current = false
+    }
+  }
+
+  async function runSpatial(action) {
+    const meta = persistenceRef.current
+    if (!meta.id || flight.current) return { ok: false, message: 'Assemblage indisponible.' }
+    if (dirtyRef.current) {
+      const saved = await save('manuel')
+      if (!saved) return { ok: false, message: 'Enregistrement impossible.' }
+    }
+    flight.current = true
+    try {
+      const result = await action(persistenceRef.current.id)
+      adopt(result)
+      return { ok: true }
+    } catch (error) {
+      fail(error)
+      return { ok: false, message: error.message || 'La transformation n’a pas été mise à jour.' }
     } finally {
       flight.current = false
     }
@@ -312,6 +342,9 @@ export default function useImplantationPersistence({
     statusLabel: statusText(persistence, dirty),
     save: () => save('manuel'),
     publish,
+    validateOrigin: () => runSpatial(validateSpatialOrigin),
+    validateRecalage: () => runSpatial(validateSpatialRecalage),
+    cancelRecalage: () => runSpatial(cancelSpatialRecalage),
     namePublication,
     createNamed,
     saveCurrentAs,

@@ -25,7 +25,24 @@ from app.services.implantation_points import (
     read_restitution,
     update_point,
 )
-from app.services.implantation_store import ImplantationError, create_assemblage, describe_publication, list_affaire_disponibilite, list_assemblages, open_assemblage, open_published_revision, publish_assemblage, rename_assemblage, save_assemblage, save_assemblage_as
+from app.services.implantation_store import (
+    ImplantationError,
+    cancel_spatial_recalage,
+    create_assemblage,
+    create_specific_plan,
+    describe_publication,
+    designate_spatial_reference,
+    list_affaire_disponibilite,
+    list_assemblages,
+    open_assemblage,
+    open_published_revision,
+    publish_assemblage,
+    rename_assemblage,
+    save_assemblage,
+    save_assemblage_as,
+    validate_spatial_origin,
+    validate_spatial_recalage,
+)
 
 router = APIRouter()
 
@@ -55,6 +72,13 @@ class PublicationPayload(BaseModel):
 
     nom: str = ""
     description: str = ""
+    decision: str = ""
+
+
+class SpecificPlanPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    nom: str = ""
 
 
 class PointPayload(BaseModel):
@@ -84,6 +108,7 @@ class PointPayload(BaseModel):
     decalage_libelle_rapport: float | None = None
     feuille_id: int | None = None
     objet_cle: str | None = None
+    revision_id: int | None = None
 
 
 class AssociationPayload(BaseModel):
@@ -163,6 +188,31 @@ def post_publish(assemblage_id: int, body: PublicationPayload, current=Depends(g
 @router.post("/assemblages/{assemblage_id}/enregistrer-sous", status_code=201)
 def post_save_as(assemblage_id: int, body: AssemblagePayload, current=Depends(get_current_user)):
     return _call(lambda: save_assemblage_as(assemblage_id, body.model_dump(), _actor(current)))
+
+
+@router.post("/assemblages/{assemblage_id}/valider-origine")
+def post_validate_origin(assemblage_id: int, current=Depends(get_current_user)):
+    return _call(lambda: validate_spatial_origin(assemblage_id, _actor(current)))
+
+
+@router.post("/assemblages/{assemblage_id}/valider-recalage")
+def post_validate_recalage(assemblage_id: int, current=Depends(get_current_user)):
+    return _call(lambda: validate_spatial_recalage(assemblage_id, _actor(current)))
+
+
+@router.post("/assemblages/{assemblage_id}/annuler-recalage")
+def post_cancel_recalage(assemblage_id: int, _current=Depends(get_current_user)):
+    return _call(lambda: cancel_spatial_recalage(assemblage_id))
+
+
+@router.post("/revisions/{revision_id}/designer-reference")
+def post_designate_reference(revision_id: int, current=Depends(get_current_user)):
+    return _call(lambda: designate_spatial_reference(revision_id, _actor(current)))
+
+
+@router.post("/revisions/{revision_id}/plan-specifique", status_code=201)
+def post_specific_plan(revision_id: int, body: SpecificPlanPayload, current=Depends(get_current_user)):
+    return _call(lambda: create_specific_plan(revision_id, body.model_dump(), _actor(current)))
 
 
 @router.patch("/assemblages/{assemblage_id}")

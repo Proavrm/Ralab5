@@ -371,9 +371,18 @@ function withTransform(layer, patch) {
   return { ...layer, transform: next }
 }
 
+export function spatialEditBlocked(assembly, layer) {
+  return Boolean(layer?.spatial?.protege) && !(assembly.spatialEditIds || []).includes(layer.id)
+}
+
+function groupSpatiallyBlocked(assembly, groupId) {
+  return (assembly.layers || []).some((layer) => layer.groupId === groupId && layer.spatial?.protege)
+}
+
 export function updateLayerTransform(assembly, layerId, patch) {
   const layers = assembly.layers.map((layer) => (
-    layer.id === layerId && !isLayerLocked(assembly, layer) ? withTransform(layer, patch) : layer
+    layer.id === layerId && !isLayerLocked(assembly, layer) && !spatialEditBlocked(assembly, layer)
+      ? withTransform(layer, patch) : layer
   ))
   if (layers.every((layer, index) => layer === assembly.layers[index])) return assembly
   return markCalageStale({ ...assembly, layers }, { layerIds: [layerId] })
@@ -391,7 +400,7 @@ export function setLayerCenter(assembly, layerId, cx, cy) {
 
 export function resetLayerTransform(assembly, layerId) {
   const layers = assembly.layers.map((layer) => {
-    if (layer.id !== layerId || isLayerLocked(assembly, layer)) return layer
+    if (layer.id !== layerId || isLayerLocked(assembly, layer) || spatialEditBlocked(assembly, layer)) return layer
     const center = defaultTransformCenter(layer)
     return { ...layer, transform: identityTransform(center.cx, center.cy) }
   })
@@ -546,7 +555,7 @@ export function translateLayers(assembly, layerIds, dx, dy) {
   const ids = new Set(layerIds)
   let changed = false
   const layers = assembly.layers.map((layer) => {
-    if (!ids.has(layer.id) || isLayerLocked(assembly, layer)) return layer
+    if (!ids.has(layer.id) || isLayerLocked(assembly, layer) || spatialEditBlocked(assembly, layer)) return layer
     changed = true
     return { ...layer, transform: translateTransform(layer.transform, dx, dy) }
   })
@@ -558,7 +567,7 @@ export function translateGroups(assembly, groupIds, dx, dy) {
   const ids = new Set(groupIds)
   let changed = false
   const groups = assembly.groups.map((group) => {
-    if (!ids.has(group.id) || isGroupLocked(group)) return group
+    if (!ids.has(group.id) || isGroupLocked(group) || groupSpatiallyBlocked(assembly, group.id)) return group
     changed = true
     return { ...group, transform: translateTransform(group.transform, dx, dy) }
   })
@@ -721,7 +730,7 @@ export function setGroupCenter(assembly, groupId, cx, cy) {
 export function updateGroupTransform(assembly, groupId, patch) {
   let changed = false
   const groups = assembly.groups.map((group) => {
-    if (group.id !== groupId || isGroupLocked(group)) return group
+    if (group.id !== groupId || isGroupLocked(group) || groupSpatiallyBlocked(assembly, group.id)) return group
     const next = applyTransformPatch(group.transform, patch)
     if (!isStableMatrix(layerMatrix(next))) return group
     changed = true

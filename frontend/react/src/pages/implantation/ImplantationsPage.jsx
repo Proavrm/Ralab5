@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Eye, EyeOff } from 'lucide-react'
 import { PointGlyph } from '@/components/implantation/GraphicViewport'
@@ -25,7 +25,9 @@ import {
   createPoint,
   deletePoint,
   describePublication,
+  createSpecificPlan,
   designatePlanGeneral,
+  designateSpatialReference,
   listAffairePoints,
   listPoints,
   listPublications,
@@ -35,6 +37,14 @@ import {
   readPlanGeneral,
   updatePoint,
 } from '@/services/implantationApi'
+
+const ESTABLISHED_SPATIAL = new Set(['reference', 'reprise', 'historique'])
+
+function spatialListLabel(statut) {
+  if (statut === 'premier_calage') return 'premier calage nécessaire'
+  if (statut === 'a_verifier') return 'compatibilité à vérifier'
+  return 'compatibilité non établie'
+}
 
 function BarButton({ children, pressed = false, disabled = false, title, onClick }) {
   return (
@@ -80,6 +90,7 @@ function editingField(target) {
 }
 
 export default function ImplantationsPage() {
+  const navigate = useNavigate()
   const affaireState = useImplantationAffaire()
   const { selected } = affaireState
   const [params, setParams] = useSearchParams()
@@ -206,8 +217,15 @@ export default function ImplantationsPage() {
   const filteredRevision = useMemo(() => filterImplantations(points, filters), [points, filters])
   const shown = useMemo(() => shownImplantations(filteredRevision, hiddenIds), [filteredRevision, hiddenIds])
   const compatiblePoints = useMemo(
-    () => affairePoints.filter((point) => plan && point.referentiel_id === plan.referentiel_id),
+    () => affairePoints.filter((point) => plan && point.referentiel_id === plan.referentiel_id && ESTABLISHED_SPATIAL.has(point.spatial_statut)),
     [affairePoints, plan],
+  )
+  const unverifiedSpatial = useMemo(
+    () => filterImplantations(
+      affairePoints.filter((point) => plan && point.referentiel_id === plan.referentiel_id && !ESTABLISHED_SPATIAL.has(point.spatial_statut)),
+      filters,
+    ),
+    [affairePoints, plan, filters],
   )
   const generalShown = useMemo(() => filterImplantations(compatiblePoints, filters), [compatiblePoints, filters])
   const unpositionable = useMemo(
@@ -317,6 +335,36 @@ export default function ImplantationsPage() {
       return next
     }, { replace: true })
     setTool('select')
+  }
+
+  async function createSpecificFromPublication() {
+    if (!choice.revisionId || !affaireUid) return
+    const name = window.prompt('Nom du plan spécifique', '')
+    if (!name || !name.trim()) return
+    setSaving(true)
+    try {
+      const created = await createSpecificPlan(choice.revisionId, name.trim())
+      sessionStorage.setItem('ralab.implantation.assemblage', JSON.stringify({ affaireUid, id: created.id }))
+      navigate(`/implantation/plans?affaire=${affaireUid}`)
+    } catch (error) {
+      setPointError(error.message || 'Le plan spécifique n’a pas été créé.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function designateCurrentReference() {
+    if (!choice.revisionId) return
+    setSaving(true)
+    try {
+      await designateSpatialReference(choice.revisionId)
+      refreshCatalogue()
+      setPointError('')
+    } catch (error) {
+      setPointError(error.message || 'La référence n’a pas été désignée.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   function refreshCatalogue() {
@@ -737,6 +785,8 @@ export default function ImplantationsPage() {
               ))}
             </select>
             <button type="button" className="rounded bg-white px-2 py-1 text-[12px] text-[#172033] disabled:opacity-50" disabled={!selectedRevision} onClick={() => askPublicationName(selectedRevision, selectedGroup?.name || '')}>Nom</button>
+            <button type="button" className="rounded bg-white px-2 py-1 text-[12px] text-[#172033] disabled:opacity-50" disabled={!choice.revisionId || saving} title="Reprend le référentiel, les documents et leurs transformations, sans recopier les implantations" onClick={() => { void createSpecificFromPublication() }}>Plan spécifique</button>
+            <button type="button" className="rounded bg-white px-2 py-1 text-[12px] text-[#172033] disabled:opacity-50" disabled={!choice.revisionId || saving} title="Désigne cette publication comme référence, sans réécrire ses points ni ses matrices" onClick={() => { void designateCurrentReference() }}>Référence</button>
           </label>
           </>
           ) : (
@@ -803,6 +853,18 @@ export default function ImplantationsPage() {
               )
             })}
           </ul>
+          {viewMode === 'general' ? (
+            <section className="max-h-40 overflow-auto border-t border-border px-3 py-2">
+              <h3 className="text-[12px] font-semibold text-[#172033]">Compatibilité non établie</h3>
+              <p className="text-[11px] text-text-muted">Ces implantations restent accessibles. Leurs coordonnées ne sont pas modifiées ni projetées.</p>
+              {unverifiedSpatial.length === 0 ? <p className="py-1 text-[12px] text-text-muted">Aucune.</p> : null}
+              {unverifiedSpatial.map((point) => (
+                <button key={point.id} type="button" className="block w-full truncate py-1 text-left text-[12px] text-[#172033]" onClick={() => selectPoint(point.id)}>
+                  {point.identification || 'Sans nom'} · {spatialListLabel(point.spatial_statut)}
+                </button>
+              ))}
+            </section>
+          ) : null}
           {viewMode === 'general' ? (
             <section className="max-h-40 overflow-auto border-t border-border px-3 py-2">
               <h3 className="text-[12px] font-semibold text-[#172033]">Non positionnables</h3>

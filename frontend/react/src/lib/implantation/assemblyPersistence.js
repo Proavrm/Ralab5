@@ -33,7 +33,36 @@ export function formatSavedAt(value) {
 }
 
 export function initialPersistence() {
-  return { id: null, writeVersion: null, name: '', status: 'unsaved', savedAt: null, error: '', publications: [] }
+  return {
+    id: null,
+    writeVersion: null,
+    name: '',
+    status: 'unsaved',
+    savedAt: null,
+    error: '',
+    publications: [],
+    origineAValider: false,
+    divergences: [],
+  }
+}
+
+export function applySpatialResult(assembly, document) {
+  const byKey = new Map((document?.layers || []).map((layer) => [layer.client_key, layer]))
+  return {
+    ...assembly,
+    spatialEditIds: assembly.spatialEditIds || [],
+    layers: (assembly.layers || []).map((layer) => {
+      const stored = byKey.get(layer.id)
+      if (!stored?.spatial) return layer
+      return {
+        ...layer,
+        spatial: stored.spatial,
+        transform: stored.spatial.statut === 'reprise'
+          ? transformFrom(stored.matrix, stored.center_x, stored.center_y)
+          : layer.transform,
+      }
+    }),
+  }
 }
 
 export function persistenceReducer(state, event) {
@@ -72,7 +101,10 @@ export function assemblyDocument(assembly) {
   return {
     nom: assembly.representation?.label || '',
     referentiel_libelle: assembly.referential?.label || 'Référentiel de travail',
-    layers: (assembly.layers || []).map(serializeLayer),
+    layers: (assembly.layers || []).map((layer) => serializeLayer({
+      ...layer,
+      spatialEdit: (assembly.spatialEditIds || []).includes(layer.id),
+    })),
     groups: (assembly.groups || []).map(serializeGroup),
     calages: (assembly.calages?.length ? assembly.calages : [assembly.calage]).filter(Boolean).map(serializeCalage),
     calibration: serializeCalibration(calibration),
@@ -108,8 +140,9 @@ export function assemblyFromDocument(document) {
     sourcePath: layer.source_path || '',
     sourceName: layer.source_name || layer.nom,
     sourceUnavailable: Boolean(layer.source_unavailable),
-    contentWidth: 0,
-    contentHeight: 0,
+    contentWidth: Number(layer.largeur_native) || 0,
+    contentHeight: Number(layer.hauteur_native) || 0,
+    spatial: layer.spatial || null,
     transform: transformFrom(layer.matrix, layer.center_x, layer.center_y),
   }))
   const calages = (document.calages?.length ? document.calages : []).map((calage) => ({
@@ -134,6 +167,7 @@ export function assemblyFromDocument(document) {
     calages: calages.length ? calages : [active],
     activeCalageId: active.id,
     calibration,
+    spatialEditIds: [],
   }
 }
 
@@ -165,6 +199,7 @@ function serializeLayer(layer) {
     center_x: Number(layer.transform?.cx) || 0,
     center_y: Number(layer.transform?.cy) || 0,
     crop: layer.crop || null,
+    spatial_edit: Boolean(layer.spatialEdit),
   }
 }
 

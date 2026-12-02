@@ -14,6 +14,7 @@ from app.services.implantation_ddl_links import (
 from app.services.implantation_ddl_graphic import GRAPHIC_STATEMENTS
 from app.services.implantation_ddl_points import POINT_STATEMENTS
 from app.services.implantation_ddl_publication import PUBLICATION_STATEMENTS
+from app.services.implantation_ddl_spatial import SPATIAL_STATEMENTS
 from app.services.implantation_ddl_revision import REVISION_PLAN_STATEMENTS
 from app.services.implantation_ddl_suite import (
     CALIBRATION,
@@ -50,6 +51,7 @@ IMPLANTATION_STATEMENTS = (
     *GRAPHIC_STATEMENTS,
     *REVISION_PLAN_STATEMENTS,
     *PUBLICATION_STATEMENTS,
+    *SPATIAL_STATEMENTS,
 )
 
 

@@ -74,6 +74,26 @@ export function saveAssemblageAs(assemblageId, document) {
   return call('POST', `/implantation/assemblages/${assemblageId}/enregistrer-sous`, document)
 }
 
+export function validateSpatialOrigin(assemblageId) {
+  return call('POST', `/implantation/assemblages/${assemblageId}/valider-origine`)
+}
+
+export function validateSpatialRecalage(assemblageId) {
+  return call('POST', `/implantation/assemblages/${assemblageId}/valider-recalage`)
+}
+
+export function cancelSpatialRecalage(assemblageId) {
+  return call('POST', `/implantation/assemblages/${assemblageId}/annuler-recalage`)
+}
+
+export function designateSpatialReference(revisionId) {
+  return call('POST', `/implantation/revisions/${revisionId}/designer-reference`)
+}
+
+export function createSpecificPlan(revisionId, nom) {
+  return call('POST', `/implantation/revisions/${revisionId}/plan-specifique`, { nom })
+}
+
 export function renameAssemblage(assemblageId, body) {
   return call('PATCH', `/implantation/assemblages/${assemblageId}`, body)
 }

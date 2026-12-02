@@ -37,6 +37,7 @@ import {
   resetLayerCrop,
   resetLayerTransform,
   selectCalage,
+  spatialEditBlocked,
   selectGroup,
   selectLayer,
   setLayerSelection,
@@ -657,6 +658,14 @@ export default function PlansCalagePage() {
     }
     if (tool !== 'move') return
     const gesture = assemblyRef.current
+    const blockedLayer = gesture.layers.some((item) => (
+      (item.id === layerId || (gesture.selection.kind === 'layer' && gesture.selection.ids.includes(item.id)))
+      && spatialEditBlocked(gesture, item)
+    ))
+    const blockedGroup = gesture.selection.kind === 'group' && gesture.selection.ids.some((id) => (
+      gesture.layers.some((item) => item.groupId === id && item.spatial?.protege)
+    ))
+    if (blockedLayer || blockedGroup) return
     const start = { x: event.clientX, y: event.clientY }
     function move(nextEvent) {
       const delta = screenDeltaToAssembly(nextEvent.clientX - start.x, nextEvent.clientY - start.y, viewScaleRef.current)
@@ -916,6 +925,25 @@ export default function PlansCalagePage() {
           <button type="button" onClick={() => { void record.refresh() }}>Ouvrir</button>
           <button type="button" onClick={() => { if (record.persistence.id) void record.save(); else askName('Nom de l’assemblage', (name) => { void record.createNamed(name) }) }}>Enregistrer</button>
           <button type="button" disabled={!record.persistence.id || dirty} title={dirty ? 'Enregistrez le brouillon avant de publier.' : 'Publier une révision figée. Le brouillon reste modifiable.'} onClick={() => { setPublicationError(''); setPublicationDialog({ mode: 'publish' }) }}>Publier</button>
+          {record.persistence.origineAValider ? <button type="button" disabled={!record.persistence.id || dirty} title="Le premier document définit l’origine du référentiel, sans points homologues" onClick={() => { void record.validateOrigin() }}>Valider l’origine</button> : null}
+          <button type="button" disabled={!assembly.selection.ids?.length} title="Ouvre la modification spatiale. Elle n’est enregistrée qu’après validation." onClick={() => {
+            const current = assemblyRef.current
+            const selected = current.selection?.ids || []
+            const layerIds = current.selection?.kind === 'group'
+              ? current.layers.filter((layer) => selected.includes(layer.groupId)).map((layer) => layer.id)
+              : selected
+            if (!layerIds.length) return
+            const next = { ...current, spatialEditIds: [...new Set([...(current.spatialEditIds || []), ...layerIds])] }
+            assemblyRef.current = next
+            setAssembly(next)
+            setTool('move')
+          }}>Recaler le document</button>
+          {(assembly.spatialEditIds || []).length ? (
+            <>
+              <button type="button" onClick={() => { void record.cancelRecalage() }}>Annuler le recalage</button>
+              <button type="button" onClick={() => { void record.validateRecalage() }}>Valider le recalage</button>
+            </>
+          ) : null}
           <span className="max-w-[18rem] truncate text-white/80">{record.persistence.id ? 'Brouillon' : 'Non enregistré'}{publications.length ? ` · ${publicationOptionLabel(publications.at(-1))}` : ''}</span>
           <button type="button" disabled={!namedPublication} title="Renseigner ou modifier le nom et la description de la publication" onClick={() => { setPublicationError(''); setPublicationDialog({ mode: 'edit', revision: namedPublication }) }}>Nom</button>
           <button type="button" disabled={!record.persistence.id} onClick={() => askName('Nom de la copie', (name) => { void record.saveCurrentAs(name) })}>Enregistrer sous</button>
@@ -1494,6 +1522,7 @@ export default function PlansCalagePage() {
           <span className="min-w-0 truncate">{measureStatus(measure, assembly)}</span>
           <span className="min-w-0 truncate">{selectionLabel}</span>
           <span>Zoom {viewState.zoomPercent ?? 100} %</span>
+          <span className="min-w-0 truncate">{spatialStatusLabel(assembly)}</span>
           <span>{record.statusLabel}</span>
         </>
       )}
@@ -1507,9 +1536,25 @@ export default function PlansCalagePage() {
       initialDescription={publicationDialog?.mode === 'edit' ? publicationDialog.revision?.description : ''}
       error={publicationError}
       busy={publicationBusy}
+      origine={publicationDialog?.mode !== 'edit' && Boolean(record.persistence.origineAValider)}
+      divergences={publicationDialog?.mode === 'edit' ? [] : (record.persistence.divergences || [])}
       onCancel={() => setPublicationDialog(null)}
       onConfirm={(values) => { void confirmPublication(values) }}
     />
     </>
   )
+}
+
+function spatialStatusLabel(assembly) {
+  const ids = assembly.selection?.ids || []
+  const layer = (assembly.layers || []).find((item) => ids.includes(item.id))
+  const labels = {
+    reference: 'Positionnement de référence',
+    reprise: 'Positionnement repris automatiquement',
+    historique: 'Positionnement historique compatible',
+    a_verifier: 'Compatibilité à vérifier',
+    premier_calage: 'Premier calage nécessaire',
+  }
+  if (!layer?.spatial?.statut) return 'Transformation spatiale non évaluée'
+  return labels[layer.spatial.statut] || layer.spatial.statut
 }
