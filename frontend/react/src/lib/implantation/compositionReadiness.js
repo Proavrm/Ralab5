@@ -7,6 +7,8 @@ export const SERVER_FREEZE_EVIDENCE = Object.freeze([
   'empreinte_ou_verification_explicite',
   'dimensions_natives',
   'copies_points',
+  'proprietes_graphiques',
+  'coherence_affaire',
   'profil_valide',
   'write_version',
   'validation_cle',

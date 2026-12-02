@@ -184,15 +184,26 @@ test('une composition officielle refuse un profil inutilisable et un zoom d’é
     composition_id: 1,
     write_version: 1,
     sujet: { type: 'feuille', id: 4 },
+    affaire_rst_id: 7,
     etat: 'figee',
     validation_cle: 'fictif-validation-1',
-    modele_id: profile.modele_id,
-    modele_version: profile.modele_version,
+    profil_id: profile.profil_id,
+    profil_version: profile.profil_version,
     vues: [view],
   }
   assert.equal(validateComposition(document).ok, true)
+  assert.equal(validateComposition({ ...document, modele_id: 'concept-03' }).ok, false)
   assert.equal(validateComposition({ ...document, zoomPercent: 120 }).ok, false)
   assert.equal(validateComposition({ ...document, sujet: { type: 'campagne', id: 4 } }).ok, false)
+  const incomplete = { ...view.points[0] }
+  delete incomplete.rotation
+  assert.equal(validateComposition({ ...document, vues: [{ ...view, points: [incomplete] }] }).ok, false)
+  const verified = {
+    ...view.ressources[0],
+    recuperation: 'verification_explicite',
+    empreinte_portee: 'fichier_disponible',
+  }
+  assert.equal(validateComposition({ ...document, vues: [{ ...view, ressources: [verified] }] }).ok, true)
   const status = { availability: 'ready', requestedRevisionId: 6, loadedRevisionId: 6 }
   assert.equal(compositionPreparationAllowed(status), spatialActionAllowed(status))
   assert.equal(compositionPreparationAllowed({ ...status, availability: 'loading', loadedRevisionId: null }), false)
@@ -209,10 +220,11 @@ function validView() {
     vue_id: 1,
     ordre: 1,
     nom: 'Vue fictive',
+    affaire_rst_id: 7,
     referentiel_id: 1,
     representation_id: 2,
     revision_id: 3,
-    profil_id: 'fictif-portrait',
+    profil_id: 'fictif-commun',
     profil_version: '0',
     orientation: 'portrait',
     page_mm: { largeur: 200, hauteur: 280 },
@@ -231,11 +243,23 @@ function validView() {
       y: 20,
       symbole: 'cercle',
       couleur: '#003170',
+      couleur_contour: '#111111',
+      couleur_remplissage: null,
+      couleur_texte: null,
+      remplissage: false,
       etat: 'previsionnel',
-      taille_rapport_mm: 4,
-      epaisseur_rapport_mm: 0.3,
-      taille_texte_rapport_pt: 8,
-      decalage_libelle_rapport_mm: 1,
+      taille: 16,
+      epaisseur: 2,
+      rotation: 15,
+      libelle_visible: true,
+      taille_texte: 11,
+      position_libelle: 'est',
+      decalage_libelle: 4,
+      rotation_texte: 0,
+      taille_rapport: null,
+      epaisseur_rapport: null,
+      taille_texte_rapport: null,
+      decalage_libelle_rapport: null,
     }],
     annotations: [],
     ressources: [{
@@ -244,6 +268,7 @@ function validView() {
       largeur_native: 100,
       hauteur_native: 80,
       recuperation: 'empreinte',
+      empreinte_portee: 'publication',
     }],
   }
 }

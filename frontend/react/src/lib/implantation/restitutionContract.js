@@ -10,12 +10,16 @@ export const ORIENTATIONS = Object.freeze(['portrait', 'paysage'])
 
 const HEX = /^#[0-9A-Fa-f]{6}$/
 
+export const LABEL_POSITIONS = Object.freeze([
+  'nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest',
+])
+
 export function fictitiousProfileDocument() {
   return {
     contrat: PROFILE_CONTRACT,
     version: CONTRACT_VERSION,
-    modele_id: 'fictif-essai',
-    modele_version: '0',
+    profil_id: 'fictif-commun',
+    profil_version: '0',
     profils: [
       fictitiousOrientation('portrait'),
       fictitiousOrientation('paysage'),
@@ -26,14 +30,14 @@ export function fictitiousProfileDocument() {
 export function fictitiousOrientation(orientation) {
   if (orientation === 'paysage') {
     return orientationProfile({
-      profil_id: 'fictif-paysage',
+      profil_id: 'fictif-commun',
       orientation: 'paysage',
       page: { format: 'fictif', largeur_mm: 280, hauteur_mm: 160 },
       zone_composition_mm: { largeur: 240, hauteur: 110 },
     })
   }
   return orientationProfile({
-    profil_id: 'fictif-portrait',
+    profil_id: 'fictif-commun',
     orientation: 'portrait',
     page: { format: 'fictif', largeur_mm: 200, hauteur_mm: 280 },
     zone_composition_mm: { largeur: 160, hauteur: 190 },
@@ -74,8 +78,9 @@ export function validateGraphicProfile(document) {
   if (!document || typeof document !== 'object') return failure(errors, 'profil.absent')
   if (document.contrat !== PROFILE_CONTRACT) errors.push('profil.contrat')
   if (document.version !== CONTRACT_VERSION) errors.push('profil.version')
-  if (!text(document.modele_id)) errors.push('profil.modele_id')
-  if (!text(document.modele_version)) errors.push('profil.modele_version')
+  if (document.modele_id != null || document.modele_version != null) errors.push('profil.modele_interdit')
+  if (!text(document.profil_id)) errors.push('profil.profil_id')
+  if (!text(document.profil_version)) errors.push('profil.profil_version')
   if (!Array.isArray(document.profils) || document.profils.length === 0) errors.push('profil.profils')
   else document.profils.forEach((entry, index) => validateOrientation(entry, `profils[${index}]`, errors))
   return result(errors)
@@ -118,12 +123,22 @@ export function validateComposition(document) {
   if (!SUBJECT_TYPES.includes(document.sujet?.type)) errors.push('composition.sujet.type')
   if (document.sujet?.type !== SUPPORTED_SUBJECT) errors.push('composition.sujet.non_ouvert')
   if (!Number.isInteger(document.sujet?.id) || document.sujet.id <= 0) errors.push('composition.sujet.id')
+  if (!Number.isInteger(document.affaire_rst_id) || document.affaire_rst_id <= 0) errors.push('composition.affaire')
   if (!['brouillon', 'enregistree', 'a_verifier', 'figee'].includes(document.etat)) errors.push('composition.etat')
   if (document.etat === 'figee' && !text(document.validation_cle)) errors.push('composition.validation_cle')
-  if (!text(document.modele_id) || !text(document.modele_version)) errors.push('composition.modele')
+  if (document.modele_id != null || document.modele_version != null) errors.push('composition.modele_interdit')
+  if (!text(document.profil_id) || !text(document.profil_version)) errors.push('composition.profil')
   if (document.zoom != null || document.zoomPercent != null || document.viewport != null) errors.push('composition.zoom_interdit')
   if (!Array.isArray(document.vues) || document.vues.length === 0) errors.push('composition.vues')
-  else document.vues.forEach((view, index) => validateView(view, `vues[${index}]`, errors))
+  else {
+    document.vues.forEach((view, index) => validateView(view, `vues[${index}]`, errors))
+    document.vues.forEach((view, index) => {
+      if (view?.profil_id !== document.profil_id || view?.profil_version !== document.profil_version) {
+        errors.push(`vues[${index}].profil_commun`)
+      }
+      if (view?.affaire_rst_id !== document.affaire_rst_id) errors.push(`vues[${index}].affaire`)
+    })
+  }
   return result(errors)
 }
 
@@ -132,9 +147,10 @@ export function validateView(view, path = 'vue', errors = []) {
   if (!Number.isInteger(view.vue_id) || view.vue_id < 0) errors.push(`${path}.vue_id`)
   if (!Number.isInteger(view.ordre) || view.ordre < 1) errors.push(`${path}.ordre`)
   if (!text(view.nom)) errors.push(`${path}.nom`)
-  for (const key of ['referentiel_id', 'representation_id', 'revision_id']) {
+  for (const key of ['affaire_rst_id', 'referentiel_id', 'representation_id', 'revision_id']) {
     if (!Number.isInteger(view[key]) || view[key] <= 0) errors.push(`${path}.${key}`)
   }
+  if (view.modele_id != null) errors.push(`${path}.modele_interdit`)
   if (!text(view.profil_id) || !text(view.profil_version)) errors.push(`${path}.profil`)
   if (!ORIENTATIONS.includes(view.orientation)) errors.push(`${path}.orientation`)
   positive(view.page_mm?.largeur, `${path}.page.largeur`, errors)
@@ -166,15 +182,28 @@ export function validatePoint(point, path = 'point', errors = []) {
   if (!point || typeof point !== 'object') return failure(errors, `${path}.absent`)
   if (point.point_id != null && (!Number.isInteger(point.point_id) || point.point_id <= 0)) errors.push(`${path}.point_id`)
   if (!text(point.identification)) errors.push(`${path}.identification`)
-  finite(point.x, `${path}.x`, errors)
-  finite(point.y, `${path}.y`, errors)
+  if (point.identification_metier != null && typeof point.identification_metier !== 'string') errors.push(`${path}.identification_metier`)
+  bounded(point.x, `${path}.x`, errors)
+  bounded(point.y, `${path}.y`, errors)
   if (!text(point.symbole)) errors.push(`${path}.symbole`)
   if (!HEX.test(String(point.couleur || ''))) errors.push(`${path}.couleur`)
+  optionalHex(point.couleur_contour, `${path}.couleur_contour`, errors)
+  optionalHex(point.couleur_remplissage, `${path}.couleur_remplissage`, errors)
+  optionalHex(point.couleur_texte, `${path}.couleur_texte`, errors)
+  if (point.remplissage != null && typeof point.remplissage !== 'boolean') errors.push(`${path}.remplissage`)
   if (!['previsionnel', 'realise'].includes(point.etat)) errors.push(`${path}.etat`)
-  positive(point.taille_rapport_mm, `${path}.taille_rapport_mm`, errors)
-  positive(point.epaisseur_rapport_mm, `${path}.epaisseur_rapport_mm`, errors)
-  positive(point.taille_texte_rapport_pt, `${path}.taille_texte_rapport_pt`, errors)
-  nonnegative(point.decalage_libelle_rapport_mm, `${path}.decalage_libelle_rapport_mm`, errors)
+  range(point.taille, `${path}.taille`, 8, 48, errors)
+  range(point.epaisseur, `${path}.epaisseur`, 1, 4, errors)
+  range(point.rotation, `${path}.rotation`, -180, 180, errors)
+  if (typeof point.libelle_visible !== 'boolean') errors.push(`${path}.libelle_visible`)
+  range(point.taille_texte, `${path}.taille_texte`, 8, 24, errors)
+  if (!LABEL_POSITIONS.includes(point.position_libelle)) errors.push(`${path}.position_libelle`)
+  range(point.decalage_libelle, `${path}.decalage_libelle`, 0, 24, errors)
+  range(point.rotation_texte, `${path}.rotation_texte`, -180, 180, errors)
+  optionalRange(point.taille_rapport, `${path}.taille_rapport`, 0, 40, false, errors)
+  optionalRange(point.epaisseur_rapport, `${path}.epaisseur_rapport`, 0, 2, false, errors)
+  optionalRange(point.taille_texte_rapport, `${path}.taille_texte_rapport`, 4, 24, true, errors)
+  optionalRange(point.decalage_libelle_rapport, `${path}.decalage_libelle_rapport`, 0, 20, true, errors)
   return result(errors)
 }
 
@@ -192,7 +221,9 @@ export function validateResource(item, path = 'ressource', errors = []) {
   if (!/^[0-9a-f]{64}$/.test(String(item.empreinte_sha256 || ''))) errors.push(`${path}.empreinte`)
   positive(item.largeur_native, `${path}.largeur_native`, errors)
   positive(item.hauteur_native, `${path}.hauteur_native`, errors)
-  if (item.recuperation !== 'empreinte') errors.push(`${path}.recuperation`)
+  const historical = item.recuperation === 'verification_explicite' && item.empreinte_portee === 'fichier_disponible'
+  const published = item.recuperation === 'empreinte' && item.empreinte_portee === 'publication'
+  if (!historical && !published) errors.push(`${path}.recuperation`)
   return result(errors)
 }
 
@@ -226,6 +257,25 @@ function positive(value, path, errors) {
 
 function nonnegative(value, path, errors) {
   if (!Number.isFinite(value) || value < 0) errors.push(path)
+}
+
+function bounded(value, path, errors) {
+  if (!Number.isFinite(value) || Math.abs(value) > 1e12) errors.push(path)
+}
+
+function range(value, path, min, max, errors) {
+  if (!Number.isFinite(value) || value < min || value > max) errors.push(path)
+}
+
+function optionalHex(value, path, errors) {
+  if (value != null && !HEX.test(String(value))) errors.push(path)
+}
+
+function optionalRange(value, path, min, max, includeMin, errors) {
+  if (value == null) return
+  const number = Number(value)
+  const aboveMin = includeMin ? number >= min : number > min
+  if (!Number.isFinite(number) || !aboveMin || number > max) errors.push(path)
 }
 
 function result(errors) {

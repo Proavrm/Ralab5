@@ -12,7 +12,7 @@ Les contrats et les fonctions pures vivent dans `frontend/react/src/lib/implanta
 - `restitutionLegend.js` : regroupement et hauteur.
 - `compositionReadiness.js` : le snapshot IMP10-05 est une condition d'atelier, pas une preuve serveur.
 
-Les profils d'essai sont fictifs (`modele_id` `fictif-essai`). Les dimensions Historique et Concept 03 restent à fournir par PMT08.
+Les profils d'essai sont fictifs (`profil_id` `fictif-commun`). Les dimensions réelles restent à fournir par PMT08. Historique et Concept 03 lisent la même composition.
 
 ## Convention géométrique
 
@@ -26,37 +26,86 @@ Le repli historique, indépendant du navigateur, est `16 × 25,4 / 96` mm, `2 ×
 La mesure de texte de légende est `ralab5.mesure_texte` version 1 : largeur = nombre de caractères × 0,5 × corps en points × 25,4 / 72.
 Elle ne lit pas le navigateur. Le catalogue de symboles est celui de `symbolLibrary.js`.
 
-## Compléments d'architecture
+## Composition commune
 
-Une composition ouverte est unique par feuille et par modèle de rapport, pas par feuille seule.
-Historique et Concept 03 peuvent donc coexister. Dupliquer vers un autre modèle sera une copie explicite, mise à `a_verifier` tant que le profil de destination n'est pas accepté. Ce n'est pas implémenté ici.
+Le plan est le même dans Historique et dans Concept 03. `UNIQUE (feuille_id)` garde une seule composition ouverte par feuille, avec plusieurs vues. Aucune colonne de modèle de rapport. Le couple `profil_id` / `profil_version` porte les contraintes physiques. Changer de modèle de rapport ne relit pas et n'invalide pas la composition. Aucune duplication ni conversion entre modèles.
 
-`delete_point` refuse seulement un point déjà associé. `implantation.restitution_point.point_id` n'a pas de clé étrangère : la copie officielle actuelle survit déjà au retrait du point. Les futures vues figées conservent l'identification, les coordonnées et les propriétés, avec `point_id` comme simple trace, sans `ON DELETE RESTRICT`. Dans le brouillon, `ON DELETE SET NULL` laisse la copie et la lecture suivante passe la composition à `a_verifier`.
+## Intégrité
 
-Une publication sans empreinte n'en reçoit pas une d'office. Une vérification explicite enregistre l'empreinte du fichier alors disponible, la date et l'auteur, sans modifier `implantation.calque`. Le figement copie cette empreinte. Il ne réécrit pas la publication.
+La vue porte `affaire_rst_id`, `referentiel_id`, `representation_id` et `revision_id`. Les clés étrangères composites reprennent celles déjà posées sur `implantation.referentiel`, `implantation.representation` et `implantation.revision`. Un déclencheur vérifie que la feuille appartient à la même affaire, par sa demande ou par son intervention. Le figement refuse la validation si un calque visible n'a pas de ressource déposée, par un déclencheur différé.
 
-Les fichiers immuables sont préparés avant la transaction. PostgreSQL ne confirme la restitution que si chaque empreinte exigée a déjà été déposée. `validation_cle` est unique : le même appel renvoie la restitution existante, un contenu différent est un conflit. Une transaction annulée laisse des fichiers non référencés, à retirer par un nettoyage ultérieur. Le drapeau React de viewport n'est pas une preuve : le serveur relit la publication, les empreintes, les dimensions et les copies de points.
+`delete_point` refuse seulement un point déjà associé. `implantation.restitution_point.point_id` n'a pas de clé étrangère. Les vues figées copient l'identification, l'identification métier et toutes les propriétés graphiques IMP09-D. `point_id` y reste une trace, sans clé étrangère. Dans le brouillon, `ON DELETE SET NULL` conserve la copie et la lecture suivante passe la composition à `a_verifier`. Les lignes figées refusent `UPDATE` et `DELETE`.
 
-La version du moteur et celle du catalogue sont copiées dans la vue figée. Une représentation SVG autonome est souhaitable plus tard et n'a pas de colonne dans cette proposition. Le stockage définitif des fichiers n'est pas développé ici.
+Une publication sans empreinte n'en reçoit pas une d'office et n'est pas réécrite. Après vérification explicite, l'empreinte du fichier alors disponible est conservée pour la nouvelle restitution, avec la portée `fichier_disponible`. Cette portée ne prétend pas que le fichier était celui d'origine. La portée `publication` est réservée à une empreinte déjà portée par le calque.
 
-Les annotations et la légende sont des tables filles. Leur ordre, leur copie figée et leurs contraintes se contrôlent mieux en colonnes qu'en JSON. Le JSON n'apporterait qu'une structure déjà fermée.
+Les fichiers sont préparés avant la transaction. `validation_cle` est unique : le même appel retrouve la restitution, un contenu différent est un conflit. Les fichiers non référencés après échec restent à nettoyer. Le viewport React n'est pas une preuve.
+
+La version du moteur et celle du catalogue sont copiées. Le SVG autonome et le stockage définitif des fichiers restent hors de cette étape. Les annotations et la légende restent des tables filles.
 
 ## DDL proposé, non appliqué
 
-`implantation.restitution` et `implantation.restitution_point` ne font pas partie de cette proposition.
+`implantation.restitution` et `implantation.restitution_point` ne sont pas modifiées.
+Les colonnes graphiques recouvrent `implantation_ddl_graphic.py` : couleurs indépendantes, remplissage, rotation du symbole, visibilité, position, décalage et rotation du libellé, cotes d'écran et cotes d'impression nullables.
 
 ```sql
+CREATE FUNCTION implantation.refuser_mutation_figee()
+RETURNS trigger LANGUAGE plpgsql AS $imp$
+BEGIN
+    RAISE EXCEPTION 'restitution officielle immuable';
+END;
+$imp$;
+
+CREATE FUNCTION implantation.composition_meme_affaire()
+RETURNS trigger LANGUAGE plpgsql AS $imp$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM core.feuilles_terrain AS feuille
+        LEFT JOIN core.demandes AS demande_feuille ON demande_feuille.id = feuille.demande_id
+        LEFT JOIN core.interventions ON interventions.id = feuille.intervention_id
+        LEFT JOIN core.demandes AS demande_intervention
+            ON demande_intervention.id = interventions.demande_id
+        WHERE feuille.id = NEW.feuille_id
+          AND COALESCE(demande_feuille.affaire_rst_id, demande_intervention.affaire_rst_id) = NEW.affaire_rst_id
+    ) THEN
+        RAISE EXCEPTION 'feuille hors affaire';
+    END IF;
+    RETURN NEW;
+END;
+$imp$;
+
+CREATE FUNCTION implantation.restitution_ressources_presentes()
+RETURNS trigger LANGUAGE plpgsql AS $imp$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM implantation.restitution_vue AS vue
+        JOIN implantation.calque AS calque
+          ON calque.revision_id = vue.revision_id
+         AND calque.kind IN ('image', 'pdf')
+         AND calque.visible
+        LEFT JOIN implantation.restitution_vue_ressource AS ressource
+          ON ressource.vue_id = vue.id
+         AND ressource.calque_client_key = calque.client_key
+        WHERE vue.restitution_composition_id = NEW.id
+          AND ressource.vue_id IS NULL
+    ) THEN
+        RAISE EXCEPTION 'ressource graphique indisponible';
+    END IF;
+    RETURN NEW;
+END;
+$imp$;
+
 CREATE TABLE implantation.composition (
     id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     sujet_kind text NOT NULL DEFAULT 'feuille',
     feuille_id bigint NOT NULL,
-    modele_id text NOT NULL,
-    modele_version text NOT NULL,
+    affaire_rst_id bigint NOT NULL,
     etat text NOT NULL DEFAULT 'brouillon',
     write_version bigint NOT NULL DEFAULT 1,
     contrat_version smallint NOT NULL DEFAULT 1,
-    profil_propose_id text,
-    profil_propose_version text,
+    profil_id text NOT NULL,
+    profil_version text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     created_by text NOT NULL,
@@ -64,13 +113,21 @@ CREATE TABLE implantation.composition (
     CONSTRAINT composition_sujet CHECK (sujet_kind = 'feuille'),
     CONSTRAINT composition_etat CHECK (etat IN ('brouillon', 'enregistree', 'a_verifier')),
     CONSTRAINT composition_contrat CHECK (contrat_version = 1),
-    UNIQUE (feuille_id, modele_id),
-    FOREIGN KEY (feuille_id) REFERENCES core.feuilles_terrain (id) ON DELETE RESTRICT
+    UNIQUE (feuille_id),
+    UNIQUE (id, affaire_rst_id, feuille_id),
+    FOREIGN KEY (feuille_id) REFERENCES core.feuilles_terrain (id) ON DELETE RESTRICT,
+    FOREIGN KEY (affaire_rst_id) REFERENCES core.affaires_rst (id) ON DELETE RESTRICT
 );
+
+CREATE TRIGGER composition_affaire
+    BEFORE INSERT OR UPDATE ON implantation.composition
+    FOR EACH ROW EXECUTE FUNCTION implantation.composition_meme_affaire();
 
 CREATE TABLE implantation.composition_vue (
     id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     composition_id bigint NOT NULL,
+    feuille_id bigint NOT NULL,
+    affaire_rst_id bigint NOT NULL,
     ordre integer NOT NULL,
     nom text NOT NULL,
     referentiel_id bigint NOT NULL,
@@ -98,20 +155,28 @@ CREATE TABLE implantation.composition_vue (
     moteur_version text NOT NULL,
     catalogue_version text NOT NULL,
     UNIQUE (composition_id, ordre),
-    UNIQUE (id, composition_id),
-    FOREIGN KEY (composition_id) REFERENCES implantation.composition (id) ON DELETE CASCADE,
+    UNIQUE (id, revision_id),
+    FOREIGN KEY (composition_id, affaire_rst_id, feuille_id)
+        REFERENCES implantation.composition (id, affaire_rst_id, feuille_id) ON DELETE CASCADE,
+    FOREIGN KEY (representation_id, referentiel_id, affaire_rst_id)
+        REFERENCES implantation.representation (id, referentiel_id, affaire_rst_id) ON DELETE RESTRICT,
     FOREIGN KEY (revision_id, representation_id)
         REFERENCES implantation.revision (id, representation_id) ON DELETE RESTRICT,
-    FOREIGN KEY (referentiel_id) REFERENCES implantation.referentiel (id) ON DELETE RESTRICT,
     CONSTRAINT vue_orientation CHECK (orientation IN ('portrait', 'paysage')),
     CONSTRAINT vue_mesures CHECK (
         page_largeur_mm > 0 AND page_hauteur_mm > 0
         AND zone_largeur_mm > 0 AND zone_hauteur_mm > 0
         AND cadre_largeur_mm > 0 AND cadre_hauteur_mm > 0
+        AND cadre_largeur_mm <= zone_largeur_mm AND cadre_hauteur_mm <= zone_hauteur_mm
         AND legende_espacement_mm >= 0 AND legende_hauteur_mm >= 0
-        AND facteur_projection > 0
+        AND facteur_projection > 0 AND facteur_projection <= 1e6
         AND unite_facteur = 'mm_par_unite_referentiel'
         AND rotation_presentation_deg BETWEEN -180 AND 180
+        AND centre_x <> 'NaN'::float8 AND centre_y <> 'NaN'::float8
+        AND centre_x <> 'Infinity'::float8 AND centre_x <> '-Infinity'::float8
+        AND centre_y <> 'Infinity'::float8 AND centre_y <> '-Infinity'::float8
+        AND facteur_projection <> 'NaN'::float8 AND facteur_projection <> 'Infinity'::float8
+        AND abs(centre_x) <= 1e12 AND abs(centre_y) <= 1e12
     ),
     CONSTRAINT vue_legende_mode CHECK (legende_mode IN ('reservee', 'calculee')),
     CONSTRAINT vue_lisibilite CHECK (
@@ -123,18 +188,51 @@ CREATE TABLE implantation.composition_vue_point (
     vue_id bigint NOT NULL,
     point_id bigint,
     identification text NOT NULL,
+    identification_metier text NOT NULL DEFAULT '',
     x double precision NOT NULL,
     y double precision NOT NULL,
     symbole text NOT NULL,
     couleur text NOT NULL,
+    couleur_contour text,
+    couleur_remplissage text,
+    couleur_texte text,
+    remplissage boolean,
     etat text NOT NULL,
-    taille_rapport_mm numeric NOT NULL,
-    epaisseur_rapport_mm numeric NOT NULL,
-    taille_texte_rapport_pt numeric NOT NULL,
-    decalage_libelle_rapport_mm numeric NOT NULL,
+    taille numeric NOT NULL,
+    epaisseur numeric NOT NULL,
+    rotation numeric NOT NULL,
+    libelle_visible boolean NOT NULL,
+    taille_texte numeric NOT NULL,
+    position_libelle text NOT NULL,
+    decalage_libelle numeric NOT NULL,
+    rotation_texte numeric NOT NULL,
+    taille_rapport numeric,
+    epaisseur_rapport numeric,
+    taille_texte_rapport numeric,
+    decalage_libelle_rapport numeric,
     PRIMARY KEY (vue_id, identification),
     FOREIGN KEY (vue_id) REFERENCES implantation.composition_vue (id) ON DELETE CASCADE,
-    FOREIGN KEY (point_id) REFERENCES implantation.point (id) ON DELETE SET NULL
+    FOREIGN KEY (point_id) REFERENCES implantation.point (id) ON DELETE SET NULL,
+    CONSTRAINT composition_point_graphique CHECK (
+        couleur ~ '^#[0-9A-Fa-f]{6}$'
+        AND (couleur_contour IS NULL OR couleur_contour ~ '^#[0-9A-Fa-f]{6}$')
+        AND (couleur_remplissage IS NULL OR couleur_remplissage ~ '^#[0-9A-Fa-f]{6}$')
+        AND (couleur_texte IS NULL OR couleur_texte ~ '^#[0-9A-Fa-f]{6}$')
+        AND etat IN ('previsionnel', 'realise')
+        AND taille BETWEEN 8 AND 48
+        AND epaisseur BETWEEN 1 AND 4
+        AND rotation BETWEEN -180 AND 180
+        AND taille_texte BETWEEN 8 AND 24
+        AND position_libelle IN ('nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest')
+        AND decalage_libelle BETWEEN 0 AND 24
+        AND rotation_texte BETWEEN -180 AND 180
+        AND (taille_rapport IS NULL OR (taille_rapport > 0 AND taille_rapport <= 40))
+        AND (epaisseur_rapport IS NULL OR (epaisseur_rapport > 0 AND epaisseur_rapport <= 2))
+        AND (taille_texte_rapport IS NULL OR (taille_texte_rapport >= 4 AND taille_texte_rapport <= 24))
+        AND (decalage_libelle_rapport IS NULL OR (decalage_libelle_rapport >= 0 AND decalage_libelle_rapport <= 20))
+        AND x <> 'NaN'::float8 AND y <> 'NaN'::float8
+        AND abs(x) <= 1e12 AND abs(y) <= 1e12
+    )
 );
 
 CREATE INDEX composition_vue_point_point ON implantation.composition_vue_point (point_id);
@@ -154,8 +252,11 @@ CREATE TABLE implantation.composition_vue_legende (
     ordre integer NOT NULL,
     symbole text NOT NULL,
     couleur text NOT NULL,
+    couleur_contour text,
+    couleur_remplissage text,
+    remplissage boolean,
     etat text NOT NULL,
-    epaisseur_mm numeric NOT NULL,
+    epaisseur numeric NOT NULL,
     signification text NOT NULL,
     PRIMARY KEY (vue_id, ordre),
     FOREIGN KEY (vue_id) REFERENCES implantation.composition_vue (id) ON DELETE CASCADE
@@ -167,6 +268,7 @@ CREATE TABLE implantation.ressource_verification (
     representation_id bigint NOT NULL,
     calque_client_key text NOT NULL,
     empreinte_sha256 text NOT NULL,
+    empreinte_portee text NOT NULL,
     largeur_native integer NOT NULL,
     hauteur_native integer NOT NULL,
     verifie_at timestamptz NOT NULL DEFAULT now(),
@@ -174,7 +276,10 @@ CREATE TABLE implantation.ressource_verification (
     origine text NOT NULL,
     FOREIGN KEY (revision_id, representation_id)
         REFERENCES implantation.revision (id, representation_id) ON DELETE RESTRICT,
+    FOREIGN KEY (revision_id, calque_client_key)
+        REFERENCES implantation.calque (revision_id, client_key) ON DELETE RESTRICT,
     CONSTRAINT verification_origine CHECK (origine = 'verification_explicite'),
+    CONSTRAINT verification_portee CHECK (empreinte_portee = 'fichier_disponible'),
     CONSTRAINT verification_empreinte CHECK (empreinte_sha256 ~ '^[0-9a-f]{64}$'),
     CONSTRAINT verification_dimensions CHECK (largeur_native > 0 AND hauteur_native > 0),
     UNIQUE (revision_id, calque_client_key, empreinte_sha256)
@@ -184,10 +289,11 @@ CREATE TABLE implantation.restitution_composition (
     id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     composition_id bigint NOT NULL,
     feuille_id bigint NOT NULL,
-    modele_id text NOT NULL,
-    modele_version text NOT NULL,
+    affaire_rst_id bigint NOT NULL,
     sujet_kind text NOT NULL,
     contrat_version smallint NOT NULL,
+    profil_id text NOT NULL,
+    profil_version text NOT NULL,
     validation_cle text NOT NULL,
     etat text NOT NULL DEFAULT 'figee',
     figee_at timestamptz NOT NULL DEFAULT now(),
@@ -195,13 +301,25 @@ CREATE TABLE implantation.restitution_composition (
     UNIQUE (validation_cle),
     FOREIGN KEY (composition_id) REFERENCES implantation.composition (id) ON DELETE RESTRICT,
     FOREIGN KEY (feuille_id) REFERENCES core.feuilles_terrain (id) ON DELETE RESTRICT,
+    FOREIGN KEY (affaire_rst_id) REFERENCES core.affaires_rst (id) ON DELETE RESTRICT,
     CONSTRAINT restitution_composition_figee CHECK (etat = 'figee' AND sujet_kind = 'feuille')
 );
+
+CREATE CONSTRAINT TRIGGER restitution_ressources
+    AFTER INSERT ON implantation.restitution_composition
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION implantation.restitution_ressources_presentes();
+
+CREATE TRIGGER restitution_composition_immuable
+    BEFORE UPDATE OR DELETE ON implantation.restitution_composition
+    FOR EACH ROW EXECUTE FUNCTION implantation.refuser_mutation_figee();
 
 CREATE TABLE implantation.restitution_vue (
     id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     restitution_composition_id bigint NOT NULL,
     vue_source_id bigint NOT NULL,
+    feuille_id bigint NOT NULL,
+    affaire_rst_id bigint NOT NULL,
     ordre integer NOT NULL,
     nom text NOT NULL,
     referentiel_id bigint NOT NULL,
@@ -228,28 +346,86 @@ CREATE TABLE implantation.restitution_vue (
     moteur_version text NOT NULL,
     catalogue_version text NOT NULL,
     UNIQUE (restitution_composition_id, ordre),
+    UNIQUE (id, revision_id),
     FOREIGN KEY (restitution_composition_id)
         REFERENCES implantation.restitution_composition (id) ON DELETE RESTRICT,
+    FOREIGN KEY (representation_id, referentiel_id, affaire_rst_id)
+        REFERENCES implantation.representation (id, referentiel_id, affaire_rst_id) ON DELETE RESTRICT,
     FOREIGN KEY (revision_id, representation_id)
-        REFERENCES implantation.revision (id, representation_id) ON DELETE RESTRICT
+        REFERENCES implantation.revision (id, representation_id) ON DELETE RESTRICT,
+    CONSTRAINT restitution_vue_mesures CHECK (
+        page_largeur_mm > 0 AND page_hauteur_mm > 0
+        AND zone_largeur_mm > 0 AND zone_hauteur_mm > 0
+        AND cadre_largeur_mm > 0 AND cadre_hauteur_mm > 0
+        AND cadre_largeur_mm <= zone_largeur_mm AND cadre_hauteur_mm <= zone_hauteur_mm
+        AND legende_espacement_mm >= 0 AND legende_hauteur_mm >= 0
+        AND facteur_projection > 0 AND facteur_projection <= 1e6
+        AND unite_facteur = 'mm_par_unite_referentiel'
+        AND rotation_presentation_deg BETWEEN -180 AND 180
+        AND orientation IN ('portrait', 'paysage')
+        AND legende_mode IN ('reservee', 'calculee')
+        AND centre_x <> 'NaN'::float8 AND centre_y <> 'NaN'::float8
+        AND abs(centre_x) <= 1e12 AND abs(centre_y) <= 1e12
+    )
 );
+
+CREATE TRIGGER restitution_vue_immuable
+    BEFORE UPDATE OR DELETE ON implantation.restitution_vue
+    FOR EACH ROW EXECUTE FUNCTION implantation.refuser_mutation_figee();
 
 CREATE TABLE implantation.restitution_vue_point (
     vue_id bigint NOT NULL,
     point_id bigint,
     identification text NOT NULL,
+    identification_metier text NOT NULL DEFAULT '',
     x double precision NOT NULL,
     y double precision NOT NULL,
     symbole text NOT NULL,
     couleur text NOT NULL,
+    couleur_contour text,
+    couleur_remplissage text,
+    couleur_texte text,
+    remplissage boolean,
     etat text NOT NULL,
-    taille_rapport_mm numeric NOT NULL,
-    epaisseur_rapport_mm numeric NOT NULL,
-    taille_texte_rapport_pt numeric NOT NULL,
-    decalage_libelle_rapport_mm numeric NOT NULL,
+    taille numeric NOT NULL,
+    epaisseur numeric NOT NULL,
+    rotation numeric NOT NULL,
+    libelle_visible boolean NOT NULL,
+    taille_texte numeric NOT NULL,
+    position_libelle text NOT NULL,
+    decalage_libelle numeric NOT NULL,
+    rotation_texte numeric NOT NULL,
+    taille_rapport numeric,
+    epaisseur_rapport numeric,
+    taille_texte_rapport numeric,
+    decalage_libelle_rapport numeric,
     PRIMARY KEY (vue_id, identification),
-    FOREIGN KEY (vue_id) REFERENCES implantation.restitution_vue (id) ON DELETE RESTRICT
+    FOREIGN KEY (vue_id) REFERENCES implantation.restitution_vue (id) ON DELETE RESTRICT,
+    CONSTRAINT restitution_point_graphique CHECK (
+        couleur ~ '^#[0-9A-Fa-f]{6}$'
+        AND (couleur_contour IS NULL OR couleur_contour ~ '^#[0-9A-Fa-f]{6}$')
+        AND (couleur_remplissage IS NULL OR couleur_remplissage ~ '^#[0-9A-Fa-f]{6}$')
+        AND (couleur_texte IS NULL OR couleur_texte ~ '^#[0-9A-Fa-f]{6}$')
+        AND etat IN ('previsionnel', 'realise')
+        AND taille BETWEEN 8 AND 48
+        AND epaisseur BETWEEN 1 AND 4
+        AND rotation BETWEEN -180 AND 180
+        AND taille_texte BETWEEN 8 AND 24
+        AND position_libelle IN ('nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest')
+        AND decalage_libelle BETWEEN 0 AND 24
+        AND rotation_texte BETWEEN -180 AND 180
+        AND (taille_rapport IS NULL OR (taille_rapport > 0 AND taille_rapport <= 40))
+        AND (epaisseur_rapport IS NULL OR (epaisseur_rapport > 0 AND epaisseur_rapport <= 2))
+        AND (taille_texte_rapport IS NULL OR (taille_texte_rapport >= 4 AND taille_texte_rapport <= 24))
+        AND (decalage_libelle_rapport IS NULL OR (decalage_libelle_rapport >= 0 AND decalage_libelle_rapport <= 20))
+        AND x <> 'NaN'::float8 AND y <> 'NaN'::float8
+        AND abs(x) <= 1e12 AND abs(y) <= 1e12
+    )
 );
+
+CREATE TRIGGER restitution_vue_point_immuable
+    BEFORE UPDATE OR DELETE ON implantation.restitution_vue_point
+    FOR EACH ROW EXECUTE FUNCTION implantation.refuser_mutation_figee();
 
 CREATE TABLE implantation.restitution_vue_annotation (
     vue_id bigint NOT NULL,
@@ -265,8 +441,11 @@ CREATE TABLE implantation.restitution_vue_legende (
     ordre integer NOT NULL,
     symbole text NOT NULL,
     couleur text NOT NULL,
+    couleur_contour text,
+    couleur_remplissage text,
+    remplissage boolean,
     etat text NOT NULL,
-    epaisseur_mm numeric NOT NULL,
+    epaisseur numeric NOT NULL,
     signification text NOT NULL,
     PRIMARY KEY (vue_id, ordre),
     FOREIGN KEY (vue_id) REFERENCES implantation.restitution_vue (id) ON DELETE RESTRICT
@@ -274,24 +453,30 @@ CREATE TABLE implantation.restitution_vue_legende (
 
 CREATE TABLE implantation.restitution_vue_ressource (
     vue_id bigint NOT NULL,
+    revision_id bigint NOT NULL,
     calque_client_key text NOT NULL,
     empreinte_sha256 text NOT NULL,
+    empreinte_portee text NOT NULL,
     source_path text NOT NULL DEFAULT '',
     largeur_native integer NOT NULL,
     hauteur_native integer NOT NULL,
     PRIMARY KEY (vue_id, calque_client_key),
-    FOREIGN KEY (vue_id) REFERENCES implantation.restitution_vue (id) ON DELETE RESTRICT,
+    FOREIGN KEY (vue_id, revision_id) REFERENCES implantation.restitution_vue (id, revision_id) ON DELETE RESTRICT,
+    FOREIGN KEY (revision_id, calque_client_key)
+        REFERENCES implantation.calque (revision_id, client_key) ON DELETE RESTRICT,
     CONSTRAINT restitution_ressource_empreinte CHECK (empreinte_sha256 ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT restitution_ressource_portee CHECK (empreinte_portee IN ('publication', 'fichier_disponible')),
     CONSTRAINT restitution_ressource_dimensions CHECK (largeur_native > 0 AND hauteur_native > 0)
 );
 
-CREATE INDEX restitution_vue_ressource_empreinte
-    ON implantation.restitution_vue_ressource (empreinte_sha256);
+CREATE TRIGGER restitution_vue_ressource_immuable
+    BEFORE UPDATE OR DELETE ON implantation.restitution_vue_ressource
+    FOR EACH ROW EXECUTE FUNCTION implantation.refuser_mutation_figee();
 ```
 
-L'enregistrement d'un brouillon compare `write_version` comme un assemblage et répond par un conflit si elle diffère.
-Les tables `restitution_*` refusent toute mise à jour ou suppression par un déclencheur d'immuabilité, à poser dans la même migration.
-La clé `validation_cle` empêche un second figement de la même révision documentaire.
-Un même `point_id` nul peut laisser plusieurs copies dans une vue figée : la clé primaire est l'identification copiée, pas le point vivant.
+L'enregistrement d'un brouillon compare `write_version`. Un conflit de version n'écrit rien.
+`validation_cle` empêche un second figement de la même révision documentaire.
+La clé primaire d'un point copié est son identification, pas le point vivant.
+Les implantations de travail peuvent changer ou disparaître du contexte courant. Les lignes `restitution_*` déjà écrites ne changent pas.
 
-PMT08 doit encore fournir, pour chaque orientation réelle, l'identifiant du profil, sa version, les millimètres de page et de zone utile, les réservations, l'espacement, la hauteur de ligne, l'interligne, la gouttière et, s'ils l'imposent, la hauteur de légende réservée.
+PMT08 doit encore fournir, pour chaque orientation du profil commun, les millimètres de page et de zone utile, les réservations, l'espacement, la hauteur de ligne, l'interligne, la gouttière et, s'ils l'imposent, la hauteur de légende réservée.
