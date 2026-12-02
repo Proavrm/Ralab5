@@ -5,6 +5,9 @@ import {
   catalogueSuggestions,
   contradictionMessage,
   depositPath,
+  documentaryAction,
+  documentaryState,
+  familyMatch,
   pendingRevision,
   readDepositContext,
 } from './catalogueDeposit.js'
@@ -76,6 +79,42 @@ test('une information déjà extraite n’est pas remplacée par le catalogue', 
   const issues = catalogueContradictions(contenu, context, families)
   assert.equal(issues.some((item) => item.champ === 'Code de production'), true)
   assert.match(contradictionMessage(issues, context.code), /143 PA 30/)
+})
+
+test('060 P déjà déposé ne se présente pas comme un nouveau dépôt', () => {
+  const reference = {
+    code: '060 P',
+    famille: 'enrobés',
+    documents: [{ revision_id: 9, nom_original: '060P BB 0-6 PERRIN 50-70.pdf', usage: 'ftp', statut: 'recue' }],
+  }
+  assert.equal(documentaryState(reference), 'depose')
+  assert.equal(documentaryAction(reference), 'Préparer ou reprendre l’extraction')
+  assert.equal(documentaryAction(reference, reference.documents[0]), 'Préparer ou reprendre l’extraction')
+  const path = depositPath({ catalogue: '4', reference: '15', action: 'deposer', code: '060 P' })
+  assert.equal(readDepositContext(new URLSearchParams(path.slice(5))).action, 'deposer')
+  assert.equal(readDepositContext(new URLSearchParams(path.slice(5))).revisionId, '')
+})
+
+test('les états distinguent la vérification, la publication et la révision', () => {
+  const verification = { documents: [{ usage: 'ftp', statut: 'interpretee' }] }
+  const published = { produit_id: 3, identifiant: 'FTP001.01', documents: [{ usage: 'ftp', statut: 'traitee' }] }
+  const revision = { produit_id: 3, identifiant: 'FTP001.01', documents: [{ usage: 'ftp', statut: 'traitee' }, { usage: 'ftp', statut: 'recue', revision_id: 4 }] }
+  const several = { documents: [{ usage: 'ftp', statut: 'recue' }, { usage: 'ftp', statut: 'interpretee' }] }
+  assert.equal(documentaryState(verification), 'verification')
+  assert.equal(documentaryAction(verification), 'Reprendre la vérification')
+  assert.equal(documentaryState(published), 'publiee')
+  assert.equal(documentaryAction(published), 'Consulter la FTP')
+  assert.equal(documentaryState(revision), 'revision')
+  assert.equal(documentaryAction(revision), 'Reprendre la révision')
+  assert.equal(documentaryState(several), 'plusieurs')
+  assert.equal(documentaryAction(several), 'Choisir le document')
+  assert.equal(documentaryState({ documents: [] }), 'sans')
+})
+
+test('la famille catalogue enrobés présélectionne le prompt bitumineux', () => {
+  const families = [{ code: 'bitumineux', libelle: 'Matériaux bitumineux' }]
+  assert.equal(familyMatch(families, 'enrobés'), 'bitumineux')
+  assert.equal(familyMatch(families, 'granulats'), '')
 })
 
 test('un document sans code ne contredit pas le catalogue', () => {

@@ -10,7 +10,7 @@ import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
 import CatalogueImportPanel from '@/components/ftp/CatalogueImportPanel'
 import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
 import { useFtpAccess } from '@/lib/ftp/access'
-import { pendingRevision, readDepositContext } from '@/lib/ftp/catalogueDeposit'
+import { readDepositContext } from '@/lib/ftp/catalogueDeposit'
 import { matchesOrganisation, organisationLabel } from '@/lib/ftp/organisationLabel'
 import { ftpDocumentApi } from '@/services/api'
 
@@ -74,6 +74,7 @@ export default function FtpReferentielPage() {
   const [productStatus, setProductStatus] = useState('')
   const [directoryQuery, setDirectoryQuery] = useState('')
   const [depositOpen, setDepositOpen] = useState(false)
+  const [entryMissed, setEntryMissed] = useState(false)
   const [revisionTarget, setRevisionTarget] = useState('')
   const [dossier, setDossier] = useState(null)
   const [documents, setDocuments] = useState([])
@@ -198,16 +199,24 @@ export default function FtpReferentielPage() {
   }), [docFamily, docOrigin, docQuery, docStatus, documents])
 
   useEffect(() => {
-    if (!documentsReady || !depositContext || resumeStarted.current) return
-    resumeStarted.current = true
-    const pending = pendingRevision(documents, depositContext.referenceId)
-    if (pending) {
-      setDossier(pending)
-      setDepositOpen(false)
+    if (!depositContext || resumeStarted.current) return
+    if (depositContext.action !== 'reprendre') {
+      resumeStarted.current = true
+      setRevisionTarget('')
+      setDepositOpen(true)
       return
     }
-    setRevisionTarget('')
-    setDepositOpen(true)
+    if (!documentsReady) return
+    resumeStarted.current = true
+    const chosen = documents.find((item) => String(item.revision?.id) === depositContext.revisionId)
+    if (chosen) {
+      setDossier(chosen)
+      setDepositOpen(false)
+      setEntryMissed(false)
+      return
+    }
+    setEntryMissed(true)
+    setDepositOpen(false)
   }, [depositContext, documents, documentsReady])
 
   function leaveDossier() {
@@ -314,7 +323,7 @@ export default function FtpReferentielPage() {
       </FicheTopbar>
       <FicheMain>
         {loadError ? <p className="text-sm text-red-700">{loadError}</p> : null}
-        {manualOpen && !dossier ? (
+        {manualOpen && !dossier && !depositContext ? (
           <form className="flex flex-wrap items-center gap-2" onSubmit={async (event) => {
             event.preventDefault()
             const created = await ftpDocumentApi.createManualSheet(manualName)
@@ -325,6 +334,18 @@ export default function FtpReferentielPage() {
             <Input aria-label="Désignation de la fiche manuelle" value={manualName} placeholder="Désignation" onChange={(event) => setManualName(event.target.value)} />
             <Button size="sm" type="submit" disabled={!access.canCreate}>Ouvrir la fiche</Button>
           </form>
+        ) : null}
+        {depositContext && !dossier ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm">
+              {depositContext.action === 'deposer'
+                ? `Dépôt d'une FTP pour ${depositContext.code || 'la référence'}.`
+                : entryMissed
+                  ? 'Ce document n’est plus disponible pour cette référence.'
+                  : 'Ouverture du document.'}
+            </p>
+            {depositContext.retour ? <Button size="sm" type="button" onClick={leaveDossier}>Retour à la référence</Button> : null}
+          </div>
         ) : null}
         {dossier ? (
           verifying
@@ -356,7 +377,7 @@ export default function FtpReferentielPage() {
                 }}
               />
             )
-        ) : (
+        ) : depositContext ? null : (
           <>
             <p className="text-xs text-text-muted">Les produits, les organisations, les documents et le catalogue viennent de PostgreSQL. {catalogueNote}</p>
             <div className="flex flex-wrap gap-2">

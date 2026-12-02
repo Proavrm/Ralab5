@@ -32,6 +32,7 @@ export function referenceColumns(references = []) {
   }
   if (distinctValues(references, 'site_nom').size > 1) columns.push({ key: 'site_nom', label: 'Site' })
   if (distinctValues(references, 'famille').size > 1) columns.push({ key: 'famille', label: 'Famille' })
+  columns.push({ key: 'etat', label: 'État documentaire' })
   columns.push({ key: 'identifiant', label: 'N° FTP' })
   return columns
 }

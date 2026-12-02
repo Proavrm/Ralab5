@@ -54,6 +54,8 @@ export function readDepositContext(searchParams) {
     code: text(searchParams.get('code')),
     famille: text(searchParams.get('famille')),
     categorie: text(searchParams.get('categorie')),
+    action: text(searchParams.get('action')) || 'deposer',
+    revisionId: text(searchParams.get('revision')),
     retour: text(searchParams.get('retour')) || `/ftp/catalogues/${catalogueId}?reference=${referenceId}`,
   }
 }
@@ -67,11 +69,82 @@ export function pendingRevision(documents, referenceId) {
   }) || null
 }
 
+const FAMILY_ALIASES = [
+  ['bitumineux', ['enrobe', 'bitume', 'bitumineux']],
+  ['granulats', ['granulat']],
+  ['betons', ['beton', 'mortier']],
+  ['liants_hydrauliques', ['liant hydraulique', 'ciment']],
+  ['geosynthetiques', ['geosynthet']],
+  ['sols', ['sol']],
+  ['metaux', ['metal', 'acier']],
+  ['adjuvants', ['adjuvant', 'additif']],
+  ['materiaux_traites', ['traite']],
+  ['materiaux_alternatifs', ['alternatif']],
+  ['produits_routiers', ['routier']],
+]
+
 export function familyMatch(families, label) {
   const needle = fold(label)
   if (!needle) return ''
-  const found = (families || []).find((item) => fold(item.code) === needle || fold(item.libelle) === needle)
-  return found?.code || ''
+  const known = families || []
+  const exact = known.find((item) => fold(item.code) === needle || fold(item.libelle) === needle)
+  if (exact) return exact.code
+  const alias = FAMILY_ALIASES.find(([, words]) => words.some((word) => needle.includes(fold(word))))
+  if (!alias) return ''
+  return known.some((item) => item.code === alias[0]) ? alias[0] : ''
+}
+
+const OPEN_STATUSES = new Set(['recue', 'interpretee'])
+
+export function openFtpDocuments(reference) {
+  return (reference?.documents || []).filter((item) => item?.usage !== 'justificatif' && OPEN_STATUSES.has(item?.statut))
+}
+
+export function referencePublished(reference) {
+  return Boolean(reference?.version_id || reference?.produit_id || text(reference?.identifiant))
+}
+
+export function documentaryState(reference) {
+  const open = openFtpDocuments(reference)
+  const published = referencePublished(reference)
+  if (open.length > 1) return 'plusieurs'
+  if (open.length === 1) return published ? 'revision' : (open[0].statut === 'interpretee' ? 'verification' : 'depose')
+  return published ? 'publiee' : 'sans'
+}
+
+export const DOCUMENTARY_LABELS = {
+  sans: 'Sans document',
+  depose: 'Document déposé',
+  verification: 'Vérification en cours',
+  publiee: 'FTP publiée',
+  revision: 'Révision en cours',
+  plusieurs: 'Plusieurs documents',
+}
+
+export const DOCUMENT_STATUS_LABELS = {
+  recue: 'Document déposé',
+  interpretee: 'Vérification en cours',
+  traitee: 'Traitement terminé',
+  ecartee: 'Écarté',
+}
+
+export function documentaryAction(reference, document = null) {
+  if (document) {
+    if (document.statut === 'interpretee') {
+      return referencePublished(reference) ? 'Reprendre la révision' : 'Reprendre la vérification'
+    }
+    if (document.statut === 'recue') {
+      return referencePublished(reference) ? 'Reprendre la révision' : 'Préparer ou reprendre l’extraction'
+    }
+    return ''
+  }
+  const state = documentaryState(reference)
+  if (state === 'plusieurs') return 'Choisir le document'
+  if (state === 'depose') return 'Préparer ou reprendre l’extraction'
+  if (state === 'verification') return 'Reprendre la vérification'
+  if (state === 'revision') return 'Reprendre la révision'
+  if (state === 'publiee') return 'Consulter la FTP'
+  return 'Déposer une FTP'
 }
 
 function categoryMatch(families, familyCode, label) {

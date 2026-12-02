@@ -54,7 +54,8 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
   }, [catalogueContext?.famille, dossier?.document?.famille_code, families, famille])
 
   useEffect(() => {
-    if (!identity || !access.canView) return undefined
+    const waitingForCatalogueFamily = Boolean(catalogueContext?.famille) && !dossier?.document?.famille_code && families.length === 0
+    if (!identity || !access.canView || waitingForCatalogueFamily) return undefined
     let cancelled = false
     setBusy(true)
     setError('')
@@ -76,7 +77,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
         if (!cancelled) setBusy(false)
       })
     return () => { cancelled = true }
-  }, [identity?.revisionId, access.canView, famille])
+  }, [identity?.revisionId, access.canView, famille, families.length, catalogueContext?.famille, dossier?.document?.famille_code])
 
   useEffect(() => {
     if (!identity) return undefined

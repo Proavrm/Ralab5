@@ -3,7 +3,14 @@ import { useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import Table from '@/components/ui/Table'
-import { depositPath } from '@/lib/ftp/catalogueDeposit'
+import {
+  depositPath,
+  DOCUMENT_STATUS_LABELS,
+  DOCUMENTARY_LABELS,
+  documentaryAction,
+  documentaryState,
+  openFtpDocuments,
+} from '@/lib/ftp/catalogueDeposit'
 import { referenceColumns } from '@/lib/ftp/catalogueColumns'
 import { ftpDocumentApi } from '@/services/api'
 
@@ -56,12 +63,14 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
   const visible = useMemo(() => references.filter((reference) => {
     if (gamme && String(reference.groupe || '') !== gamme) return false
     if (category && String(reference.categorie || '') !== category) return false
-    const linked = Boolean(reference.version_id || reference.produit_id)
-    if (ftpPresence === 'avec' && !linked) return false
-    if (ftpPresence === 'sans' && linked) return false
+    const state = documentaryState(reference)
+    const published = Boolean(reference.version_id || reference.produit_id || reference.identifiant)
+    if (ftpPresence === 'sans' && state !== 'sans') return false
+    if (ftpPresence === 'cours' && (state === 'sans' || state === 'publiee')) return false
+    if (ftpPresence === 'publiee' && !published) return false
     const needle = query.trim().toLowerCase()
     if (!needle) return true
-    return [reference.code, reference.appellation_francaise, reference.appellation_europeenne, reference.designation_commerciale, reference.groupe, reference.categorie, reference.site_nom, reference.identifiant]
+    return [reference.code, reference.appellation_francaise, reference.appellation_europeenne, reference.designation_commerciale, reference.groupe, reference.categorie, reference.site_nom, reference.identifiant, DOCUMENTARY_LABELS[state], ...(reference.documents || []).map((item) => item.nom_original)]
       .join(' ')
       .toLowerCase()
       .includes(needle)
@@ -69,6 +78,7 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
   const columns = referenceColumns(visible).map((column) => {
     if (column.key === 'code') return { ...column, render: (value) => <span className="whitespace-nowrap">{value}</span> }
     if (column.key === 'identifiant') return { ...column, render: (value) => value || '—' }
+    if (column.key === 'etat') return { ...column, render: (_value, row) => DOCUMENTARY_LABELS[documentaryState(row)] || 'Sans document' }
     return column
   })
 
@@ -86,14 +96,14 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
     setSelectedId((current) => (current === row.id ? null : row.id))
   }
 
-  function openDeposit(reference) {
+  function treatmentPath(reference, action, revisionId) {
     const back = new URLSearchParams()
     const origine = searchParams.get('origine')
     const originSite = searchParams.get('site')
     if (origine) back.set('origine', origine)
     if (originSite) back.set('site', originSite)
     back.set('reference', String(reference.id))
-    navigate(depositPath({
+    return depositPath({
       catalogue: item.id,
       catalogueTitre: item.titre,
       site: reference.site_id || '',
@@ -104,8 +114,19 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
       code: reference.code,
       famille: reference.famille || '',
       categorie: reference.categorie || '',
+      action,
+      revision: revisionId || '',
       retour: `/ftp/catalogues/${item.id}?${back}`,
-    }))
+    })
+  }
+
+  async function openOriginal(document) {
+    try {
+      const blob = await ftpDocumentApi.original(document.revision_id)
+      window.open(URL.createObjectURL(blob), '_blank', 'noopener')
+    } catch (reason) {
+      report(reason?.message || 'Le PDF original n’a pas pu être ouvert.')
+    }
   }
 
   return (
@@ -121,9 +142,10 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
           {categories.map((value) => <option key={value} value={value}>{value}</option>)}
         </Select>
         <Select aria-label="Filtrer par FTP" value={ftpPresence} onChange={(event) => setFtpPresence(event.target.value)}>
-          <option value="">FTP</option>
-          <option value="avec">Avec FTP</option>
-          <option value="sans">Sans FTP</option>
+          <option value="">État documentaire</option>
+          <option value="sans">Sans document</option>
+          <option value="cours">En cours de traitement</option>
+          <option value="publiee">Avec FTP publiée</option>
         </Select>
       </div>
       <div className="overflow-hidden rounded border border-border bg-surface">
@@ -146,7 +168,9 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
               commit={commit}
               report={report}
               navigate={navigate}
-              onDeposit={() => openDeposit(references.find((entry) => entry.id === row.id) || row)}
+              onDeposit={() => navigate(treatmentPath(references.find((entry) => entry.id === row.id) || row, 'deposer'))}
+              onResume={(document) => navigate(treatmentPath(references.find((entry) => entry.id === row.id) || row, 'reprendre', document.revision_id))}
+              onOpenPdf={openOriginal}
             />
           )}
         />
@@ -174,9 +198,12 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
 
 function ReferenceDetail({
   reference, draft, setDraft, siteLabel, products, productId, setProductId,
-  catalogueId, commit, navigate, onDeposit,
+  catalogueId, commit, navigate, onDeposit, onResume, onOpenPdf,
 }) {
   const linked = Boolean(reference.version_id || reference.produit_id)
+  const state = documentaryState(reference)
+  const documents = reference.documents || []
+  const single = openFtpDocuments(reference).length === 1 ? openFtpDocuments(reference)[0] : null
   return (
     <div className="flex flex-col gap-3" onClick={(event) => event.stopPropagation()}>
       {draft ? (
@@ -223,14 +250,28 @@ function ReferenceDetail({
             <Button size="sm" type="submit" disabled={!productId}>Associer la FTP existante</Button>
           </form>
         )}
-        {linked ? null : <Button size="sm" type="button" onClick={onDeposit}>Déposer une nouvelle FTP</Button>}
-        {reference.produit_id ? <Button size="sm" type="button" onClick={() => navigate(`/ftp/produits/${reference.produit_id}`)}>Consulter la FTP associée</Button> : null}
+        {state === 'plusieurs' || single ? null : state === 'publiee' ? null : <Button size="sm" type="button" onClick={onDeposit}>Déposer une FTP</Button>}
+        {single ? <Button size="sm" type="button" onClick={() => onResume(single)}>{documentaryAction(reference, single)}</Button> : null}
+        {reference.produit_id ? <Button size="sm" type="button" onClick={() => navigate(`/ftp/produits/${reference.produit_id}`)}>Consulter la FTP</Button> : null}
+        {state === 'sans' ? null : <Button size="sm" type="button" onClick={onDeposit}>Déposer un autre document</Button>}
         {linked ? (
           <Button size="sm" type="button" onClick={() => {
             if (!window.confirm(`Retirer l'association de ${reference.code} ? Le code de production n'est pas modifié.`)) return
             commit(() => ftpDocumentApi.detachReferenceFtp(catalogueId, reference.id))
           }}>Retirer une association</Button>
         ) : null}
+      </div>
+      <div className="flex flex-col gap-2">
+        <p className="text-xs text-text-muted">Documents FTP</p>
+        {documents.length === 0 ? <p className="text-sm">Aucun document déposé pour cette référence.</p> : documents.map((document) => (
+          <div key={document.revision_id} className="flex flex-wrap items-center gap-2">
+            <span className="text-sm">{document.nom_original || document.titre} · {DOCUMENT_STATUS_LABELS[document.statut] || document.statut}</span>
+            <Button size="sm" type="button" onClick={() => onOpenPdf(document)}>Consulter le PDF</Button>
+            {state === 'plusieurs' && documentaryAction(reference, document) ? (
+              <Button size="sm" type="button" onClick={() => onResume(document)}>{documentaryAction(reference, document)}</Button>
+            ) : null}
+          </div>
+        ))}
       </div>
     </div>
   )

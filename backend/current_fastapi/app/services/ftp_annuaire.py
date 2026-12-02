@@ -729,10 +729,54 @@ def catalogue_sheet(connection, catalogue_id: int) -> dict:
         "raison_sociale": row[9] or "",
         "sites": sites,
         "editions": editions,
-        "references": _references(connection, int(catalogue_id)),
+        "references": _attach_reference_documents(connection, _references(connection, int(catalogue_id))),
         "documents": _linked_documents(connection, "catalogue_id", int(catalogue_id)),
         "historique": _history(connection, "catalogue_id", int(catalogue_id)),
     }
+
+
+def _attach_reference_documents(connection, references: list[dict]) -> list[dict]:
+    """Relie chaque référence aux FTP déjà déposées, avec leur statut de traitement existant."""
+    for item in references:
+        item["documents"] = []
+    if not references:
+        return references
+    from app.services.ftp_verification import treatment_statut
+
+    ids = tuple(int(item["id"]) for item in references)
+    placeholders = ", ".join(["%s"] * len(ids))
+    grouped: dict[int, list[dict]] = {item_id: [] for item_id in ids}
+    for reference_id, revision_id, name, title, usage, extraction in _rows(
+        connection,
+        f"""
+        SELECT lien.reference_id, lien.revision_id, r.nom_original, d.titre, d.usage,
+               COALESCE((
+                   SELECT e.statut
+                   FROM referentiel.extraction e
+                   WHERE e.revision_id = lien.revision_id
+                   ORDER BY e.id DESC
+                   LIMIT 1
+               ), '')
+        FROM referentiel.document_lien lien
+        JOIN referentiel.revision_documentaire r ON r.id = lien.revision_id
+        JOIN referentiel.document d ON d.id = r.document_id
+        WHERE lien.reference_id IN ({placeholders})
+        ORDER BY lien.reference_id, lien.id
+        """,
+        ids,
+    ):
+        if usage != "ftp":
+            continue
+        grouped[int(reference_id)].append({
+            "revision_id": int(revision_id),
+            "nom_original": name or "",
+            "titre": title or "",
+            "usage": usage,
+            "statut": treatment_statut(connection, int(revision_id), extraction or "recue"),
+        })
+    for item in references:
+        item["documents"] = grouped.get(int(item["id"]), [])
+    return references
 
 
 def _linked_documents(connection, column: str, entity_id: int) -> list[dict]:

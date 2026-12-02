@@ -200,3 +200,40 @@ def test_le_sigle_reste_distinct_et_le_fournisseur_de_site_ne_cree_pas_de_ftp(da
         assert connection.execute(
             "SELECT count(*) FROM referentiel.produit_site WHERE site_id = %s", (chene["id"],),
         ).fetchone()[0] == 0
+
+
+def test_une_reference_montre_son_document_depose_sans_changer_le_code(database_url):
+    from app.services.ftp_annuaire import catalogue_sheet
+
+    with psycopg.connect(_native(database_url)) as connection:
+        catalogue = create_catalogue(connection, {"titre": "Catalogue état", "statut": "documentaire"}, "marco@nge.fr")
+        created = add_reference(connection, catalogue["id"], {"code": "060 P", "famille": "enrobés", "categorie": "BB"}, "marco@nge.fr")
+        document_id = connection.execute(
+            "INSERT INTO referentiel.document (titre, origine, confidentialite, usage) VALUES ('060 P', 'externe', 'interne', 'ftp') RETURNING id"
+        ).fetchone()[0]
+        revision_id = connection.execute(
+            """
+            INSERT INTO referentiel.revision_documentaire
+                (document_id, numero, empreinte_sha256, stockage_chemin, nom_original)
+            VALUES (%s, 1, %s, 'originals/060p.pdf', '060P.pdf') RETURNING id
+            """,
+            (document_id, "cd" * 32),
+        ).fetchone()[0]
+        connection.commit()
+        link_document(connection, {
+            "revision_id": revision_id,
+            "catalogue_id": catalogue["id"],
+            "reference_id": created["id"],
+            "nature": "technique",
+        }, "marco@nge.fr")
+        sheet = catalogue_sheet(connection, catalogue["id"])
+        reference = next(item for item in sheet["references"] if item["id"] == created["id"])
+    assert reference["code"] == "060 P"
+    assert reference["famille"] == "enrobés"
+    assert reference["documents"] == [{
+        "revision_id": revision_id,
+        "nom_original": "060P.pdf",
+        "titre": "060 P",
+        "usage": "ftp",
+        "statut": "recue",
+    }]
