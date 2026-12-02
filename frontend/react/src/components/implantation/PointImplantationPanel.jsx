@@ -33,6 +33,7 @@ export default function PointImplantationPanel({
   error = '',
   notice = '',
   saving = false,
+  spatialLocked = false,
   showRevision = true,
   showList = true,
 }) {
@@ -100,8 +101,8 @@ export default function PointImplantationPanel({
           </Section>
           <Section title="Position" open={open.position} onToggle={() => toggle('position')}>
             <div className="grid grid-cols-2 gap-2">
-              <CoordinateField label="X" point={selected} axis="x" onChange={onChange} />
-              <CoordinateField label="Y" point={selected} axis="y" onChange={onChange} />
+              <CoordinateField label="X" point={selected} axis="x" onChange={onChange} disabled={spatialLocked} />
+              <CoordinateField label="Y" point={selected} axis="y" onChange={onChange} disabled={spatialLocked} />
             </div>
           </Section>
           <Section title="Symbole" open={open.symbole} onToggle={() => toggle('symbole')}>
@@ -128,7 +129,7 @@ export default function PointImplantationPanel({
             />
           </Section>
           <Section title="Associations métier" open={open.associations} onToggle={() => toggle('associations')}>
-            {onPrepare ? <button type="button" className="rounded border border-border px-2 py-1" onClick={onPrepare}>Préparer la restitution du rapport</button> : null}
+            {onPrepare ? <button type="button" className="rounded border border-border px-2 py-1 disabled:opacity-50" disabled={spatialLocked || saving} onClick={onPrepare}>Préparer la restitution du rapport</button> : null}
             {sondages.length ? (
               <label className="flex flex-col gap-1">
                 Sondage existant
@@ -166,13 +167,14 @@ function Section({ title, open, onToggle, children }) {
   )
 }
 
-function CoordinateField({ label, point, axis, onChange }) {
+function CoordinateField({ label, point, axis, onChange, disabled = false }) {
   return (
     <label className="flex flex-col gap-1">
       {label}
       <input
         key={`${axis}-${point.id}-${point[axis]}`}
-        className="rounded border border-border px-2 py-1"
+        className="rounded border border-border px-2 py-1 disabled:opacity-50"
+        disabled={disabled}
         defaultValue={formatCoordinate(point[axis])}
         onBlur={(event) => {
           const value = coordinateEditValue(event.target.value, point[axis])

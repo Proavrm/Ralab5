@@ -10,8 +10,15 @@ import ImplantationWorkspace from '@/components/implantation/ImplantationWorkspa
 import ImplantationFilters from '@/components/implantation/ImplantationFilters'
 import PointConsultation from '@/components/implantation/PointConsultation'
 import PointImplantationPanel from '@/components/implantation/PointImplantationPanel'
-import { assemblyBounds, groupById, noteContentSize, transformPoint, worldMatrix } from '@/lib/implantation/assemblyModel'
-import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
+import { assemblyBounds, groupById, transformPoint, worldMatrix } from '@/lib/implantation/assemblyModel'
+import {
+  createResponseGate,
+  describeGraphicSnapshot,
+  navigationFrameKey,
+  rememberNativeSize,
+  snapshotAssembly,
+  spatialActionAllowed,
+} from '@/lib/implantation/graphicSnapshot'
 import { formatWorkingDistance, measureFigure } from '@/lib/implantation/measureDisplay'
 import { publishedViewportLayers, shownImplantations } from '@/lib/implantation/publishedView'
 import { formatCoordinate } from '@/lib/implantation/graphicStyle'
@@ -110,7 +117,6 @@ export default function ImplantationsPage() {
   pendingBusinessRef.current = pendingBusiness
   const [viewState, setViewState] = useState({ zoomPercent: 100, scale: 1 })
   const [measure, setMeasure] = useState([])
-  const [publishedAssembly, setPublishedAssembly] = useState(null)
   const [points, setPoints] = useState([])
   const [selectedPointId, setSelectedPointId] = useState(null)
   const [hiddenIds, setHiddenIds] = useState(() => new Set())
@@ -121,6 +127,18 @@ export default function ImplantationsPage() {
   const [publicationDialog, setPublicationDialog] = useState(null)
   const [publicationError, setPublicationError] = useState('')
   const pointsRef = useRef(points)
+  const catalogRef = useRef({})
+  const measuredRef = useRef({})
+  const confirmedRef = useRef(new Set())
+  const gateRef = useRef(createResponseGate())
+  const tokenRef = useRef(null)
+  const graphicAssemblyRef = useRef(null)
+  const graphicStatusRef = useRef(null)
+  const spatialReadyRef = useRef(false)
+  const [catalogVersion, setCatalogVersion] = useState(0)
+  const [resourceError, setResourceError] = useState('')
+  const [resourceAttempt, setResourceAttempt] = useState(0)
+  const [snapshotKeySeen, setSnapshotKeySeen] = useState('')
   const graphicSave = useRef(null)
   const dragOrigin = useRef(null)
   const historyRef = useRef({ past: [], future: [] })
@@ -200,19 +218,71 @@ export default function ImplantationsPage() {
     queryFn: () => listPoints(choice.representationId, choice.revisionId),
     enabled: viewMode === 'revision' && Boolean(choice.representationId && choice.revisionId),
   })
-  useEffect(() => {
-    if (revisionQuery.data) setPublishedAssembly(assemblyFromDocument(revisionQuery.data))
-  }, [revisionQuery.data])
-  useEffect(() => {
-    if (Array.isArray(pointsQuery.data)) setPoints(pointsQuery.data)
-  }, [pointsQuery.data])
-  useEffect(() => {
+  const snapshotKey = `${viewMode}:${openedRevisionId || ''}`
+  if (snapshotKey !== snapshotKeySeen) {
+    setSnapshotKeySeen(snapshotKey)
+    setPoints([])
+    setSelectedPointId(null)
+    setHiddenIds(new Set())
+    setMeasure([])
+    setResourceError('')
+    setResourceAttempt(0)
+    confirmedRef.current = new Set()
     historyRef.current = { past: [], future: [] }
     setHistoryVersion((value) => value + 1)
-    setHiddenIds(new Set())
-    setSelectedPointId(null)
-    setMeasure([])
-  }, [choice.representationId])
+  }
+  if (tokenRef.current?.key !== snapshotKey) {
+    tokenRef.current = {
+      key: snapshotKey,
+      token: gateRef.current.issue({
+        mode: viewMode,
+        revisionId: openedRevisionId,
+        representationId: viewMode === 'revision' ? choice.representationId : plan?.representation_id,
+      }),
+    }
+  }
+  const acceptedDocument = gateRef.current.accept(tokenRef.current?.token, revisionQuery.data?.revision_id)
+    ? revisionQuery.data
+    : null
+  const graphicAssembly = useMemo(() => {
+    if (!acceptedDocument) return null
+    const assembly = snapshotAssembly(acceptedDocument, catalogRef.current, viewMode)
+    let changed = false
+    const layers = assembly.layers.map((layer) => {
+      if (layer.contentWidth > 0 && layer.contentHeight > 0) return layer
+      const size = measuredRef.current[`${assembly.snapshotRevisionId}|${layer.id}`]
+      if (!size) return layer
+      changed = true
+      return { ...layer, contentWidth: size.width, contentHeight: size.height }
+    })
+    return changed ? { ...assembly, layers } : assembly
+  }, [acceptedDocument, catalogVersion, viewMode])
+  const resourcesPending = Boolean(graphicAssembly) && (graphicAssembly.layers || []).some((layer) => {
+    if (layer.visible === false || layer.sourceUnavailable) return false
+    return !confirmedRef.current.has(`${graphicAssembly.snapshotRevisionId}|${layer.resourceIdentity || layer.id}`)
+  })
+  const graphicStatus = describeGraphicSnapshot({
+    mode: viewMode,
+    requestedRevisionId: openedRevisionId,
+    document: acceptedDocument,
+    assembly: graphicAssembly,
+    queryError: revisionQuery.isError && !revisionQuery.data,
+    resourceError: Boolean(resourceError),
+    resourcesPending,
+  })
+  const graphicReady = graphicStatus.availability === 'ready'
+  const spatialReady = viewMode === 'revision' && spatialActionAllowed(graphicStatus)
+  const frameKey = graphicReady ? navigationFrameKey(viewMode, openedRevisionId, graphicAssembly) : ''
+  graphicAssemblyRef.current = graphicAssembly
+  graphicStatusRef.current = graphicStatus
+  spatialReadyRef.current = spatialReady
+  useEffect(() => {
+    if (viewMode !== 'revision' || !Array.isArray(pointsQuery.data)) return
+    const key = pointsQuery.queryKey
+    if (Number(key[1]) !== Number(choice.representationId) || Number(key[2]) !== Number(choice.revisionId)) return
+    if (!gateRef.current.accept(tokenRef.current?.token, key[2])) return
+    setPoints(pointsQuery.data)
+  }, [pointsQuery.data, pointsQuery.queryKey, viewMode, choice.representationId, choice.revisionId])
 
   const filteredRevision = useMemo(() => filterImplantations(points, filters), [points, filters])
   const shown = useMemo(() => shownImplantations(filteredRevision, hiddenIds), [filteredRevision, hiddenIds])
@@ -248,9 +318,16 @@ export default function ImplantationsPage() {
       .map((point) => String(point.objet_cle)),
   ), [points, feuilleId])
   const selectedPoint = (viewMode === 'general' ? affairePoints : points).find((point) => point.id === selectedPointId) || null
-  const factor = publishedAssembly?.calibration?.factor > 0 ? publishedAssembly.calibration.factor : null
-  const ready = viewMode === 'general' ? Boolean(plan?.revision_id) : Boolean(choice.revisionId)
-  const editing = viewMode === 'revision' && ready
+  const factor = graphicAssembly?.calibration?.factor > 0 ? graphicAssembly.calibration.factor : null
+  const viewReady = graphicReady
+  const editing = spatialReady
+  const coverLabel = graphicStatus.availability === 'loading'
+    ? 'Chargement de la publication…'
+    : graphicStatus.availability === 'error'
+      ? (resourceError || 'La publication n’a pas pu être chargée.')
+      : graphicStatus.availability === 'incomplete'
+        ? 'Le fond graphique de cette publication n’est pas disponible.'
+        : ''
   const canUndo = historyVersion >= 0 && historyRef.current.past.length > 0
   const canRedo = historyRef.current.future.length > 0
 
@@ -381,19 +458,66 @@ export default function ImplantationsPage() {
     })
   }
 
-  function onMeasure(layerId, event, local) {
-    if (tool !== 'mesure' || event.button !== 0 || !local || !publishedAssembly) return
-    const layer = publishedAssembly.layers.find((item) => item.id === layerId)
+  function rememberLayerSize(id, width, height) {
+    const assembly = graphicAssemblyRef.current
+    const status = graphicStatusRef.current
+    if (!assembly || !status || Number(status.requestedRevisionId) !== Number(assembly.snapshotRevisionId)) return
+    if (assembly.snapshotMode !== status.mode) return
+    const layer = assembly.layers.find((item) => item.id === id)
     if (!layer) return
-    const point = transformPoint(worldMatrix(layer, groupById(publishedAssembly, layer.groupId)), local.x, local.y)
+    let changed = false
+    if (layer.resourceIdentity) {
+      const next = rememberNativeSize(catalogRef.current, layer.resourceIdentity, width, height)
+      if (next !== catalogRef.current) {
+        catalogRef.current = next
+        changed = true
+      }
+    } else {
+      const measuredKey = `${assembly.snapshotRevisionId}|${id}`
+      const current = measuredRef.current[measuredKey]
+      if (!current || current.width !== width || current.height !== height) {
+        measuredRef.current = { ...measuredRef.current, [measuredKey]: { width, height } }
+        changed = true
+      }
+    }
+    const mark = `${assembly.snapshotRevisionId}|${layer.resourceIdentity || id}`
+    if (!confirmedRef.current.has(mark)) {
+      confirmedRef.current.add(mark)
+      changed = true
+    }
+    if (changed) setCatalogVersion((value) => value + 1)
+  }
+
+  function refuseUnsynced() {
+    setPointError('La publication affichée n’est pas synchronisée. L’opération n’est pas exécutée.')
+    return false
+  }
+
+  function retryGraphic() {
+    setResourceError('')
+    setResourceAttempt((value) => value + 1)
+    void revisionQuery.refetch()
+  }
+
+  function onMeasure(layerId, event, local) {
+    const assembly = graphicAssemblyRef.current
+    if (tool !== 'mesure' || event.button !== 0 || !local || !assembly || graphicStatusRef.current?.availability !== 'ready') return
+    const layer = assembly.layers.find((item) => item.id === layerId)
+    if (!layer) return
+    const point = transformPoint(worldMatrix(layer, groupById(assembly, layer.groupId)), local.x, local.y)
     setMeasure((current) => [...current, point].slice(-3))
   }
 
   async function placePoint(world) {
+    if (!spatialReadyRef.current || !spatialActionAllowed(graphicStatusRef.current)) {
+      refuseUnsynced()
+      return
+    }
     if (!choice.representationId || !choice.revisionId || viewMode !== 'revision') {
       setPointError('Aucune révision publiée : l’implantation n’est pas créée.')
       return
     }
+    const started = tokenRef.current?.token?.id
     if (saving) return
     setSaving(true)
     const business = pendingBusinessRef.current
@@ -416,6 +540,7 @@ export default function ImplantationsPage() {
         couleur: '#003170',
         etat: 'previsionnel',
       })
+      if (tokenRef.current?.token?.id !== started) return
       setPoints((current) => [...current, created])
       selectPoint(created.id)
       refreshCatalogue()
@@ -456,6 +581,15 @@ export default function ImplantationsPage() {
   }
 
   async function movePoint(id, coords, commitMove) {
+    if (!spatialReadyRef.current || !spatialActionAllowed(graphicStatusRef.current)) {
+      if (commitMove) {
+        if (dragOrigin.current?.id === id) replacePoint(dragOrigin.current)
+        dragOrigin.current = null
+        refuseUnsynced()
+      }
+      return
+    }
+    const started = tokenRef.current?.token?.id
     if (!commitMove) {
       if (!dragOrigin.current || dragOrigin.current.id !== id) {
         const current = pointsRef.current.find((point) => point.id === id)
@@ -471,6 +605,7 @@ export default function ImplantationsPage() {
     setSaving(true)
     try {
       const saved = await updatePoint(id, { ...before, x: coords.x, y: coords.y })
+      if (tokenRef.current?.token?.id !== started) return
       replacePoint(saved)
       setPointError('')
       const previous = { ...before }
@@ -491,6 +626,10 @@ export default function ImplantationsPage() {
   }
 
   function changePoint(point, patch) {
+    if ((Object.prototype.hasOwnProperty.call(patch, 'x') || Object.prototype.hasOwnProperty.call(patch, 'y')) && !spatialActionAllowed(graphicStatusRef.current)) {
+      refuseUnsynced()
+      return
+    }
     const pending = graphicSave.current?.id === point.id ? graphicSave.current : null
     const next = { ...(pending ? pending.next : point), ...patch }
     const previous = pending ? pending.previous : { ...point }
@@ -504,6 +643,10 @@ export default function ImplantationsPage() {
   }
 
   async function persistPointChange(previous, next) {
+    if ((previous.x !== next.x || previous.y !== next.y) && !spatialActionAllowed(graphicStatusRef.current)) {
+      refuseUnsynced()
+      return
+    }
     setSaving(true)
     try {
       const saved = await updatePoint(previous.id, next)
@@ -616,6 +759,10 @@ export default function ImplantationsPage() {
   }
 
   async function prepareRestitution() {
+    if (!spatialActionAllowed(graphicStatusRef.current)) {
+      refuseUnsynced()
+      return
+    }
     if (!feuilleId || !choice.revisionId) return
     setSaving(true)
     try {
@@ -796,17 +943,17 @@ export default function ImplantationsPage() {
       )}
       toolbar={(
         <>
-          <BarButton pressed={tool === 'select'} disabled={!ready} title="Sélectionner une implantation" onClick={() => setTool('select')}>Sélection</BarButton>
+          <BarButton pressed={tool === 'select'} disabled={!viewReady} title="Sélectionner une implantation" onClick={() => setTool('select')}>Sélection</BarButton>
           <BarButton pressed={tool === 'move'} disabled={!editing} title="Déplacer l’implantation sélectionnée" onClick={() => setTool('move')}>Déplacement</BarButton>
-          <BarButton pressed={tool === 'pan'} disabled={!ready} title="Déplacer la vue, sans modifier le plan" onClick={() => setTool('pan')}>Vue</BarButton>
+          <BarButton pressed={tool === 'pan'} disabled={!viewReady} title="Déplacer la vue, sans modifier le plan" onClick={() => setTool('pan')}>Vue</BarButton>
           <span className="mx-1 h-4 w-px bg-border" />
-          <BarButton disabled={!ready} title="Zoom avant" onClick={() => viewportRef.current?.zoomIn()}>Zoom +</BarButton>
-          <BarButton disabled={!ready} title="Zoom arrière" onClick={() => viewportRef.current?.zoomOut()}>Zoom −</BarButton>
-          <BarButton disabled={!ready} title="Ajuster le plan publié à la fenêtre" onClick={() => viewportRef.current?.fit()}>Ajuster</BarButton>
-          <BarButton pressed={viewState.overview} disabled={!ready} title="Vue d’ensemble" onClick={() => viewportRef.current?.toggleOverview()}>Vue d’ensemble</BarButton>
-          <BarButton disabled={!ready} title="Plein écran" onClick={() => viewportRef.current?.toggleFullscreen()}>Plein écran</BarButton>
+          <BarButton disabled={!viewReady} title="Zoom avant" onClick={() => viewportRef.current?.zoomIn()}>Zoom +</BarButton>
+          <BarButton disabled={!viewReady} title="Zoom arrière" onClick={() => viewportRef.current?.zoomOut()}>Zoom −</BarButton>
+          <BarButton disabled={!viewReady} title="Ajuster le plan publié à la fenêtre" onClick={() => viewportRef.current?.fit()}>Ajuster</BarButton>
+          <BarButton pressed={viewState.overview} disabled={!viewReady} title="Vue d’ensemble" onClick={() => viewportRef.current?.toggleOverview()}>Vue d’ensemble</BarButton>
+          <BarButton disabled={!viewReady} title="Plein écran" onClick={() => viewportRef.current?.toggleFullscreen()}>Plein écran</BarButton>
           <span className="mx-1 h-4 w-px bg-border" />
-          <BarButton pressed={tool === 'mesure'} disabled={!ready} title="Mesurer une distance ou un angle, sans modifier le fond" onClick={() => setTool('mesure')}>Mesurer</BarButton>
+          <BarButton pressed={tool === 'mesure'} disabled={!viewReady} title="Mesurer une distance ou un angle, sans modifier le fond" onClick={() => setTool('mesure')}>Mesurer</BarButton>
           <BarButton pressed={tool === 'point' && !pendingBusiness} disabled={!editing} title="Ajouter une implantation libre sur la révision publiée" onClick={() => { setPendingBusiness(null); setTool('point') }}>Ajouter une implantation</BarButton>
           <BarButton disabled={measure.length === 0} title="Effacer les mesures temporaires" onClick={() => setMeasure([])}>Effacer</BarButton>
           <BarButton disabled={!editing || !canUndo || saving} title="Annuler la dernière implantation" onClick={() => { void runHistory('undo') }}>Annuler</BarButton>
@@ -889,24 +1036,27 @@ export default function ImplantationsPage() {
       center={(
         <GraphicViewport
           ref={viewportRef}
-          key={`${viewMode}-${openedRevisionId || 'sans-publication'}`}
-          layers={ready ? publishedViewportLayers(publishedAssembly) : []}
-          contentBounds={assemblyBounds(publishedAssembly || { layers: [] })}
-          autoFit
+          key={`${snapshotKey}-${resourceAttempt}`}
+          layers={graphicAssembly ? publishedViewportLayers(graphicAssembly) : []}
+          contentBounds={viewReady ? assemblyBounds(graphicAssembly) : null}
+          autoFit={Boolean(frameKey)}
           tool={editing ? tool : 'select'}
           showNames={false}
           fullscreenTarget={workspaceRef}
           onState={setViewState}
-          onLayerPointerDown={tool === 'mesure' ? onMeasure : undefined}
-          onLayerContentSize={(id, width, height) => setPublishedAssembly((current) => (current ? noteContentSize(current, id, width, height) : current))}
-          implantations={viewportPoints}
+          onLayerPointerDown={viewReady && tool === 'mesure' ? onMeasure : undefined}
+          onLayerContentSize={rememberLayerSize}
+          onResourceError={setResourceError}
+          coverLabel={coverLabel}
+          onRetry={graphicStatus.availability === 'error' ? retryGraphic : null}
+          implantations={viewReady ? viewportPoints : []}
           selectedImplantationId={selectedPointId || ''}
           onSelectImplantation={selectPoint}
           onPlaceImplantation={editing && tool === 'point' ? placePoint : undefined}
           onMoveImplantation={editing ? movePoint : undefined}
           measures={measure}
           metricFactor={factor}
-          instruction={tool === 'point' ? (pendingBusiness ? `Cliquez sur le plan pour implanter ${pendingBusiness.identification}.` : 'Cliquez sur le plan publié pour ajouter une implantation.') : ''}
+          instruction={viewReady && tool === 'point' ? (pendingBusiness ? `Cliquez sur le plan pour implanter ${pendingBusiness.identification}.` : 'Cliquez sur le plan publié pour ajouter une implantation.') : ''}
           notice={pointError || (pointNotice.includes('exclues') ? pointNotice : '')}
           label={viewMode === 'general' && !plan ? 'Désignez une révision publiée comme plan général.' : (selected ? 'Aucune représentation publiée pour cette affaire.' : 'Sélectionnez une affaire.')}
         />
@@ -920,7 +1070,16 @@ export default function ImplantationsPage() {
               rows={pmtQuery.data?.sondages || []}
               implantedKeys={implantedKeys}
               pendingKey={pendingBusiness?.cle || ''}
-              onChoose={(row) => { setPendingBusiness(row); setTool('point'); setPointError('') }}
+              onChoose={(row) => {
+                if (!spatialReadyRef.current) {
+                  refuseUnsynced()
+                  return
+                }
+                setPendingBusiness(row)
+                setTool('point')
+                setPointError('')
+              }}
+              spatialLocked={!spatialReady}
             />
           ) : null}
           {viewMode === 'general' && selectedPoint ? (
@@ -938,6 +1097,7 @@ export default function ImplantationsPage() {
               associationLabel={associationLabel}
               onAssociate={feuilleId ? linkSondage : null}
               onPrepare={feuilleId ? prepareRestitution : null}
+              spatialLocked={!spatialReady}
               error={pointError}
               notice={pointNotice}
               saving={saving}
@@ -955,7 +1115,7 @@ export default function ImplantationsPage() {
           <span className="min-w-0 truncate">{selectedPoint ? `X ${formatCoordinate(selectedPoint.x)} · Y ${formatCoordinate(selectedPoint.y)}` : (measureText || 'Coordonnées —')}</span>
           <span className="min-w-0 truncate">{factor ? `Calibration ${reading(factor)} m/px` : 'Calibration absente'}</span>
           <span>Zoom {viewState.zoomPercent ?? 100} %</span>
-          <span>{saving ? 'Enregistrement…' : pointError ? 'Non enregistré' : 'Enregistré'}</span>
+          <span>{saving ? 'Enregistrement…' : pointError ? 'Non enregistré' : graphicStatus.availability === 'loading' ? 'Chargement…' : graphicStatus.availability === 'error' || graphicStatus.availability === 'incomplete' ? 'Fond indisponible' : 'Enregistré'}</span>
         </>
       )}
     />
@@ -1040,7 +1200,7 @@ function UnattachedSection({ points, publications, saving, onSelect, onAttach })
   )
 }
 
-function BusinessPointList({ label, rows, implantedKeys, pendingKey, onChoose }) {
+function BusinessPointList({ label, rows, implantedKeys, pendingKey, onChoose, spatialLocked = false }) {
   const remaining = rows.filter((row) => !implantedKeys.has(String(row.cle))).length
   return (
     <section className="border-b border-border px-3 py-2">
@@ -1062,7 +1222,7 @@ function BusinessPointList({ label, rows, implantedKeys, pendingKey, onChoose })
                 <button
                   type="button"
                   className="shrink-0 rounded border border-border px-2 py-1 text-[12px] disabled:opacity-50"
-                  disabled={implanted}
+                  disabled={implanted || spatialLocked}
                   onClick={() => onChoose(row)}
                 >
                   {pending ? 'Cliquez sur le plan' : 'Implanter'}

@@ -48,6 +48,9 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   onPlaceImplantation,
   onMoveImplantation,
   presentation = false,
+  coverLabel = '',
+  onRetry = null,
+  onResourceError = null,
 }, ref) {
   const containerRef = useRef(null)
   const viewRef = useRef({ scale: 1, x: 0, y: 0 })
@@ -64,13 +67,21 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   const [overview, setOverview] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const onStateRef = useRef(onState)
+  const onResourceErrorRef = useRef(onResourceError)
   onStateRef.current = onState
+  onResourceErrorRef.current = onResourceError
   boundsRef.current = contentBounds
   assemblyActiveRef.current = assemblyMode && layers.length > 0
 
   const applyView = useCallback((next) => {
     viewRef.current = next
     setView(next)
+  }, [])
+
+  const reportResourceError = useCallback((message) => {
+    const text = typeof message === 'string' ? message : ''
+    setError(text)
+    if (text) onResourceErrorRef.current?.(text)
   }, [])
 
   const rememberNatural = useCallback((width, height) => {
@@ -133,10 +144,19 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   }, [applyView, fitBounds])
 
   useEffect(() => {
-    if (!autoFit || autoFitDone.current || !boundsRef.current) return undefined
-    autoFitDone.current = true
-    fitBounds(boundsRef.current)
-    return undefined
+    if (!autoFit || autoFitDone.current) return undefined
+    const container = containerRef.current
+    if (!container) return undefined
+    function attempt() {
+      if (autoFitDone.current || !boundsRef.current) return
+      if (container.clientWidth <= 0 || container.clientHeight <= 0) return
+      autoFitDone.current = true
+      fitBounds(boundsRef.current)
+    }
+    attempt()
+    const observer = new ResizeObserver(attempt)
+    observer.observe(container)
+    return () => observer.disconnect()
   }, [autoFit, contentBounds, fitBounds])
 
   useEffect(() => {
@@ -374,12 +394,24 @@ const GraphicViewport = forwardRef(function GraphicViewport({
       onMouseDown={(event) => { if (event.button === 1) event.preventDefault() }}
       onAuxClick={(event) => event.preventDefault()}
     >
-      {!showSingle && !showAssembly ? (
+      {!showSingle && !showAssembly && !coverLabel ? (
         <p className="absolute inset-0 grid place-items-center px-6 text-center text-sm text-text-muted">
           {label || 'Aucun document à afficher.'}
         </p>
       ) : null}
-      {error ? <p className="absolute left-3 top-3 z-10 rounded bg-white px-2 py-1 text-sm text-red-700">{error}</p> : null}
+      {coverLabel ? (
+        <div className="absolute inset-0 z-30 grid place-items-center bg-[#e7edf5] px-6 text-center">
+          <div>
+            <p className="text-sm text-text-muted">{coverLabel}</p>
+            {onRetry ? (
+              <button type="button" className="mt-3 rounded border border-border bg-white px-3 py-1 text-[13px] text-[#003170]" onClick={onRetry}>
+                Réessayer
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      {error && !coverLabel ? <p className="absolute left-3 top-3 z-10 rounded bg-white px-2 py-1 text-sm text-red-700">{error}</p> : null}
       {notice ? <p className="absolute left-3 top-3 z-20 max-w-[36rem] rounded bg-white px-3 py-2 text-[13px] font-semibold text-red-800 shadow">{notice}</p> : null}
       {instruction ? <p className={`absolute left-1/2 z-20 -translate-x-1/2 rounded bg-[#003170] px-3 py-1.5 text-[13px] font-semibold text-white shadow ${notice ? 'top-16' : 'top-3'}`}>{instruction}</p> : null}
       {showSingle || showAssembly ? (
@@ -398,7 +430,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
               draggable={false}
               className="block max-w-none select-none"
               onLoad={(event) => rememberNatural(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)}
-              onError={() => setError('L’image n’a pas pu être affichée.')}
+              onError={() => reportResourceError('L’image n’a pas pu être affichée.')}
             />
           ) : null}
           {showSingle && kind === 'pdf' && src ? (
@@ -406,7 +438,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
               url={src}
               pageNumber={pageNumber}
               onPageCount={onPageCount}
-              onError={setError}
+              onError={reportResourceError}
               onRendered={({ width, height }) => rememberNatural(width, height)}
             />
           ) : null}
@@ -478,7 +510,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
                   <PdfPageView
                     url={layer.src}
                     pageNumber={layer.pageNumber || 1}
-                    onError={setError}
+                    onError={reportResourceError}
                     onRendered={({ width, height }) => onLayerContentSize?.(layer.id, width, height)}
                   />
                 ) : (
@@ -487,7 +519,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
                     viewScale={view.scale}
                     geometryScale={layer.geometryScale || 1}
                     onNaturalSize={(width, height) => onLayerContentSize?.(layer.id, width, height)}
-                    onError={() => setError('L’image n’a pas pu être affichée.')}
+                    onError={() => reportResourceError('L’image n’a pas pu être affichée.')}
                   />
                 )}
               </div>
