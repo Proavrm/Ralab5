@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import Table from '@/components/ui/Table'
-import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
+import { depositPath } from '@/lib/ftp/catalogueDeposit'
 import { referenceColumns } from '@/lib/ftp/catalogueColumns'
 import { ftpDocumentApi } from '@/services/api'
 
@@ -36,16 +37,17 @@ function detailValue(reference, key) {
 }
 
 export default function CatalogueReferences({ item, commit, report, navigate }) {
+  const [searchParams] = useSearchParams()
   const references = item.references || []
+  const asked = Number(searchParams.get('reference'))
   const [query, setQuery] = useState('')
   const [gamme, setGamme] = useState('')
   const [category, setCategory] = useState('')
   const [ftpPresence, setFtpPresence] = useState('')
-  const [selectedId, setSelectedId] = useState(null)
+  const [selectedId, setSelectedId] = useState(Number.isInteger(asked) && asked > 0 ? asked : null)
   const [draft, setDraft] = useState(null)
   const [productId, setProductId] = useState('')
   const [products, setProducts] = useState([])
-  const [depositOpen, setDepositOpen] = useState(false)
   const [code, setCode] = useState('')
   const [appellation, setAppellation] = useState('')
   const [siteId, setSiteId] = useState(item.sites?.[0]?.id || '')
@@ -80,22 +82,30 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
 
   function toggleRow(row) {
     setDraft(null)
-    setDepositOpen(false)
     setProductId('')
     setSelectedId((current) => (current === row.id ? null : row.id))
   }
 
-  async function linkDeposit(response, reference) {
-    const revisionId = response?.revision?.id
-    if (!revisionId || !reference) return
-    await ftpDocumentApi.linkDocument({
-      revision_id: revisionId,
-      nature: 'technique',
-      catalogue_id: item.id,
-      reference_id: reference.id,
-      ...(reference.site_id || item.sites?.[0]?.id ? { site_id: reference.site_id || item.sites?.[0]?.id } : {}),
-    })
-    setDepositOpen(false)
+  function openDeposit(reference) {
+    const back = new URLSearchParams()
+    const origine = searchParams.get('origine')
+    const originSite = searchParams.get('site')
+    if (origine) back.set('origine', origine)
+    if (originSite) back.set('site', originSite)
+    back.set('reference', String(reference.id))
+    navigate(depositPath({
+      catalogue: item.id,
+      catalogueTitre: item.titre,
+      site: reference.site_id || '',
+      siteNom: siteName(reference),
+      organisation: item.organisation_id || '',
+      organisationNom: item.organisation || '',
+      reference: reference.id,
+      code: reference.code,
+      famille: reference.famille || '',
+      categorie: reference.categorie || '',
+      retour: `/ftp/catalogues/${item.id}?${back}`,
+    }))
   }
 
   return (
@@ -132,14 +142,11 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
               products={products}
               productId={productId}
               setProductId={setProductId}
-              depositOpen={depositOpen && selectedId === row.id}
-              setDepositOpen={setDepositOpen}
-              catalogueTitle={item.titre}
               catalogueId={item.id}
               commit={commit}
               report={report}
               navigate={navigate}
-              onLinkDeposit={(response) => linkDeposit(response, row)}
+              onDeposit={() => openDeposit(references.find((entry) => entry.id === row.id) || row)}
             />
           )}
         />
@@ -167,7 +174,7 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
 
 function ReferenceDetail({
   reference, draft, setDraft, siteLabel, products, productId, setProductId,
-  depositOpen, setDepositOpen, catalogueTitle, catalogueId, commit, report, navigate, onLinkDeposit,
+  catalogueId, commit, navigate, onDeposit,
 }) {
   const linked = Boolean(reference.version_id || reference.produit_id)
   return (
@@ -216,7 +223,7 @@ function ReferenceDetail({
             <Button size="sm" type="submit" disabled={!productId}>Associer la FTP existante</Button>
           </form>
         )}
-        {linked ? null : <Button size="sm" type="button" onClick={() => setDepositOpen((open) => !open)}>Déposer une nouvelle FTP</Button>}
+        {linked ? null : <Button size="sm" type="button" onClick={onDeposit}>Déposer une nouvelle FTP</Button>}
         {reference.produit_id ? <Button size="sm" type="button" onClick={() => navigate(`/ftp/produits/${reference.produit_id}`)}>Consulter la FTP associée</Button> : null}
         {linked ? (
           <Button size="sm" type="button" onClick={() => {
@@ -225,18 +232,6 @@ function ReferenceDetail({
           }}>Retirer une association</Button>
         ) : null}
       </div>
-      {depositOpen ? (
-        <div>
-          <p className="mb-2 text-sm">Catalogue {catalogueTitle}. {siteLabel ? `Site ${siteLabel}. ` : ''}Code de production {reference.code}. Aucune FTP n’est créée par ce dépôt.</p>
-          <FtpDepotPanel onDeposited={async (response) => {
-            try {
-              await onLinkDeposit(response)
-            } catch (reason) {
-              report(reason?.message || 'Le document est conservé, mais le lien avec la référence n’a pas été enregistré.')
-            }
-          }} />
-        </div>
-      ) : null}
     </div>
   )
 }

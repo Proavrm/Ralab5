@@ -56,7 +56,7 @@ export default function FtpDepotPanel({ documentId = '', onDeposited }) {
   return (
     <form className="flex flex-col gap-3 rounded border border-border bg-surface p-3" onSubmit={submit}>
       <h2 className="text-sm font-medium">Dépôt documentaire</h2>
-      <p className="text-xs text-text-muted">PDF enregistré dans PostgreSQL. Les produits affichés à côté restent des illustrations et ne sont pas écrits en base.</p>
+      <p className="text-xs text-text-muted">Le PDF original est conservé. Ce dépôt ne publie pas de fiche et n’attribue pas de numéro de FTP.</p>
       <input
         type="file"
         accept="application/pdf,.pdf"

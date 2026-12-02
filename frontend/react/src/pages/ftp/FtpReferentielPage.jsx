@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
@@ -10,6 +10,7 @@ import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
 import CatalogueImportPanel from '@/components/ftp/CatalogueImportPanel'
 import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
 import { useFtpAccess } from '@/lib/ftp/access'
+import { pendingRevision, readDepositContext } from '@/lib/ftp/catalogueDeposit'
 import { matchesOrganisation, organisationLabel } from '@/lib/ftp/organisationLabel'
 import { ftpDocumentApi } from '@/services/api'
 
@@ -103,6 +104,9 @@ export default function FtpReferentielPage() {
   const [newParameter, setNewParameter] = useState({ libelle: '', unite: '', famille: '' })
   const [manualOpen, setManualOpen] = useState(false)
   const [manualName, setManualName] = useState('')
+  const [documentsReady, setDocumentsReady] = useState(false)
+  const depositContext = useMemo(() => readDepositContext(searchParams), [searchParams])
+  const resumeStarted = useRef(false)
 
   useEffect(() => {
     let cancelled = false
@@ -125,9 +129,13 @@ export default function FtpReferentielPage() {
       setOrganisations(organisationList.organisations || [])
       setSites(organisationList.sites || [])
       setDirectory(directoryList || { organisations: [], sites: [], laboratoires: [], catalogues: [] })
+      setDocumentsReady(true)
       setLoadError('')
     }).catch((reason) => {
-      if (!cancelled) setLoadError(reason?.message || 'Les données PostgreSQL n’ont pas pu être chargées.')
+      if (!cancelled) {
+        setDocumentsReady(true)
+        setLoadError(reason?.message || 'Les données PostgreSQL n’ont pas pu être chargées.')
+      }
     })
     return () => { cancelled = true }
   }, [dossier, refreshKey])
@@ -189,6 +197,76 @@ export default function FtpReferentielPage() {
     return `${item.revision?.nom_original || ''} ${item.document?.titre || ''}`.toLowerCase().includes(needle)
   }), [docFamily, docOrigin, docQuery, docStatus, documents])
 
+  useEffect(() => {
+    if (!documentsReady || !depositContext || resumeStarted.current) return
+    resumeStarted.current = true
+    const pending = pendingRevision(documents, depositContext.referenceId)
+    if (pending) {
+      setDossier(pending)
+      setDepositOpen(false)
+      return
+    }
+    setRevisionTarget('')
+    setDepositOpen(true)
+  }, [depositContext, documents, documentsReady])
+
+  function leaveDossier() {
+    if (depositContext?.retour) {
+      navigate(depositContext.retour)
+      return
+    }
+    setDossier(null)
+  }
+
+  async function rememberCatalogue(item) {
+    if (!depositContext) return item
+    try {
+      await ftpDocumentApi.linkDocument({
+        revision_id: item.revision.id,
+        nature: 'technique',
+        catalogue_id: Number(depositContext.catalogueId),
+        reference_id: Number(depositContext.referenceId),
+        ...(depositContext.siteId ? { site_id: Number(depositContext.siteId) } : {}),
+        ...(depositContext.organisationId ? { organisation_id: Number(depositContext.organisationId) } : {}),
+      })
+      return {
+        ...item,
+        liens: [
+          ...(item.liens || []),
+          {
+            catalogue_id: Number(depositContext.catalogueId),
+            reference_id: Number(depositContext.referenceId),
+            site_id: depositContext.siteId ? Number(depositContext.siteId) : null,
+            organisation_id: depositContext.organisationId ? Number(depositContext.organisationId) : null,
+            nature: 'technique',
+          },
+        ],
+      }
+    } catch (reason) {
+      setLoadError(reason?.message || 'Le document est conservé, mais le lien avec la référence n’a pas été enregistré.')
+      return item
+    }
+  }
+
+  async function finishCatalogue({ produitId, attach }) {
+    if (!depositContext) return
+    if (!attach) return
+    try {
+      await ftpDocumentApi.attachReferenceFtp(
+        Number(depositContext.catalogueId),
+        Number(depositContext.referenceId),
+        produitId,
+      )
+    } catch (reason) {
+      const message = reason?.message || ''
+      if (!message.includes('déjà une FTP')) {
+        setLoadError(message || 'La fiche est publiée, mais le rattachement a été refusé.')
+        return
+      }
+    }
+    navigate(depositContext.retour)
+  }
+
   function openTreatment(item) {
     setDossier(item)
     setDepositOpen(false)
@@ -230,8 +308,7 @@ export default function FtpReferentielPage() {
 
   return (
     <FichePageShell>
-      <FicheTopbar eyebrow="Référentiels techniques" title="Fiches techniques produits" backLabel="Retour" onBack={dossier ? () => setDossier(null) : null}>
-        <Button size="sm" onClick={() => navigate('/ftp/contexte-neutre')}>Essayer le sélecteur</Button>
+      <FicheTopbar eyebrow="Référentiels techniques" title="Fiches techniques produits" backLabel="Retour" onBack={dossier ? leaveDossier : null}>
         <Button size="sm" disabled={!access.canCreate} onClick={() => { setRevisionTarget(''); setDepositOpen(true) }}>Déposer un document</Button>
         <Button size="sm" disabled={!access.canCreate} onClick={() => setManualOpen((value) => !value)}>Créer une fiche manuelle</Button>
       </FicheTopbar>
@@ -258,11 +335,27 @@ export default function FtpReferentielPage() {
                 parameters={parameters}
                 organisations={organisations}
                 sites={sites}
+                catalogueContext={depositContext}
                 onOpenProduct={(productId) => navigate(`/ftp/produits/${productId}`)}
-                onReturn={() => { setDossier(null); setView('produits'); setRefreshKey((value) => value + 1) }}
+                onReturn={() => {
+                  if (depositContext?.retour) navigate(depositContext.retour)
+                  else { setDossier(null); setView('produits'); setRefreshKey((value) => value + 1) }
+                }}
+                onPublished={finishCatalogue}
               />
             )
-            : <FtpAnalysePanel dossier={dossier} families={families} />
+            : (
+              <FtpAnalysePanel
+                dossier={dossier}
+                families={families}
+                catalogueContext={depositContext}
+                onExtracted={(saved) => {
+                  if (saved?.statut === 'interpretee') {
+                    setDossier((current) => (current ? { ...current, statut: 'interpretee', statut_extraction: 'interpretee' } : current))
+                  }
+                }}
+              />
+            )
         ) : (
           <>
             <p className="text-xs text-text-muted">Les produits, les organisations, les documents et le catalogue viennent de PostgreSQL. {catalogueNote}</p>
@@ -529,9 +622,9 @@ export default function FtpReferentielPage() {
       <Modal open={depositOpen} onClose={() => setDepositOpen(false)} title="Déposer un document">
         <FtpDepotPanel
           documentId={revisionTarget}
-          onDeposited={(item) => {
+          onDeposited={async (item) => {
             setDepositOpen(false)
-            setDossier(item)
+            setDossier(await rememberCatalogue(item))
           }}
         />
       </Modal>

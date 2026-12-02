@@ -299,6 +299,15 @@ def _snapshot(connection, revision_id: int) -> dict:
             family_code, family_label = None, None
     else:
         family_code, family_label = None, None
+    link_rows = connection.execute(
+        """
+        SELECT organisation_id, site_id, catalogue_id, reference_id, nature
+        FROM referentiel.document_lien
+        WHERE revision_id = %s
+        ORDER BY id
+        """,
+        (int(row[6]),),
+    ).fetchall()
     return {
         "document": {
             "id": int(row[0]),
@@ -338,6 +347,16 @@ def _snapshot(connection, revision_id: int) -> dict:
         "historique": [
             {"type": item[0], "auteur": item[1], "survenu_le": item[2].isoformat(), "detail": item[3]}
             for item in events
+        ],
+        "liens": [
+            {
+                "organisation_id": None if item[0] is None else int(item[0]),
+                "site_id": None if item[1] is None else int(item[1]),
+                "catalogue_id": None if item[2] is None else int(item[2]),
+                "reference_id": None if item[3] is None else int(item[3]),
+                "nature": item[4],
+            }
+            for item in link_rows
         ],
         "stockage_chemin": row[16],
     }

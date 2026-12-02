@@ -387,6 +387,7 @@ def test_saved_extraction_is_listed_without_a_new_deposit(database_url, root):
     assert current["revision"]["nom_original"] == "fiche.pdf"
     assert current["document"]["origine"]
     assert current["statut"] == "interpretee"
+    assert current["liens"] == []
     assert "famille_code" in current["document"]
 
 

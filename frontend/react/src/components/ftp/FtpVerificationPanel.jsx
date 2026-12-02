@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { SectionCard } from '@/components/layout/FicheLayout'
@@ -35,6 +35,7 @@ import {
   verificationStatus,
   visibleRow,
 } from '@/lib/ftp/verificationSheet'
+import { catalogueContradictions, catalogueSuggestions, contradictionMessage } from '@/lib/ftp/catalogueDeposit'
 import { ftpDocumentApi } from '@/services/api'
 import FtpComplementPanel from '@/components/ftp/FtpComplementPanel'
 
@@ -93,7 +94,7 @@ const SECTIONS = [
   ['fatigue', 'Résistance à la fatigue'],
 ]
 
-export default function FtpVerificationPanel({ dossier, families = [], parameters = [], organisations = [], sites = [], onOpenProduct, onReturn }) {
+export default function FtpVerificationPanel({ dossier, families = [], parameters = [], organisations = [], sites = [], catalogueContext = null, onOpenProduct, onReturn, onPublished }) {
   const access = useFtpAccess()
   const { user } = useAuth()
   const author = user?.email || ''
@@ -115,6 +116,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [products, setProducts] = useState([])
   const [publishedProduct, setPublishedProduct] = useState(null)
   const [catalogue, setCatalogue] = useState(parameters)
+  const suggestionApplied = useRef(false)
   const manual = contenu?.origine === 'manuelle' || Number(dossier?.revision?.taille_octets || 0) === 0
 
   useEffect(() => {
@@ -156,6 +158,19 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
     })
     return () => { cancelled = true }
   }, [revisionId, extractionId])
+
+  useEffect(() => {
+    suggestionApplied.current = false
+  }, [revisionId])
+
+  useEffect(() => {
+    if (!contenu || !catalogueContext || suggestionApplied.current) return
+    if (catalogueContext.famille && families.length === 0) return
+    const suggestion = catalogueSuggestions(contenu, catalogueContext, families)
+    suggestionApplied.current = true
+    if (!suggestion) return
+    setContenu((current) => ({ ...current, ...suggestion }))
+  }, [catalogueContext, contenu, families])
 
   useEffect(() => {
     let cancelled = false
@@ -288,6 +303,17 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       const published = await ftpDocumentApi.publishVerification(revisionId, saved.extraction.extraction_id)
       setPublishedProduct(published.produit_id)
       setState((current) => ({ ...(current || saved), publie: true, produit_id: published.produit_id }))
+      if (catalogueContext) {
+        const issues = catalogueContradictions(contenu, catalogueContext, families)
+        const attach = issues.length
+          ? window.confirm(contradictionMessage(issues, catalogueContext.code))
+          : true
+        setMessage(attach
+          ? 'La fiche a été publiée. Rattachement à la référence du catalogue.'
+          : 'La fiche a été publiée. Elle n’est pas rattachée à la référence du catalogue.')
+        await onPublished?.({ produitId: published.produit_id, attach })
+        return
+      }
       setMessage('La fiche a été publiée.')
     } catch (reason) {
       setError(reason?.message || 'La publication a été refusée.')
@@ -327,6 +353,17 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         <div>
           <h2 className="text-base font-medium">{dossier?.revision?.nom_original}</h2>
           <p className="text-xs text-text-muted">Révision {dossier?.revision?.numero} · extraction {state?.extraction?.statut}. La publication reste explicite.</p>
+          {catalogueContext ? (
+            <p className="text-xs text-text-muted">
+              Contexte du catalogue, distinct du document
+              {catalogueContext.code ? ` · code ${catalogueContext.code}` : ''}
+              {catalogueContext.site ? ` · ${catalogueContext.site}` : ''}
+              {catalogueContext.organisation ? ` · ${catalogueContext.organisation}` : ''}
+              {catalogueContext.famille ? ` · ${catalogueContext.famille}` : ''}
+              {catalogueContext.categorie ? ` · ${catalogueContext.categorie}` : ''}.
+              Le numéro de FTP vient du document publié.
+            </p>
+          ) : null}
         </div>
         {state?.extractions?.length > 1 ? (
           <Select aria-label="Extraction" value={String(extractionId || '')} onChange={(event) => setExtractionId(Number(event.target.value))}>

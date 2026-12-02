@@ -4,6 +4,7 @@ import { Select } from '@/components/ui/Input'
 import { copyTextToClipboard } from '@/lib/copilotPrompts'
 import { useFtpAccess } from '@/lib/ftp/access'
 import { prepareFtpCopilotPaste } from '@/lib/ftp/copilotPaste'
+import { familyMatch } from '@/lib/ftp/catalogueDeposit'
 import { describeExtraction, documentaryIdentity } from '@/lib/ftp/documentDeposit'
 import { ftpDocumentApi } from '@/services/api'
 
@@ -16,10 +17,11 @@ function valueText(item) {
   return item.presence
 }
 
-export default function FtpAnalysePanel({ dossier, families = [] }) {
+export default function FtpAnalysePanel({ dossier, families = [], catalogueContext = null, onExtracted }) {
   const access = useFtpAccess()
   const identity = documentaryIdentity(dossier?.revision)
-  const [famille, setFamille] = useState(dossier?.document?.famille_code || '')
+  const suggestedFamily = dossier?.document?.famille_code || familyMatch(families, catalogueContext?.famille) || ''
+  const [famille, setFamille] = useState(suggestedFamily)
   const [prompt, setPrompt] = useState('')
   const [showPrompt, setShowPrompt] = useState(false)
   const [raw, setRaw] = useState('')
@@ -33,7 +35,7 @@ export default function FtpAnalysePanel({ dossier, families = [] }) {
   const [pdfUrl, setPdfUrl] = useState('')
 
   useEffect(() => {
-    setFamille(dossier?.document?.famille_code || '')
+    setFamille(dossier?.document?.famille_code || familyMatch(families, catalogueContext?.famille) || '')
     setPrompt('')
     setShowPrompt(false)
     setRaw('')
@@ -43,7 +45,38 @@ export default function FtpAnalysePanel({ dossier, families = [] }) {
     setPrevious([])
     setNotice('')
     setError('')
-  }, [identity?.revisionId])
+  }, [identity?.revisionId, catalogueContext?.famille, dossier?.document?.famille_code])
+
+  useEffect(() => {
+    if (famille || dossier?.document?.famille_code) return
+    const matched = familyMatch(families, catalogueContext?.famille)
+    if (matched) setFamille(matched)
+  }, [catalogueContext?.famille, dossier?.document?.famille_code, families, famille])
+
+  useEffect(() => {
+    if (!identity || !access.canView) return undefined
+    let cancelled = false
+    setBusy(true)
+    setError('')
+    setNotice('Préparation du prompt.')
+    ftpDocumentApi.prompt(identity.revisionId, famille)
+      .then((response) => {
+        if (cancelled) return
+        setPrompt(response.prompt || '')
+        setShowPrompt(true)
+        setNotice('Prompt prêt. Copiez-le, puis joignez le PDF vous-même dans Copilot.')
+      })
+      .catch((reason) => {
+        if (cancelled) return
+        setPrompt('')
+        setNotice('')
+        setError(reason?.message || 'Le prompt n’a pas pu être préparé.')
+      })
+      .finally(() => {
+        if (!cancelled) setBusy(false)
+      })
+    return () => { cancelled = true }
+  }, [identity?.revisionId, access.canView, famille])
 
   useEffect(() => {
     if (!identity) return undefined
@@ -141,6 +174,7 @@ export default function FtpAnalysePanel({ dossier, families = [] }) {
       const response = await ftpDocumentApi.saveExtraction(identity.revisionId, parsedResult().data)
       setSaved(response)
       setNotice(describeExtraction(response))
+      if (response?.statut === 'interpretee') onExtracted?.(response)
       const listed = await ftpDocumentApi.extractions(identity.revisionId)
       setPrevious(listed.extractions || [])
     } catch (reason) {
@@ -165,7 +199,7 @@ export default function FtpAnalysePanel({ dossier, families = [] }) {
         <p className="mt-1 text-xs text-text-muted">
           Révision {dossier?.revision?.numero || '—'}
           {dossier?.revision?.indice_texte ? ` · indice ${dossier.revision.indice_texte}` : ''}
-          {knownFamily ? ` · ${knownFamily.libelle}` : ''}
+          {knownFamily ? ` · ${knownFamily.libelle}` : catalogueContext?.famille ? ` · famille du catalogue : ${catalogueContext.famille}` : ''}
           {' · '}empreinte {identity?.empreinte || '—'}
         </p>
         {previous.length ? (
@@ -173,6 +207,16 @@ export default function FtpAnalysePanel({ dossier, families = [] }) {
         ) : (
           <p className="mt-1 text-xs text-text-muted">Aucune extraction enregistrée pour cette révision.</p>
         )}
+        {catalogueContext ? (
+          <p className="mt-1 text-xs text-text-muted">
+            Contexte du catalogue, distinct du document
+            {catalogueContext.code ? ` · code ${catalogueContext.code}` : ''}
+            {catalogueContext.site ? ` · ${catalogueContext.site}` : ''}
+            {catalogueContext.organisation ? ` · ${catalogueContext.organisation}` : ''}
+            {catalogueContext.famille ? ` · ${catalogueContext.famille}` : ''}
+            {catalogueContext.categorie ? ` · ${catalogueContext.categorie}` : ''}.
+          </p>
+        ) : null}
       </div>
 
       {pdfUrl ? (

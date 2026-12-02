@@ -52,7 +52,7 @@ export default function FtpVerificationPage() {
         <span className="text-xs text-text-muted">{statusLabel(document.status)} · {document.hash}</span>
       </FicheTopbar>
       <FicheMain>
-        <p className="text-xs text-text-muted">Jeu d’illustration. Aucun fichier réel n’est stocké. La confiance Copilot ne constitue pas une validation.</p>
+        <p className="text-xs text-text-muted">La confiance d’une extraction ne constitue pas une validation. La publication reste explicite.</p>
         {document.status === 'en_attente' ? (
           <p className="text-sm">Ce document est connu par son empreinte et n’est pas encore traité. Reprendre le traitement ne crée pas un second fichier.</p>
         ) : null}

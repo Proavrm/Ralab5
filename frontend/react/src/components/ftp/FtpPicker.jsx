@@ -131,7 +131,6 @@ export default function FtpPicker({
   return (
     <Modal open={open} onClose={onClose} title="Choisir une fiche technique produit" size="4xl">
       <div className="flex flex-col gap-4">
-        <p className="text-xs text-text-muted">Les produits de cette liste restent un jeu d’illustration. Le dépôt et l’analyse utilisent l’identifiant de révision et l’empreinte calculés par le serveur.</p>
         <div className="flex flex-wrap gap-2">
           {STEPS.map((item) => (
             <button

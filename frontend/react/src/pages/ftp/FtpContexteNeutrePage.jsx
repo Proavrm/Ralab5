@@ -17,7 +17,7 @@ export default function FtpContexteNeutrePage() {
     <FichePageShell>
       <FicheTopbar
         eyebrow="Contexte neutre"
-        title="Page appelante d’illustration"
+        title="Sélecteur de fiche technique"
         backLabel="Référentiel FTP"
         onBack={() => navigate('/ftp')}
       >
