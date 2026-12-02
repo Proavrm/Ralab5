@@ -5,6 +5,7 @@ import { FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/component
 import { useFtpAccess } from '@/lib/ftp/access'
 import { toSheetModel } from '@/lib/ftp/publishedSheet'
 import { sheetContent, visibleSections } from '@/lib/ftp/sections'
+import GranulometryView from '@/components/ftp/GranulometryView'
 import { ftpDocumentApi } from '@/services/api'
 
 const VERSION_LABEL = {
@@ -208,7 +209,7 @@ function CurveBlock({ series }) {
   return (
     <div className="mb-3">
       <p className="mb-1 text-xs text-text-muted">{title}</p>
-      {series.chart ? <GranulometryChart layout={series.chart} caption={title} /> : null}
+      {series.chart ? <GranulometryView layout={series.chart} caption={title} /> : null}
       {points.length ? (
         <table className="w-full text-sm">
           <tbody>
@@ -222,29 +223,6 @@ function CurveBlock({ series }) {
         </table>
       ) : <p className="text-sm">{title}</p>}
     </div>
-  )
-}
-
-function GranulometryChart({ layout, caption }) {
-  const path = layout.samples.map((item) => `${item.px},${item.py}`).join(' ')
-  return (
-    <svg viewBox={`0 0 ${layout.width} ${layout.height}`} className="mb-2 h-72 w-full" role="img" aria-label="Courbe granulométrique">
-      {layout.ticksY.map((tick) => (
-        <g key={`y-${tick.value}`}>
-          <line x1="46" x2={layout.width - 18} y1={tick.py} y2={tick.py} stroke="#d5dbe4" />
-          <text x="40" y={tick.py + 3} textAnchor="end" fontSize="10" fill="#5c6b7a">{tick.value}</text>
-        </g>
-      ))}
-      {layout.ticksX.map((tick) => (
-        <g key={`x-${tick.value}`}>
-          <line x1={tick.px} x2={tick.px} y1="18" y2={layout.height - 36} stroke="#e6ebf1" />
-          <text x={tick.px} y={layout.height - 18} textAnchor="middle" fontSize="10" fill="#5c6b7a">{tick.value}</text>
-        </g>
-      ))}
-      <polyline fill="none" stroke="#003170" strokeWidth="2" points={path} />
-      {layout.samples.map((item) => <circle key={`${item.x}-${item.y}`} cx={item.px} cy={item.py} r="3.5" fill="#003170" />)}
-      <text x="46" y="14" fontSize="11" fill="#003170">{caption} · passants cumulés (%)</text>
-    </svg>
   )
 }
 

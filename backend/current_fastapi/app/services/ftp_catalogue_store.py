@@ -151,7 +151,23 @@ def seed_reference(connection) -> dict:
                 """,
                 (parameter_id, synonym_label(synonym), synonym_method(synonym)),
             )
+    retire_erroneous_synonyms(connection)
     return {"familles": families, "categories": categories, "parametres": parameters, "note": NOTE}
+
+
+def retire_erroneous_synonyms(connection) -> int:
+    """Retire le synonyme qui confondait la compacité PCG avec le pourcentage de vides."""
+    result = _execute(
+        connection,
+        """
+        DELETE FROM referentiel.parametre_synonyme AS synonyme
+        USING referentiel.parametre AS parametre
+        WHERE synonyme.parametre_id = parametre.id
+          AND parametre.code = 'vides_pcg'
+          AND lower(synonyme.libelle) IN ('compacité pcg', 'compacite pcg')
+        """,
+    )
+    return int(result.rowcount or 0)
 
 
 def _require(value: str, label: str) -> str:

@@ -9,6 +9,8 @@ import {
   granulometryLayout,
   blocksVerification,
   conditionProposal,
+  decisionText,
+  technicalRole,
   contextConflicts,
   groupSheet,
   isDocumentary,
@@ -120,6 +122,8 @@ test('la courbe granulométrique est logarithmique et les autres séries ne le s
   ], 'tamis')
   assert.equal(corrected.samples[0].x, 4)
   assert.equal(corrected.samples[0].y, 55)
+  assert.equal(corrected.curves.length, 1)
+  assert.equal(corrected.curves[0].role, 'principale')
   assert.equal(granulometryLayout([{ original: { presence: 'connue', coordonnees: { nombre_girations: 10 }, valeur: 4 } }], 'nombre_girations'), null)
   const seriesPoint = { resolution: 'attente', original: { presence: 'connue', valeur: 17.1 } }
   assert.equal(validateSeriesPoint(seriesPoint, 'composition').resolution, 'documentaire')
@@ -263,4 +267,68 @@ test('modifier la valeur retenue annule la validation', () => {
   assert.equal(next.corrige.valeur, '80')
   assert.equal(next.original.valeur, 82)
   assert.equal(pendingLabels({ resultats: [next], series: [] }).length, 1)
+})
+
+test('la granulométrie SEG 060 P sépare la formule des constituants', () => {
+  const point = (colonne, tamis, valeur, presence = 'connue') => ({
+    cle: `${colonne}-${tamis}`,
+    original: { presence, coordonnees: { tamis, colonne }, valeur, libelle: colonne },
+  })
+  const points = [
+    point('0/4', 0.063, 12), point('0/4', 4, 100),
+    point('4/6', 0.063, 1), point('4/6', 6.3, 100),
+    point('%', 0.063, 8), point('%', 6.3, 95), point('%', 10, 100),
+    point('6/10', 4, null, 'absente'), point('6/10', 10, null, 'absente'),
+  ]
+  const layout = granulometryLayout(points, 'tamis')
+  assert.equal(layout.principalId, '%')
+  assert.equal(layout.uncertain, false)
+  assert.equal(layout.samples.every((item) => [8, 95, 100].includes(item.y)), true)
+  assert.equal(layout.curves.find((curve) => curve.id === '0/4').role, 'constituant')
+  assert.equal(layout.curves.some((curve) => curve.id === '6/10'), false)
+  assert.equal(layout.table.columns.some((column) => column.id === '6/10'), true)
+  assert.equal(layout.table.rows.some((row) => row.cells['6/10'].y === 0), false)
+  const joined = layout.curves.map((curve) => curve.samples.map((item) => item.y).join(',')).join('|')
+  assert.equal(joined.includes('12,100') && joined.includes('8,95,100'), true)
+  const chosen = granulometryLayout(points, 'tamis', '0/4')
+  assert.equal(chosen.principalId, '0/4')
+  assert.equal(chosen.uncertain, false)
+  const ambiguous = granulometryLayout([point('0/4', 1, 20), point('0/4', 4, 80), point('4/6', 1, 10), point('4/6', 6, 90)], 'tamis')
+  assert.equal(ambiguous.uncertain, true)
+  assert.equal(ambiguous.principalId, '')
+  assert.equal(ambiguous.samples.length, 0)
+})
+
+test('060 P classe le niveau, le grade, la densité et la condition d orniérage', () => {
+  const sheet = groupSheet({
+    resultats: [
+      { cle: 'niveau', original: { libelle: 'Etude de formulation de niveau 0', nature: 'information', presence: 'connue' } },
+      { cle: 'grade', original: { libelle: 'BITUME 50/70', nature: 'information', presence: 'connue', valeur: null } },
+      { cle: 'dosage', original: { libelle: 'BITUME 50/70', nature: 'nominale', presence: 'connue', valeur: 5.8 } },
+      { cle: 'densite', original: { libelle: 'Densité', nature: 'information', presence: 'connue', valeur: 1.025 } },
+      { cle: 'vides', original: { libelle: '7,5% VIDES', nature: 'information', presence: 'connue', valeur: 7.5, methode: "ESSAI D'ORNIERAGE" } },
+      { cle: 'mvrg', original: { libelle: 'MVRG', nature: 'information', presence: 'connue', valeur: 2.668, unite_originale: 't/m³' } },
+    ],
+    series: [{ cle: 'mv', original: { famille_serie: 'autre', libelle: 'MVRG', axes: [{ nom: 'fraction' }] }, points: [] }],
+  })
+  assert.equal(sheet.formulation[0].cle, 'niveau')
+  assert.equal(sheet.binderIdentity[0].cle, 'grade')
+  assert.equal(sheet.binder[0].cle, 'densite')
+  assert.equal(sheet.mixture.some((item) => item.cle === 'dosage'), true)
+  assert.equal(sheet.mixture.some((item) => item.cle === 'mvrg'), true)
+  assert.equal(sheet.performances.find((item) => item.id === 'ornierage').conditions[0].cle, 'vides')
+  assert.equal(sheet.fractions[0].cle, 'mv')
+  assert.equal(technicalRole(sheet.formulation[0]), 'formulation')
+  assert.equal(blocksVerification(sheet.formulation[0]), false)
+  assert.equal(blocksVerification(sheet.binderIdentity[0]), false)
+  assert.equal(blocksVerification(sheet.performances[0].conditions[0]), false)
+  assert.equal(decisionText({ resolution: 'attente' }, { code: 'masse_volumique', libelle: 'Masse volumique' }), 'Proposition : Masse volumique')
+  assert.equal(decisionText({ resolution: 'associe' }, { code: 'masse_volumique', libelle: 'Masse volumique' }), 'Validé')
+  const report = sourceReport({
+    resultats: [],
+    avertissements: ['Unité non cataloguée : t/m³.'],
+    famille: { statut: 'valide' },
+    produit: { action: 'creer' },
+  }, [])
+  assert.equal(report.historiques.length, 0)
 })

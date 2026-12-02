@@ -96,7 +96,7 @@ def _sections(interpretation: dict) -> dict:
             "statut": "attente",
             "propositions": proposals_for(extracted),
         },
-        "produit": {"action": "", "produit_id": None, "nom": products[0]["designation"] if products else "", "origine_recyclee": False},
+        "produit": {"action": "", "produit_id": None, "nom": products[0]["designation"] if products else "", "origine_recyclee": None, "origine_statut": "inconnue"},
         "acteurs": actors,
         "formulations": [
             formulation

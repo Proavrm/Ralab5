@@ -47,7 +47,21 @@ export function isAbsent(item) {
   return presence === 'absente' || presence === 'inconnue'
 }
 
+export function technicalRole(item) {
+  const label = fold(item?.original?.libelle || item?.libelle)
+  const method = fold(`${item?.original?.methode || ''} ${item?.original?.norme || ''}`)
+  const nature = item?.original?.nature || item?.nature || ''
+  if (/vides/.test(label) && /ornier/.test(`${method} ${label}`) && (nature === 'information' || nature === '')) return 'condition-ornierage'
+  if (/etude de formulation de niveau|niveau de formulation/.test(label)) return 'formulation'
+  const value = item?.original?.valeur
+  const withoutValue = value === null || value === undefined || value === ''
+  if (/^bitume\b/.test(label) && nature === 'information' && withoutValue) return 'liant-grade'
+  if (/^densite\b/.test(label)) return 'liant'
+  return ''
+}
+
 export function isConditionRow(item) {
+  if (technicalRole(item) === 'condition-ornierage') return true
   const text = fold(item?.original?.libelle || item?.libelle)
   return /^(t essai|temperature|frequence|epaisseur)\b/.test(text)
 }
@@ -122,6 +136,8 @@ export function valueNature(item) {
 }
 
 export function blocksVerification(item) {
+  const role = technicalRole(item)
+  if (role === 'condition-ornierage' || role === 'formulation' || role === 'liant-grade' || isConditionRow(item)) return false
   if (item?.section === 'documentaire' || item?.section === 'condition' || item?.section === 'applicabilite') return false
   const resolution = item?.resolution || 'attente'
   if (resolution !== 'attente') return false
@@ -150,6 +166,15 @@ export function verificationStatus(item) {
   if (resolution === 'attente') return 'a_verifier'
   if (resolution === 'ecarte') return 'ecarte'
   return 'valide'
+}
+
+export function decisionText(item, suggestion = null) {
+  const resolution = item?.resolution || 'attente'
+  if (resolution === 'ecarte') return 'Écarté'
+  if (resolution === 'attente') {
+    return suggestion?.code ? `Proposition : ${suggestion.libelle}` : 'À vérifier'
+  }
+  return 'Validé'
 }
 
 export function validateRow(item, parameters = []) {
@@ -481,7 +506,27 @@ export function groupSheet(contenu) {
   const groups = new Map(PERFORMANCE_GROUPS.map((group) => [group.id, { ...group, rows: [], conditions: [], applicability: [], series: [] }]))
   const documentary = []
   const mixture = []
+  const formulation = []
+  const binder = []
+  const binderIdentity = []
   for (const item of contenu?.resultats || []) {
+    const role = technicalRole(item)
+    if (role === 'formulation') {
+      formulation.push(item)
+      continue
+    }
+    if (role === 'liant-grade') {
+      binderIdentity.push(item)
+      continue
+    }
+    if (role === 'liant') {
+      binder.push(item)
+      continue
+    }
+    if (role === 'condition-ornierage') {
+      ensureGroup(groups, PERFORMANCE_GROUPS.find((group) => group.id === 'ornierage')).conditions.push(item)
+      continue
+    }
     const section = item?.section || ''
     if (section === 'documentaire' || (!section && isDocumentary(item?.original?.libelle))) {
       documentary.push(item)
@@ -515,18 +560,21 @@ export function groupSheet(contenu) {
   }
   const constituents = []
   const composition = []
+  const fractions = []
   const autres = []
   for (const series of contenu?.series || []) {
     const family = series?.original?.famille_serie
+    const axes = series?.original?.axes || []
     if (family === 'composition') constituents.push(series)
     else if (family === 'granulometrie') composition.push(series)
+    else if (axes.some((axis) => fold(axis.nom) === 'fraction')) fractions.push(series)
     else if (SERIES_GROUP[family]) {
       const definition = PERFORMANCE_GROUPS.find((group) => group.id === SERIES_GROUP[family])
       ensureGroup(groups, definition).series.push(series)
     } else autres.push(series)
   }
   const performances = [...groups.values()].filter((group) => group.rows.length || group.conditions.length || group.applicability.length || group.series.length)
-  return { documentary, mixture, constituents, composition, performances, autres }
+  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions }
 }
 
 export function pendingLabels(contenu) {
@@ -543,17 +591,66 @@ export function pendingLabels(contenu) {
   return labels
 }
 
-export function granulometryLayout(points, axis = 'tamis') {
-  const samples = []
+function sieveValue(point, axis) {
+  const raw = point?.corrige?.coordonnees?.[axis] ?? point?.original?.coordonnees?.[axis]
+  const value = Number(String(raw ?? '').replace(',', '.'))
+  return value > 0 ? value : null
+}
+
+function passingValue(point) {
+  if (isAbsent(point)) return null
+  const corrected = point?.corrige && Object.prototype.hasOwnProperty.call(point.corrige, 'valeur') ? point.corrige.valeur : undefined
+  const raw = corrected !== undefined && corrected !== '' ? corrected : point?.original?.valeur
+  if (raw === null || raw === undefined || raw === '') return null
+  const value = Number(String(raw).replace(',', '.'))
+  return Number.isFinite(value) ? value : null
+}
+
+function columnName(point, axis) {
+  const coordinates = { ...(point?.original?.coordonnees || {}), ...(point?.corrige?.coordonnees || {}) }
+  if (coordinates.colonne != null && String(coordinates.colonne).trim() !== '') return String(coordinates.colonne).trim()
+  const extra = Object.keys(coordinates).find((key) => key !== axis && fold(key) !== 'tamis')
+  if (extra && coordinates[extra] != null && String(coordinates[extra]).trim() !== '') return String(coordinates[extra]).trim()
+  return ''
+}
+
+function columnKind(label) {
+  const raw = String(label || '').trim()
+  if (raw === '%' || raw === '% passant') return 'principale'
+  const text = fold(label)
+  if (text === 'formule' || text === 'melange' || text === 'formule finale' || text.includes('passant')) return 'principale'
+  if (/^\d+\s*\/\s*\d+$/.test(String(label || '').trim())) return 'constituant'
+  return 'inconnu'
+}
+
+export function granulometryModel(points, axis = 'tamis', chosen = '') {
+  const groups = new Map()
   for (const point of points || []) {
-    const x = Number(point?.corrige?.coordonnees?.[axis] ?? point?.original?.coordonnees?.[axis])
-    const y = Number(point?.corrige?.valeur ?? point?.original?.valeur)
-    if (point?.original?.presence !== 'connue' || !(x > 0) || !Number.isFinite(y)) continue
-    samples.push({ x, y: Math.min(100, Math.max(0, y)) })
+    const x = sieveValue(point, axis)
+    if (!x) continue
+    const label = columnName(point, axis)
+    const bucket = groups.get(label) || { id: label, label: label || 'Courbe', kind: columnKind(label), cells: [] }
+    bucket.cells.push({ point, x, y: passingValue(point) })
+    groups.set(label, bucket)
   }
-  if (samples.length < 2) return null
-  const minX = Math.min(...samples.map((item) => item.x))
-  const maxX = Math.max(...samples.map((item) => item.x))
+  const columns = [...groups.values()]
+  const valued = columns.filter((column) => column.cells.some((cell) => cell.y != null))
+  const named = valued.filter((column) => column.kind === 'principale')
+  let principalId = ''
+  let uncertain = false
+  if (chosen && columns.some((column) => column.id === chosen)) principalId = chosen
+  else if (named.length === 1) principalId = named[0].id
+  else if (valued.length === 1) principalId = valued[0].id
+  else if (valued.length > 1) uncertain = true
+  return { columns, valued, principalId, uncertain }
+}
+
+export function granulometryLayout(points, axis = 'tamis', chosen = '') {
+  const model = granulometryModel(points, axis, chosen)
+  const known = model.valued.flatMap((column) => column.cells.filter((cell) => cell.y != null).map((cell) => ({ ...cell, id: column.id })))
+  if (known.length < 2) return null
+  const minX = Math.min(...known.map((item) => item.x))
+  const maxX = Math.max(...known.map((item) => item.x))
   const width = 560
   const height = 300
   const left = 46
@@ -566,14 +663,43 @@ export function granulometryLayout(points, axis = 'tamis') {
   const logMax = Math.log10(maxX)
   const px = (value) => left + ((Math.log10(value) - logMin) / (logMax - logMin || 1)) * plotW
   const py = (value) => top + ((100 - value) / 100) * plotH
+  const place = (cells) => cells
+    .filter((cell) => cell.y != null)
+    .map((cell) => ({ x: cell.x, y: Math.min(100, Math.max(0, cell.y)), px: px(cell.x), py: py(cell.y) }))
+    .sort((leftItem, rightItem) => leftItem.x - rightItem.x)
+  const curves = model.valued.map((column) => ({
+    id: column.id,
+    label: column.label,
+    role: column.id === model.principalId ? 'principale' : 'constituant',
+    samples: place(column.cells),
+  }))
+  const principal = curves.find((curve) => curve.id === model.principalId) || null
   const ticksX = [0.063, 0.125, 0.25, 0.5, 1, 2, 4, 6.3, 8, 10, 12.5, 14, 16, 20, 31.5, 40, 50, 63, 80]
     .filter((value) => value >= minX * 0.999 && value <= maxX * 1.001)
-  const ordered = samples.slice().sort((leftItem, rightItem) => leftItem.x - rightItem.x)
+  const sieves = [...new Set(model.columns.flatMap((column) => column.cells.map((cell) => cell.x)))].sort((leftItem, rightItem) => rightItem - leftItem)
   return {
     logarithmic: true,
     width,
     height,
-    samples: ordered.map((item) => ({ ...item, px: px(item.x), py: py(item.y) })),
+    principalId: model.principalId,
+    uncertain: model.uncertain,
+    samples: principal ? principal.samples : [],
+    curves,
+    table: {
+      sieves,
+      columns: model.columns.map((column) => ({
+        id: column.id,
+        label: column.label,
+        role: column.id === model.principalId ? 'principale' : 'constituant',
+      })),
+      rows: sieves.map((sieve) => ({
+        sieve,
+        cells: Object.fromEntries(model.columns.map((column) => {
+          const cell = column.cells.find((item) => item.x === sieve)
+          return [column.id, { cle: cell?.point?.cle || '', y: cell ? cell.y : null, absent: !cell || cell.y == null }]
+        })),
+      })),
+    },
     ticksX: ticksX.map((value) => ({ value, px: px(value) })),
     ticksY: [0, 20, 40, 60, 80, 100].map((value) => ({ value, py: py(value) })),
   }
@@ -582,7 +708,7 @@ export function granulometryLayout(points, axis = 'tamis') {
 export function unitRecognized(symbol) {
   const key = String(symbol || '').trim().toLowerCase().replace(/²/g, '2').replace(/³/g, '3').replace(/[µμ]/g, 'u').replace(/\s+/g, '')
   if (!key || key === '-' || key === '—') return true
-  const known = new Set(['%', 'mg/m3', 'm2/kg', 'kpa', 'mpa', '°c', 'c', 'cm', 'udef'])
+  const known = new Set(['%', 'mg/m3', 't/m3', 'tm3', 'm2/kg', 'kpa', 'mpa', '°c', 'c', 'cm', 'udef'])
   if (known.has(key) || known.has(key.replace('°', ''))) return true
   return key.startsWith('%')
 }

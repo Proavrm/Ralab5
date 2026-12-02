@@ -172,6 +172,9 @@ def unit_known(symbol: str, units: set[str]) -> bool:
     known = {unit_key(item) for item in units if item}
     if key in known or key.replace("°", "") in {item.replace("°", "") for item in known}:
         return True
+    equivalents = {"t/m3": "mg/m3", "tm3": "mg/m3"}
+    if equivalents.get(key) in known:
+        return True
     return key.startswith("%") and "%" in known
 
 
@@ -197,7 +200,7 @@ PARAMETRES = (
     _p("masse_volumique", "Masse volumique", "numerique", "Mg/m3", "masse_volumique",
        ("bitumineux", "liants_hydrauliques", "adjuvants"), ("bitumes", "bitumes_modifies", "emulsions")),
     _p("teneur_vides", "Teneur en vides", "numerique", "%", "teneur_vides", ("bitumineux",), ("enrobes",), ("vides",)),
-    _p("vides_pcg", "Vides à la PCG", "numerique", "%", "vides_pcg", ("bitumineux",), ("enrobes",), ("compacité PCG",)),
+    _p("vides_pcg", "Vides à la PCG", "numerique", "%", "vides_pcg", ("bitumineux",), ("enrobes",)),
     _p("resistance_ornierage", "Résistance à l'orniérage", "numerique", "%", "ornierage",
        ("bitumineux",), ("enrobes",), ("profondeur d'ornière",)),
     _p("sensibilite_eau_itsr", "Sensibilité à l'eau ITSR", "numerique", "%", "itsr", ("bitumineux",), ("enrobes",), ("ITSR",)),

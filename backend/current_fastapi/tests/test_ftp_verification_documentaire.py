@@ -232,7 +232,9 @@ def test_les_unites_hydrovia_sont_reconnues_sans_conversion():
     known = {"%", "Mg/m3", "m²/kg", "kPa", "MPa", "°C", "cm", "µdef"}
     for symbol in ("%", "Mg/m³", "m²/kg", "kPa", "MPa", "°C", "cm", "µdef", "-", ""):
         assert unit_known(symbol, known) is True
+    assert unit_known("t/m³", known) is True
     assert unit_known("xyz", known) is False
+    assert all(item.get("code") != "vides_pcg" for item in proposals_for("compacité PCG"))
 
 
 def test_les_symboles_hydrovia_restent_des_grandeurs_distinctes():
