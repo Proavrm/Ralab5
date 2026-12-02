@@ -7,6 +7,7 @@ import GraphicViewport from '@/components/implantation/GraphicViewport'
 import { AffaireSelectControl, useImplantationAffaire } from '@/components/implantation/ImplantationFrame'
 import ImplantationReturnLink from '@/components/implantation/ImplantationReturnLink'
 import ImplantationWorkspace from '@/components/implantation/ImplantationWorkspace'
+import { canOpenComposition, useCompositionWorkshop } from '@/components/implantation/CompositionAtelier'
 import ImplantationFilters from '@/components/implantation/ImplantationFilters'
 import PointConsultation from '@/components/implantation/PointConsultation'
 import PointImplantationPanel from '@/components/implantation/PointImplantationPanel'
@@ -320,6 +321,20 @@ export default function ImplantationsPage() {
   const selectedPoint = (viewMode === 'general' ? affairePoints : points).find((point) => point.id === selectedPointId) || null
   const factor = graphicAssembly?.calibration?.factor > 0 ? graphicAssembly.calibration.factor : null
   const viewReady = graphicReady
+  const composition = useCompositionWorkshop({
+    enabled: canOpenComposition(graphicStatus, { viewMode, feuilleId, revisionId: openedRevisionId }),
+    context: {
+      feuilleId,
+      affaireId: selected?.uid ?? null,
+      interventionReference: pmtQuery.data?.intervention_reference || '',
+      representationId: choice.representationId,
+      revisionId: openedRevisionId,
+      referentielId: backgroundReferentiel,
+      publicationLabel: selectedRevision ? publicationOptionLabel(selectedRevision) : '',
+    },
+    points: filteredRevision,
+    bounds: viewReady && graphicAssembly ? assemblyBounds(graphicAssembly) : null,
+  })
   const editing = spatialReady
   const coverLabel = graphicStatus.availability === 'loading'
     ? 'Chargement de la publication…'
@@ -943,24 +958,28 @@ export default function ImplantationsPage() {
       )}
       toolbar={(
         <>
-          <BarButton pressed={tool === 'select'} disabled={!viewReady} title="Sélectionner une implantation" onClick={() => setTool('select')}>Sélection</BarButton>
-          <BarButton pressed={tool === 'move'} disabled={!editing} title="Déplacer l’implantation sélectionnée" onClick={() => setTool('move')}>Déplacement</BarButton>
-          <BarButton pressed={tool === 'pan'} disabled={!viewReady} title="Déplacer la vue, sans modifier le plan" onClick={() => setTool('pan')}>Vue</BarButton>
+          {composition.open ? composition.toolbar : null}
+          {composition.open ? null : <BarButton pressed={tool === 'select'} disabled={!viewReady} title="Sélectionner une implantation" onClick={() => setTool('select')}>Sélection</BarButton>}
+          {composition.open ? null : <BarButton pressed={tool === 'move'} disabled={!editing} title="Déplacer l’implantation sélectionnée" onClick={() => setTool('move')}>Déplacement</BarButton>}
+          {composition.open ? null : <BarButton pressed={tool === 'pan'} disabled={!viewReady} title="Déplacer la vue, sans modifier le plan" onClick={() => setTool('pan')}>Vue</BarButton>}
           <span className="mx-1 h-4 w-px bg-border" />
-          <BarButton disabled={!viewReady} title="Zoom avant" onClick={() => viewportRef.current?.zoomIn()}>Zoom +</BarButton>
-          <BarButton disabled={!viewReady} title="Zoom arrière" onClick={() => viewportRef.current?.zoomOut()}>Zoom −</BarButton>
-          <BarButton disabled={!viewReady} title="Ajuster le plan publié à la fenêtre" onClick={() => viewportRef.current?.fit()}>Ajuster</BarButton>
-          <BarButton pressed={viewState.overview} disabled={!viewReady} title="Vue d’ensemble" onClick={() => viewportRef.current?.toggleOverview()}>Vue d’ensemble</BarButton>
-          <BarButton disabled={!viewReady} title="Plein écran" onClick={() => viewportRef.current?.toggleFullscreen()}>Plein écran</BarButton>
+          {composition.open ? <BarButton disabled={!viewReady} title="Zoom de consultation, sans modifier le facteur de restitution" onClick={() => viewportRef.current?.zoomIn()}>Consultation +</BarButton> : null}
+          {composition.open ? <BarButton disabled={!viewReady} title="Zoom de consultation, sans modifier le facteur de restitution" onClick={() => viewportRef.current?.zoomOut()}>Consultation −</BarButton> : null}
+          {composition.open ? null : <BarButton disabled={!viewReady} title="Zoom avant" onClick={() => viewportRef.current?.zoomIn()}>Zoom +</BarButton>}
+          {composition.open ? null : <BarButton disabled={!viewReady} title="Zoom arrière" onClick={() => viewportRef.current?.zoomOut()}>Zoom −</BarButton>}
+          {composition.open ? null : <BarButton disabled={!viewReady} title="Ajuster le plan publié à la fenêtre" onClick={() => viewportRef.current?.fit()}>Ajuster</BarButton>}
+          {composition.open ? null : <BarButton pressed={viewState.overview} disabled={!viewReady} title="Vue d’ensemble" onClick={() => viewportRef.current?.toggleOverview()}>Vue d’ensemble</BarButton>}
+          {composition.open ? null : <BarButton disabled={!viewReady} title="Plein écran" onClick={() => viewportRef.current?.toggleFullscreen()}>Plein écran</BarButton>}
           <span className="mx-1 h-4 w-px bg-border" />
-          <BarButton pressed={tool === 'mesure'} disabled={!viewReady} title="Mesurer une distance ou un angle, sans modifier le fond" onClick={() => setTool('mesure')}>Mesurer</BarButton>
-          <BarButton pressed={tool === 'point' && !pendingBusiness} disabled={!editing} title="Ajouter une implantation libre sur la révision publiée" onClick={() => { setPendingBusiness(null); setTool('point') }}>Ajouter une implantation</BarButton>
-          <BarButton disabled={measure.length === 0} title="Effacer les mesures temporaires" onClick={() => setMeasure([])}>Effacer</BarButton>
-          <BarButton disabled={!editing || !canUndo || saving} title="Annuler la dernière implantation" onClick={() => { void runHistory('undo') }}>Annuler</BarButton>
-          <BarButton disabled={!editing || !canRedo || saving} title="Rétablir l’implantation annulée" onClick={() => { void runHistory('redo') }}>Rétablir</BarButton>
+          {composition.open ? null : <BarButton pressed={tool === 'mesure'} disabled={!viewReady} title="Mesurer une distance ou un angle, sans modifier le fond" onClick={() => setTool('mesure')}>Mesurer</BarButton>}
+          {composition.open ? null : <BarButton pressed={tool === 'point' && !pendingBusiness} disabled={!editing} title="Ajouter une implantation libre sur la révision publiée" onClick={() => { setPendingBusiness(null); setTool('point') }}>Ajouter une implantation</BarButton>}
+          {composition.open ? null : <BarButton disabled={measure.length === 0} title="Effacer les mesures temporaires" onClick={() => setMeasure([])}>Effacer</BarButton>}
+          {composition.open ? null : <BarButton disabled={!editing || !canUndo || saving} title="Annuler la dernière implantation" onClick={() => { void runHistory('undo') }}>Annuler</BarButton>}
+          {composition.open ? null : <BarButton disabled={!editing || !canRedo || saving} title="Rétablir l’implantation annulée" onClick={() => { void runHistory('redo') }}>Rétablir</BarButton>}
+          {composition.open ? null : <BarButton disabled={!composition.allowed} title="Préparer la restitution sur la publication synchronisée, sans enregistrer" onClick={composition.enter}>Restitution rapport</BarButton>}
         </>
       )}
-      left={(
+      left={composition.open ? composition.left : (
         <div className="flex min-h-0 flex-1 flex-col">
           <PanelTitle onCollapse={() => setLeftOpen(false)}>{viewMode === 'general' ? 'Plan général' : 'Révision'}</PanelTitle>
           <p className="border-b border-border px-3 py-1.5 text-[11px] text-text-muted">
@@ -1040,7 +1059,11 @@ export default function ImplantationsPage() {
           layers={graphicAssembly ? publishedViewportLayers(graphicAssembly) : []}
           contentBounds={viewReady ? assemblyBounds(graphicAssembly) : null}
           autoFit={Boolean(frameKey)}
-          tool={editing ? tool : 'select'}
+          tool={composition.open ? composition.tool : (editing ? tool : 'select')}
+          wheelMode={composition.wheelMode}
+          onCompositionWheel={composition.onWheel}
+          onPlanDrag={composition.onPlanDrag}
+          overlay={composition.overlay}
           showNames={false}
           fullscreenTarget={workspaceRef}
           onState={setViewState}
@@ -1049,11 +1072,11 @@ export default function ImplantationsPage() {
           onResourceError={setResourceError}
           coverLabel={coverLabel}
           onRetry={graphicStatus.availability === 'error' ? retryGraphic : null}
-          implantations={viewReady ? viewportPoints : []}
+          implantations={composition.open ? [] : (viewReady ? viewportPoints : [])}
           selectedImplantationId={selectedPointId || ''}
           onSelectImplantation={selectPoint}
-          onPlaceImplantation={editing && tool === 'point' ? placePoint : undefined}
-          onMoveImplantation={editing ? movePoint : undefined}
+          onPlaceImplantation={composition.open ? undefined : (editing && tool === 'point' ? placePoint : undefined)}
+          onMoveImplantation={composition.open ? undefined : (editing ? movePoint : undefined)}
           measures={measure}
           metricFactor={factor}
           instruction={viewReady && tool === 'point' ? (pendingBusiness ? `Cliquez sur le plan pour implanter ${pendingBusiness.identification}.` : 'Cliquez sur le plan publié pour ajouter une implantation.') : ''}
@@ -1061,7 +1084,7 @@ export default function ImplantationsPage() {
           label={viewMode === 'general' && !plan ? 'Désignez une révision publiée comme plan général.' : (selected ? 'Aucune représentation publiée pour cette affaire.' : 'Sélectionnez une affaire.')}
         />
       )}
-      right={(
+      right={composition.open ? composition.right : (
         <div className="flex min-h-0 flex-1 flex-col overflow-auto">
           <PanelTitle onCollapse={() => setRightOpen(false)}>Propriétés</PanelTitle>
           {viewMode === 'revision' && feuilleId ? (
@@ -1114,7 +1137,8 @@ export default function ImplantationsPage() {
           <span className="min-w-0 truncate">{backgroundReferentiel ? `Référentiel n° ${backgroundReferentiel}` : 'Aucun référentiel publié'}</span>
           <span className="min-w-0 truncate">{selectedPoint ? `X ${formatCoordinate(selectedPoint.x)} · Y ${formatCoordinate(selectedPoint.y)}` : (measureText || 'Coordonnées —')}</span>
           <span className="min-w-0 truncate">{factor ? `Calibration ${reading(factor)} m/px` : 'Calibration absente'}</span>
-          <span>Zoom {viewState.zoomPercent ?? 100} %</span>
+          <span>Zoom consultation {viewState.zoomPercent ?? 100} %</span>
+          {composition.status ? <span className="min-w-0 truncate">{composition.status}</span> : null}
           <span>{saving ? 'Enregistrement…' : pointError ? 'Non enregistré' : graphicStatus.availability === 'loading' ? 'Chargement…' : graphicStatus.availability === 'error' || graphicStatus.availability === 'incomplete' ? 'Fond indisponible' : 'Enregistré'}</span>
         </>
       )}

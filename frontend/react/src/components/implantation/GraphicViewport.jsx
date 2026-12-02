@@ -51,6 +51,10 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   coverLabel = '',
   onRetry = null,
   onResourceError = null,
+  wheelMode = 'consultation',
+  onCompositionWheel = null,
+  onPlanDrag = null,
+  overlay = null,
 }, ref) {
   const containerRef = useRef(null)
   const viewRef = useRef({ scale: 1, x: 0, y: 0 })
@@ -68,8 +72,12 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   const [fullscreen, setFullscreen] = useState(false)
   const onStateRef = useRef(onState)
   const onResourceErrorRef = useRef(onResourceError)
+  const onCompositionWheelRef = useRef(onCompositionWheel)
+  const onPlanDragRef = useRef(onPlanDrag)
   onStateRef.current = onState
   onResourceErrorRef.current = onResourceError
+  onCompositionWheelRef.current = onCompositionWheel
+  onPlanDragRef.current = onPlanDrag
   boundsRef.current = contentBounds
   assemblyActiveRef.current = assemblyMode && layers.length > 0
 
@@ -191,6 +199,10 @@ const GraphicViewport = forwardRef(function GraphicViewport({
     function onWheel(event) {
       if (!assemblyActiveRef.current && !naturalRef.current.width) return
       event.preventDefault()
+      if (wheelMode === 'composition') {
+        onCompositionWheelRef.current?.(event.deltaY < 0 ? 1 : -1)
+        return
+      }
       const rect = node.getBoundingClientRect()
       const current = viewRef.current
       const next = zoomAtPoint({
@@ -203,7 +215,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
     }
     node.addEventListener('wheel', onWheel, { passive: false })
     return () => node.removeEventListener('wheel', onWheel)
-  }, [applyView])
+  }, [applyView, wheelMode])
 
   useEffect(() => {
     function onChange() {
@@ -289,6 +301,25 @@ const GraphicViewport = forwardRef(function GraphicViewport({
     }) : null
     if (placed) {
       onPlaceImplantation?.(placed)
+      return
+    }
+    if (tool === 'cadrage' && event.button === 0 && !event.target.closest?.('[data-implantation]')) {
+      const origin = worldPoint(event)
+      if (!origin) return
+      let last = origin
+      event.currentTarget.setPointerCapture(event.pointerId)
+      function movePlan(nextEvent) {
+        const current = worldPoint(nextEvent)
+        if (!current) return
+        onPlanDragRef.current?.({ x: current.x - last.x, y: current.y - last.y })
+        last = current
+      }
+      function upPlan() {
+        window.removeEventListener('pointermove', movePlan)
+        window.removeEventListener('pointerup', upPlan)
+      }
+      window.addEventListener('pointermove', movePlan)
+      window.addEventListener('pointerup', upPlan)
       return
     }
     if (!(middle || (tool === 'pan' && event.button === 0))) return
@@ -618,6 +649,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
               />
             </button>
           ))}
+          {overlay}
           <MeasureOverlay
             measures={measures}
             hoverPoint={tool === 'mesure' ? hoverPoint : null}
