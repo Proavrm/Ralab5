@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import PlanImagesConsultSection from '@/components/plans/PlanImagesConsultSection'
 import { buildPathWithReturnTo, navigateWithReturnTo } from '@/lib/detailNavigation'
+import { buildImplantationAtelierPath } from '@/lib/implantation/atelierNavigation'
 import { plansImplantationApi } from '@/services/api'
 import {
     associateInterventionRepresentation,
@@ -266,7 +267,17 @@ export default function InterventionPlansPanel({
                 returnTo={returnTo}
                 navigate={navigate}
                 onChoose={() => setRepresentationModalOpen(true)}
-                onOpenPlans={() => navigateWithReturnTo(navigate, `/implantation/plans?affaire=${affaireId}`, returnTo)}
+                onOpenPlans={() => {
+                    const feuilleIds = [...new Set(
+                        (representationsQuery.data?.representations || [])
+                            .flatMap((item) => item.feuilles || [])
+                            .map((feuille) => feuille.id)
+                            .filter(Boolean),
+                    )]
+                    const search = new URLSearchParams({ affaire: String(affaireId) })
+                    if (feuilleIds.length === 1) search.set('feuille', String(feuilleIds[0]))
+                    navigateWithReturnTo(navigate, `/implantation/plans?${search}`, returnTo)
+                }}
                 onRemove={(representationId) => dissociateMutation.mutate(representationId)}
                 removing={dissociateMutation.isPending}
             />
@@ -300,12 +311,14 @@ export default function InterventionPlansPanel({
 }
 
 function atelierPath(affaireId, representation) {
-    const params = new URLSearchParams({
-        affaire: String(affaireId),
-        representation: String(representation.representation_id),
+    const feuilles = representation.feuilles || []
+    const feuille = feuilles.length === 1 ? feuilles[0] : null
+    return buildImplantationAtelierPath({
+        affaireId,
+        representationId: representation.representation_id,
+        revisionId: feuille?.revision_id || representation.revision_id,
+        feuilleId: feuille?.id || null,
     })
-    if (representation.revision_id) params.set('revision', String(representation.revision_id))
-    return `/implantation/registre?${params.toString()}`
 }
 
 function RepresentationBlock({

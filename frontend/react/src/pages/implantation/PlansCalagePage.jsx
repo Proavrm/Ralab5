@@ -7,6 +7,7 @@ import GraphicViewport from '@/components/implantation/GraphicViewport'
 import ImplantationWorkspace from '@/components/implantation/ImplantationWorkspace'
 import { AffaireSelectControl, useImplantationAffaire } from '@/components/implantation/ImplantationFrame'
 import ImplantationReturnLink from '@/components/implantation/ImplantationReturnLink'
+import { buildPathWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
 import {
   addCalage,
   addLayer,
@@ -972,7 +973,7 @@ export default function PlansCalagePage() {
               revision: String(revision),
             })
             if (feuilleId) search.set('feuille', String(feuilleId))
-            navigate(`/implantation/registre?${search}`)
+            navigate(buildPathWithReturnTo(`/implantation/registre?${search}`, resolveReturnTo(searchParams, '')))
           }}>Implanter</BarButton>
           <BarButton title="Effacer les mesures temporaires" disabled={measure.length === 0} onClick={() => setMeasure([])}>Effacer</BarButton>
           <BarButton title="Annuler la dernière opération" disabled={!history.past.length} onClick={undo}>Annuler</BarButton>

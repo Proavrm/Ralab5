@@ -29,6 +29,7 @@ import { emptyPmtCreationForm, pmtCreationPayload, pmtFormFromPayload } from '@/
 import { commonFormFromPayload, commonPreparationPayload } from '@/lib/preparationForm'
 import InterventionNivellementPanel from '@/components/nivellement/InterventionNivellementPanel'
 import { buildLocationTarget, buildPathWithReturnTo, navigateBackWithFallback, navigateWithReturnTo, resolveReturnTo } from '@/lib/detailNavigation'
+import { buildImplantationAtelierPath } from '@/lib/implantation/atelierNavigation'
 import {
     buildTerrainFeuilleOpenPath,
     createTerrainFeuilleForIntervention,
@@ -3362,7 +3363,12 @@ export default function InterventionPage() {
                                                             <div className="flex flex-nowrap items-center gap-1">
                                                                 <Button size="sm" variant="secondary" onClick={() => openFeuillePreparation(item)}>Préparation</Button>
                                                                 {item.code === 'PMT' && item.subject_kind === 'feuille' && parentAffaireId ? (
-                                                                    <Button size="sm" variant="secondary" onClick={() => navigate(`/implantation/registre?affaire=${parentAffaireId}&feuille=${item.uid}`)}>Plan</Button>
+                                                                    <Button size="sm" variant="secondary" onClick={() => navigateWithReturnTo(navigate, buildImplantationAtelierPath({
+                                                                        affaireId: parentAffaireId,
+                                                                        feuilleId: item.uid,
+                                                                        representationId: item.representation_id,
+                                                                        revisionId: item.revision_id,
+                                                                    }), childReturnTo)}>Plan</Button>
                                                                 ) : null}
                                                                 <Button size="sm" variant="secondary" onClick={() => openInterventionFiche(item)}>Ouvrir</Button>
                                                                 {rapportPath ? (

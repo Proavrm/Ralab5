@@ -157,13 +157,15 @@ export default function ImplantationsPage() {
     const representation = choice.representationId ? String(choice.representationId) : ''
     const revision = choice.revisionId ? String(choice.revisionId) : ''
     if (representation === requestedRepresentation && revision === requestedRevision) return
-    const next = new URLSearchParams(params)
-    if (representation) next.set('representation', representation)
-    else next.delete('representation')
-    if (revision) next.set('revision', revision)
-    else next.delete('revision')
-    setParams(next, { replace: true })
-  }, [publicationsQuery.isSuccess, choice.representationId, choice.revisionId, requestedRepresentation, requestedRevision, params, setParams])
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (representation) next.set('representation', representation)
+      else next.delete('representation')
+      if (revision) next.set('revision', revision)
+      else next.delete('revision')
+      return next
+    }, { replace: true })
+  }, [publicationsQuery.isSuccess, choice.representationId, choice.revisionId, requestedRepresentation, requestedRevision, setParams])
   const affairePointsQuery = useQuery({
     queryKey: ['implantation-affaire-points', affaireUid],
     queryFn: () => listAffairePoints(affaireUid),
@@ -249,12 +251,14 @@ export default function ImplantationsPage() {
   }
 
   function choosePublication(representationId, revisionId) {
-    const next = new URLSearchParams(params)
-    if (representationId) next.set('representation', String(representationId))
-    else next.delete('representation')
-    if (revisionId) next.set('revision', String(revisionId))
-    else next.delete('revision')
-    setParams(next, { replace: true })
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (representationId) next.set('representation', String(representationId))
+      else next.delete('representation')
+      if (revisionId) next.set('revision', String(revisionId))
+      else next.delete('revision')
+      return next
+    }, { replace: true })
   }
 
   function chooseRepresentation(representationId) {
@@ -263,9 +267,11 @@ export default function ImplantationsPage() {
   }
 
   function setViewMode(mode) {
-    const next = new URLSearchParams(params)
-    next.set('vue', mode)
-    setParams(next, { replace: true })
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      next.set('vue', mode)
+      return next
+    }, { replace: true })
     setTool('select')
   }
 
@@ -281,29 +287,35 @@ export default function ImplantationsPage() {
       sansAssociation: 'filtre_sans_association',
       sansRevision: 'filtre_sans_revision',
     }
-    const next = new URLSearchParams(params)
     const stored = typeof value === 'boolean' ? (value ? '1' : '') : value
-    if (stored) next.set(names[key], stored)
-    else next.delete(names[key])
-    setParams(next, { replace: true })
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (stored) next.set(names[key], stored)
+      else next.delete(names[key])
+      return next
+    }, { replace: true })
   }
 
   function selectPoint(pointId) {
     setSelectedPointId(pointId || null)
-    const next = new URLSearchParams(params)
-    if (pointId) next.set('point', String(pointId))
-    else next.delete('point')
-    setParams(next, { replace: true })
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (pointId) next.set('point', String(pointId))
+      else next.delete('point')
+      return next
+    }, { replace: true })
   }
 
   function openOrigin(point) {
     if (!point?.revision_id || !point.representation_id) return
-    const next = new URLSearchParams(params)
-    next.set('vue', 'revision')
-    next.set('representation', String(point.representation_id))
-    next.set('revision', String(point.revision_id))
-    next.set('point', String(point.id))
-    setParams(next, { replace: true })
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      next.set('vue', 'revision')
+      next.set('representation', String(point.representation_id))
+      next.set('revision', String(point.revision_id))
+      next.set('point', String(point.id))
+      return next
+    }, { replace: true })
     setTool('select')
   }
 

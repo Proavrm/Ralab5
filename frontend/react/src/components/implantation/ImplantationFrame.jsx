@@ -52,10 +52,12 @@ export function useImplantationAffaire() {
   function select(uid) {
     const value = uid ? String(uid) : ''
     writeSavedAffaire(value)
-    const next = new URLSearchParams(params)
-    if (value) next.set('affaire', value)
-    else next.delete('affaire')
-    setParams(next, { replace: true })
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (value) next.set('affaire', value)
+      else next.delete('affaire')
+      return next
+    }, { replace: true })
   }
 
   const restored = useRef(false)

@@ -9,7 +9,7 @@ export default function ImplantationReturnLink() {
   return (
     <button
       type="button"
-      className="shrink-0 text-[12px] font-semibold text-white underline"
+      className="shrink-0 rounded bg-white px-2 py-1 text-[12px] font-semibold text-[#003170]"
       onClick={() => navigate(target)}
     >
       Retour
