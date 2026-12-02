@@ -39,6 +39,8 @@ import { catalogueContradictions, catalogueSuggestions, contradictionMessage } f
 import { ftpDocumentApi } from '@/services/api'
 import FtpComplementPanel from '@/components/ftp/FtpComplementPanel'
 import GranulometryView from '@/components/ftp/GranulometryView'
+import DocumentWorkspace from '@/components/documents/DocumentWorkspace'
+import { pageNumber, sourceTarget } from '@/lib/documents/viewerState'
 
 const STATUS_LABEL = {
   a_verifier: 'À vérifier',
@@ -111,9 +113,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [editing, setEditing] = useState('')
   const [showPending, setShowPending] = useState(false)
   const [rowAction, setRowAction] = useState({})
-  const [pdfWidth, setPdfWidth] = useState(760)
-  const [zoom, setZoom] = useState(1)
-  const [enlarged, setEnlarged] = useState(false)
+  const [focus, setFocus] = useState(null)
   const [productQuery, setProductQuery] = useState('')
   const [products, setProducts] = useState([])
   const [publishedProduct, setPublishedProduct] = useState(null)
@@ -220,8 +220,21 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
     }))
   }
 
+  function entryByCle(cle) {
+    const result = (contenu?.resultats || []).find((item) => item.cle === cle)
+    if (result) return result
+    for (const series of contenu?.series || []) {
+      const point = (series.points || []).find((item) => item.cle === cle)
+      if (point) return point
+    }
+    return null
+  }
+
   function toggleAction(cle, action) {
     setRowAction((current) => ({ ...current, [cle]: current[cle] === action ? '' : action }))
+    if (action !== 'source') return
+    const target = sourceTarget(entryByCle(cle))
+    if (target) setFocus({ ...target, token: Date.now() })
   }
 
   function reclassifySeries(cle, famille) {
@@ -332,8 +345,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const formulation = (contenu.formulations || [])[0] || null
 
   return (
-    <div className="flex flex-col gap-3 xl:flex-row xl:items-start">
-      <div className="min-w-0 flex-1 flex flex-col gap-3">
+    <DocumentWorkspace url={manual ? '' : pdfUrl} fileName={dossier?.revision?.nom_original || 'document.pdf'} focus={focus}>
+      <div className="flex min-w-0 flex-col gap-3">
         <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-[18px] border border-[#dbe1ea] bg-white/95 px-3 py-2 shadow-[0_6px_22px_rgba(0,49,112,0.06)]">
           <Button size="sm" disabled={!access.canUpdate || busy} onClick={save}>Enregistrer le brouillon</Button>
           <Button size="sm" disabled={busy} onClick={recalculate}>Recalculer les correspondances</Button>
@@ -660,8 +673,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           {sources.historiques.map((item) => <p key={item.message} className="text-sm text-text-muted">{item.message}{item.count > 1 ? ` · ${item.count} occurrences` : ''}</p>)}
         </SectionCard>
       </div>
-      {manual ? null : <PdfPane url={pdfUrl} width={pdfWidth} zoom={zoom} enlarged={enlarged} onWidth={setPdfWidth} onZoom={setZoom} onEnlarge={() => setEnlarged((value) => !value)} />}
-    </div>
+    </DocumentWorkspace>
   )
 }
 
@@ -754,6 +766,7 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
                   <td className="truncate py-1 pr-2">{item.original?.unite_originale || '—'}</td>
                   <td className="py-1 pr-2">
                     <span>{decisionText(item, suggestion)}</span>
+                    {pageNumber(item.original?.page) ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onToggleAction(item.cle, 'source')}>Page {pageNumber(item.original.page)}</button> : null}
                     {editing ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onValidate(item)}>Valider</button> : null}
                   </td>
                   {editing ? (
@@ -918,6 +931,7 @@ function SeriesBlock({ series, showAbsent, editing = false, parameters, rowActio
                   <td className="truncate py-1 pr-2">{point.original?.unite_originale || '—'}</td>
                   <td className="py-1 pr-2">
                     <span>{decisionText(point, suggestion)}</span>
+                    {pageNumber(point.original?.page) ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onToggleAction(point.cle, 'source')}>Page {pageNumber(point.original.page)}</button> : null}
                     {editing ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onValidate([point])}>Valider</button> : null}
                   </td>
                   {editing ? (
@@ -1066,38 +1080,3 @@ function QuickAdd({ title, onSubmit, withRole = false, withFamily = false, withG
   )
 }
 
-function PdfPane({ url, width, zoom, enlarged, onWidth, onZoom, onEnlarge }) {
-  function startResize(event) {
-    const startX = event.clientX
-    const startWidth = width
-    function move(next) {
-      onWidth(Math.min(1100, Math.max(360, startWidth - (next.clientX - startX))))
-    }
-    function stop() {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', stop)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', stop)
-  }
-
-  return (
-    <aside
-      className={enlarged ? 'fixed inset-4 z-40 flex flex-col rounded-[18px] border border-[#dbe1ea] bg-white shadow-[0_10px_34px_rgba(0,49,112,0.16)]' : 'sticky top-2 z-10 flex shrink-0 flex-col rounded-[18px] border border-[#dbe1ea] bg-white'}
-      style={enlarged ? undefined : { width }}
-    >
-      <div className="flex items-center gap-2 border-b border-[#e5e9f0] px-2 py-1.5">
-        <button type="button" className="cursor-col-resize px-1 text-xs text-text-muted" onPointerDown={startResize} aria-label="Redimensionner le PDF">↔</button>
-        <span className="text-xs font-medium text-[#003170]">PDF original</span>
-        <Button size="sm" onClick={() => onZoom(Math.max(0.8, Number((zoom - 0.2).toFixed(1))))}>−</Button>
-        <Button size="sm" onClick={() => onZoom(Math.min(2, Number((zoom + 0.2).toFixed(1))))}>+</Button>
-        <Button size="sm" onClick={onEnlarge}>{enlarged ? 'Réduire' : 'Agrandir'}</Button>
-      </div>
-      <div className="min-h-[70vh] flex-1 overflow-auto">
-        {url ? (
-          <iframe title="PDF original" src={`${url.split('#')[0]}#navpanes=0&pagemode=none`} className="h-[78vh] w-full" style={{ transform: `scale(${zoom})`, transformOrigin: 'top left', width: `${100 / zoom}%`, height: `${78 / zoom}vh` }} />
-        ) : <p className="p-3 text-sm">Ouverture du PDF original.</p>}
-      </div>
-    </aside>
-  )
-}
