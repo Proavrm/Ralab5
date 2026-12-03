@@ -35,6 +35,15 @@ function Icon({ name }) {
   return <svg {...common}><path d="m10 14 4-4M8 16l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m2 1 2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0" /></svg>
 }
 
+async function readLibrary(load) {
+  try {
+    return await load()
+  } catch (reason) {
+    if (reason instanceof TypeError) return load()
+    throw reason
+  }
+}
+
 function paramsOf(path, query, statut, extra = {}) {
   const params = { ...filtersFromPath(path, query, statut), ...extra }
   return Object.fromEntries(
@@ -205,15 +214,19 @@ export default function FtpBibliotheque({
     let cancelled = false
     setLoading(true)
     const topLevel = path.length === 0 && (key === 'site' || key === 'organisation' || key === 'catalogue')
-    ftpDocumentApi.libraryFacets(paramsOf(path, debounced, 'all', {
+    readLibrary(() => ftpDocumentApi.libraryFacets(paramsOf(path, debounced, 'all', {
       dimension: key,
       avec_vides: topLevel ? '1' : '',
-    })).then((result) => {
+    }))).then((result) => {
       if (cancelled) return
       setFacets(result.entrees || [])
       setError('')
     }).catch((reason) => {
-      if (!cancelled) setError(reason?.message || 'Les portes d’entrée n’ont pas pu être chargées.')
+      if (cancelled) return
+      setFacets([])
+      setError(reason instanceof TypeError
+        ? 'Le chargement des entrées a échoué. Ce n’est pas une liste vide.'
+        : (reason?.message || 'Les portes d’entrée n’ont pas pu être chargées.'))
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [debounced, key, path, pathKey])
@@ -223,18 +236,24 @@ export default function FtpBibliotheque({
     if (!route && !debounced) return undefined
     let cancelled = false
     setLoading(true)
-    ftpDocumentApi.libraryEntries(paramsOf(path, debounced, filter, {
+    setError('')
+    readLibrary(() => ftpDocumentApi.libraryEntries(paramsOf(path, debounced, filter, {
       limit: 40,
       offset: 0,
       ...(siteId ? { site: siteId } : {}),
       ...(organisationId ? { organisation: organisationId } : {}),
-    })).then((result) => {
+    }))).then((result) => {
       if (cancelled) return
       setEntries(result.entrees || [])
       setTotal(result.total || 0)
       setError('')
     }).catch((reason) => {
-      if (!cancelled) setError(reason?.message || 'La recherche n’a pas abouti.')
+      if (cancelled) return
+      setEntries([])
+      setTotal(0)
+      setError(reason instanceof TypeError
+        ? 'Le chargement des références a échoué. La liste affichée n’est pas un résultat vide.'
+        : (reason?.message || 'La recherche n’a pas abouti.'))
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [debounced, filter, key, organisationId, path, pathKey, route, showHome, siteId])
@@ -327,7 +346,7 @@ export default function FtpBibliotheque({
   const selected = [...entries, ...recentEntries].find((item) => item.id === selectedId) || null
 
   return (
-    <div className="ftp-biblio">
+    <div className={mode === 'referentiel' ? 'ftp-biblio is-page' : 'ftp-biblio'}>
       <section className="shell">
         <div className="hero">
           <div className="eyebrow"><span className="gold">●</span> &nbsp; Référentiel documentaire</div>
@@ -467,7 +486,7 @@ export default function FtpBibliotheque({
                       />
                     ))}
                   </div>
-                  {!loading && facets.length === 0 ? <div className="empty">Aucune entrée disponible dans ce périmètre.</div> : null}
+                  {!loading && !error && facets.length === 0 ? <div className="empty">Aucune entrée disponible dans ce périmètre.</div> : null}
                 </>
               ) : (
                 <>
@@ -509,10 +528,10 @@ export default function FtpBibliotheque({
                   <div className={selected ? 'detail' : ''}>
                     <div>
                       <div className="rows">
-                        {entries.map((entry) => (
+                        {!error ? entries.map((entry) => (
                           <EntryRow key={entry.id} entry={entry} selected={selectedId === entry.id} onClick={() => setSelectedId(entry.id)} />
-                        ))}
-                        {!loading && entries.length === 0 ? <div className="empty">Aucun résultat.</div> : null}
+                        )) : null}
+                        {!loading && !error && entries.length === 0 ? <div className="empty">Aucun résultat.</div> : null}
                         {loading && entries.length === 0 ? <div className="empty">Chargement du référentiel…</div> : null}
                       </div>
                       {entries.length < total ? <button type="button" className="btn more" onClick={more}>Afficher la suite</button> : null}

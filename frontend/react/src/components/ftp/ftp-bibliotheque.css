@@ -102,6 +102,46 @@
   .ftp-biblio .row .status { grid-column: 2; }
   .ftp-biblio .tile { min-height: 130px; }
 }
-.ftp-biblio .subgrid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
-.ftp-biblio .subgrid .tile { min-height: 135px; max-width: 320px; }
+.ftp-biblio .subgrid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 320px)); justify-content: start; }
+.ftp-biblio .subgrid .tile { min-height: 135px; max-width: none; width: 100%; }
+.ftp-biblio.is-page {
+  margin: calc(var(--app-main-pt, 1.5rem) * -1) calc(var(--app-main-px, 1.5rem) * -1) 0;
+  min-height: 100%;
+  background: white;
+}
+.ftp-biblio.is-page .shell {
+  max-width: none;
+  width: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.ftp-biblio.is-page .hero,
+.ftp-biblio.is-page .context,
+.ftp-biblio.is-page main,
+.ftp-biblio.is-page .bottom { padding-left: 1.75rem; padding-right: 1.75rem; }
+.ftp-biblio.is-page .hero { padding-top: 22px; padding-bottom: 18px; }
+.ftp-biblio.is-page main { min-height: 0; padding-top: 18px; padding-bottom: 18px; }
+.ftp-biblio.is-page .search { max-width: none; }
+.ftp-biblio.is-page .grid,
+.ftp-biblio.is-page .subgrid,
+.ftp-biblio.is-page .manage .grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 320px));
+  justify-content: start;
+}
+.ftp-biblio.is-page .grid .tile,
+.ftp-biblio.is-page .subgrid .tile { max-width: none; width: 100%; }
+.ftp-biblio.is-page .navline {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: white;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+}
+.ftp-biblio.is-page .bottom { position: sticky; bottom: 0; z-index: 3; }
+.ftp-biblio.is-page .detail { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); align-items: start; }
+.ftp-biblio.is-page .row { grid-template-columns: minmax(88px, 120px) minmax(0, 1.8fr) minmax(0, 1fr) minmax(140px, 180px) 24px; }
+.ftp-biblio.is-page .rows { width: 100%; }
 .ftp-biblio .subgrid .tile .symbol { width: 48px; height: 48px; }
