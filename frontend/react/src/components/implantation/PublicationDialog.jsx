@@ -42,7 +42,7 @@ export default function PublicationDialog({
         </div>
         <div className="flex flex-col gap-3 px-4 py-3 text-[13px] text-[#172033]">
           <p>
-            <span className="text-text-muted">Groupe · </span>
+            <span className="text-text-muted">Plan · </span>
             {assemblageName || 'Sans nom'}
           </p>
           <p>
