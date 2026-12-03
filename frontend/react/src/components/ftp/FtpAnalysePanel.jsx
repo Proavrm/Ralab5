@@ -29,6 +29,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
   const [checked, setChecked] = useState(null)
   const [saved, setSaved] = useState(null)
   const [previous, setPrevious] = useState([])
+  const [method, setMethod] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -45,6 +46,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
     setPrevious([])
     setNotice('')
     setError('')
+    setMethod('')
   }, [identity?.revisionId, catalogueContext?.famille, dossier?.document?.famille_code])
 
   useEffect(() => {
@@ -55,7 +57,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
 
   useEffect(() => {
     const waitingForCatalogueFamily = Boolean(catalogueContext?.famille) && !dossier?.document?.famille_code && families.length === 0
-    if (!identity || !access.canView || waitingForCatalogueFamily) return undefined
+    if (method !== 'copilot' || !identity || !access.canView || waitingForCatalogueFamily) return undefined
     let cancelled = false
     setBusy(true)
     setError('')
@@ -77,7 +79,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
         if (!cancelled) setBusy(false)
       })
     return () => { cancelled = true }
-  }, [identity?.revisionId, access.canView, famille, families.length, catalogueContext?.famille, dossier?.document?.famille_code])
+  }, [method, identity?.revisionId, access.canView, famille, families.length, catalogueContext?.famille, dossier?.document?.famille_code])
 
   useEffect(() => {
     if (!identity) return undefined
@@ -104,6 +106,20 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
   }, [identity?.revisionId])
+
+  async function startManual() {
+    if (!identity || !access.canUpdate) return
+    setBusy(true)
+    setError('')
+    try {
+      const response = await ftpDocumentApi.beginManualTranscription(identity.revisionId)
+      onExtracted?.({ ...(response || {}), statut: 'interpretee' })
+    } catch (reason) {
+      setError(reason?.message || 'La saisie manuelle n’a pas pu commencer.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function generate() {
     if (!identity || !access.canView) return
@@ -208,6 +224,12 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
         ) : (
           <p className="mt-1 text-xs text-text-muted">Aucune extraction enregistrée pour cette révision.</p>
         )}
+        {!method ? (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button type="button" onClick={() => setMethod('copilot')}>Extraction assistée par Copilot professionnel</Button>
+            <Button type="button" disabled={!access.canUpdate || busy} onClick={startManual}>Saisie manuelle à partir du document original</Button>
+          </div>
+        ) : null}
         {catalogueContext ? (
           <p className="mt-1 text-xs text-text-muted">
             Contexte du catalogue, distinct du document
@@ -226,6 +248,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
         <p className="text-sm text-text-muted">Ouverture du PDF original.</p>
       )}
 
+      {method === 'copilot' ? <>
       <div className="flex flex-col gap-3 rounded border border-border bg-surface p-3">
         <label className="flex flex-col gap-1 text-sm">
           Famille, si elle est connue
@@ -290,6 +313,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
           <p className="text-xs text-text-muted">Les résultats restent candidats. Aucune publication n’est faite.</p>
         </div>
       ) : null}
+      </> : null}
 
       {notice ? <p className="text-sm">{notice}</p> : null}
       {error ? <p className="whitespace-pre-line text-sm text-red-700">{error}</p> : null}

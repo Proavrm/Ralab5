@@ -897,11 +897,30 @@ def post_deactivate(code: str, current=Depends(get_current_user)):
 @router.post("/fiches-manuelles")
 def post_manual_sheet(body: dict | None = Body(None), current=Depends(get_current_user)):
     ensure_ftp(authorizations_for_user(current), "create")
+    raise HTTPException(status_code=400, detail="La saisie manuelle commence après le dépôt du document original.")
+
+
+@router.post("/revisions/{revision_id}/saisie-manuelle")
+def post_manual_transcription(revision_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "update")
     connection = open_domain("core")
     try:
-        from app.services.ftp_verification import create_manual_sheet
-        payload = body or {}
-        return create_manual_sheet(connection, str(current.get("sub") or ""), str(payload.get("designation") or ""))
+        from app.services.ftp_verification import begin_manual_transcription
+        return begin_manual_transcription(connection, int(revision_id), str(current.get("sub") or ""))
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.delete("/revisions/{revision_id}/brouillon")
+def delete_draft(revision_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "update")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import delete_unpublished_draft
+        return delete_unpublished_draft(connection, int(revision_id), str(current.get("sub") or ""))
     except FtpDocumentError as exc:
         connection.rollback()
         raise HTTPException(status_code=400, detail=exc.message) from exc

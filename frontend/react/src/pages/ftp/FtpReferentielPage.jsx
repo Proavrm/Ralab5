@@ -66,6 +66,9 @@ export default function FtpReferentielPage() {
     const asked = searchParams.get('vue')
     return VIEWS.some((item) => item.id === asked) ? asked : 'bibliotheque'
   })
+  const [focusedView, setFocusedView] = useState(null)
+  const [organisationName, setOrganisationName] = useState('')
+  const [siteName, setSiteName] = useState('')
   const [query, setQuery] = useState('')
   const [family, setFamily] = useState('')
   const [category, setCategory] = useState('')
@@ -104,8 +107,6 @@ export default function FtpReferentielPage() {
   const [newCategory, setNewCategory] = useState('')
   const [categoryFamily, setCategoryFamily] = useState('')
   const [newParameter, setNewParameter] = useState({ libelle: '', unite: '', famille: '' })
-  const [manualOpen, setManualOpen] = useState(false)
-  const [manualName, setManualName] = useState('')
   const [documentsReady, setDocumentsReady] = useState(false)
   const depositContext = useMemo(() => readDepositContext(searchParams), [searchParams])
   const resumeStarted = useRef(false)
@@ -210,7 +211,6 @@ export default function FtpReferentielPage() {
   }), [parameterFamily, parameterQuery, parameterState, parameters])
 
   const pendingDocuments = useMemo(() => documents.filter((item) => {
-    if (item.statut === 'traitee' || item.statut === 'ecartee') return false
     if (docOrigin && item.document?.origine !== docOrigin) return false
     if (docFamily && item.document?.famille_code !== docFamily) return false
     if (docStatus && item.statut !== docStatus) return false
@@ -384,35 +384,30 @@ export default function FtpReferentielPage() {
         <FtpBibliotheque
           mode="referentiel"
           canCreate={access.canCreate}
-          onAdminister={() => setView('produits')}
-          onManual={() => setManualOpen(true)}
           onConsult={(entry) => {
             if (entry?.produit_id) navigate(`/ftp/produits/${entry.produit_id}`)
           }}
           onResume={resumeFromLibrary}
           onDeposit={depositFromLibrary}
+          onOpenDocuments={() => { setFocusedView('documents'); setView('documents') }}
+          onOpenParameters={() => { setFocusedView('catalogue'); setView('catalogue') }}
+          onManage={(target) => {
+            if (target?.kind === 'site' && target.id) navigate(`/ftp/sites/${target.id}`)
+            else if (target?.kind === 'organisation' && target.id) navigate(`/ftp/organisations/${target.id}`)
+            else if (target?.kind === 'catalogue' && target.id) navigate(`/ftp/catalogues/${target.id}?origine=catalogues`)
+            else if (target?.kind === 'sites') { setFocusedView('sites'); setView('sites') }
+            else if (target?.kind === 'organisations') { setFocusedView('organisations'); setView('organisations') }
+            else if (target?.kind === 'catalogues') { setFocusedView('catalogues'); setView('catalogues') }
+          }}
         />
       ) : (
       <>
       <FicheTopbar eyebrow="Référentiels techniques" title="Fiches techniques produits" backLabel="Retour" onBack={dossier ? leaveDossier : null}>
-        {!dossier ? <Button size="sm" onClick={() => { setView('bibliotheque'); navigate('/ftp') }}>Bibliothèque</Button> : null}
-        <Button size="sm" disabled={!access.canCreate} onClick={() => { setRevisionTarget(''); setDepositOpen(true) }}>Déposer un document</Button>
-        <Button size="sm" disabled={!access.canCreate} onClick={() => setManualOpen((value) => !value)}>Créer une fiche manuelle</Button>
+        {!dossier ? <Button size="sm" onClick={() => { setFocusedView(null); setView('bibliotheque'); navigate('/ftp') }}>Bibliothèque</Button> : null}
+        {view === 'documents' ? <Button size="sm" disabled={!access.canCreate} onClick={() => { setRevisionTarget(''); setDepositOpen(true) }}>Déposer un document</Button> : null}
       </FicheTopbar>
       <FicheMain>
         {loadError ? <p className="text-sm text-red-700">{loadError}</p> : null}
-        {manualOpen && !dossier && !depositContext ? (
-          <form className="flex flex-wrap items-center gap-2" onSubmit={async (event) => {
-            event.preventDefault()
-            const created = await ftpDocumentApi.createManualSheet(manualName)
-            setManualName('')
-            setManualOpen(false)
-            setDossier(created.dossier)
-          }}>
-            <Input aria-label="Désignation de la fiche manuelle" value={manualName} placeholder="Désignation" onChange={(event) => setManualName(event.target.value)} />
-            <Button size="sm" type="submit" disabled={!access.canCreate}>Ouvrir la fiche</Button>
-          </form>
-        ) : null}
         {depositContext && !dossier ? (
           <div className="flex flex-col gap-2">
             <p className="text-sm">
@@ -438,7 +433,7 @@ export default function FtpReferentielPage() {
                 onOpenProduct={(productId) => navigate(`/ftp/produits/${productId}`)}
                 onReturn={() => {
                   if (depositContext?.retour) navigate(depositContext.retour)
-                  else { setDossier(null); setView('produits'); setRefreshKey((value) => value + 1) }
+                  else { setDossier(null); setView(focusedView || 'bibliotheque'); setRefreshKey((value) => value + 1) }
                 }}
                 onPublished={finishCatalogue}
               />
@@ -458,6 +453,9 @@ export default function FtpReferentielPage() {
         ) : depositContext ? null : (
           <>
             <p className="text-xs text-text-muted">Les produits, les organisations, les documents et le catalogue viennent de PostgreSQL. {catalogueNote}</p>
+            {focusedView ? (
+              <Button size="sm" type="button" onClick={() => { setFocusedView(null); setView('bibliotheque') }}>Retour à la bibliothèque</Button>
+            ) : (
             <div className="flex flex-wrap gap-2">
               {VIEWS.map((item) => (
                 <button
@@ -471,6 +469,7 @@ export default function FtpReferentielPage() {
                 </button>
               ))}
             </div>
+            )}
 
             {view === 'produits' ? (
               <>
@@ -534,6 +533,23 @@ export default function FtpReferentielPage() {
 
             {view === 'organisations' ? (
               <>
+                {access.canCreate ? (
+                  <form className="flex flex-wrap gap-2" onSubmit={async (event) => {
+                    event.preventDefault()
+                    const nom = organisationName.trim()
+                    if (!nom) return
+                    try {
+                      const created = await ftpDocumentApi.createOrganisation({ nom })
+                      setOrganisationName('')
+                      navigate(`/ftp/organisations/${created.id}`)
+                    } catch (reason) {
+                      setLoadError(reason?.message || 'L’organisation n’a pas été créée.')
+                    }
+                  }}>
+                    <Input aria-label="Nouvelle organisation" placeholder="Créer une organisation" value={organisationName} onChange={(event) => setOrganisationName(event.target.value)} />
+                    <Button size="sm" type="submit" disabled={!organisationName.trim()}>Créer</Button>
+                  </form>
+                ) : null}
                 <Input value={directoryQuery} onChange={(event) => setDirectoryQuery(event.target.value)} placeholder="Sigle ou raison sociale" aria-label="Recherche d'organisation" />
                 <DirectoryTable
                   rows={directory.organisations.filter((item) => matchesOrganisation(item, directoryQuery))}
@@ -547,6 +563,23 @@ export default function FtpReferentielPage() {
 
             {view === 'sites' ? (
               <>
+                {access.canCreate ? (
+                  <form className="flex flex-wrap gap-2" onSubmit={async (event) => {
+                    event.preventDefault()
+                    const nom = siteName.trim()
+                    if (!nom) return
+                    try {
+                      const created = await ftpDocumentApi.createSite({ nom, type_site: 'autre' })
+                      setSiteName('')
+                      navigate(`/ftp/sites/${created.id}`)
+                    } catch (reason) {
+                      setLoadError(reason?.message || 'Le site n’a pas été créé.')
+                    }
+                  }}>
+                    <Input aria-label="Nouveau site de production" placeholder="Créer un site de production" value={siteName} onChange={(event) => setSiteName(event.target.value)} />
+                    <Button size="sm" type="submit" disabled={!siteName.trim()}>Créer</Button>
+                  </form>
+                ) : null}
                 <Input value={directoryQuery} onChange={(event) => setDirectoryQuery(event.target.value)} placeholder="Site, sigle ou raison sociale" aria-label="Recherche de site" />
                 <DirectoryTable
                   rows={directory.sites.filter((item) => {
@@ -604,7 +637,7 @@ export default function FtpReferentielPage() {
 
             {view === 'documents' ? (
               <div className="flex flex-col gap-4">
-                <h2 className="text-sm font-medium">Documents en attente</h2>
+                <h2 className="text-sm font-medium">Documents déposés</h2>
               <div className="flex flex-col gap-3">
                 <div className="grid gap-2 md:grid-cols-4">
                   <Input value={docQuery} onChange={(event) => setDocQuery(event.target.value)} placeholder="Nom du document" aria-label="Recherche de document" />
@@ -618,7 +651,7 @@ export default function FtpReferentielPage() {
                   </Select>
                   <Select value={docStatus} onChange={(event) => setDocStatus(event.target.value)} aria-label="Statut de traitement">
                     <option value="">Statut de traitement</option>
-                    {Object.entries(STATUS_LABELS).filter(([value]) => value === 'recue' || value === 'interpretee').map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </Select>
                 </div>
                 <div className="overflow-hidden rounded border border-border bg-surface">
@@ -636,8 +669,22 @@ export default function FtpReferentielPage() {
                         </p>
                       </div>
                       <div className="flex gap-2">
-                        <Button type="button" onClick={() => openTreatment(item)}>Reprendre</Button>
-                        <Button type="button" onClick={() => { setRevisionTarget(String(item.document.id)); setDepositOpen(true) }}>Ajouter une révision</Button>
+                        {item.revision?.taille_octets > 0 ? <Button type="button" onClick={async () => {
+                          const blob = await ftpDocumentApi.original(item.revision.id)
+                          const url = URL.createObjectURL(blob)
+                          window.open(url, '_blank', 'noopener')
+                        }}>Consulter l’original</Button> : null}
+                        {item.statut === 'recue' || item.statut === 'interpretee' ? <Button type="button" onClick={() => openTreatment(item)}>Reprendre</Button> : null}
+                        {item.revision?.taille_octets > 0 ? <Button type="button" onClick={() => { setRevisionTarget(String(item.document.id)); setDepositOpen(true) }}>Ajouter une révision</Button> : null}
+                        {access.canUpdate && !(item.revision?.taille_octets > 0) ? <Button type="button" onClick={async () => {
+                          if (!window.confirm('Supprimer ce brouillon non publié ?')) return
+                          try {
+                            await ftpDocumentApi.deleteUnpublishedDraft(item.revision.id)
+                            setRefreshKey((value) => value + 1)
+                          } catch (reason) {
+                            setLoadError(reason?.message || 'Le brouillon n’a pas été supprimé.')
+                          }
+                        }}>Supprimer le brouillon</Button> : null}
                       </div>
                     </article>
                   ))}
@@ -719,19 +766,6 @@ export default function FtpReferentielPage() {
       </FicheMain>
       </>
       )}
-
-      <Modal open={showLibrary && manualOpen} onClose={() => setManualOpen(false)} title="Créer une fiche manuelle">
-        <form className="flex flex-wrap items-center gap-2" onSubmit={async (event) => {
-          event.preventDefault()
-          const created = await ftpDocumentApi.createManualSheet(manualName)
-          setManualName('')
-          setManualOpen(false)
-          setDossier(created.dossier)
-        }}>
-          <Input aria-label="Désignation de la fiche manuelle" value={manualName} placeholder="Désignation" onChange={(event) => setManualName(event.target.value)} />
-          <Button size="sm" type="submit" disabled={!access.canCreate || !manualName.trim()}>Ouvrir la fiche</Button>
-        </form>
-      </Modal>
 
       <Modal open={depositOpen} onClose={() => setDepositOpen(false)} title="Déposer un document">
         <FtpDepotPanel

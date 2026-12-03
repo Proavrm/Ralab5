@@ -16,7 +16,7 @@ import {
 test('le parcours avance sans sauter une porte et la recherche directe l’efface', () => {
   assert.equal(nextKey('material', [], false), 'family')
   assert.equal(nextKey('material', [{ key: 'family' }], false), 'category')
-  assert.equal(nextKey('material', [{ key: 'family' }, { key: 'category' }, { key: 'site' }], false), null)
+  assert.equal(nextKey('material', [{ key: 'family' }, { key: 'category' }], false), null)
   assert.equal(nextKey('material', [{ key: 'family' }], true), null)
   assert.equal(nextKey(null, [], false), null)
 })

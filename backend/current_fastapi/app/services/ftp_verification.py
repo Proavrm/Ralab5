@@ -278,6 +278,123 @@ def create_manual_sheet(connection, auteur: str, designation: str) -> dict:
     return {"dossier": _snapshot(connection, revision_id), "verification": open_verification(connection, revision_id, extraction_id)}
 
 
+def begin_manual_transcription(connection, revision_id: int, auteur: str) -> dict:
+    """Ouvre la saisie manuelle d'une révision qui a déjà son PDF original."""
+    from app.services.ftp_document_depot import _snapshot
+
+    author = str(auteur or "").strip()
+    if not author:
+        raise FtpDocumentError("Auteur de la saisie absent.")
+    row = _execute(
+        connection,
+        """
+        SELECT COALESCE(stockage_chemin, ''), COALESCE(taille_octets, 0),
+               COALESCE(nom_original, ''), COALESCE(empreinte_sha256, '')
+        FROM referentiel.revision_documentaire
+        WHERE id = %s
+        """,
+        (int(revision_id),),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Révision introuvable.")
+    if not str(row[0] or "").strip() or int(row[1] or 0) <= 0:
+        raise FtpDocumentError("Le document original doit être déposé avant la saisie.")
+    existing = _execute(
+        connection,
+        """
+        SELECT id
+        FROM referentiel.extraction
+        WHERE revision_id = %s AND statut = 'interpretee'
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (int(revision_id),),
+    ).fetchone()
+    if existing is not None:
+        return {
+            "dossier": _snapshot(connection, int(revision_id)),
+            "verification": open_verification(connection, int(revision_id), int(existing[0])),
+        }
+    name = str(row[2] or "").strip() or "Document"
+    fingerprint = str(row[3] or "")
+    interpretation = {
+        "produits": [],
+        "resultats": [],
+        "series": [],
+        "laboratoires_essais": [],
+        "auteurs": [],
+        "organisations_emettrices": [],
+        "contradictions": [],
+        "avertissements": [],
+        "publie": False,
+    }
+    extraction_id = int(_execute(
+        connection,
+        """
+        INSERT INTO referentiel.extraction (
+            revision_id, statut, interpretation, empreinte_import, importe_par, importe_le, avertissements
+        ) VALUES (%s, 'interpretee', %s::jsonb, %s, %s, now(), '[]'::jsonb)
+        RETURNING id
+        """,
+        (int(revision_id), json.dumps(interpretation, ensure_ascii=False), fingerprint, author),
+    ).fetchone()[0])
+    contenu = _sections(interpretation)
+    contenu["origine"] = "manuelle"
+    contenu["produit"]["nom"] = name
+    contenu["identification"]["designation"] = name
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.evenement (revision_id, type_evenement, auteur, detail)
+        VALUES (%s, 'saisie_manuelle', %s, %s)
+        """,
+        (int(revision_id), author, name),
+    )
+    save_draft(connection, int(revision_id), extraction_id, author, contenu)
+    return {
+        "dossier": _snapshot(connection, int(revision_id)),
+        "verification": open_verification(connection, int(revision_id), extraction_id),
+    }
+
+
+def delete_unpublished_draft(connection, revision_id: int, auteur: str) -> dict:
+    """Retire un brouillon sans document original et sans usage publié."""
+    author = str(auteur or "").strip()
+    if not author:
+        raise FtpDocumentError("Auteur de la suppression absent.")
+    row = _execute(
+        connection,
+        """
+        SELECT r.document_id, COALESCE(r.stockage_chemin, ''), COALESCE(r.taille_octets, 0)
+        FROM referentiel.revision_documentaire r
+        WHERE r.id = %s
+        """,
+        (int(revision_id),),
+    ).fetchone()
+    if row is None:
+        raise FtpDocumentError("Brouillon introuvable.")
+    if str(row[1] or "").strip() or int(row[2] or 0) > 0:
+        raise FtpDocumentError("Un document original ne peut pas être supprimé par cette action.")
+    if _one(connection, "SELECT 1 FROM referentiel.revision_version WHERE revision_id = %s", (int(revision_id),)):
+        raise FtpDocumentError("Ce document est déjà relié à une fiche publiée.")
+    if _one(connection, "SELECT 1 FROM referentiel.document_lien WHERE revision_id = %s", (int(revision_id),)):
+        raise FtpDocumentError("Ce brouillon est utilisé par une référence ou un catalogue.")
+    document_id = int(row[0])
+    _execute(connection, "DELETE FROM referentiel.verification_brouillon WHERE revision_id = %s", (int(revision_id),))
+    _execute(connection, "DELETE FROM referentiel.evenement WHERE revision_id = %s", (int(revision_id),))
+    _execute(connection, "DELETE FROM referentiel.extraction WHERE revision_id = %s", (int(revision_id),))
+    _execute(connection, "DELETE FROM referentiel.revision_documentaire WHERE id = %s", (int(revision_id),))
+    remaining = int(_one(
+        connection,
+        "SELECT COUNT(*) FROM referentiel.revision_documentaire WHERE document_id = %s",
+        (document_id,),
+    ) or 0)
+    if remaining == 0:
+        _execute(connection, "DELETE FROM referentiel.document WHERE id = %s AND usage = 'ftp'", (document_id,))
+    connection.commit()
+    return {"supprime": True, "revision_id": int(revision_id)}
+
+
 def _outside_catalogue(item: dict) -> bool:
     return str(item.get("section") or "") in {"documentaire", "condition", "applicabilite"}
 
@@ -663,6 +780,17 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
     author = str(auteur or "").strip()
     if not author:
         raise FtpDocumentError("Auteur de la publication absent.")
+    stored = _execute(
+        connection,
+        """
+        SELECT COALESCE(stockage_chemin, ''), COALESCE(taille_octets, 0)
+        FROM referentiel.revision_documentaire
+        WHERE id = %s
+        """,
+        (int(revision_id),),
+    ).fetchone()
+    if stored is None or not str(stored[0] or "").strip() or int(stored[1] or 0) <= 0:
+        raise FtpDocumentError("La publication exige le document original déposé.")
     opened = open_verification(connection, revision_id, extraction_id)
     if opened["brouillon"] is None:
         raise FtpDocumentError("Aucun brouillon de vérification.")

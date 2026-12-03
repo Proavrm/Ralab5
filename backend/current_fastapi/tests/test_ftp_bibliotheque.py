@@ -225,4 +225,52 @@ def test_une_seule_ligne_par_produit_et_les_etats_documentaires(database_url):
         chene = next(item for item in sites["entrees"] if item["libelle"] == "Chêne-en-Semine")
         assert chene["nombre"] == 3
         assert len(sites["entrees"]) == 18
+        for label in ("BBDR", "BBDr"):
+            connection.execute(
+                """
+                INSERT INTO referentiel.reference_production (
+                    catalogue_id, site_id, code, appellation_francaise, famille, categorie
+                ) VALUES (%s, %s, %s, %s, 'enrobés', %s)
+                """,
+                (catalogue_id, site_id, f"CASSE-{label}", label, label),
+            )
+        merged = library_facets(connection, "category", {"famille": "bitumineux"})
+        folded = [item for item in merged["entrees"] if str(item["code"]).casefold() == "bbdr"]
+        assert len(folded) == 1
+        assert folded[0]["nombre"] == 2
+        both = library_entries(connection, {"categorie": "BBDR"})
+        assert {item["categorie"] for item in both["entrees"]} == {"BBDR", "BBDr"}
+        connection.rollback()
+
+
+def test_un_brouillon_sans_original_se_retire_et_un_pdf_reste(database_url):
+    from app.services.ftp_document_depot import FtpDocumentError
+    from app.services.ftp_verification import create_manual_sheet, delete_unpublished_draft
+    with psycopg.connect(_native(database_url)) as connection:
+        created = create_manual_sheet(connection, "marco@example.com", "zdfqdqdzq")
+        revision_id = created["dossier"]["revision"]["id"]
+        removed = delete_unpublished_draft(connection, revision_id, "marco@example.com")
+        assert removed["supprime"] is True
+        assert connection.execute(
+            "SELECT id FROM referentiel.revision_documentaire WHERE id = %s",
+            (revision_id,),
+        ).fetchone() is None
+        document_id = connection.execute(
+            "INSERT INTO referentiel.document (titre, origine, usage) VALUES ('Original', 'externe', 'ftp') RETURNING id"
+        ).fetchone()[0]
+        kept_id = connection.execute(
+            """
+            INSERT INTO referentiel.revision_documentaire (
+                document_id, numero, empreinte_sha256, stockage_chemin, nom_original, taille_octets
+            ) VALUES (%s, 1, %s, 'originaux/essai.pdf', 'essai.pdf', 12)
+            RETURNING id
+            """,
+            (document_id, "a" * 64),
+        ).fetchone()[0]
+        with pytest.raises(FtpDocumentError):
+            delete_unpublished_draft(connection, kept_id, "marco@example.com")
+        assert connection.execute(
+            "SELECT id FROM referentiel.revision_documentaire WHERE id = %s",
+            (kept_id,),
+        ).fetchone() is not None
         connection.rollback()

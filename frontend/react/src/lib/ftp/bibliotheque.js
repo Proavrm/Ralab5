@@ -4,8 +4,8 @@ export const ROUTES = {
   material: {
     title: 'Par matériau',
     icon: 'layers',
-    desc: 'Familles, catégories et types de produits',
-    keys: ['family', 'category', 'site'],
+    desc: 'Famille, catégorie, puis formulations',
+    keys: ['family', 'category'],
   },
   site: {
     title: 'Par site de production',

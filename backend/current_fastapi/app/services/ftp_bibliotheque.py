@@ -70,7 +70,7 @@ def _where(filters: dict, alias: str = "") -> tuple[str, list]:
         clauses.append(f"{column('famille_code')} = %s")
         params.append(filters["famille"])
     if filters["categorie"]:
-        clauses.append(f"{column('categorie_code')} = %s")
+        clauses.append(f"{_fold_sql(column('categorie_code'))} = {_fold_sql('%s')}")
         params.append(filters["categorie"])
     if filters["site"]:
         clauses.append(f"(%s = ANY({column('site_ids')}) OR {column('site_id')} = %s)")
@@ -621,11 +621,13 @@ def library_facets(connection, dimension: str, raw: dict | None = None) -> dict:
         rows = connection.execute(
             _entries_sql()
             + f"""
-            SELECT e.categorie_code, max(e.categorie), count(*)
+            SELECT (array_agg(e.categorie_code ORDER BY e.categorie_code))[1],
+                   (array_agg(e.categorie ORDER BY e.categorie))[1],
+                   count(*)
             FROM entries e
             WHERE {where} AND e.categorie_code <> ''
-            GROUP BY e.categorie_code
-            ORDER BY max(e.categorie)
+            GROUP BY {_fold_sql('e.categorie_code')}
+            ORDER BY 2
             """,
             params,
         ).fetchall()

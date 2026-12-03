@@ -26,6 +26,8 @@ function Icon({ name }) {
   if (name === 'book') return <svg {...common}><path d="M12 5C8 2 4 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-1-7-1-10 1v15" /></svg>
   if (name === 'search') return <svg {...common}><circle cx="10" cy="10" r="6" /><path d="m15 15 6 6" /></svg>
   if (name === 'arrow') return <svg {...common}><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+  if (name === 'back') return <svg {...common}><path d="M19 12H5m6-6-6 6 6 6" /></svg>
+  if (name === 'grid') return <svg {...common}><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" /></svg>
   if (name === 'file') return <svg {...common}><path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7m-7 4h7" /></svg>
   if (name === 'check') return <svg {...common}><path d="m5 12 4 4L19 6" /></svg>
   if (name === 'clock') return <svg {...common}><circle cx="12" cy="12" r="9" /><path d="M12 6v6l4 2" /></svg>
@@ -88,8 +90,9 @@ export default function FtpBibliotheque({
   onConsult,
   onDeposit,
   onResume,
-  onAdminister,
-  onManual,
+  onOpenDocuments,
+  onOpenParameters,
+  onManage,
   onClose,
 }) {
   const { user } = useAuth()
@@ -101,6 +104,10 @@ export default function FtpBibliotheque({
   const [debounced, setDebounced] = useState('')
   const [filter, setFilter] = useState('all')
   const [selectedId, setSelectedId] = useState(null)
+  const [siteId, setSiteId] = useState('')
+  const [organisationId, setOrganisationId] = useState('')
+  const [refinements, setRefinements] = useState({ sites: [], organisations: [] })
+  const [historyTick, setHistoryTick] = useState(0)
   const [preferred, setPreferred] = useState(null)
   const [recent, setRecent] = useState([])
   const [facets, setFacets] = useState([])
@@ -111,6 +118,10 @@ export default function FtpBibliotheque({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const started = useRef(false)
+  const past = useRef([])
+  const future = useRef([])
+  const snapshot = useRef(null)
+  const restoring = useRef(false)
   const contextKey = JSON.stringify(context || null)
   const searching = query.trim().length > 0
   const showHome = !route && !searching
@@ -128,6 +139,21 @@ export default function FtpBibliotheque({
     const handle = setTimeout(() => setDebounced(query.trim()), 250)
     return () => clearTimeout(handle)
   }, [query])
+
+  useEffect(() => {
+    const next = { route, path, scopeAll, filter, selectedId, siteId, organisationId, query: debounced }
+    if (restoring.current) {
+      restoring.current = false
+      snapshot.current = next
+      return
+    }
+    if (snapshot.current && JSON.stringify(snapshot.current) !== JSON.stringify(next)) {
+      past.current.push(snapshot.current)
+      future.current = []
+      setHistoryTick((value) => value + 1)
+    }
+    snapshot.current = next
+  }, [debounced, filter, organisationId, path, pathKey, route, scopeAll, selectedId, siteId])
 
   useEffect(() => {
     if (started.current) return
@@ -197,7 +223,12 @@ export default function FtpBibliotheque({
     if (!route && !debounced) return undefined
     let cancelled = false
     setLoading(true)
-    ftpDocumentApi.libraryEntries(paramsOf(path, debounced, filter, { limit: 40, offset: 0 })).then((result) => {
+    ftpDocumentApi.libraryEntries(paramsOf(path, debounced, filter, {
+      limit: 40,
+      offset: 0,
+      ...(siteId ? { site: siteId } : {}),
+      ...(organisationId ? { organisation: organisationId } : {}),
+    })).then((result) => {
       if (cancelled) return
       setEntries(result.entrees || [])
       setTotal(result.total || 0)
@@ -206,7 +237,20 @@ export default function FtpBibliotheque({
       if (!cancelled) setError(reason?.message || 'La recherche n’a pas abouti.')
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [debounced, filter, key, path, pathKey, route, showHome])
+  }, [debounced, filter, key, organisationId, path, pathKey, route, showHome, siteId])
+
+  useEffect(() => {
+    if (route !== 'material' || key || showHome) return undefined
+    let cancelled = false
+    const base = paramsOf(path, '', 'all')
+    Promise.all([
+      ftpDocumentApi.libraryFacets({ ...base, dimension: 'site', avec_vides: '1' }),
+      ftpDocumentApi.libraryFacets({ ...base, dimension: 'organisation', avec_vides: '1' }),
+    ]).then(([sites, organisations]) => {
+      if (!cancelled) setRefinements({ sites: sites.entrees || [], organisations: organisations.entrees || [] })
+    }).catch(() => { if (!cancelled) setRefinements({ sites: [], organisations: [] }) })
+    return () => { cancelled = true }
+  }, [key, path, pathKey, route, showHome])
 
   function remember(nextRoute, nextRecent = recent) {
     setPreferred(nextRoute)
@@ -221,6 +265,8 @@ export default function FtpBibliotheque({
     setDebounced('')
     setSelectedId(null)
     setFilter('all')
+    setSiteId('')
+    setOrganisationId('')
     remember(next)
   }
 
@@ -232,6 +278,34 @@ export default function FtpBibliotheque({
     setDebounced('')
     setSelectedId(null)
     setFilter('all')
+    setSiteId('')
+    setOrganisationId('')
+  }
+
+  function applySnapshot(saved) {
+    restoring.current = true
+    setRoute(saved.route)
+    setPath(saved.path || [])
+    setScopeAll(Boolean(saved.scopeAll))
+    setQuery(saved.query || '')
+    setDebounced(saved.query || '')
+    setFilter(saved.filter || 'all')
+    setSelectedId(saved.selectedId || null)
+    setSiteId(saved.siteId || '')
+    setOrganisationId(saved.organisationId || '')
+    setHistoryTick((value) => value + 1)
+  }
+
+  function goBack() {
+    if (!past.current.length || !snapshot.current) return
+    future.current.push(snapshot.current)
+    applySnapshot(past.current.pop())
+  }
+
+  function goForward() {
+    if (!future.current.length || !snapshot.current) return
+    past.current.push(snapshot.current)
+    applySnapshot(future.current.pop())
   }
 
   function pushValue(item) {
@@ -240,36 +314,17 @@ export default function FtpBibliotheque({
   }
 
   async function more() {
-    const result = await ftpDocumentApi.libraryEntries(paramsOf(path, debounced, filter, { limit: 40, offset: entries.length }))
+    const result = await ftpDocumentApi.libraryEntries(paramsOf(path, debounced, filter, {
+      limit: 40,
+      offset: entries.length,
+      ...(siteId ? { site: siteId } : {}),
+      ...(organisationId ? { organisation: organisationId } : {}),
+    }))
     setEntries((current) => [...current, ...(result.entrees || [])])
     setTotal(result.total || 0)
   }
 
   const selected = [...entries, ...recentEntries].find((item) => item.id === selectedId) || null
-
-  function activate(entry) {
-    if (!entry) return
-    if (entry.statut === 'pending') onResume?.(entry)
-    else if (entry.statut === 'catalogue') onDeposit?.(entry)
-    else if (mode === 'selecteur' && confirmAllowed(entry)) {
-      const nextRecent = rememberRecent(recent, entry.id)
-      setRecent(nextRecent)
-      writePreference(localStorage, email, { route: preferred, recent: nextRecent })
-      onSelect?.(entry)
-    } else onConsult?.(entry)
-  }
-
-  function primaryLabel() {
-    if (mode === 'selecteur') return 'Sélectionner la FTP'
-    if (selected?.statut === 'pending') return 'Reprendre la vérification'
-    if (selected?.statut === 'catalogue') return 'Déposer la FTP'
-    if (selected?.statut === 'archived') return 'Consulter l’historique'
-    return 'Ouvrir la fiche'
-  }
-
-  const primaryDisabled = mode === 'selecteur'
-    ? !confirmAllowed(selected)
-    : !selected || (selected.statut === 'catalogue' && !canCreate)
 
   return (
     <div className="ftp-biblio">
@@ -292,6 +347,8 @@ export default function FtpBibliotheque({
                 setScopeAll(false)
                 setSelectedId(null)
                 setFilter('all')
+                setSiteId('')
+                setOrganisationId('')
               }}
             />
             <button type="button" onClick={home}>Effacer</button>
@@ -329,6 +386,20 @@ export default function FtpBibliotheque({
                   />
                 ))}
               </div>
+              {mode === 'referentiel' ? (
+                <div className="manage">
+                  <div className="sectionhead">
+                    <div>
+                      <h2>Gestion du référentiel</h2>
+                      <span className="muted">Documents et paramètres, selon vos droits.</span>
+                    </div>
+                  </div>
+                  <div className="grid">
+                    <Tile icon="file" title="Documents" desc="Dépôts, traitements, publications et archives" meta="Gestion documentaire" onClick={onOpenDocuments} />
+                    <Tile icon="grid" title="Paramètres" desc="Familles, classification, unités et correspondances" meta="Outils de gestion" onClick={onOpenParameters} />
+                  </div>
+                </div>
+              ) : null}
               <div className="recent">
                 <h3><Icon name="clock" /> Récemment utilisées</h3>
                 <p className="muted">Accès direct à la FTP actuellement en vigueur.</p>
@@ -351,20 +422,24 @@ export default function FtpBibliotheque({
             </>
           ) : (
             <>
-              <div className="crumb">
-                <button type="button" onClick={home}>Bibliothèque</button>
-                {' › '}
-                <button type="button" onClick={() => { setScopeAll(false); setPath([]); setSelectedId(null) }}>
-                  {ROUTES[route]?.title || 'Recherche directe'}
-                </button>
-                {path.map((step, index) => (
-                  <span key={`${step.key}-${step.value}`}>
-                    {' › '}
-                    <button type="button" onClick={() => { setScopeAll(false); setPath(path.slice(0, index + 1)); setSelectedId(null) }}>
-                      {step.label}
-                    </button>
-                  </span>
-                ))}
+              <div className="navline">
+                <button type="button" className="btn" aria-label="Retour" disabled={historyTick < 0 || past.current.length === 0} onClick={goBack}><Icon name="back" /> Retour</button>
+                <button type="button" className="btn" aria-label="Suivant" disabled={future.current.length === 0} onClick={goForward}><Icon name="arrow" /> Suivant</button>
+                <div className="crumb">
+                  <button type="button" onClick={home}>Bibliothèque</button>
+                  {' › '}
+                  <button type="button" onClick={() => { setScopeAll(false); setPath([]); setSiteId(''); setOrganisationId(''); setSelectedId(null) }}>
+                    {ROUTES[route]?.title || 'Recherche directe'}
+                  </button>
+                  {path.map((step, index) => (
+                    <span key={`${step.key}-${step.value}`}>
+                      {' › '}
+                      <button type="button" onClick={() => { setScopeAll(false); setPath(path.slice(0, index + 1)); setSelectedId(null) }}>
+                        {step.label}
+                      </button>
+                    </span>
+                  ))}
+                </div>
               </div>
               <div className="strip">
                 {Object.entries(ROUTES).map(([id, item]) => (
@@ -401,7 +476,31 @@ export default function FtpBibliotheque({
                       <h2>Produits et formulations</h2>
                       <span className="muted">{total} référence(s) · Une seule FTP en vigueur par produit</span>
                     </div>
+                    {mode === 'referentiel' && route && route !== 'material' ? (
+                      <button type="button" className="btn" onClick={() => onManage?.({
+                        kind: route === 'site' ? (path.find((step) => step.key === 'site') ? 'site' : 'sites') : route === 'org' ? (path.find((step) => step.key === 'organisation') ? 'organisation' : 'organisations') : (path.find((step) => step.key === 'catalogue') ? 'catalogue' : 'catalogues'),
+                        id: (route === 'site' ? path.find((step) => step.key === 'site') : route === 'org' ? path.find((step) => step.key === 'organisation') : path.find((step) => step.key === 'catalogue'))?.value,
+                      })}>Gérer</button>
+                    ) : null}
                   </div>
+                  {route === 'material' ? (
+                    <div className="sitefilter">
+                      <label>
+                        Site de production
+                        <select aria-label="Affiner par site de production" value={siteId} onChange={(event) => { setSiteId(event.target.value); setSelectedId(null) }}>
+                          <option value="">Tous les sites</option>
+                          {refinements.sites.map((item) => <option key={item.id || item.code} value={item.id || ''}>{item.libelle}</option>)}
+                        </select>
+                      </label>
+                      <label>
+                        Organisation
+                        <select aria-label="Affiner par organisation" value={organisationId} onChange={(event) => { setOrganisationId(event.target.value); setSelectedId(null) }}>
+                          <option value="">Toutes les organisations</option>
+                          {refinements.organisations.map((item) => <option key={item.id || item.code} value={item.id || ''}>{item.libelle}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                  ) : null}
                   <div className="strip">
                     {filters.map(([id, label]) => (
                       <button type="button" key={id} className={filter === id ? 'active' : ''} onClick={() => { setFilter(id); setSelectedId(null) }}>{label}</button>
@@ -435,12 +534,21 @@ export default function FtpBibliotheque({
                           <div className="kv" key={label}><span>{label}</span><b>{value}</b></div>
                         ))}
                         {selected.numero ? <div className="kv"><span>N° FTP</span><b>{selected.numero}</b></div> : null}
-                        <button type="button" className="btn primary" onClick={() => activate(selected)}>
-                          <Icon name={selected.statut === 'published' || selected.statut === 'revision' ? 'file' : selected.statut === 'pending' ? 'clock' : 'plus'} />
-                          {selected.statut === 'published' || selected.statut === 'revision' ? 'Consulter la fiche' : selected.statut === 'pending' ? 'Reprendre la vérification' : selected.statut === 'archived' ? 'Consulter l’historique' : 'Déposer la FTP'}
+                        <button
+                          type="button"
+                          className="btn primary"
+                          disabled={selected.statut === 'catalogue' && !canCreate}
+                          onClick={() => {
+                            if (selected.statut === 'pending' || (selected.statut === 'revision' && selected.reprise_revision_id)) onResume?.(selected)
+                            else if (selected.statut === 'catalogue') onDeposit?.(selected)
+                            else onConsult?.(selected)
+                          }}
+                        >
+                          <Icon name={selected.statut === 'pending' || (selected.statut === 'revision' && selected.reprise_revision_id) ? 'clock' : selected.statut === 'catalogue' ? 'plus' : 'file'} />
+                          {selected.statut === 'pending' || (selected.statut === 'revision' && selected.reprise_revision_id) ? 'Reprendre la vérification' : selected.statut === 'catalogue' ? 'Déposer la FTP' : selected.statut === 'archived' ? 'Consulter l’historique' : 'Consulter la FTP'}
                         </button>
-                        {selected.statut === 'revision' && selected.reprise_revision_id ? (
-                          <button type="button" className="btn" onClick={() => onResume?.(selected)}>Reprendre la révision</button>
+                        {selected.statut === 'revision' ? (
+                          <button type="button" className="btn" onClick={() => onConsult?.(selected)}>Consulter la FTP en vigueur</button>
                         ) : null}
                       </aside>
                     ) : null}
@@ -452,13 +560,19 @@ export default function FtpBibliotheque({
         </main>
         <footer className="bottom">
           <button type="button" className="btn" onClick={home}>Accueil</button>
-          <button type="button" className="btn" disabled={!canCreate} onClick={() => onDeposit?.(selected?.statut === 'catalogue' ? selected : null)}>Déposer une FTP</button>
-          {mode === 'referentiel' && onManual ? <button type="button" className="btn" disabled={!canCreate} onClick={onManual}>Fiche manuelle</button> : null}
-          {mode === 'referentiel' && onAdminister ? <button type="button" className="btn" onClick={onAdminister}>Administration</button> : null}
+          {mode === 'referentiel' && showHome ? (
+            <button type="button" className="btn" disabled={!canCreate} onClick={() => onDeposit?.(null)}>Déposer une FTP</button>
+          ) : null}
           <span className="push">{selected ? `${selected.code || 'FTP'} · ${selected.nom}` : 'Sélectionnez un parcours'}</span>
-          <button type="button" className="btn primary" disabled={primaryDisabled} onClick={() => activate(selected)}>
-            {primaryLabel()}
-          </button>
+          {mode === 'selecteur' ? (
+            <button type="button" className="btn primary" disabled={!confirmAllowed(selected)} onClick={() => {
+              if (!confirmAllowed(selected)) return
+              const nextRecent = rememberRecent(recent, selected.id)
+              setRecent(nextRecent)
+              writePreference(localStorage, email, { route: preferred, recent: nextRecent })
+              onSelect?.(selected)
+            }}>Sélectionner la FTP</button>
+          ) : null}
         </footer>
       </section>
     </div>
