@@ -352,7 +352,7 @@ export default function FtpReferentielPage() {
       organisationNom: entry.organisation,
       code: entry.code,
       famille: entry.famille_code,
-      categorie: entry.categorie,
+      categorie: entry.libelle_source || entry.categorie,
       action,
       retour: '/ftp',
     }

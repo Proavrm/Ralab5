@@ -111,6 +111,37 @@ test('les états distinguent la vérification, la publication et la révision', 
   assert.equal(documentaryState({ documents: [] }), 'sans')
 })
 
+test('BB et Chêne-en-Semine ne sont pas des contradictions de la SEG 060 P', () => {
+  const classified = [{
+    code: 'bitumineux',
+    libelle: 'Matériaux bitumineux',
+    categories: [{
+      code: 'enrobes',
+      libelle: 'Enrobés',
+      types: [
+        { code: 'BB', libelle: 'BB', synonymes: [] },
+        { code: 'BBDr', libelle: 'BBDr', synonymes: ['BBDR'] },
+      ],
+    }],
+  }]
+  const contenu = {
+    identification: { reference: '060 P' },
+    famille: { famille_code: 'bitumineux', categorie_code: 'enrobes', statut: 'valide' },
+    acteurs: [{ role: 'site', nom: 'SEG CHENE EN SEMINE', action: 'attente' }],
+  }
+  const context = { code: '060 P', famille: 'enrobés', categorie: 'BB', site: 'Chêne-en-Semine', siteId: '18' }
+  const issues = catalogueContradictions(contenu, context, classified)
+  assert.equal(issues.some((item) => item.champ === 'Catégorie'), false)
+  assert.equal(issues.some((item) => item.champ === 'Site de production'), false)
+  const divergent = catalogueContradictions(contenu, { ...context, site: 'Ternay', siteId: '4' }, classified)
+  assert.equal(divergent.some((item) => item.champ === 'Site de production'), true)
+  const filled = catalogueSuggestions({ identification: {}, famille: {} }, context, classified)
+  assert.equal(filled.famille.famille_code, 'bitumineux')
+  assert.equal(filled.famille.categorie_code, 'enrobes')
+  assert.equal(filled.famille.type_code, 'BB')
+  assert.equal(filled.famille.statut, 'valide')
+})
+
 test('la famille catalogue enrobés présélectionne le prompt bitumineux', () => {
   const families = [{ code: 'bitumineux', libelle: 'Matériaux bitumineux' }]
   assert.equal(familyMatch(families, 'enrobés'), 'bitumineux')

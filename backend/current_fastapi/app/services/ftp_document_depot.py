@@ -620,17 +620,31 @@ def list_documents(connection) -> list[dict]:
 def list_families(connection) -> list[dict]:
     rows = connection.execute(
         """
-        SELECT f.code, f.libelle, c.code, c.libelle
+        SELECT f.code, f.libelle, c.code, c.libelle, t.code, t.libelle, syn.libelle
         FROM referentiel.famille f
         LEFT JOIN referentiel.categorie c ON c.famille_id = f.id
-        ORDER BY f.libelle, c.libelle, f.code
+        LEFT JOIN referentiel.type_produit t ON t.categorie_id = c.id
+        LEFT JOIN referentiel.type_produit_synonyme syn ON syn.type_produit_id = t.id
+        ORDER BY f.libelle, c.libelle, t.code, syn.libelle, f.code
         """
     ).fetchall()
     grouped: dict[str, dict] = {}
-    for code, libelle, category_code, category_label in rows:
+    for code, libelle, category_code, category_label, type_code, type_label, synonym in rows:
         family = grouped.setdefault(code, {"code": code, "libelle": libelle, "categories": []})
-        if category_code:
-            family["categories"].append({"code": category_code, "libelle": category_label})
+        if not category_code:
+            continue
+        category = next((item for item in family["categories"] if item["code"] == category_code), None)
+        if category is None:
+            category = {"code": category_code, "libelle": category_label, "types": []}
+            family["categories"].append(category)
+        if not type_code:
+            continue
+        kind = next((item for item in category["types"] if item["code"] == type_code), None)
+        if kind is None:
+            kind = {"code": type_code, "libelle": type_label, "synonymes": []}
+            category["types"].append(kind)
+        if synonym and synonym not in kind["synonymes"]:
+            kind["synonymes"].append(synonym)
     return list(grouped.values())
 
 

@@ -11,7 +11,7 @@ DATABASE = "ralab5_beta_tmp_ftp_bibliotheque"
 
 
 def _upgrade(url: str) -> None:
-    for revision in ("0022_ftp_organisations_sites", "0025_ftp_catalogue_import", "0027_ftp_numero"):
+    for revision in ("0022_ftp_organisations_sites", "0025_ftp_catalogue_import", "0027_ftp_numero", "0030_ftp_classification"):
         completed = _alembic(url, "upgrade", revision)
         if completed.returncode != 0:
             raise AssertionError((completed.stderr or "") + (completed.stdout or ""))
@@ -190,7 +190,9 @@ def test_une_seule_ligne_par_produit_et_les_etats_documentaires(database_url):
         assert by_id[f"reference:{bare_id}"]["statut"] == "catalogue"
         assert by_id[f"reference:{bare_id}"]["selectable"] is False
         assert by_id[f"reference:{bare_id}"]["famille_code"] == "bitumineux"
-        assert by_id[f"reference:{bare_id}"]["categorie_code"] == "BBSG"
+        assert by_id[f"reference:{bare_id}"]["categorie_code"] == "enrobes"
+        assert by_id[f"reference:{bare_id}"]["type_code"] == "BBSG"
+        assert by_id[f"reference:{bare_id}"]["libelle_source"] == "BBSG"
         pending = by_id[f"reference:{pending_reference_id}"]
         assert pending["statut"] == "pending"
         assert pending["revision_id"] == revision_id
@@ -220,7 +222,9 @@ def test_une_seule_ligne_par_produit_et_les_etats_documentaires(database_url):
         families = library_facets(connection, "family", {})
         assert any(item["code"] == "bitumineux" and item["nombre"] >= 2 for item in families["entrees"])
         categories = library_facets(connection, "category", {"famille": "bitumineux"})
-        assert {item["code"] for item in categories["entrees"]} >= {"BB", "BBSG"}
+        assert {item["code"] for item in categories["entrees"]} >= {"enrobes"}
+        types = library_facets(connection, "type", {"famille": "bitumineux", "categorie": "enrobes"})
+        assert {item["code"] for item in types["entrees"]} >= {"BB", "BBSG"}
         sites = library_facets(connection, "site", {"avec_vides": "1"})
         chene = next(item for item in sites["entrees"] if item["libelle"] == "Chêne-en-Semine")
         assert chene["nombre"] == 3
@@ -234,12 +238,37 @@ def test_une_seule_ligne_par_produit_et_les_etats_documentaires(database_url):
                 """,
                 (catalogue_id, site_id, f"CASSE-{label}", label, label),
             )
-        merged = library_facets(connection, "category", {"famille": "bitumineux"})
+        merged = library_facets(connection, "type", {"famille": "bitumineux"})
         folded = [item for item in merged["entrees"] if str(item["code"]).casefold() == "bbdr"]
         assert len(folded) == 1
         assert folded[0]["nombre"] == 2
-        both = library_entries(connection, {"categorie": "BBDR"})
-        assert {item["categorie"] for item in both["entrees"]} == {"BBDR", "BBDr"}
+        both = library_entries(connection, {"type": "BBDR"})
+        assert {item["libelle_source"] for item in both["entrees"]} == {"BBDR", "BBDr"}
+        assert {item["categorie_code"] for item in both["entrees"]} == {"enrobes"}
+        from app.services.ftp_classification import link_references
+
+        unknown_id = connection.execute(
+            """
+            INSERT INTO referentiel.reference_production (
+                catalogue_id, site_id, code, appellation_francaise, famille, categorie
+            ) VALUES (%s, %s, 'ZZZ', 'Désignation non classée', 'enrobés', 'INCONNU')
+            RETURNING id
+            """,
+            (catalogue_id, site_id),
+        ).fetchone()[0]
+        link_references(connection)
+        kept = connection.execute(
+            "SELECT famille, categorie, type_produit_id FROM referentiel.reference_production WHERE id = %s",
+            (bare_id,),
+        ).fetchone()
+        assert kept[0] == "enrobés"
+        assert kept[1] == "BBSG"
+        assert kept[2] is not None
+        unknown = connection.execute(
+            "SELECT type_produit_id FROM referentiel.reference_production WHERE id = %s",
+            (unknown_id,),
+        ).fetchone()
+        assert unknown[0] is None
         connection.rollback()
 
 

@@ -107,13 +107,30 @@ export function parameterSuggestion(item, parameters = []) {
 }
 
 export const NATURE_LABEL = {
-  mesure: 'Mesure',
-  exigence: 'Exigence',
+  mesure: 'Résultat mesuré',
+  exigence: 'Exigence figurant dans le document',
   minimale: 'Valeur minimale',
   maximale: 'Valeur maximale',
   nominale: 'Valeur nominale',
   information: 'Information',
+  valeur_declaree: 'Valeur déclarée',
+  caracteristique: 'Caractéristique descriptive',
+  condition_essai: "Condition d'essai",
+  en_tete: 'En-tête de tableau',
+  absente: 'Information absente',
 }
+
+export const NATURE_CHOICES = [
+  ['mesure', NATURE_LABEL.mesure],
+  ['nominale', NATURE_LABEL.nominale],
+  ['valeur_declaree', NATURE_LABEL.valeur_declaree],
+  ['information', NATURE_LABEL.information],
+  ['caracteristique', NATURE_LABEL.caracteristique],
+  ['condition_essai', NATURE_LABEL.condition_essai],
+  ['exigence', NATURE_LABEL.exigence],
+  ['en_tete', NATURE_LABEL.en_tete],
+  ['absente', NATURE_LABEL.absente],
+]
 
 export const OPERATOR_LABEL = {
   egal: '=',
@@ -125,7 +142,7 @@ export const OPERATOR_LABEL = {
 }
 
 export function valueNature(item) {
-  const nature = item?.original?.nature || ''
+  const nature = item?.corrige?.nature || item?.original?.nature || ''
   const operator = item?.original?.operateur || ''
   return {
     nature,
@@ -167,7 +184,8 @@ export function verificationStatus(item) {
 
 export function decisionText(item, suggestion = null) {
   const resolution = item?.resolution || 'attente'
-  if (resolution === 'ecarte') return 'Écarté'
+  if (resolution === 'ecarte') return 'Retirée de la fiche'
+  if (resolution === 'documentaire' || item?.section === 'condition' || technicalRole(item) === 'condition-ornierage') return "Condition d'essai"
   if (resolution === 'attente') {
     return suggestion?.code && !suggestion.ambiguous ? `Reconnu : ${suggestion.libelle}` : 'Libellé d’origine'
   }
@@ -204,9 +222,40 @@ export function originalValue(item) {
 
 export function retainedValue(item) {
   if (item?.corrige && Object.prototype.hasOwnProperty.call(item.corrige, 'valeur') && item.corrige.valeur !== undefined) {
+    if (item.corrige.valeur === null || item.corrige.valeur === '') return ''
     return String(item.corrige.valeur)
   }
   return originalValue(item)
+}
+
+export function formulationLevel(item) {
+  const label = String(item?.original?.libelle || item?.libelle || '')
+  const match = label.match(/niveau\s+([0-9]+)/i)
+  return match ? Number(match[1]) : null
+}
+
+export function correctNature(item, nature) {
+  const next = { ...item, corrige: { ...(item.corrige || {}), nature } }
+  if (nature === 'condition_essai' || nature === 'en_tete') {
+    next.section = 'condition'
+    next.parametre_code = ''
+    next.resolution = 'documentaire'
+  }
+  if (nature === 'absente') {
+    next.corrige = { ...next.corrige, presence: 'absente', valeur: null }
+    next.resolution = 'documentaire'
+  }
+  return next
+}
+
+export function performanceHasResult(group, showAbsent = false) {
+  const rows = (group?.rows || []).some((item) => visibleRow(item, showAbsent) && technicalRole(item) !== 'condition-ornierage')
+  const series = (group?.series || []).some((serie) => (serie.points || []).some((point) => {
+    if (!visibleRow(point, showAbsent)) return false
+    const value = point?.original?.valeur ?? point?.corrige?.valeur ?? point?.valeur
+    return value !== null && value !== undefined && value !== ''
+  }))
+  return rows || series
 }
 
 function ensureGroup(groups, group) {
@@ -295,8 +344,9 @@ export function cancelReclassify(item) {
 export function rowEditors(action) {
   return {
     modifier: action === 'modifier',
+    nature: action === 'nature',
     reclasser: action === 'reclasser',
-    ecarter: action === 'ecarter',
+    ecarter: action === 'ecarter' || action === 'retirer',
     source: action === 'source',
     conditions: action === 'conditions',
   }

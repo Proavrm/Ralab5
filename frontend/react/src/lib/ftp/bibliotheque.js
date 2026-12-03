@@ -4,8 +4,8 @@ export const ROUTES = {
   material: {
     title: 'Par matériau',
     icon: 'layers',
-    desc: 'Famille, catégorie, puis formulations',
-    keys: ['family', 'category'],
+    desc: 'Famille, catégorie, type, puis formulations',
+    keys: ['family', 'category', 'type'],
   },
   site: {
     title: 'Par site de production',
@@ -30,6 +30,7 @@ export const ROUTES = {
 export const FIELDS = {
   family: 'Familles de matériaux',
   category: 'Catégories',
+  type: 'Types de produits',
   site: 'Sites de production',
   organisation: 'Organisations',
   catalogue: 'Catalogues de production',
@@ -38,6 +39,7 @@ export const FIELDS = {
 export const FIELD_ICONS = {
   family: 'layers',
   category: 'layers',
+  type: 'layers',
   site: 'factory',
   organisation: 'building',
   catalogue: 'book',
@@ -112,6 +114,7 @@ export function suggestPath(context) {
   if (context.famille) {
     const path = [step('family', context.famille, context.familleLibelle || context.famille)]
     if (context.categorie) path.push(step('category', context.categorie, context.categorieLibelle || context.categorie))
+    if (context.type) path.push(step('type', context.type, context.typeLibelle || context.type))
     return { route: 'material', path }
   }
   return null
@@ -122,6 +125,7 @@ export function filtersFromPath(path, query, statut) {
   for (const step of path || []) {
     if (step.key === 'family') params.famille = step.value
     if (step.key === 'category') params.categorie = step.value
+    if (step.key === 'type') params.type = step.value
     if (step.key === 'site') params.site = step.value
     if (step.key === 'organisation') params.organisation = step.value
     if (step.key === 'catalogue') params.catalogue = step.value
@@ -130,7 +134,7 @@ export function filtersFromPath(path, query, statut) {
 }
 
 export function facetValue(dimension, item) {
-  if (dimension === 'family' || dimension === 'category') return item.code
+  if (dimension === 'family' || dimension === 'category' || dimension === 'type') return item.code
   return String(item.id)
 }
 

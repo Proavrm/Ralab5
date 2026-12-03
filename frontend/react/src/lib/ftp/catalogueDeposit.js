@@ -156,6 +156,37 @@ function categoryMatch(families, familyCode, label) {
   return found?.code || ''
 }
 
+function compact(value) {
+  return fold(value).replace(/[^a-z0-9]+/g, '')
+}
+
+function phrase(value) {
+  return fold(value).replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+export function findType(families, familyCode, label) {
+  const needle = compact(label)
+  if (!needle) return null
+  const family = (families || []).find((item) => item.code === familyCode)
+  for (const category of family?.categories || []) {
+    for (const type of category.types || []) {
+      const names = [type.code, type.libelle, ...(type.synonymes || [])]
+      if (names.some((name) => compact(name) === needle)) return { code: type.code, category: category.code }
+    }
+  }
+  return null
+}
+
+export function sameKnownSite(catalogue, document) {
+  const left = phrase(catalogue)
+  const right = phrase(document)
+  if (!left || !right) return true
+  if (left === right) return true
+  const site = left.length >= 8 && right.includes(left) ? left : ''
+  const other = right.length >= 8 && left.includes(right) ? right : ''
+  return Boolean(site || other)
+}
+
 export function catalogueSuggestions(contenu, context, families = []) {
   if (!context) return null
   const current = contenu || {}
@@ -185,9 +216,26 @@ export function catalogueSuggestions(contenu, context, families = []) {
   if (!family.famille_code && !family.extrait) {
     const code = familyMatch(families, context.famille)
     if (code) {
-      suggestion.famille = { ...family, famille_code: code, statut: 'attente' }
-      const category = categoryMatch(families, code, context.categorie)
-      if (category) suggestion.famille.categorie_code = category
+      const knownType = findType(families, code, context.categorie)
+      suggestion.famille = {
+        ...family,
+        famille_code: code,
+        statut: knownType ? 'valide' : 'attente',
+        ...(knownType ? { categorie_code: knownType.category, type_code: knownType.code } : {}),
+      }
+      if (!knownType) {
+        const category = categoryMatch(families, code, context.categorie)
+        if (category) suggestion.famille.categorie_code = category
+      }
+    }
+  } else if (family.famille_code && !family.type_code && context.categorie) {
+    const knownType = findType(families, family.famille_code, context.categorie)
+    if (knownType && (!family.categorie_code || family.categorie_code === knownType.category)) {
+      suggestion.famille = {
+        ...family,
+        categorie_code: family.categorie_code || knownType.category,
+        type_code: knownType.code,
+      }
     }
   }
   return Object.keys(suggestion).length ? suggestion : null
@@ -236,15 +284,35 @@ export function catalogueContradictions(contenu, context, families = []) {
     issues.push({ champ: 'Famille', catalogue: context.famille, document: family })
   }
   const category = documentCategory(contenu, families)
-  if (fold(context.categorie) && fold(category) && !agrees(context.categorie, category)) {
+  const familyCode = contenu?.famille?.famille_code || catalogueFamilyCode
+  const knownType = findType(families, familyCode, context.categorie)
+  const categoryCode = contenu?.famille?.categorie_code || ''
+  const typeAgrees = knownType && (!categoryCode || knownType.category === categoryCode)
+  if (fold(context.categorie) && fold(category) && !agrees(context.categorie, category) && !typeAgrees) {
     issues.push({ champ: 'Catégorie', catalogue: context.categorie, document: category })
   }
   const sites = names(contenu, ['site'])
-  if (context.site && sites.length && !sites.some((item) => agrees(context.site, item))) {
+  const documentSiteIds = [
+    ...(contenu?.identification_complementaire?.sites || []),
+    ...(contenu?.acteurs || []).filter((item) => item.role === 'site'),
+  ].map((item) => text(item.entite_id)).filter(Boolean)
+  const sameSiteId = context.siteId && documentSiteIds.includes(text(context.siteId))
+  const otherSiteId = context.siteId && documentSiteIds.length && !sameSiteId
+  if (otherSiteId) {
+    issues.push({ champ: 'Site de production', catalogue: context.site, document: sites.join(', ') || context.site })
+  } else if (context.site && sites.length && !sameSiteId && !sites.some((item) => sameKnownSite(context.site, item))) {
     issues.push({ champ: 'Site de production', catalogue: context.site, document: sites.join(', ') })
   }
   const organisations = names(contenu, ['fabricant', 'fournisseur', 'emetteur'])
-  if (context.organisation && organisations.length && !organisations.some((item) => agrees(context.organisation, item))) {
+  const documentOrgIds = (contenu?.acteurs || [])
+    .filter((item) => ['fabricant', 'fournisseur', 'emetteur'].includes(item.role))
+    .map((item) => text(item.entite_id))
+    .filter(Boolean)
+  const sameOrgId = context.organisationId && documentOrgIds.includes(text(context.organisationId))
+  const otherOrgId = context.organisationId && documentOrgIds.length && !sameOrgId
+  if (otherOrgId) {
+    issues.push({ champ: 'Organisation', catalogue: context.organisation, document: organisations.join(', ') || context.organisation })
+  } else if (!sameOrgId && context.organisation && organisations.length && !organisations.some((item) => agrees(context.organisation, item))) {
     issues.push({ champ: 'Organisation', catalogue: context.organisation, document: organisations.join(', ') })
   }
   return issues

@@ -80,7 +80,7 @@ function EntryRow({ entry, selected, onClick }) {
       <span>
         <b>{entry.nom}</b>
         <small>
-          {entry.categorie || entry.famille || 'Référence'}
+          {[entry.categorie, entry.libelle_source || entry.type_libelle].filter(Boolean).join(' · ') || entry.famille || 'Référence'}
           {entry.statut === 'revision' ? ' · Nouvelle révision en cours' : ''}
         </small>
       </span>
@@ -219,7 +219,9 @@ export default function FtpBibliotheque({
       avec_vides: topLevel ? '1' : '',
     }))).then((result) => {
       if (cancelled) return
-      setFacets(result.entrees || [])
+      const rows = result.entrees || []
+      setFacets(rows)
+      if (key === 'type' && !debounced && rows.length === 0) setScopeAll(true)
       setError('')
     }).catch((reason) => {
       if (cancelled) return

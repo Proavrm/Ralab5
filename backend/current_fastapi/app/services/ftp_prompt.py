@@ -97,7 +97,12 @@ def build_prompt(connection, revision_id: int, famille_code: str = "") -> dict:
         focus,
         "RÈGLES",
         "\n".join([
-            "- N'invente aucune valeur, aucun acteur, aucune date, aucune norme.",
+            "- N'invente aucune valeur, aucun acteur, aucune date, aucune norme, aucun taux de recyclage.",
+            "- Famille, catégorie et type de produit sont trois niveaux. Le type peut rester vide. Ne transforme pas BB en BBSG, BBM ou BBTM.",
+            "- Conserve le libellé documentaire original en plus de la classification.",
+            "- Le niveau de formulation est une information distincte. La présence d'un tableau vide ne signifie pas que l'essai a été réalisé.",
+            "- Une condition d'essai, un en-tête de tableau ou une abscisse de série n'est pas un résultat mesuré. Si la cellule est vide, presence vaut absente et valeur reste null.",
+            "- Ne déduis pas une norme, une classe, un grade ou un taux d'agrégats d'enrobés d'une désignation générique.",
             "- N'extrapole pas et ne convertis aucune unité.",
             "- Ne déduis aucune propriété d'un logo.",
             "- Conserve la valeur originale et l'unité originale. Ne transforme aucune valeur technique.",

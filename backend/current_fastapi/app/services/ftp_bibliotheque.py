@@ -12,7 +12,7 @@ from app.services.ftp_document_depot import FtpDocumentError
 _FROM = "àâäáéèêëïîôöùûüçñÀÂÄÁÉÈÊËÏÎÔÖÙÛÜÇÑ"
 _TO = "aaaaeeeeiioouuucn" * 2
 _STATUTS = {"all", "published", "pending", "catalogue", "revision", "archived"}
-_DIMENSIONS = {"family", "category", "site", "organisation", "catalogue"}
+_DIMENSIONS = {"family", "category", "type", "site", "organisation", "catalogue"}
 _ID_PREFIXES = ("produit:", "reference:", "revision:")
 
 
@@ -22,6 +22,21 @@ def _fold(value: str) -> str:
 
 def _fold_sql(expression: str) -> str:
     return f"lower(translate(coalesce({expression}, ''), '{_FROM}', '{_TO}'))"
+
+
+def _type_lateral() -> str:
+    return f"""
+        LEFT JOIN LATERAL (
+            SELECT t.code, t.libelle, t.categorie_id
+            FROM referentiel.type_produit t
+            LEFT JOIN referentiel.type_produit_synonyme syn ON syn.type_produit_id = t.id
+            WHERE ref.type_produit_id = t.id
+               OR {_fold_sql('t.code')} = {_fold_sql('ref.categorie')}
+               OR {_fold_sql('syn.libelle')} = {_fold_sql('ref.categorie')}
+            ORDER BY CASE WHEN ref.type_produit_id IS NOT NULL AND ref.type_produit_id = t.id THEN 0 ELSE 1 END, t.id
+            LIMIT 1
+        ) tp ON true
+    """
 
 
 def _int(value, default: int = 0) -> int:
@@ -52,6 +67,7 @@ def _filters(raw: dict | None) -> dict:
         "q": _fold(source.get("q") or ""),
         "famille": str(source.get("famille") or "").strip(),
         "categorie": str(source.get("categorie") or "").strip(),
+        "type": str(source.get("type") or "").strip(),
         "site": _int(source.get("site")),
         "organisation": _int(source.get("organisation")),
         "catalogue": _int(source.get("catalogue")),
@@ -72,6 +88,9 @@ def _where(filters: dict, alias: str = "") -> tuple[str, list]:
     if filters["categorie"]:
         clauses.append(f"{_fold_sql(column('categorie_code'))} = {_fold_sql('%s')}")
         params.append(filters["categorie"])
+    if filters["type"]:
+        clauses.append(f"{_fold_sql(column('type_code'))} = {_fold_sql('%s')}")
+        params.append(filters["type"])
     if filters["site"]:
         clauses.append(f"(%s = ANY({column('site_ids')}) OR {column('site_id')} = %s)")
         params.extend([filters["site"], filters["site"]])
@@ -159,8 +178,11 @@ def _product_select(fold, kind: str) -> str:
             {selectable} AS selectable,
             COALESCE(ref.code, '') AS code,
             p.nom AS nom,
-            COALESCE(NULLIF(btrim(ref.categorie), ''), c.libelle) AS categorie,
-            COALESCE(NULLIF(btrim(ref.categorie), ''), c.code) AS categorie_code,
+            c.libelle AS categorie,
+            c.code AS categorie_code,
+            COALESCE(tp.libelle, '') AS type_libelle,
+            COALESCE(tp.code, '') AS type_code,
+            COALESCE(NULLIF(btrim(ref.categorie), ''), '') AS libelle_source,
             f.libelle AS famille,
             f.code AS famille_code,
             COALESCE(org.libelle, '') AS organisation_nom,
@@ -190,12 +212,13 @@ def _product_select(fold, kind: str) -> str:
         JOIN referentiel.categorie c ON c.id = p.categorie_id
         JOIN referentiel.famille f ON f.id = c.famille_id
         LEFT JOIN LATERAL (
-            SELECT r.id, r.code, r.categorie, r.site_id, r.catalogue_id
+            SELECT r.id, r.code, r.categorie, r.type_produit_id, r.site_id, r.catalogue_id
             FROM referentiel.reference_production r
             WHERE r.produit_id = p.id
             ORDER BY r.code, r.id
             LIMIT 1
         ) ref ON true
+        {_type_lateral()}
         LEFT JOIN LATERAL (
             SELECT string_agg(r.code, ' ' ORDER BY r.code) AS codes
             FROM referentiel.reference_production r
@@ -335,10 +358,13 @@ def _reference_select(fold) -> str:
                 NULLIF(btrim(ref.appellation_europeenne), ''),
                 ref.code
             ),
-            COALESCE(cat_match.libelle, NULLIF(btrim(ref.categorie), ''), ''),
-            COALESCE(cat_match.code, NULLIF(btrim(ref.categorie), ''), ''),
-            COALESCE(fam.libelle, ''),
-            COALESCE(fam.code, ''),
+            COALESCE(classe.libelle, ''),
+            COALESCE(classe.code, ''),
+            COALESCE(tp.libelle, ''),
+            COALESCE(tp.code, ''),
+            COALESCE(ref.categorie, ''),
+            COALESCE(classe_fam.libelle, fam.libelle, ''),
+            COALESCE(classe_fam.code, fam.code, ''),
             COALESCE(org.libelle, ''),
             org.id,
             COALESCE(site.nom, ''),
@@ -400,6 +426,9 @@ def _reference_select(fold) -> str:
             ORDER BY c.libelle
             LIMIT 1
         ) cat_match ON true
+        {_type_lateral()}
+        LEFT JOIN referentiel.categorie classe ON classe.id = COALESCE(ref.categorie_id, tp.categorie_id)
+        LEFT JOIN referentiel.famille classe_fam ON classe_fam.id = classe.famille_id
         LEFT JOIN LATERAL (
             SELECT o.id,
                    CASE WHEN btrim(o.sigle) <> '' THEN o.sigle ELSE o.nom END AS libelle
@@ -456,6 +485,9 @@ def _orphan_select(fold) -> str:
             FALSE,
             '',
             COALESCE(NULLIF(btrim(doc.titre), ''), rev.nom_original),
+            '',
+            '',
+            '',
             '',
             '',
             COALESCE(fam.libelle, ''),
@@ -527,6 +559,7 @@ def _orphan_select(fold) -> str:
 
 _COLUMNS = (
     "id", "kind", "statut", "selectable", "code", "nom", "categorie", "categorie_code",
+    "type_libelle", "type_code", "libelle_source",
     "famille", "famille_code", "organisation", "organisation_id", "site", "site_id",
     "catalogue", "catalogue_id", "reference_id", "produit_id", "version_id",
     "formulation_id", "revision_id", "document_id", "reprise_revision_id",
@@ -568,6 +601,7 @@ def library_entries(connection, raw: dict | None = None) -> dict:
         _entries_sql()
         + f"""
         SELECT id, kind, statut, selectable, code, nom, categorie, categorie_code,
+               type_libelle, type_code, libelle_source,
                famille, famille_code, organisation_nom, organisation_id, site_nom, site_id,
                catalogue_nom, catalogue_id, reference_id, produit_id, version_id,
                formulation_id, revision_id, document_id, reprise_revision_id,
@@ -627,6 +661,24 @@ def library_facets(connection, dimension: str, raw: dict | None = None) -> dict:
             FROM entries e
             WHERE {where} AND e.categorie_code <> ''
             GROUP BY {_fold_sql('e.categorie_code')}
+            ORDER BY 2
+            """,
+            params,
+        ).fetchall()
+        entries = [
+            {"id": None, "code": row[0], "libelle": row[1], "nombre": int(row[2])}
+            for row in rows
+        ]
+    elif dimension == "type":
+        rows = connection.execute(
+            _entries_sql()
+            + f"""
+            SELECT (array_agg(e.type_code ORDER BY e.type_code))[1],
+                   (array_agg(e.type_libelle ORDER BY e.type_libelle))[1],
+                   count(*)
+            FROM entries e
+            WHERE {where} AND e.type_code <> ''
+            GROUP BY {_fold_sql('e.type_code')}
             ORDER BY 2
             """,
             params,

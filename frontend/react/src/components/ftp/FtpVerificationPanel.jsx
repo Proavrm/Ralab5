@@ -13,13 +13,17 @@ import {
   cancelReclassify,
   conditionProposal,
   formatConditions,
+  correctNature,
   decisionText,
   discardEntry,
+  formulationLevel,
   granulometryLayout,
   groupSheet,
   originalValue,
   parameterSuggestion,
+  NATURE_CHOICES,
   pendingLabels,
+  performanceHasResult,
   proposalPending,
   reclassify,
   removeSeriesPoint,
@@ -60,7 +64,9 @@ const ROLE_LABEL = {
 }
 
 const LINE_ACTIONS = [
-  ['modifier', 'Corriger l’extraction'],
+  ['modifier', 'Corriger la valeur'],
+  ['nature', 'Corriger la nature de l’information'],
+  ['retirer', 'Retirer de la fiche'],
   ['source', 'Consulter la source'],
 ]
 
@@ -102,6 +108,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [productQuery, setProductQuery] = useState('')
   const [products, setProducts] = useState([])
   const [publishedProduct, setPublishedProduct] = useState(null)
+  const [attachPrompt, setAttachPrompt] = useState(null)
   const [catalogue, setCatalogue] = useState(parameters)
   const suggestionApplied = useRef(false)
   const manual = contenu?.origine === 'manuelle' || Number(dossier?.revision?.taille_octets || 0) === 0
@@ -173,6 +180,11 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
     const family = families.find((item) => item.code === contenu?.famille?.famille_code)
     return family?.categories || []
   }, [contenu?.famille?.famille_code, families])
+  const productTypes = useMemo(() => {
+    const category = categories.find((item) => item.code === contenu?.famille?.categorie_code)
+    return category?.types || []
+  }, [categories, contenu?.famille?.categorie_code])
+  const enrobe = contenu?.famille?.categorie_code === 'enrobes'
   const sheet = useMemo(() => groupSheet(contenu || {}), [contenu])
   const pending = useMemo(() => pendingLabels(contenu || {}), [contenu])
   const sources = useMemo(() => sourceReport(contenu || {}, parameters), [contenu, parameters])
@@ -304,14 +316,14 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       setPublishedProduct(published.produit_id)
       setState((current) => ({ ...(current || saved), publie: true, produit_id: published.produit_id }))
       if (catalogueContext) {
-        const issues = catalogueContradictions(contenu, catalogueContext, families)
-        const attach = issues.length
-          ? window.confirm(contradictionMessage(issues, catalogueContext.code))
-          : true
-        setMessage(attach
-          ? 'La fiche a été publiée. Rattachement à la référence du catalogue.'
-          : 'La fiche a été publiée. Elle n’est pas rattachée à la référence du catalogue.')
-        await onPublished?.({ produitId: published.produit_id, attach })
+        const issues = catalogueContradictions(saved.contenu || contenu, catalogueContext, families)
+        if (issues.length) {
+          setAttachPrompt({ issues, produitId: published.produit_id })
+          setMessage('La fiche a été publiée. Une divergence réelle doit être confirmée avant le rattachement.')
+          return
+        }
+        setMessage('La fiche a été publiée. Rattachement à la référence du catalogue.')
+        await onPublished?.({ produitId: published.produit_id, attach: true })
         return
       }
       setMessage('La fiche a été publiée.')
@@ -336,9 +348,28 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const document = contenu.produits?.[0] || {}
   const formulation = (contenu.formulations || [])[0] || null
 
+  async function completeAttach(attach) {
+    const produitId = attachPrompt?.produitId
+    setAttachPrompt(null)
+    setMessage(attach
+      ? 'La fiche a été publiée. Rattachement à la référence du catalogue.'
+      : 'La fiche a été publiée. Elle n’est pas rattachée à la référence du catalogue.')
+    await onPublished?.({ produitId, attach })
+  }
+
   return (
     <DocumentWorkspace url={manual ? '' : pdfUrl} fileName={dossier?.revision?.nom_original || 'document.pdf'} focus={focus}>
       <div className="flex min-w-0 flex-col gap-3">
+        {attachPrompt ? (
+          <div role="dialog" aria-modal="true" aria-labelledby="ftp-attach-title" className="rounded-[18px] border border-[#dbe1ea] bg-white px-3 py-3">
+            <p id="ftp-attach-title" className="text-sm font-medium">Confirmer le rattachement</p>
+            <p className="mt-1 whitespace-pre-line text-sm">{contradictionMessage(attachPrompt.issues, catalogueContext?.code)}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant="primary" onClick={() => completeAttach(true)}>Rattacher à la référence</Button>
+              <Button size="sm" onClick={() => completeAttach(false)}>Ne pas rattacher</Button>
+            </div>
+          </div>
+        ) : null}
         <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-[18px] border border-[#dbe1ea] bg-white/95 px-3 py-2 shadow-[0_6px_22px_rgba(0,49,112,0.06)]">
           <Button size="sm" disabled={!access.canUpdate || busy} onClick={save}>Enregistrer le brouillon</Button>
           <Button size="sm" disabled={busy} onClick={recalculate}>Recalculer les correspondances</Button>
@@ -408,8 +439,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <dd className="truncate">{contenu.produit?.nom || '—'}</dd>
             <dt className="text-text-muted">Référence</dt>
             <dd className="truncate">{document.reference || contenu.identification?.reference || '—'}</dd>
-            <dt className="text-text-muted">Origine</dt>
-            <dd>{originLabel(contenu.produit)}</dd>
+            <dt className="text-text-muted">{enrobe ? "Agrégats d'enrobés" : 'Origine'}</dt>
+            <dd>{enrobe ? recyclingLabel(contenu.produit) : originLabel(contenu.produit)}</dd>
           </dl>
           <p className="mt-2 text-xs text-text-muted">Le produit, la formulation et le document sont reliés à partir de cette identification. Aucune décision technique n’est demandée.</p>
           {contenu._situation?.type === 'identique' ? (
@@ -430,18 +461,44 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           {editing === 'produit' ? (
             <div className="mt-2 grid gap-2">
               <Input aria-label="Désignation" value={contenu.produit?.nom || ''} onChange={(event) => patch((current) => ({ ...current, produit: { ...current.produit, nom: event.target.value } }))} />
-              <Select aria-label="Origine recyclée" value={originChoice(contenu.produit)} onChange={(event) => patch((current) => ({
-                ...current,
-                produit: {
-                  ...current.produit,
-                  origine_statut: event.target.value === 'inconnue' ? 'inconnue' : 'indiquee',
-                  origine_recyclee: event.target.value === 'recyclee' ? true : event.target.value === 'non' ? false : null,
-                },
-              }))}>
-                <option value="inconnue">Non indiquée</option>
-                <option value="recyclee">Recyclée</option>
-                <option value="non">Non recyclée</option>
-              </Select>
+              {enrobe ? (
+                <>
+                  <Select aria-label="Présence d'agrégats d'enrobés" value={contenu.produit?.agregats_enrobes_presence || ''} onChange={(event) => patch((current) => ({
+                    ...current,
+                    produit: {
+                      ...current.produit,
+                      agregats_enrobes_presence: event.target.value || null,
+                      taux_agregats_enrobes: event.target.value === 'presente' ? current.produit?.taux_agregats_enrobes || null : null,
+                    },
+                  }))}>
+                    <option value="">Non indiquée</option>
+                    <option value="presente">Présents</option>
+                    <option value="absente">Absents, indiqué par la source</option>
+                  </Select>
+                  {contenu.produit?.agregats_enrobes_presence === 'presente' ? (
+                    <Input aria-label="Taux d'agrégats d'enrobés" value={contenu.produit?.taux_agregats_enrobes || ''} placeholder="Taux non indiqué" onChange={(event) => patch((current) => ({
+                      ...current,
+                      produit: { ...current.produit, taux_agregats_enrobes: event.target.value || null },
+                    }))} />
+                  ) : null}
+                  {contenu.produit?.origine_recyclee === true || contenu.produit?.origine_recyclee === false ? (
+                    <p className="text-xs text-text-muted">Ancien indicateur d’origine conservé : {contenu.produit.origine_recyclee ? 'recyclée' : 'non recyclée'}.</p>
+                  ) : null}
+                </>
+              ) : (
+                <Select aria-label="Origine recyclée" value={originChoice(contenu.produit)} onChange={(event) => patch((current) => ({
+                  ...current,
+                  produit: {
+                    ...current.produit,
+                    origine_statut: event.target.value === 'inconnue' ? 'inconnue' : 'indiquee',
+                    origine_recyclee: event.target.value === 'recyclee' ? true : event.target.value === 'non' ? false : null,
+                  },
+                }))}>
+                  <option value="inconnue">Non indiquée</option>
+                  <option value="recyclee">Recyclée</option>
+                  <option value="non">Non recyclée</option>
+                </Select>
+              )}
             </div>
           ) : null}
           <div className="mt-2 flex justify-end"><Button size="sm" onClick={() => setEditing(editing === 'produit' ? '' : 'produit')}>{editing === 'produit' ? 'Terminer' : 'Corriger l’extraction'}</Button></div>
@@ -455,20 +512,28 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <dd className="truncate">{families.find((item) => item.code === contenu.famille?.famille_code)?.libelle || '—'}</dd>
             <dt className="text-text-muted">Catégorie</dt>
             <dd className="truncate">{categories.find((item) => item.code === contenu.famille?.categorie_code)?.libelle || '—'}</dd>
+            <dt className="text-text-muted">Type</dt>
+            <dd className="truncate">{productTypes.find((item) => item.code === contenu.famille?.type_code)?.libelle || 'Non identifié'}</dd>
             <dt className="text-text-muted">Statut</dt>
             <dd>{contenu.famille?.statut === 'valide' ? 'Retenue' : 'À valider'}</dd>
           </dl>
           <div className="mt-2"><RowActions cle="classification" active={rowAction.classification} onToggle={toggleAction} actions={[['modifier', 'Modifier']]} /></div>
           {rowEditors(rowAction.classification).modifier ? (
             <div className="mt-2 grid gap-2">
-              <Select aria-label="Famille validée" value={contenu.famille?.famille_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, famille_code: event.target.value, categorie_code: '', statut: 'attente' } }))}>
+              <Select aria-label="Famille validée" value={contenu.famille?.famille_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, famille_code: event.target.value, categorie_code: '', type_code: '', statut: 'attente' } }))}>
                 <option value="">Famille</option>
                 {families.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
               </Select>
-              <Select aria-label="Catégorie validée" value={contenu.famille?.categorie_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, categorie_code: event.target.value, statut: event.target.value ? 'valide' : 'attente' } }))}>
+              <Select aria-label="Catégorie validée" value={contenu.famille?.categorie_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, categorie_code: event.target.value, type_code: '', statut: event.target.value ? 'valide' : 'attente' } }))}>
                 <option value="">Catégorie</option>
                 {categories.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
               </Select>
+              {productTypes.length ? (
+                <Select aria-label="Type de produit" value={contenu.famille?.type_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, type_code: event.target.value } }))}>
+                  <option value="">Type non identifié</option>
+                  {productTypes.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
+                </Select>
+              ) : null}
             </div>
           ) : null}
         </SectionCard>
@@ -512,7 +577,12 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           <SectionCard title="Formulation">
             {formulation ? <p className="text-sm">{formulation.designation}</p> : null}
             {formulation?.laboratoire_formulateur ? <p className="text-sm text-text-muted">Laboratoire formulateur : {formulation.laboratoire_formulateur}</p> : null}
-            {sheet.formulation?.length ? <p className="text-sm">Niveau de formulation : {sheet.formulation.map((item) => item.original?.libelle).join(' · ')}</p> : null}
+            {sheet.formulation?.length || contenu.niveau_formulation?.valeur === 0 || contenu.niveau_formulation?.valeur ? (
+              <p className="text-sm">Niveau de formulation : {contenu.niveau_formulation?.valeur === 0 || contenu.niveau_formulation?.valeur ? contenu.niveau_formulation.valeur : sheet.formulation.map((item) => {
+                const level = formulationLevel(item)
+                return level === null ? item.original?.libelle : String(level)
+              }).join(' · ')}</p>
+            ) : null}
           </SectionCard>
         ) : null}
 
@@ -586,7 +656,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </SectionCard>
         ) : null}
 
-        {sheet.performances.filter((group) => groupHasVisible(group, showAbsent)).map((group) => (
+        {sheet.performances.filter((group) => performanceHasResult(group, showAbsent)).map((group) => (
           <SectionCard key={group.id} title={group.label}>
             <SectionEdit id={group.id} editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
             <ResultTable
@@ -609,7 +679,10 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         {mentionedGroups(sheet).length && !showAbsent ? (
           <details className="rounded-[18px] border border-[#dbe1ea] bg-white px-3 py-2">
             <summary className="cursor-pointer text-sm">Essais cités sans valeur dans le document ({mentionedGroups(sheet).length})</summary>
-            {mentionedGroups(sheet).map((group) => <p key={group.id} className="mt-1 text-sm text-text-muted">{group.label}</p>)}
+            {mentionedGroups(sheet).map((group) => {
+              const conditions = (group.conditions || []).map((item) => item.original?.libelle).filter(Boolean)
+              return <p key={group.id} className="mt-1 text-sm text-text-muted">{group.label}{conditions.length ? ` — ${conditions.join(', ')}` : ''}</p>
+            })}
           </details>
         ) : null}
         {editing === 'reprise' ? (
@@ -667,15 +740,18 @@ function SectionEdit({ id, editing, setEditing, confirmations, onConfirm }) {
   )
 }
 
-function groupHasVisible(group, showAbsent) {
-  return group.rows.some((item) => visibleRow(item, showAbsent))
-    || group.conditions.some((item) => visibleRow(item, showAbsent))
-    || (group.applicability || []).some((item) => visibleRow(item, showAbsent))
-    || group.series.some((series) => (series.points || []).some((point) => visibleRow(point, showAbsent)))
+function mentionedGroups(sheet) {
+  return (sheet.performances || []).filter((group) => !performanceHasResult(group, false))
 }
 
-function mentionedGroups(sheet) {
-  return (sheet.performances || []).filter((group) => !groupHasVisible(group, false))
+function recyclingLabel(produit) {
+  if (produit?.agregats_enrobes_presence === 'presente') {
+    return produit.taux_agregats_enrobes
+      ? `Présents, taux ${produit.taux_agregats_enrobes}`
+      : 'Présents, taux non indiqué'
+  }
+  if (produit?.agregats_enrobes_presence === 'absente') return 'Absents, indiqué par la source'
+  return 'Non indiquée'
 }
 
 function RowActions({ cle, active, onToggle, actions = LINE_ACTIONS }) {
@@ -717,7 +793,7 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
             const suggestion = parameterSuggestion(item, parameters)
             const nature = valueNature(item)
             const editors = rowEditors(rowAction[item.cle])
-            const open = editors.modifier || editors.conditions || editors.reclasser || editors.ecarter || editors.source
+            const open = editors.modifier || editors.nature || editors.conditions || editors.reclasser || editors.ecarter || editors.source
             return (
               <Fragment key={item.cle}>
                 <tr className="border-b border-border align-middle">
@@ -741,7 +817,7 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
                     <td className="py-1">
                       <RowActions cle={item.cle} active={rowAction[item.cle]} onToggle={onToggleAction} />
                       {item.section ? <button type="button" className="text-xs text-nge" onClick={() => onChange(item.cle, (current) => cancelReclassify(current))}>Annuler le reclassement</button> : null}
-                      {item.resolution === 'ecarte' ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onChange(item.cle, (current) => restoreEntry(current))}>Restaurer</button> : null}
+                      {item.resolution === 'ecarte' ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onChange(item.cle, (current) => restoreEntry(current))}>Restaurer dans la fiche</button> : null}
                     </td>
                   ) : null}
                 </tr>
@@ -754,6 +830,12 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
                         </div>
                       ) : null}
                       {editors.conditions ? <ConditionEditor item={item} onChange={onChange} /> : null}
+                      {editors.nature ? (
+                        <Select aria-label={`Nature ${item.original?.libelle || item.cle}`} value={item.corrige?.nature || ''} onChange={(event) => onChange(item.cle, (current) => correctNature(current, event.target.value))}>
+                          <option value="">Nature du document</option>
+                          {NATURE_CHOICES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                        </Select>
+                      ) : null}
                       {editors.reclasser ? (
                         <Select aria-label={`Section ${item.original?.libelle || item.cle}`} value={item.section || (documentary ? 'documentaire' : '')} onChange={(event) => onChange(item.cle, (current) => reclassify(current, event.target.value))}>
                           {SECTIONS.map(([value, label]) => <option key={value || 'proposee'} value={value}>{label}</option>)}
@@ -762,7 +844,7 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
                       {editors.ecarter ? (
                         <div className="flex flex-wrap items-center gap-2">
                           <Input aria-label={`Motif ${item.original?.libelle || item.cle}`} value={item.motif || ''} placeholder="Motif" onChange={(event) => onChange(item.cle, (current) => ({ ...current, motif: event.target.value }))} />
-                          <Button size="sm" onClick={() => onChange(item.cle, (current) => discardEntry(current, current.motif || 'Écarté par l’opérateur'))}>Confirmer l'écart</Button>
+                          <Button size="sm" onClick={() => onChange(item.cle, (current) => discardEntry(current, current.motif || 'Retirée de la fiche'))}>Retirer de la fiche</Button>
                         </div>
                       ) : null}
                       {editors.source ? (

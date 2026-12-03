@@ -395,6 +395,7 @@ def get_library_facets(
     q: str = "",
     famille: str = "",
     categorie: str = "",
+    type: str = "",
     site: int = 0,
     organisation: int = 0,
     catalogue: int = 0,
@@ -406,7 +407,7 @@ def get_library_facets(
     try:
         from app.services.ftp_bibliotheque import library_facets
         return library_facets(connection, dimension, {
-            "q": q, "famille": famille, "categorie": categorie, "site": site,
+            "q": q, "famille": famille, "categorie": categorie, "type": type, "site": site,
             "organisation": organisation, "catalogue": catalogue, "statut": statut,
             "avec_vides": avec_vides,
         })
@@ -422,6 +423,7 @@ def get_library_entries(
     q: str = "",
     famille: str = "",
     categorie: str = "",
+    type: str = "",
     site: int = 0,
     organisation: int = 0,
     catalogue: int = 0,
@@ -435,7 +437,7 @@ def get_library_entries(
     try:
         from app.services.ftp_bibliotheque import library_entries
         return library_entries(connection, {
-            "q": q, "famille": famille, "categorie": categorie, "site": site,
+            "q": q, "famille": famille, "categorie": categorie, "type": type, "site": site,
             "organisation": organisation, "catalogue": catalogue, "statut": statut,
             "ids": ids, "limit": limit, "offset": offset,
         })

@@ -152,7 +152,10 @@ def seed_reference(connection) -> dict:
                 (parameter_id, synonym_label(synonym), synonym_method(synonym)),
             )
     retire_erroneous_synonyms(connection)
-    return {"familles": families, "categories": categories, "parametres": parameters, "note": NOTE}
+    from app.services.ftp_classification import ensure_product_types
+
+    types = ensure_product_types(connection)
+    return {"familles": families, "categories": categories, "parametres": parameters, "types": types, "note": NOTE}
 
 
 def retire_erroneous_synonyms(connection) -> int:

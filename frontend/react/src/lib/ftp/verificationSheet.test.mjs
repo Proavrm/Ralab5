@@ -5,7 +5,10 @@ import {
   addManualResult,
   addSeriesPoint,
   cancelReclassify,
+  correctNature,
   discardEntry,
+  formulationLevel,
+  performanceHasResult,
   granulometryLayout,
   blocksVerification,
   conditionProposal,
@@ -84,9 +87,9 @@ test('une mesure absente ne bloque pas et une exigence reste distincte', () => {
   const mesure = { resolution: 'attente', original: { libelle: 'ITSR', nature: 'mesure', presence: 'connue', operateur: 'egal', valeur: 83.5 } }
   const exigence = { resolution: 'attente', original: { libelle: 'ITSR', nature: 'exigence', presence: 'connue', operateur: 'superieur_egal', valeur: 80 } }
   const absente = { resolution: 'attente', original: { libelle: 'Pente K', nature: 'information', presence: 'absente' } }
-  assert.equal(valueNature(mesure).natureLabel, 'Mesure')
+  assert.equal(valueNature(mesure).natureLabel, 'Résultat mesuré')
   assert.equal(valueNature(mesure).operatorLabel, '=')
-  assert.equal(valueNature(exigence).natureLabel, 'Exigence')
+  assert.equal(valueNature(exigence).natureLabel, 'Exigence figurant dans le document')
   assert.equal(valueNature(exigence).operatorLabel, '≥')
   assert.deepEqual(pendingLabels({ resultats: [absente], series: [] }), [])
   assert.deepEqual(pendingLabels({ resultats: [exigence], series: [] }), [])
@@ -253,7 +256,9 @@ test('la température commune de ITS_D et ITS_W reste un conflit tant que le con
 })
 
 test('les éditeurs de ligne restent fermés tant qu’une action n’est pas choisie', () => {
-  assert.deepEqual(rowEditors(''), { modifier: false, reclasser: false, ecarter: false, source: false, conditions: false })
+  assert.deepEqual(rowEditors(''), { modifier: false, nature: false, reclasser: false, ecarter: false, source: false, conditions: false })
+  assert.equal(rowEditors('nature').nature, true)
+  assert.equal(rowEditors('retirer').ecarter, true)
   assert.equal(rowEditors('reclasser').reclasser, true)
   assert.equal(rowEditors('reclasser').modifier, false)
   assert.equal(rowEditors('modifier').modifier, true)
@@ -331,4 +336,13 @@ test('060 P classe le niveau, le grade, la densité et la condition d orniérage
     produit: { action: 'creer' },
   }, [])
   assert.equal(report.historiques.length, 0)
+  assert.equal(formulationLevel(sheet.formulation[0]), 0)
+  assert.equal(performanceHasResult(sheet.performances.find((item) => item.id === 'ornierage')), false)
+  const removed = discardEntry(sheet.performances.find((item) => item.id === 'ornierage').conditions[0], 'Retirée de la fiche')
+  assert.equal(removed.resolution, 'ecarte')
+  assert.equal(removed.original.valeur, 7.5)
+  assert.equal(restoreEntry(removed).resolution, 'attente')
+  const conditioned = correctNature(sheet.mixture.find((item) => item.cle === 'dosage'), 'condition_essai')
+  assert.equal(conditioned.section, 'condition')
+  assert.equal(conditioned.original.valeur, 5.8)
 })
