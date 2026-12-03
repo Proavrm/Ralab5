@@ -135,3 +135,40 @@ export function navigationFrameKey(mode, revisionId, assembly) {
 export function shouldApplyNavigationFrame(previousKey, nextKey) {
   return Boolean(nextKey) && nextKey !== previousKey
 }
+
+function samePositiveId(left, right) {
+  const first = Number(left)
+  const second = Number(right)
+  return Number.isInteger(first) && first > 0 && first === second
+}
+
+/**
+ * Décide si une liste de points peut être affichée.
+ * L'identité vient de la réponse, pas de la sélection courante seule.
+ * Une liste sans identité est refusée : useQuery n'expose pas queryKey.
+ */
+export function acceptRevisionPoints({
+  viewMode = 'revision',
+  payload = null,
+  isPlaceholderData = false,
+  selectedRepresentationId = null,
+  selectedRevisionId = null,
+  token = null,
+  gate = null,
+} = {}) {
+  if (viewMode !== 'revision') return { accept: false, reason: 'vue' }
+  if (isPlaceholderData) return { accept: false, reason: 'placeholder' }
+  if (!payload || Array.isArray(payload) || !Array.isArray(payload.points)) {
+    return { accept: false, reason: 'absent' }
+  }
+  if (!samePositiveId(payload.representationId, selectedRepresentationId)) {
+    return { accept: false, reason: 'representation' }
+  }
+  if (!samePositiveId(payload.revisionId, selectedRevisionId)) {
+    return { accept: false, reason: 'revision' }
+  }
+  if (!gate || !gate.accept(token, payload.revisionId)) {
+    return { accept: false, reason: 'jeton' }
+  }
+  return { accept: true, points: payload.points }
+}

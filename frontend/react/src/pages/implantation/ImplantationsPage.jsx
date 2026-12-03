@@ -13,6 +13,7 @@ import PointConsultation from '@/components/implantation/PointConsultation'
 import PointImplantationPanel from '@/components/implantation/PointImplantationPanel'
 import { assemblyBounds, groupById, transformPoint, worldMatrix } from '@/lib/implantation/assemblyModel'
 import {
+  acceptRevisionPoints,
   createResponseGate,
   describeGraphicSnapshot,
   navigationFrameKey,
@@ -216,7 +217,11 @@ export default function ImplantationsPage() {
   })
   const pointsQuery = useQuery({
     queryKey: ['implantation-points', choice.representationId, choice.revisionId],
-    queryFn: () => listPoints(choice.representationId, choice.revisionId),
+    queryFn: ({ queryKey }) => listPoints(queryKey[1], queryKey[2]).then((points) => ({
+      representationId: Number(queryKey[1]),
+      revisionId: Number(queryKey[2]),
+      points: Array.isArray(points) ? points : [],
+    })),
     enabled: viewMode === 'revision' && Boolean(choice.representationId && choice.revisionId),
   })
   const snapshotKey = `${viewMode}:${openedRevisionId || ''}`
@@ -278,12 +283,18 @@ export default function ImplantationsPage() {
   graphicStatusRef.current = graphicStatus
   spatialReadyRef.current = spatialReady
   useEffect(() => {
-    if (viewMode !== 'revision' || !Array.isArray(pointsQuery.data)) return
-    const key = pointsQuery.queryKey
-    if (Number(key[1]) !== Number(choice.representationId) || Number(key[2]) !== Number(choice.revisionId)) return
-    if (!gateRef.current.accept(tokenRef.current?.token, key[2])) return
-    setPoints(pointsQuery.data)
-  }, [pointsQuery.data, pointsQuery.queryKey, viewMode, choice.representationId, choice.revisionId])
+    const decision = acceptRevisionPoints({
+      viewMode,
+      payload: pointsQuery.data,
+      isPlaceholderData: pointsQuery.isPlaceholderData,
+      selectedRepresentationId: choice.representationId,
+      selectedRevisionId: choice.revisionId,
+      token: tokenRef.current?.token,
+      gate: gateRef.current,
+    })
+    if (!decision.accept) return
+    setPoints(decision.points)
+  }, [pointsQuery.data, pointsQuery.isPlaceholderData, viewMode, choice.representationId, choice.revisionId])
 
   const filteredRevision = useMemo(() => filterImplantations(points, filters), [points, filters])
   const shown = useMemo(() => shownImplantations(filteredRevision, hiddenIds), [filteredRevision, hiddenIds])
