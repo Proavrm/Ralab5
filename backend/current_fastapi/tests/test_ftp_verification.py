@@ -351,7 +351,7 @@ def test_les_conditions_et_les_coordonnees_suivent_la_contrainte_postgres(databa
 
 
 def test_une_condition_n_est_pas_reprise_comme_resultat():
-    from app.services.ftp_verification import _measured_series, documentary_results
+    from app.services.ftp_verification import _measured_series, documentary_condition_labels, documentary_results
 
     found = documentary_results({
         "resultats": [
@@ -368,6 +368,13 @@ def test_une_condition_n_est_pas_reprise_comme_resultat():
         ],
     })
     assert [item["libelle"] for item in found] == ["Teneur en liant"]
+    labels = documentary_condition_labels({
+        "resultats": [
+            {"section": "condition", "original": {"libelle": "7,5% VIDES", "nature": "condition_essai"}},
+        ],
+    })
+    stored = [{"libelle": "7,5% VIDES", "valeur": 7.5}, {"libelle": "Teneur en liant", "valeur": 5.8}]
+    assert [item["libelle"] for item in stored if item["libelle"] not in labels] == ["Teneur en liant"]
     visible = _measured_series([
         {"famille_serie": "pcg", "points": [{"valeur": None}]},
         {"famille_serie": "granulometrie", "points": [{"valeur": 100}]},

@@ -7,7 +7,7 @@ import { ftpDocumentApi } from '@/services/api'
 
 const LIST_KEYS = new Set(['fabricants', 'fournisseurs', 'sites', 'laboratoires'])
 
-export default function FtpComplementPanel({ contenu, patch, author, organisations = [], sites = [], embedded = false }) {
+export default function FtpComplementPanel({ contenu, patch, author, organisations = [], sites = [], embedded = false, readOnly = false }) {
   const complement = contenu?.identification_complementaire || {}
   const family = contenu?.famille?.famille_code || ''
   const prompts = missingPrompts(family, complement).filter((prompt) => !knownAlready(complement, prompt.key))
@@ -59,7 +59,7 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
       <KnownValue label="Désignation commerciale" entry={complement.designation_commerciale} />
       <KnownValue label="Code de production" entry={complement.code_production} />
       <KnownValue label="Référence de catalogue" entry={complement.reference_catalogue} />
-      {tools ? prompts.map((prompt) => (
+      {readOnly || !tools ? null : prompts.map((prompt) => (
         <Prompt
           key={prompt.key}
           prompt={prompt}
@@ -72,10 +72,10 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
           onSite={chooseSite}
         />
       )) : null}
-      <div className="mt-2"><Button size="sm" onClick={() => setTools((value) => !value)}>{tools ? 'Masquer les outils' : 'Compléter ou corriger'}</Button></div>
-      {tools && (complement.fabricants || []).length ? <ExtraList label="Ajouter un autre fabricant" kind="organisation" role="fabricant" organisations={organisations} author={author} onAdd={(entry) => addList('fabricants', entry)} /> : null}
-      {tools && (complement.fournisseurs || []).length ? <ExtraList label="Ajouter un autre fournisseur" kind="organisation" role="fournisseur" organisations={organisations} author={author} onAdd={(entry) => addList('fournisseurs', entry)} /> : null}
-      {tools && (complement.sites || []).length ? <ExtraList label="Ajouter un autre site" kind="site" sites={sites} author={author} onAdd={(entry) => addList('sites', entry)} onSite={chooseSite} /> : null}
+      {readOnly ? null : <div className="mt-2"><Button size="sm" onClick={() => setTools((value) => !value)}>{tools ? 'Masquer les outils' : 'Compléter ou corriger'}</Button></div>}
+      {!readOnly && tools && (complement.fabricants || []).length ? <ExtraList label="Ajouter un autre fabricant" kind="organisation" role="fabricant" organisations={organisations} author={author} onAdd={(entry) => addList('fabricants', entry)} /> : null}
+      {!readOnly && tools && (complement.fournisseurs || []).length ? <ExtraList label="Ajouter un autre fournisseur" kind="organisation" role="fournisseur" organisations={organisations} author={author} onAdd={(entry) => addList('fournisseurs', entry)} /> : null}
+      {!readOnly && tools && (complement.sites || []).length ? <ExtraList label="Ajouter un autre site" kind="site" sites={sites} author={author} onAdd={(entry) => addList('sites', entry)} onSite={chooseSite} /> : null}
       {knownSites.length && catalogues.length ? (
         <div className="mt-3">
           <p className="text-xs text-text-muted">Catalogues du site sélectionné</p>

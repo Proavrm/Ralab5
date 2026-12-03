@@ -573,8 +573,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <dt className="text-text-muted">Statut</dt>
             <dd>{contenu.famille?.statut === 'valide' ? 'Retenue' : 'À valider'}</dd>
           </dl>
-          <div className="mt-2"><RowActions cle="classification" active={rowAction.classification} onToggle={toggleAction} actions={[['modifier', 'Modifier']]} /></div>
-          {rowEditors(rowAction.classification).modifier ? (
+          {readOnly ? null : <div className="mt-2"><RowActions cle="classification" active={rowAction.classification} onToggle={toggleAction} actions={[['modifier', 'Modifier']]} /></div>}
+          {!readOnly && rowEditors(rowAction.classification).modifier ? (
             <div className="mt-2 grid gap-2">
               <Select aria-label="Famille validée" value={contenu.famille?.famille_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, famille_code: event.target.value, categorie_code: '', type_code: '', statut: 'attente' } }))}>
                 <option value="">Famille</option>
@@ -626,7 +626,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               {catalogueContext.code ? <p>Code de production · {catalogueContext.code} · Catalogue de production</p> : null}
             </div>
           ) : null}
-          <FtpComplementPanel embedded contenu={contenu} patch={patch} author={author} organisations={organisations} sites={sites} />
+          <FtpComplementPanel embedded readOnly={readOnly} contenu={contenu} patch={patch} author={author} organisations={organisations} sites={sites} />
         </SectionCard>
 
         {formulation || sheet.formulation?.length || sheet.binderIdentity?.length ? (

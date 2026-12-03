@@ -1233,6 +1233,22 @@ def _documentary_point(item: dict, index: int, family: str) -> dict | None:
     }
 
 
+def documentary_condition_labels(draft: dict) -> set[str]:
+    """Libellés classés condition ou en-tête dans la représentation documentaire."""
+    labels = set()
+    for item in (draft or {}).get("resultats") or []:
+        original = item.get("original") or {}
+        corrected = item.get("corrige") or {}
+        section = str(item.get("section") or "")
+        nature = str(corrected.get("nature") or original.get("nature") or "")
+        if section not in {"documentaire", "condition", "applicabilite"} and nature not in {"condition_essai", "en_tete"}:
+            continue
+        label = str(corrected.get("libelle") or original.get("libelle") or "").strip()
+        if label:
+            labels.add(label)
+    return labels
+
+
 def documentary_results(draft: dict) -> list:
     """Valeurs fidèles au document qui ne sont pas devenues des paramètres."""
     found = []
@@ -1486,6 +1502,8 @@ def product_sheet(connection, product_id: int) -> dict:
             continue
         results.append(extra)
         known.add((extra["libelle"], extra["valeur"]))
+    conditions = documentary_condition_labels(draft)
+    results = [item for item in results if str(item.get("libelle") or "").strip() not in conditions]
     series = []
     for item in _execute(
         connection,
