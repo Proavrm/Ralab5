@@ -1,0 +1,466 @@
+import { useEffect, useRef, useState } from 'react'
+import { ftpDocumentApi } from '@/services/api'
+import { useAuth } from '@/hooks/useAuth'
+import {
+  FIELD_ICONS,
+  FIELDS,
+  ROUTES,
+  STATUSES,
+  confirmAllowed,
+  facetValue,
+  filtersFromPath,
+  formatDate,
+  nextKey,
+  readPreference,
+  rememberRecent,
+  suggestPath,
+  writePreference,
+} from '@/lib/ftp/bibliotheque'
+import './ftp-bibliotheque.css'
+
+function Icon({ name }) {
+  const common = { className: 'ico', viewBox: '0 0 24 24', 'aria-hidden': true }
+  if (name === 'layers') return <svg {...common}><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5" /></svg>
+  if (name === 'factory') return <svg {...common}><path d="M3 21V10l6 4V8l6 4V3h4l2 18zM7 17h2m4 0h2m3 0h1" /></svg>
+  if (name === 'building') return <svg {...common}><path d="M4 21V4h10v17M14 10h6v11M2 21h20M7 8h4m-4 4h4m-4 4h4" /></svg>
+  if (name === 'book') return <svg {...common}><path d="M12 5C8 2 4 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-1-7-1-10 1v15" /></svg>
+  if (name === 'search') return <svg {...common}><circle cx="10" cy="10" r="6" /><path d="m15 15 6 6" /></svg>
+  if (name === 'arrow') return <svg {...common}><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+  if (name === 'file') return <svg {...common}><path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7m-7 4h7" /></svg>
+  if (name === 'check') return <svg {...common}><path d="m5 12 4 4L19 6" /></svg>
+  if (name === 'clock') return <svg {...common}><circle cx="12" cy="12" r="9" /><path d="M12 6v6l4 2" /></svg>
+  if (name === 'plus') return <svg {...common}><path d="M12 4v16M4 12h16" /></svg>
+  return <svg {...common}><path d="m10 14 4-4M8 16l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m2 1 2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0" /></svg>
+}
+
+function paramsOf(path, query, statut, extra = {}) {
+  const params = { ...filtersFromPath(path, query, statut), ...extra }
+  return Object.fromEntries(
+    Object.entries(params).filter(([, value]) => value !== undefined && value !== null && String(value) !== ''),
+  )
+}
+
+function Status({ entry }) {
+  const status = STATUSES[entry.statut] || STATUSES.catalogue
+  return (
+    <span className={`status ${status.className}`}>
+      <Icon name={status.icon} />
+      {status.label}
+    </span>
+  )
+}
+
+function Tile({ icon, title, desc, meta, onClick }) {
+  return (
+    <button type="button" className="tile" onClick={onClick}>
+      <span className="symbol"><Icon name={icon} /></span>
+      <span className="go"><Icon name="arrow" /></span>
+      <strong>{title}</strong>
+      {desc ? <small>{desc}</small> : null}
+      <span className="meta">{meta}</span>
+    </button>
+  )
+}
+
+function EntryRow({ entry, selected, onClick }) {
+  return (
+    <button type="button" className={`row${selected ? ' selected' : ''}`} onClick={onClick}>
+      <strong>{entry.code || '—'}</strong>
+      <span>
+        <b>{entry.nom}</b>
+        <small>
+          {entry.categorie || entry.famille || 'Référence'}
+          {entry.statut === 'revision' ? ' · Nouvelle révision en cours' : ''}
+        </small>
+      </span>
+      <span className="site">{entry.organisation || '—'}<small>{entry.site || ''}</small></span>
+      <Status entry={entry} />
+      <span className="end"><Icon name="arrow" /></span>
+    </button>
+  )
+}
+
+export default function FtpBibliotheque({
+  mode = 'referentiel',
+  context = null,
+  canCreate = false,
+  onSelect,
+  onConsult,
+  onDeposit,
+  onResume,
+  onAdminister,
+  onManual,
+  onClose,
+}) {
+  const { user } = useAuth()
+  const email = user?.email || ''
+  const [route, setRoute] = useState(null)
+  const [path, setPath] = useState([])
+  const [scopeAll, setScopeAll] = useState(false)
+  const [query, setQuery] = useState('')
+  const [debounced, setDebounced] = useState('')
+  const [filter, setFilter] = useState('all')
+  const [selectedId, setSelectedId] = useState(null)
+  const [preferred, setPreferred] = useState(null)
+  const [recent, setRecent] = useState([])
+  const [facets, setFacets] = useState([])
+  const [entries, setEntries] = useState([])
+  const [recentEntries, setRecentEntries] = useState([])
+  const [total, setTotal] = useState(0)
+  const [hints, setHints] = useState({})
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const started = useRef(false)
+  const contextKey = JSON.stringify(context || null)
+  const searching = query.trim().length > 0
+  const showHome = !route && !searching
+  const key = nextKey(route, path, scopeAll)
+  const pathKey = path.map((step) => `${step.key}:${step.value}`).join('|')
+  const filters = [
+    ['all', 'Toutes'],
+    ['published', 'FTP en vigueur'],
+    ['pending', 'En vérification'],
+    ['catalogue', 'FTP à déposer'],
+    ...(mode === 'referentiel' ? [['archived', 'Retirées']] : []),
+  ]
+
+  useEffect(() => {
+    const handle = setTimeout(() => setDebounced(query.trim()), 250)
+    return () => clearTimeout(handle)
+  }, [query])
+
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    const preference = readPreference(localStorage, email)
+    setPreferred(preference.route)
+    setRecent(preference.recent)
+    const suggested = suggestPath(context)
+    if (suggested) {
+      setRoute(suggested.route)
+      setPath(suggested.path)
+    }
+  }, [context, contextKey, email])
+
+  useEffect(() => {
+    if (!showHome) return undefined
+    let cancelled = false
+    Promise.all([
+      ftpDocumentApi.libraryFacets({ dimension: 'family' }),
+      ftpDocumentApi.libraryFacets({ dimension: 'site', avec_vides: '1' }),
+      ftpDocumentApi.libraryFacets({ dimension: 'organisation', avec_vides: '1' }),
+      ftpDocumentApi.libraryFacets({ dimension: 'catalogue', avec_vides: '1' }),
+    ]).then(([family, site, organisation, catalogue]) => {
+      if (cancelled) return
+      setHints({
+        material: `${family.entrees?.length || 0} famille(s)`,
+        site: `${site.entrees?.length || 0} site(s)`,
+        org: `${organisation.entrees?.length || 0} organisation(s)`,
+        catalogue: `${catalogue.entrees?.length || 0} catalogue(s)`,
+      })
+    }).catch(() => { if (!cancelled) setHints({}) })
+    return () => { cancelled = true }
+  }, [showHome])
+
+  useEffect(() => {
+    if (!showHome || recent.length === 0) {
+      setRecentEntries([])
+      return undefined
+    }
+    let cancelled = false
+    ftpDocumentApi.libraryEntries({ ids: recent.join(','), limit: '5' }).then((result) => {
+      if (!cancelled) setRecentEntries(result.entrees || [])
+    }).catch(() => { if (!cancelled) setRecentEntries([]) })
+    return () => { cancelled = true }
+  }, [recent, showHome])
+
+  useEffect(() => {
+    if (!key) return undefined
+    let cancelled = false
+    setLoading(true)
+    const topLevel = path.length === 0 && (key === 'site' || key === 'organisation' || key === 'catalogue')
+    ftpDocumentApi.libraryFacets(paramsOf(path, debounced, 'all', {
+      dimension: key,
+      avec_vides: topLevel ? '1' : '',
+    })).then((result) => {
+      if (cancelled) return
+      setFacets(result.entrees || [])
+      setError('')
+    }).catch((reason) => {
+      if (!cancelled) setError(reason?.message || 'Les portes d’entrée n’ont pas pu être chargées.')
+    }).finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [debounced, key, path, pathKey])
+
+  useEffect(() => {
+    if (showHome || key) return undefined
+    if (!route && !debounced) return undefined
+    let cancelled = false
+    setLoading(true)
+    ftpDocumentApi.libraryEntries(paramsOf(path, debounced, filter, { limit: 40, offset: 0 })).then((result) => {
+      if (cancelled) return
+      setEntries(result.entrees || [])
+      setTotal(result.total || 0)
+      setError('')
+    }).catch((reason) => {
+      if (!cancelled) setError(reason?.message || 'La recherche n’a pas abouti.')
+    }).finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [debounced, filter, key, path, pathKey, route, showHome])
+
+  function remember(nextRoute, nextRecent = recent) {
+    setPreferred(nextRoute)
+    writePreference(localStorage, email, { route: nextRoute, recent: nextRecent })
+  }
+
+  function chooseRoute(next) {
+    setRoute(next)
+    setPath([])
+    setScopeAll(false)
+    setQuery('')
+    setDebounced('')
+    setSelectedId(null)
+    setFilter('all')
+    remember(next)
+  }
+
+  function home() {
+    setRoute(null)
+    setPath([])
+    setScopeAll(false)
+    setQuery('')
+    setDebounced('')
+    setSelectedId(null)
+    setFilter('all')
+  }
+
+  function pushValue(item) {
+    setPath((current) => [...current, { key, value: facetValue(key, item), label: item.libelle }])
+    setSelectedId(null)
+  }
+
+  async function more() {
+    const result = await ftpDocumentApi.libraryEntries(paramsOf(path, debounced, filter, { limit: 40, offset: entries.length }))
+    setEntries((current) => [...current, ...(result.entrees || [])])
+    setTotal(result.total || 0)
+  }
+
+  const selected = [...entries, ...recentEntries].find((item) => item.id === selectedId) || null
+
+  function activate(entry) {
+    if (!entry) return
+    if (entry.statut === 'pending') onResume?.(entry)
+    else if (entry.statut === 'catalogue') onDeposit?.(entry)
+    else if (mode === 'selecteur' && confirmAllowed(entry)) {
+      const nextRecent = rememberRecent(recent, entry.id)
+      setRecent(nextRecent)
+      writePreference(localStorage, email, { route: preferred, recent: nextRecent })
+      onSelect?.(entry)
+    } else onConsult?.(entry)
+  }
+
+  function primaryLabel() {
+    if (mode === 'selecteur') return 'Sélectionner la FTP'
+    if (selected?.statut === 'pending') return 'Reprendre la vérification'
+    if (selected?.statut === 'catalogue') return 'Déposer la FTP'
+    if (selected?.statut === 'archived') return 'Consulter l’historique'
+    return 'Ouvrir la fiche'
+  }
+
+  const primaryDisabled = mode === 'selecteur'
+    ? !confirmAllowed(selected)
+    : !selected || (selected.statut === 'catalogue' && !canCreate)
+
+  return (
+    <div className="ftp-biblio">
+      <section className="shell">
+        <div className="hero">
+          <div className="eyebrow"><span className="gold">●</span> &nbsp; Référentiel documentaire</div>
+          <h1>Bibliothèque des matériaux</h1>
+          <p>Une fiche en vigueur. Plusieurs chemins pour la retrouver.</p>
+          <div className="search">
+            <Icon name="search" />
+            <input
+              value={query}
+              placeholder="Rechercher une formulation, un code, une centrale…"
+              aria-label="Recherche directe"
+              autoComplete="off"
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setRoute(null)
+                setPath([])
+                setScopeAll(false)
+                setSelectedId(null)
+                setFilter('all')
+              }}
+            />
+            <button type="button" onClick={home}>Effacer</button>
+          </div>
+        </div>
+        <div className="context">
+          <Icon name="link" />
+          <strong>Contexte d’appel</strong>
+          <span>{context?.label || (mode === 'referentiel' ? 'Référentiel documentaire' : 'Sélecteur universel')}</span>
+          <span className="right">
+            {mode === 'selecteur'
+              ? <button type="button" className="btn" onClick={onClose}>Fermer</button>
+              : 'Données PostgreSQL'}
+          </span>
+        </div>
+        <main>
+          {error ? <p className="notice" role="alert">{error}</p> : null}
+          {showHome ? (
+            <>
+              <div className="sectionhead">
+                <div>
+                  <h2>Choisissez votre porte d’entrée</h2>
+                  <span className="muted">Le même référentiel, selon votre façon de travailler.</span>
+                </div>
+              </div>
+              <div className="grid">
+                {Object.entries(ROUTES).map(([id, item]) => (
+                  <Tile
+                    key={id}
+                    icon={item.icon}
+                    title={item.title}
+                    desc={item.desc}
+                    meta={preferred === id ? 'Dernier parcours utilisé' : (hints[id] || item.desc)}
+                    onClick={() => chooseRoute(id)}
+                  />
+                ))}
+              </div>
+              <div className="recent">
+                <h3><Icon name="clock" /> Récemment utilisées</h3>
+                <p className="muted">Accès direct à la FTP actuellement en vigueur.</p>
+                {recentEntries.length ? (
+                  <div className="rows">
+                    {recentEntries.map((entry) => (
+                      <EntryRow
+                        key={entry.id}
+                        entry={entry}
+                        selected={selectedId === entry.id}
+                        onClick={() => {
+                          setQuery(entry.code || entry.nom)
+                          setSelectedId(entry.id)
+                        }}
+                      />
+                    ))}
+                  </div>
+                ) : <div className="empty">Aucune FTP récente pour cet utilisateur.</div>}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="crumb">
+                <button type="button" onClick={home}>Bibliothèque</button>
+                {' › '}
+                <button type="button" onClick={() => { setScopeAll(false); setPath([]); setSelectedId(null) }}>
+                  {ROUTES[route]?.title || 'Recherche directe'}
+                </button>
+                {path.map((step, index) => (
+                  <span key={`${step.key}-${step.value}`}>
+                    {' › '}
+                    <button type="button" onClick={() => { setScopeAll(false); setPath(path.slice(0, index + 1)); setSelectedId(null) }}>
+                      {step.label}
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="strip">
+                {Object.entries(ROUTES).map(([id, item]) => (
+                  <button type="button" key={id} className={route === id ? 'active' : ''} onClick={() => chooseRoute(id)}>{item.title}</button>
+                ))}
+              </div>
+              {key ? (
+                <>
+                  <div className="sectionhead">
+                    <div>
+                      <h2>{FIELDS[key]}</h2>
+                      <span className="muted">Choisissez une entrée pour affiner la navigation.</span>
+                    </div>
+                    <button type="button" className="btn" onClick={() => { setScopeAll(true); setSelectedId(null) }}>Voir les produits de ce périmètre</button>
+                  </div>
+                  {loading && facets.length === 0 ? <div className="empty">Chargement du référentiel…</div> : null}
+                  <div className="grid subgrid">
+                    {facets.map((item) => (
+                      <Tile
+                        key={`${item.code}-${item.id}`}
+                        icon={FIELD_ICONS[key]}
+                        title={item.libelle}
+                        meta={`${item.nombre} référence(s)`}
+                        onClick={() => pushValue(item)}
+                      />
+                    ))}
+                  </div>
+                  {!loading && facets.length === 0 ? <div className="empty">Aucune entrée disponible dans ce périmètre.</div> : null}
+                </>
+              ) : (
+                <>
+                  <div className="sectionhead">
+                    <div>
+                      <h2>Produits et formulations</h2>
+                      <span className="muted">{total} référence(s) · Une seule FTP en vigueur par produit</span>
+                    </div>
+                  </div>
+                  <div className="strip">
+                    {filters.map(([id, label]) => (
+                      <button type="button" key={id} className={filter === id ? 'active' : ''} onClick={() => { setFilter(id); setSelectedId(null) }}>{label}</button>
+                    ))}
+                  </div>
+                  <div className={selected ? 'detail' : ''}>
+                    <div>
+                      <div className="rows">
+                        {entries.map((entry) => (
+                          <EntryRow key={entry.id} entry={entry} selected={selectedId === entry.id} onClick={() => setSelectedId(entry.id)} />
+                        ))}
+                        {!loading && entries.length === 0 ? <div className="empty">Aucun résultat.</div> : null}
+                        {loading && entries.length === 0 ? <div className="empty">Chargement du référentiel…</div> : null}
+                      </div>
+                      {entries.length < total ? <button type="button" className="btn more" onClick={more}>Afficher la suite</button> : null}
+                    </div>
+                    {selected ? (
+                      <aside className="preview">
+                        <span className="symbol"><Icon name="file" /></span>
+                        <h3>{selected.nom}</h3>
+                        <Status entry={selected} />
+                        {selected.statut === 'revision' ? <p className="muted">Nouvelle révision en cours. La FTP en vigueur reste utilisable.</p> : null}
+                        <p className="muted">{selected.note}</p>
+                        {[
+                          ['Code de production', selected.code || 'Non renseigné'],
+                          ['Site', selected.site || 'Non renseigné'],
+                          ['Organisation', selected.organisation || 'Non renseignée'],
+                          ['Catalogue', selected.catalogue || 'Non renseigné'],
+                          ['Date documentaire', formatDate(selected.date)],
+                        ].map(([label, value]) => (
+                          <div className="kv" key={label}><span>{label}</span><b>{value}</b></div>
+                        ))}
+                        {selected.numero ? <div className="kv"><span>N° FTP</span><b>{selected.numero}</b></div> : null}
+                        <button type="button" className="btn primary" onClick={() => activate(selected)}>
+                          <Icon name={selected.statut === 'published' || selected.statut === 'revision' ? 'file' : selected.statut === 'pending' ? 'clock' : 'plus'} />
+                          {selected.statut === 'published' || selected.statut === 'revision' ? 'Consulter la fiche' : selected.statut === 'pending' ? 'Reprendre la vérification' : selected.statut === 'archived' ? 'Consulter l’historique' : 'Déposer la FTP'}
+                        </button>
+                        {selected.statut === 'revision' && selected.reprise_revision_id ? (
+                          <button type="button" className="btn" onClick={() => onResume?.(selected)}>Reprendre la révision</button>
+                        ) : null}
+                      </aside>
+                    ) : null}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </main>
+        <footer className="bottom">
+          <button type="button" className="btn" onClick={home}>Accueil</button>
+          <button type="button" className="btn" disabled={!canCreate} onClick={() => onDeposit?.(selected?.statut === 'catalogue' ? selected : null)}>Déposer une FTP</button>
+          {mode === 'referentiel' && onManual ? <button type="button" className="btn" disabled={!canCreate} onClick={onManual}>Fiche manuelle</button> : null}
+          {mode === 'referentiel' && onAdminister ? <button type="button" className="btn" onClick={onAdminister}>Administration</button> : null}
+          <span className="push">{selected ? `${selected.code || 'FTP'} · ${selected.nom}` : 'Sélectionnez un parcours'}</span>
+          <button type="button" className="btn primary" disabled={primaryDisabled} onClick={() => activate(selected)}>
+            {primaryLabel()}
+          </button>
+        </footer>
+      </section>
+    </div>
+  )
+}

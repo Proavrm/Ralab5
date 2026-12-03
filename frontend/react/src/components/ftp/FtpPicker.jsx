@@ -1,232 +1,161 @@
-import { useEffect, useMemo, useState } from 'react'
-import Button from '@/components/ui/Button'
-import Input, { Select } from '@/components/ui/Input'
-import Modal from '@/components/ui/Modal'
+import { useEffect, useState } from 'react'
 import FtpAnalysePanel from '@/components/ftp/FtpAnalysePanel'
+import FtpBibliotheque from '@/components/ftp/FtpBibliotheque'
 import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
+import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
 import { useFtpAccess } from '@/lib/ftp/access'
-import {
-  categoryLabel,
-  familyLabel,
-  FAMILIES,
-  parameterByCode,
-  statusLabel,
-} from '@/lib/ftp/demoData'
-import { useFtpDemo } from '@/lib/ftp/FtpDemoProvider'
+import { selectionFrom } from '@/lib/ftp/bibliotheque'
 import { ftpDocumentApi } from '@/services/api'
-
-const STEPS = [
-  { id: 'recherche', label: 'Recherche' },
-  { id: 'depot', label: 'Dépôt' },
-]
-
-function selectionPayload(demo, product, version, formulation, capturedValues) {
-  return {
-    product_id: product.id,
-    formulation_id: formulation?.id || version?.formulationId || null,
-    technical_version_id: version?.id || '',
-    document_revision_id: '',
-    designation: product.designation,
-    family_code: product.familyCode,
-    status: product.status,
-    captured_values: capturedValues || demo.capture(product.id, version?.id, formulation?.id),
-    illustration: true,
-  }
-}
+import './ftp-bibliotheque.css'
 
 export default function FtpPicker({
   open,
   mode = 'single',
   familyCode = '',
+  context = null,
   onSelect,
   onClose,
 }) {
-  const demo = useFtpDemo()
   const access = useFtpAccess()
-  const [step, setStep] = useState('recherche')
-  const [query, setQuery] = useState('')
-  const [family, setFamily] = useState(familyCode || '')
-  const [productId, setProductId] = useState('')
-  const [versionId, setVersionId] = useState('')
-  const [formulationId, setFormulationId] = useState('')
-  const [checked, setChecked] = useState([])
-  const [revision, setRevision] = useState(null)
-  const [live, setLive] = useState([])
-  const [liveId, setLiveId] = useState('')
+  const [depositOpen, setDepositOpen] = useState(false)
+  const [depositEntry, setDepositEntry] = useState(null)
+  const [dossier, setDossier] = useState(null)
+  const [families, setFamilies] = useState([])
+  const [parameters, setParameters] = useState([])
+  const [organisations, setOrganisations] = useState([])
+  const [sites, setSites] = useState([])
 
   useEffect(() => {
-    if (!open) return
-    setStep('recherche')
-    setQuery('')
-    setFamily(familyCode || '')
-    setProductId('')
-    setVersionId('')
-    setFormulationId('')
-    setChecked([])
-    setRevision(null)
-    setLiveId('')
-  }, [open, familyCode])
+    if (open) return undefined
+    setDepositOpen(false)
+    setDossier(null)
+    setDepositEntry(null)
+    return undefined
+  }, [open])
 
   useEffect(() => {
     if (!open) return undefined
+    function onKey(event) {
+      if (event.key === 'Escape') onClose?.()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose, open])
+
+  useEffect(() => {
+    if (!dossier) return undefined
     let cancelled = false
-    const handle = setTimeout(() => {
-      ftpDocumentApi.searchFiches({ q: query, famille: family }).then((result) => {
-        if (!cancelled) setLive((result.resultats || []).filter((item) => item.kind === 'version_publiee'))
-      }).catch(() => { if (!cancelled) setLive([]) })
-    }, 200)
-    return () => { cancelled = true; clearTimeout(handle) }
-  }, [open, query, family])
+    Promise.all([
+      ftpDocumentApi.families(),
+      ftpDocumentApi.parameters(),
+      ftpDocumentApi.organisations(),
+    ]).then(([familyList, parameterList, organisationList]) => {
+      if (cancelled) return
+      setFamilies(familyList.familles || parameterList.familles || [])
+      setParameters(parameterList.parametres || [])
+      setOrganisations(organisationList.organisations || [])
+      setSites(organisationList.sites || [])
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [dossier])
 
-  const results = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    return demo.products.filter((product) => {
-      if (family && product.familyCode !== family) return false
-      if (!needle) return true
-      return `${product.designation} ${product.reference}`.toLowerCase().includes(needle)
-    })
-  }, [demo.products, family, query])
+  if (!open) return null
 
-  const product = demo.products.find((item) => item.id === productId) || null
-  const version = product?.versions.find((item) => item.id === versionId) || product?.versions[0] || null
-  const formulation = product?.formulations.find((item) => item.id === (formulationId || version?.formulationId)) || null
-  const productValues = demo.values.filter((item) => item.productId === product?.id && (!version || item.versionId === version.id))
-
-  function toggleChecked(id) {
-    setChecked((current) => (
-      current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
-    ))
+  const caller = {
+    ...(context || {}),
+    famille: context?.famille || familyCode || '',
+    label: context?.label || 'Sélecteur universel',
   }
 
-  function confirmExisting() {
-    const chosenLive = live.find((item) => String(item.version_id) === liveId)
-    if (chosenLive && mode !== 'multiple') {
-      onSelect?.({
-        selection: [{
-          product_id: chosenLive.produit_id,
-          formulation_id: null,
-          technical_version_id: chosenLive.version_id,
-          document_revision_id: '',
-          designation: chosenLive.nom,
-          identifiant: chosenLive.identifiant,
-          family_code: chosenLive.famille_code,
-          status: 'publiee',
-          captured_values: [],
-        }],
-      })
-      onClose?.()
-      return
+  async function deposited(item) {
+    if (depositEntry?.catalogue_id && depositEntry?.reference_id && item?.revision?.id) {
+      try {
+        await ftpDocumentApi.linkDocument({
+          revision_id: item.revision.id,
+          nature: 'technique',
+          catalogue_id: Number(depositEntry.catalogue_id),
+          reference_id: Number(depositEntry.reference_id),
+          ...(depositEntry.site_id ? { site_id: Number(depositEntry.site_id) } : {}),
+          ...(depositEntry.organisation_id ? { organisation_id: Number(depositEntry.organisation_id) } : {}),
+        })
+      } catch {
+        /* Le document reste déposé même si le lien de contexte est refusé. */
+      }
     }
-    const chosenIds = mode === 'multiple' ? checked : [productId]
-    const selection = mode === 'multiple'
-      ? demo.products
-        .filter((item) => chosenIds.includes(item.id))
-        .map((item) => selectionPayload(demo, item, item.versions[0], item.formulations[0]))
-      : [selectionPayload(demo, product, version, formulation)]
-    if (!selection.length || selection.some((item) => !item.product_id)) return
-    onSelect?.({ selection })
-    onClose?.()
+    setDepositOpen(false)
+    setDossier(item)
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Choisir une fiche technique produit" size="4xl">
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap gap-2">
-          {STEPS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={step === item.id}
-              className={`rounded border px-2 py-1 text-xs ${step === item.id ? 'border-nge bg-nge text-white' : 'border-border text-text-muted'}`}
-              onClick={() => setStep(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
+    <div className="ftp-biblio-overlay" role="dialog" aria-modal="true" aria-label="Sélecteur de FTP">
+      {dossier ? (
+        <div className="ftp-biblio">
+          <section className="shell">
+            <div className="context">
+              <strong>Parcours documentaire</strong>
+              <span className="right"><button type="button" className="btn" onClick={() => setDossier(null)}>Retour à la bibliothèque</button></span>
+            </div>
+            <main>
+              {dossier.statut === 'interpretee' ? (
+                <FtpVerificationPanel
+                  dossier={dossier}
+                  families={families}
+                  parameters={parameters}
+                  organisations={organisations}
+                  sites={sites}
+                  onReturn={() => setDossier(null)}
+                />
+              ) : (
+                <FtpAnalysePanel
+                  dossier={dossier}
+                  families={families}
+                  onExtracted={(saved) => {
+                    if (saved?.statut === 'interpretee') {
+                      setDossier((current) => (current ? { ...current, statut: 'interpretee' } : current))
+                    }
+                  }}
+                />
+              )}
+            </main>
+          </section>
         </div>
-
-        {step === 'recherche' ? (
-          <div className="flex flex-col gap-3">
-            <div className="grid gap-2 sm:grid-cols-[1fr_180px]">
-              <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Désignation ou référence" aria-label="Recherche FTP" />
-              <Select value={family} onChange={(event) => setFamily(event.target.value)} aria-label="Famille">
-                <option value="">Toutes les familles</option>
-                {FAMILIES.filter((item) => item.code !== 'inconnue').map((item) => (
-                  <option key={item.code} value={item.code}>{item.label}</option>
-                ))}
-              </Select>
-            </div>
-            <div className="overflow-hidden rounded border border-border">
-              {live.map((item) => (
-                <label key={`live-${item.version_id}`} className="flex items-center gap-3 border-b border-border px-3 py-2 text-sm last:border-0">
-                  <input type="radio" name="ftp-product" checked={liveId === String(item.version_id)} onChange={() => { setLiveId(String(item.version_id)); setProductId('') }} />
-                  <span className="min-w-0 flex-1">
-                    <span className="font-medium text-text">{item.identifiant}</span>
-                    <span className="mt-0.5 block text-xs text-text-muted">{item.nom} · {item.famille} · dernière révision publiée</span>
-                  </span>
-                </label>
-              ))}
-              {results.map((item) => (
-                <label key={item.id} className="flex items-center gap-3 border-b border-border px-3 py-2 text-sm last:border-0">
-                  {mode === 'multiple' ? (
-                    <input type="checkbox" checked={checked.includes(item.id)} onChange={() => toggleChecked(item.id)} />
-                  ) : (
-                    <input type="radio" name="ftp-product" checked={productId === item.id} onChange={() => { setProductId(item.id); setLiveId('') }} />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="font-medium text-text">{item.designation}</span>
-                    <span className="mt-0.5 block text-xs text-text-muted">{item.reference} · {familyLabel(item.familyCode)} · {statusLabel(item.status)}</span>
-                  </span>
-                </label>
-              ))}
-              {results.length === 0 && live.length === 0 ? <p className="px-3 py-6 text-sm text-text-muted">Aucun produit ne correspond.</p> : null}
-            </div>
-            {product ? (
-              <div className="grid gap-3 border-t border-border pt-3 md:grid-cols-2">
-                <div className="flex flex-col gap-2">
-                  <Select value={version?.id || ''} onChange={(event) => setVersionId(event.target.value)} aria-label="Version technique">
-                    {product.versions.map((item) => (
-                      <option key={item.id} value={item.id}>{item.label} · {item.formulationId ? 'avec formulation' : 'sans formulation'}</option>
-                    ))}
-                  </Select>
-                  <Select value={formulation?.id || ''} onChange={(event) => setFormulationId(event.target.value)} aria-label="Formulation">
-                    <option value="">Sans formulation</option>
-                    {product.formulations.map((item) => (
-                      <option key={item.id} value={item.id}>{item.label}</option>
-                    ))}
-                  </Select>
-                  <p className="text-xs text-text-muted">
-                    Illustration de session. {categoryLabel(product.categoryCode)}. Ce produit n’est pas un document PostgreSQL.
-                  </p>
-                </div>
-                <table className="w-full text-xs">
-                  <tbody>
-                    {productValues.map((item) => (
-                      <tr key={item.id} className="border-b border-border">
-                        <td className="py-1 pr-2">{parameterByCode(item.parameterCode)?.label || item.label || item.parameterCode}</td>
-                        <td className="py-1">{item.value == null ? 'Absent' : `${item.originalValue || item.value} ${item.originalUnit}`}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : null}
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button onClick={() => setStep('depot')} disabled={!access.canCreate}>Déposer</Button>
-              <Button variant="primary" onClick={confirmExisting} disabled={mode === 'multiple' ? checked.length === 0 : !product && !liveId}>Sélectionner</Button>
-            </div>
-            {!access.canCreate ? <p className="text-xs text-text-muted">Le dépôt demande le droit Créer.</p> : null}
+      ) : (
+        <FtpBibliotheque
+          mode="selecteur"
+          context={caller}
+          canCreate={access.canCreate}
+          onClose={onClose}
+          onSelect={(entry) => {
+            const selection = selectionFrom(entry)
+            onSelect?.({ selection: mode === 'multiple' ? [selection] : [selection] })
+            onClose?.()
+          }}
+          onConsult={(entry) => {
+            if (entry?.produit_id) window.open(`/ftp/produits/${entry.produit_id}`, '_blank', 'noopener')
+          }}
+          onResume={async (entry) => {
+            const documentId = entry.reprise_document_id || entry.document_id
+            if (!documentId) return
+            setDossier(await ftpDocumentApi.detail(documentId))
+          }}
+          onDeposit={(entry) => {
+            setDepositEntry(entry)
+            setDepositOpen(true)
+          }}
+        />
+      )}
+      {depositOpen ? (
+        <div className="ftp-biblio-overlay" style={{ background: 'rgba(8, 35, 68, 0.35)' }}>
+          <div className="ftp-biblio">
+            <section className="shell">
+              <main>
+                <FtpDepotPanel onDeposited={deposited} />
+                <button type="button" className="btn" onClick={() => setDepositOpen(false)}>Annuler</button>
+              </main>
+            </section>
           </div>
-        ) : null}
-
-        {step === 'depot' ? (
-          <div className="flex flex-col gap-3">
-            <p className="text-xs text-text-muted">Le document actif est la révision renvoyée par le dépôt. Le nom du fichier ne sert pas d’identifiant.</p>
-            <FtpDepotPanel onDeposited={setRevision} />
-            <FtpAnalysePanel revision={revision} />
-          </div>
-        ) : null}
-      </div>
-    </Modal>
+        </div>
+      ) : null}
+    </div>
   )
 }

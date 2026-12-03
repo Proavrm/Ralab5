@@ -10,7 +10,8 @@ import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
 import CatalogueImportPanel from '@/components/ftp/CatalogueImportPanel'
 import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
 import { useFtpAccess } from '@/lib/ftp/access'
-import { readDepositContext } from '@/lib/ftp/catalogueDeposit'
+import { depositPath, readDepositContext } from '@/lib/ftp/catalogueDeposit'
+import FtpBibliotheque from '@/components/ftp/FtpBibliotheque'
 import { matchesOrganisation, organisationLabel } from '@/lib/ftp/organisationLabel'
 import { ftpDocumentApi } from '@/services/api'
 
@@ -63,7 +64,7 @@ export default function FtpReferentielPage() {
   const access = useFtpAccess()
   const [view, setView] = useState(() => {
     const asked = searchParams.get('vue')
-    return VIEWS.some((item) => item.id === asked) ? asked : 'produits'
+    return VIEWS.some((item) => item.id === asked) ? asked : 'bibliotheque'
   })
   const [query, setQuery] = useState('')
   const [family, setFamily] = useState('')
@@ -109,37 +110,53 @@ export default function FtpReferentielPage() {
   const depositContext = useMemo(() => readDepositContext(searchParams), [searchParams])
   const resumeStarted = useRef(false)
 
+  const heavy = view !== 'bibliotheque' || Boolean(dossier) || Boolean(depositContext)
+
   useEffect(() => {
     let cancelled = false
-    Promise.all([
-      ftpDocumentApi.list(),
-      ftpDocumentApi.history(),
-      ftpDocumentApi.families(),
-      ftpDocumentApi.parameters({ }),
-      ftpDocumentApi.products(),
-      ftpDocumentApi.organisations(),
-      ftpDocumentApi.directory(),
-    ]).then(([listed, historic, familyList, parameterList, productList, organisationList, directoryList]) => {
+    const done = (familyList, organisationList, directoryList, listed, historic, parameterList, productList) => {
       if (cancelled) return
-      setDocuments(listed.documents || [])
-      setHistory(historic.historique || [])
-      setFamilies(familyList.familles || parameterList.familles || [])
-      setParameters(parameterList.parametres || [])
-      setCatalogueNote(parameterList.note || '')
-      setProducts(productList.produits || [])
+      setFamilies(familyList.familles || parameterList?.familles || [])
       setOrganisations(organisationList.organisations || [])
       setSites(organisationList.sites || [])
       setDirectory(directoryList || { organisations: [], sites: [], laboratoires: [], catalogues: [] })
+      if (listed) {
+        setDocuments(listed.documents || [])
+        setHistory(historic.historique || [])
+        setParameters(parameterList.parametres || [])
+        setCatalogueNote(parameterList.note || '')
+        setProducts(productList.produits || [])
+      }
       setDocumentsReady(true)
       setLoadError('')
-    }).catch((reason) => {
+    }
+    const request = heavy
+      ? Promise.all([
+        ftpDocumentApi.list(),
+        ftpDocumentApi.history(),
+        ftpDocumentApi.families(),
+        ftpDocumentApi.parameters({ }),
+        ftpDocumentApi.products(),
+        ftpDocumentApi.organisations(),
+        ftpDocumentApi.directory(),
+      ]).then(([listed, historic, familyList, parameterList, productList, organisationList, directoryList]) => {
+        done(familyList, organisationList, directoryList, listed, historic, parameterList, productList)
+      })
+      : Promise.all([
+        ftpDocumentApi.families(),
+        ftpDocumentApi.organisations(),
+        ftpDocumentApi.directory(),
+      ]).then(([familyList, organisationList, directoryList]) => {
+        done(familyList, organisationList, directoryList)
+      })
+    request.catch((reason) => {
       if (!cancelled) {
         setDocumentsReady(true)
         setLoadError(reason?.message || 'Les données PostgreSQL n’ont pas pu être chargées.')
       }
     })
     return () => { cancelled = true }
-  }, [dossier, refreshKey])
+  }, [depositContext, dossier, heavy, refreshKey, view])
 
   const categories = useMemo(() => {
     const source = family ? families.filter((item) => item.code === family) : families
@@ -314,10 +331,63 @@ export default function FtpReferentielPage() {
   }
 
   const verifying = dossier?.statut === 'interpretee'
+  const showLibrary = view === 'bibliotheque' && !dossier && !depositContext
+
+  function libraryContext(entry, action) {
+    return {
+      catalogue: entry.catalogue_id,
+      catalogueTitre: entry.catalogue,
+      reference: entry.reference_id,
+      site: entry.site_id || '',
+      siteNom: entry.site,
+      organisation: entry.organisation_id || '',
+      organisationNom: entry.organisation,
+      code: entry.code,
+      famille: entry.famille_code,
+      categorie: entry.categorie,
+      action,
+      retour: '/ftp',
+    }
+  }
+
+  function depositFromLibrary(entry) {
+    if (entry?.catalogue_id && entry?.reference_id) {
+      navigate(depositPath(libraryContext(entry, 'deposer')))
+      return
+    }
+    setRevisionTarget('')
+    setDepositOpen(true)
+  }
+
+  async function resumeFromLibrary(entry) {
+    const revisionId = entry?.reprise_revision_id || entry?.revision_id
+    if (entry?.catalogue_id && entry?.reference_id && revisionId) {
+      navigate(depositPath({ ...libraryContext(entry, 'reprendre'), revision: revisionId }))
+      return
+    }
+    const documentId = entry?.reprise_document_id || entry?.document_id
+    if (!documentId) return
+    setDossier(await ftpDocumentApi.detail(documentId))
+  }
 
   return (
     <FichePageShell>
+      {showLibrary ? (
+        <FtpBibliotheque
+          mode="referentiel"
+          canCreate={access.canCreate}
+          onAdminister={() => setView('produits')}
+          onManual={() => setManualOpen(true)}
+          onConsult={(entry) => {
+            if (entry?.produit_id) navigate(`/ftp/produits/${entry.produit_id}`)
+          }}
+          onResume={resumeFromLibrary}
+          onDeposit={depositFromLibrary}
+        />
+      ) : (
+      <>
       <FicheTopbar eyebrow="Référentiels techniques" title="Fiches techniques produits" backLabel="Retour" onBack={dossier ? leaveDossier : null}>
+        {!dossier ? <Button size="sm" onClick={() => { setView('bibliotheque'); navigate('/ftp') }}>Bibliothèque</Button> : null}
         <Button size="sm" disabled={!access.canCreate} onClick={() => { setRevisionTarget(''); setDepositOpen(true) }}>Déposer un document</Button>
         <Button size="sm" disabled={!access.canCreate} onClick={() => setManualOpen((value) => !value)}>Créer une fiche manuelle</Button>
       </FicheTopbar>
@@ -639,6 +709,21 @@ export default function FtpReferentielPage() {
           </>
         )}
       </FicheMain>
+      </>
+      )}
+
+      <Modal open={showLibrary && manualOpen} onClose={() => setManualOpen(false)} title="Créer une fiche manuelle">
+        <form className="flex flex-wrap items-center gap-2" onSubmit={async (event) => {
+          event.preventDefault()
+          const created = await ftpDocumentApi.createManualSheet(manualName)
+          setManualName('')
+          setManualOpen(false)
+          setDossier(created.dossier)
+        }}>
+          <Input aria-label="Désignation de la fiche manuelle" value={manualName} placeholder="Désignation" onChange={(event) => setManualName(event.target.value)} />
+          <Button size="sm" type="submit" disabled={!access.canCreate || !manualName.trim()}>Ouvrir la fiche</Button>
+        </form>
+      </Modal>
 
       <Modal open={depositOpen} onClose={() => setDepositOpen(false)} title="Déposer un document">
         <FtpDepotPanel

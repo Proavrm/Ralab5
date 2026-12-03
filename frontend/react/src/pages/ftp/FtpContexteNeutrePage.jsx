@@ -55,6 +55,7 @@ export default function FtpContexteNeutrePage() {
       <FtpPicker
         open={open}
         mode="single"
+        context={{ label: `${chantier} · ${couche}` }}
         onClose={() => setOpen(false)}
         onSelect={(result) => {
           setSelection(result.selection[0] || null)

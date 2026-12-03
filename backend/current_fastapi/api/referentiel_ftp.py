@@ -388,6 +388,61 @@ def get_directory(current=Depends(get_current_user)):
         connection.close()
 
 
+@router.get("/bibliotheque/facettes")
+def get_library_facets(
+    current=Depends(get_current_user),
+    dimension: str = "family",
+    q: str = "",
+    famille: str = "",
+    categorie: str = "",
+    site: int = 0,
+    organisation: int = 0,
+    catalogue: int = 0,
+    statut: str = "all",
+    avec_vides: str = "",
+):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_bibliotheque import library_facets
+        return library_facets(connection, dimension, {
+            "q": q, "famille": famille, "categorie": categorie, "site": site,
+            "organisation": organisation, "catalogue": catalogue, "statut": statut,
+            "avec_vides": avec_vides,
+        })
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.get("/bibliotheque/entrees")
+def get_library_entries(
+    current=Depends(get_current_user),
+    q: str = "",
+    famille: str = "",
+    categorie: str = "",
+    site: int = 0,
+    organisation: int = 0,
+    catalogue: int = 0,
+    statut: str = "all",
+    ids: str = "",
+    limit: int = 40,
+    offset: int = 0,
+):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_bibliotheque import library_entries
+        return library_entries(connection, {
+            "q": q, "famille": famille, "categorie": categorie, "site": site,
+            "organisation": organisation, "catalogue": catalogue, "statut": statut,
+            "ids": ids, "limit": limit, "offset": offset,
+        })
+    finally:
+        connection.close()
+
+
 @router.get("/recherche")
 def get_search(current=Depends(get_current_user), q: str = "", famille: str = "", categorie: str = "", fabricant: str = "", fournisseur: str = "", site: str = "", code: str = ""):
     ensure_ftp(authorizations_for_user(current), "view")
