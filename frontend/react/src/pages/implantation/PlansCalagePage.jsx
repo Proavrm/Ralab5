@@ -78,7 +78,14 @@ import {
   shortLayerName,
   writeViewPreference,
 } from '@/lib/implantation/atelierDisplay'
-import { familyLabel, mergeGraphicSources } from '@/lib/implantation/graphicSources'
+import {
+  chooseTool,
+  escapeOperation,
+  finishCalage,
+  framingOnSplitChange,
+  toggleSplit,
+} from '@/lib/implantation/atelierSession'
+import { admissiblePlanRows, familyLabel, mergeGraphicSources } from '@/lib/implantation/graphicSources'
 import { screenDeltaToAssembly } from '@/lib/implantation/graphicView'
 import { buildStorageImageUrl, normalizePlanImagePath } from '@/lib/planImagePaths'
 import PointImplantationPanel from '@/components/implantation/PointImplantationPanel'
@@ -273,7 +280,6 @@ export default function PlansCalagePage() {
   const [pick, setPick] = useState(null)
   const [measure, setMeasure] = useState([])
   const [calageError, setCalageError] = useState('')
-  const [pageDrafts, setPageDrafts] = useState({})
   const [steps, setSteps] = useState({ move: 1, rotation: 1, scale: 0.01 })
   const [advancedScale, setAdvancedScale] = useState(false)
   const [cropDraft, setCropDraft] = useState(null)
@@ -297,10 +303,17 @@ export default function PlansCalagePage() {
   const stepsRef = useRef(steps)
   const fittedRef = useRef(false)
   const viewIdRef = useRef(null)
+  const heldViewRef = useRef(null)
+  const skipWriteRef = useRef(false)
+  const consultationViewRef = useRef(null)
+  const sessionRef = useRef({ tool: 'select', rightTab: 'proprietes', splitCalage: false, isolateCalage: false })
   const pickRef = useRef(null)
   const measureRef = useRef(measure)
   pickRef.current = pick
   measureRef.current = measure
+  sessionRef.current = { tool, rightTab, splitCalage, isolateCalage }
+  const viewStateRef = useRef(viewState)
+  viewStateRef.current = viewState
   const dirtyRef = useRef(false)
   assemblyRef.current = assembly
   historyRef.current = history
@@ -344,10 +357,11 @@ export default function PlansCalagePage() {
     enabled: Boolean(affaireUid),
   })
 
-  const rows = useMemo(() => mergeGraphicSources({
+  const sources = useMemo(() => mergeGraphicSources({
     documents: documentsQuery.data?.documents || [],
     planFiles: imagesQuery.data?.files || [],
   }), [documentsQuery.data, imagesQuery.data])
+  const rows = useMemo(() => admissiblePlanRows(sources), [sources])
   const plans = Array.isArray(plansQuery.data) ? plansQuery.data : []
   const publications = record.persistence.publications || []
   const publicationKey = publications.map((item) => item.id).join(',')
@@ -388,7 +402,7 @@ export default function PlansCalagePage() {
     ? assembly.groups.find((group) => group.id === assembly.selection.ids[0]) || null
     : null
   const activeLayer = selectedLayers.length === 1 ? selectedLayers[0] : null
-  const activeRow = activeLayer ? rows.find((row) => row.key === activeLayer.documentKey) || null : null
+  const activeRow = activeLayer ? sources.find((row) => row.key === activeLayer.documentKey) || null : null
 
   useEffect(() => {
     if (tool !== 'crop' || !activeLayer || isLayerLocked(assembly, activeLayer)) return
@@ -464,14 +478,18 @@ export default function PlansCalagePage() {
         else askName('Nom de l’assemblage', (name) => { void current.createNamed(name) })
         return
       }
-      if (event.key === 'Escape' && pickRef.current) {
+      if (event.key === 'Escape') {
+        if (editingField(event.target)) return
+        const next = escapeOperation(sessionRef.current)
+        if (!next.abandon) return
         event.preventDefault()
-        setPick(null)
-        return
-      }
-      if (event.key === 'Escape' && measureRef.current.length) {
-        event.preventDefault()
-        setMeasure((points) => points.slice(0, -1))
+        setTool(next.tool)
+        setRightTab(next.rightTab)
+        setSplitCalage(next.splitCalage)
+        setIsolateCalage(next.isolateCalage)
+        if (next.abandon === 'repere') setPick(null)
+        if (next.abandon === 'mesure') setMeasure([])
+        if (next.abandon === 'crop') setCropDraft(null)
         return
       }
       if (editingField(event.target)) return
@@ -507,11 +525,26 @@ export default function PlansCalagePage() {
     if (viewIdRef.current !== id) {
       viewIdRef.current = id
       fittedRef.current = false
+      heldViewRef.current = null
+      consultationViewRef.current = null
     }
     if (splitCalage) {
-      fittedRef.current = false
+      if (!heldViewRef.current) {
+        const current = consultationViewRef.current
+        heldViewRef.current = current?.scale > 0 ? current : viewStateRef.current
+      }
       return
     }
+    const framing = framingOnSplitChange({ split: false, held: heldViewRef.current })
+    if (framing.action === 'restore') {
+      heldViewRef.current = null
+      fittedRef.current = true
+      skipWriteRef.current = true
+      consultationViewRef.current = framing.view
+      viewportRef.current?.restore(framing.view)
+      return
+    }
+    heldViewRef.current = null
     if (!assemblyBounds(assembly)) {
       fittedRef.current = false
       return
@@ -520,6 +553,7 @@ export default function PlansCalagePage() {
     const saved = id ? readViewPreference(localStorage, currentUserEmail(), id) : null
     if (saved) {
       fittedRef.current = true
+      consultationViewRef.current = saved
       viewportRef.current?.restore(saved)
       return
     }
@@ -528,12 +562,29 @@ export default function PlansCalagePage() {
   }, [assembly, record.persistence.id, splitCalage])
 
   useEffect(() => {
+    if (splitCalage) return undefined
+    if (skipWriteRef.current) {
+      skipWriteRef.current = false
+      return undefined
+    }
     if (!record.persistence.id || !fittedRef.current) return undefined
+    consultationViewRef.current = viewState
     const timer = window.setTimeout(() => {
       writeViewPreference(localStorage, currentUserEmail(), record.persistence.id, viewState)
     }, 300)
     return () => window.clearTimeout(timer)
-  }, [record.persistence.id, viewState.scale, viewState.x, viewState.y])
+  }, [record.persistence.id, splitCalage, viewState.scale, viewState.x, viewState.y])
+
+  function applySession(next) {
+    setTool(next.tool)
+    setRightTab(next.rightTab)
+    setSplitCalage(next.splitCalage)
+    setIsolateCalage(next.isolateCalage)
+  }
+
+  function activateTool(requested) {
+    applySession(chooseTool(sessionRef.current, requested))
+  }
 
   function commit(recipe) {
     const current = assemblyRef.current
@@ -587,18 +638,17 @@ export default function PlansCalagePage() {
   }
 
   function addDocument(row) {
-    if (row.kind !== 'image' && row.kind !== 'pdf') return
-    const pageNumber = row.kind === 'pdf' ? Math.max(1, Number(pageDrafts[row.key]) || 1) : null
+    if (row.kind !== 'image') return
     commit((current) => addLayer(current, {
       documentKey: row.key,
       documentId: row.documentId ?? null,
       version: row.documentVersion || '',
       demandeId: row.demandeId ?? null,
-      name: pageNumber ? `${row.name} · p. ${pageNumber}` : row.name,
+      name: row.name,
       sourceName: row.name,
       sourcePath: row.path,
-      pageNumber,
-      kind: row.kind,
+      pageNumber: null,
+      kind: 'image',
       family: row.family,
       src: buildStorageImageUrl(normalizePlanImagePath(row.path)),
     }))
@@ -735,7 +785,7 @@ export default function PlansCalagePage() {
     if (calageActive && isolateCalage && !membership.reference && !membership.mobile) return []
     const matrix = displayMatrix(assembly, layer)
     const axes = transformAxes(layer.transform)
-    const guides = (assembly.calage?.marks || []).flatMap((mark, index) => {
+    const guides = !calageActive ? [] : (assembly.calage?.marks || []).flatMap((mark, index) => {
       const number = String(index + 1)
       const rows = []
       const category = mark.role === 'controle' ? 'controle' : 'calcul'
@@ -744,7 +794,7 @@ export default function PlansCalagePage() {
       if (mark.targetLayerId === layer.id && mark.targetNativeX != null) rows.push({ id: mark.id, tone: 'target', category, x: mark.targetNativeX, y: mark.targetNativeY, label: `${roleName} cible ${number}`, number })
       return rows
     })
-    if (pick && pick.sourceLayerId === layer.id) {
+    if (calageActive && pick && pick.sourceLayerId === layer.id) {
       guides.push({ id: 'pending', tone: 'pending', x: pick.sourceX, y: pick.sourceY, label: 'Source en cours', number: '…' })
     }
     const frame = membership.reference ? 'reference' : membership.mobile ? 'mobile' : ''
@@ -925,7 +975,7 @@ export default function PlansCalagePage() {
           <button type="button" onClick={() => { void record.refresh() }}>Ouvrir</button>
           <button type="button" onClick={() => { if (record.persistence.id) void record.save(); else askName('Nom de l’assemblage', (name) => { void record.createNamed(name) }) }}>Enregistrer</button>
           <button type="button" disabled={!record.persistence.id || dirty} title={dirty ? 'Enregistrez le brouillon avant de publier.' : 'Publier une révision figée. Le brouillon reste modifiable.'} onClick={() => { setPublicationError(''); setPublicationDialog({ mode: 'publish' }) }}>Publier</button>
-          {record.persistence.origineAValider ? <button type="button" disabled={!record.persistence.id || dirty} title="Le premier document définit l’origine du référentiel, sans points homologues" onClick={() => { void record.validateOrigin() }}>Valider l’origine</button> : null}
+          {record.persistence.origineAValider ? <button type="button" disabled={!record.persistence.id || dirty} title="Le premier document définit l’origine du référentiel, sans points homologues" onClick={() => { void record.validateOrigin().then((result) => { if (result?.ok) applySession(finishCalage()) }) }}>Valider l’origine</button> : null}
           <button type="button" disabled={!assembly.selection.ids?.length} title="Ouvre la modification spatiale. Elle n’est enregistrée qu’après validation." onClick={() => {
             const current = assemblyRef.current
             const selected = current.selection?.ids || []
@@ -936,12 +986,12 @@ export default function PlansCalagePage() {
             const next = { ...current, spatialEditIds: [...new Set([...(current.spatialEditIds || []), ...layerIds])] }
             assemblyRef.current = next
             setAssembly(next)
-            setTool('move')
+            activateTool('move')
           }}>Recaler le document</button>
           {(assembly.spatialEditIds || []).length ? (
             <>
-              <button type="button" onClick={() => { void record.cancelRecalage() }}>Annuler le recalage</button>
-              <button type="button" onClick={() => { void record.validateRecalage() }}>Valider le recalage</button>
+              <button type="button" onClick={() => { void record.cancelRecalage().then((result) => { if (result?.ok) applySession(finishCalage()) }) }}>Annuler le recalage</button>
+              <button type="button" onClick={() => { void record.validateRecalage().then((result) => { if (result?.ok) applySession(finishCalage()) }) }}>Valider le recalage</button>
             </>
           ) : null}
           <span className="max-w-[18rem] truncate text-white/80">{record.persistence.id ? 'Brouillon' : 'Non enregistré'}{publications.length ? ` · ${publicationOptionLabel(publications.at(-1))}` : ''}</span>
@@ -975,9 +1025,9 @@ export default function PlansCalagePage() {
       )}
       toolbar={(
         <>
-          <BarButton pressed={tool === 'select'} title="Sélectionner un calque" onClick={() => setTool('select')}>Sélection</BarButton>
-          <BarButton pressed={tool === 'move'} title="Déplacer le calque ou le groupe sélectionné" onClick={() => setTool('move')}>Déplacer</BarButton>
-          <BarButton pressed={tool === 'pan'} title="Déplacer la vue, sans modifier l’assemblage" onClick={() => setTool('pan')}>Vue</BarButton>
+          <BarButton pressed={tool === 'select'} title="Sélectionner un calque" onClick={() => activateTool('select')}>Sélection</BarButton>
+          <BarButton pressed={tool === 'move'} title="Déplacer le calque ou le groupe sélectionné" onClick={() => activateTool('move')}>Déplacer</BarButton>
+          <BarButton pressed={tool === 'pan'} title="Déplacer la vue, sans modifier l’assemblage" onClick={() => activateTool('pan')}>Vue</BarButton>
           <span className="mx-1 h-4 w-px bg-border" />
           <BarButton title="Zoom avant" onClick={() => viewportRef.current?.zoomIn()}>Zoom +</BarButton>
           <BarButton title="Zoom arrière" onClick={() => viewportRef.current?.zoomOut()}>Zoom −</BarButton>
@@ -985,12 +1035,12 @@ export default function PlansCalagePage() {
           <BarButton pressed={viewState.overview} title="Vue d’ensemble" onClick={() => viewportRef.current?.toggleOverview()}>Vue d’ensemble</BarButton>
           <BarButton title="Plein écran" onClick={() => viewportRef.current?.toggleFullscreen()}>Plein écran</BarButton>
           <span className="mx-1 h-4 w-px bg-border" />
-          <BarButton pressed={tool === 'crop'} title="Recadrer le calque en coordonnées natives" onClick={() => setTool('crop')}>Recadrer</BarButton>
-          <BarButton pressed={tool === 'repere'} title="Créer une paire de repères homologues" onClick={() => { setTool('repere'); setRightTab('calage') }}>Repères</BarButton>
+          <BarButton pressed={tool === 'crop'} title="Recadrer le calque en coordonnées natives" onClick={() => activateTool('crop')}>Recadrer</BarButton>
+          <BarButton pressed={tool === 'repere'} title="Créer une paire de repères homologues" onClick={() => activateTool('repere')}>Repères</BarButton>
           <BarButton pressed={showNames} title="Afficher ou masquer les noms des calques" onClick={() => setShowNames((value) => !value)}>Noms</BarButton>
           {tool === 'repere' ? <BarButton pressed={isolateCalage} title="N’afficher que la référence et l’élément mobile" onClick={() => setIsolateCalage((value) => !value)}>Isoler</BarButton> : null}
-          {tool === 'repere' ? <BarButton pressed={splitCalage} title="Voir le plan mobile et le plan de référence côte à côte" onClick={() => setSplitCalage((value) => !value)}>Côte à côte</BarButton> : null}
-          <BarButton pressed={tool === 'mesure'} title="Mesurer une distance, un angle ou des coordonnées" onClick={() => { setTool('mesure'); setRightTab('calage') }}>Mesurer</BarButton>
+          {tool === 'repere' ? <BarButton pressed={splitCalage} title="Voir le plan mobile et le plan de référence côte à côte" onClick={() => applySession(toggleSplit(sessionRef.current))}>Côte à côte</BarButton> : null}
+          <BarButton pressed={tool === 'mesure'} title="Mesurer une distance, un angle ou des coordonnées" onClick={() => activateTool('mesure')}>Mesurer</BarButton>
           <BarButton pressed={implanting} disabled={!publications.length} title={publications.length ? 'Ouvrir cette révision publiée dans Implantations' : 'Publiez le plan avant d’implanter un point.'} onClick={() => {
             const revision = revisionId || publications.at(-1)?.id
             if (!affaireUid || !record.persistence.id || !revision) return
@@ -1015,28 +1065,17 @@ export default function PlansCalagePage() {
             <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 py-2">
               {!selected ? <p className="px-1 text-sm text-text-muted">Choisissez une affaire.</p> : null}
               {documentsQuery.isError || imagesQuery.isError ? <p className="px-1 text-sm text-red-700">La lecture des documents a échoué.</p> : null}
-              {selected && rows.length === 0 && !documentsQuery.isLoading ? <p className="px-1 text-sm text-text-muted">Aucun document graphique.</p> : null}
+              {selected && rows.length === 0 && !documentsQuery.isLoading ? <p className="px-1 text-sm text-text-muted">Aucun plan image.</p> : null}
               <ul className="flex flex-col gap-1">
                 {rows.map((row) => (
                   <li key={row.key} className="flex min-w-0 items-center gap-1 rounded-md px-1 py-1 hover:bg-[#f4f7fb]">
                     <div className="min-w-0 flex-1" title={row.name}>
                       <span className="block truncate text-[13px] font-medium text-text">{row.name}</span>
-                      <span className="block truncate text-[11px] text-text-muted">{familyLabel(row.family)} · {row.kind === 'pdf' ? 'PDF' : row.kind === 'image' ? 'Image' : 'Fichier'}</span>
+                      <span className="block truncate text-[11px] text-text-muted">{familyLabel(row.family)}</span>
                     </div>
-                    {row.kind === 'pdf' ? (
-                      <input
-                        type="number"
-                        min={1}
-                        value={pageDrafts[row.key] || 1}
-                        aria-label={`Page à ajouter pour ${row.name}`}
-                        onChange={(event) => setPageDrafts((current) => ({ ...current, [row.key]: Math.max(1, Number(event.target.value) || 1) }))}
-                        className="w-12 rounded border border-border px-1 py-0.5 text-[12px]"
-                      />
-                    ) : null}
                     <button
                       type="button"
-                      disabled={row.kind === 'fichier'}
-                      title={row.kind === 'fichier' ? 'Ce fichier ne s’affiche pas comme calque' : 'Ajouter un calque. Le fichier original n’est pas modifié.'}
+                      title="Ajouter un calque. Le fichier original n’est pas modifié."
                       onClick={() => addDocument(row)}
                       className="shrink-0 rounded-md px-1.5 py-1 text-[11px] font-semibold text-nge disabled:text-text-muted/50"
                     >
@@ -1199,7 +1238,7 @@ export default function PlansCalagePage() {
               notice={lockText}
               onLayerPointerDown={onLayerPointerDown}
               onLayerContentSize={(id, width, height) => setAssembly((current) => noteContentSize(current, id, width, height))}
-              measures={measure}
+              measures={[]}
               metricFactor={metricCalibration?.factor || null}
               calibrationFigure={metricCalibration}
             />
@@ -1219,7 +1258,7 @@ export default function PlansCalagePage() {
               notice={lockText}
               onLayerPointerDown={onLayerPointerDown}
               onLayerContentSize={(id, width, height) => setAssembly((current) => noteContentSize(current, id, width, height))}
-              measures={measure}
+              measures={[]}
               metricFactor={metricCalibration?.factor || null}
               calibrationFigure={metricCalibration}
             />
@@ -1247,12 +1286,12 @@ export default function PlansCalagePage() {
           onSelectImplantation={setSelectedPointId}
           onPlaceImplantation={placePoint}
           onMoveImplantation={movePoint}
-          cropLayerId={cropDraft?.layerId || ''}
-          cropRect={cropDraft?.rect || null}
+          cropLayerId={tool === 'crop' ? (cropDraft?.layerId || '') : ''}
+          cropRect={tool === 'crop' ? (cropDraft?.rect || null) : null}
           onCropRect={(rect) => setCropDraft((current) => (current ? { ...current, rect } : current))}
-          measures={implanting ? [] : measure}
+          measures={!implanting && tool === 'mesure' ? measure : []}
           metricFactor={implanting ? (publishedAssembly?.calibration?.factor > 0 ? publishedAssembly.calibration.factor : null) : (metricCalibration?.factor || null)}
-          calibrationFigure={implanting ? null : metricCalibration}
+          calibrationFigure={!implanting && tool === 'repere' ? metricCalibration : null}
         />
       )}
       right={(
@@ -1327,6 +1366,8 @@ export default function PlansCalagePage() {
                     return current
                   }
                   setCalageError('')
+                  setPick(null)
+                  applySession(finishCalage())
                   return result.assembly
                 })}
                 onCalibrate={(input) => {
