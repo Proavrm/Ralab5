@@ -42,7 +42,7 @@ export default function PublicationDialog({
         </div>
         <div className="flex flex-col gap-3 px-4 py-3 text-[13px] text-[#172033]">
           <p>
-            <span className="text-text-muted">Assemblage · </span>
+            <span className="text-text-muted">Groupe · </span>
             {assemblageName || 'Sans nom'}
           </p>
           <p>
@@ -76,7 +76,7 @@ export default function PublicationDialog({
           ) : null}
           <p className="text-[12px] text-text-muted">
             {publishing
-              ? 'Le nom est obligatoire. Il est indépendant du nom de l’assemblage.'
+              ? 'Le nom est obligatoire. Il est indépendant du nom du groupe.'
               : `Sans nom, l’affichage reste « Publiée n° ${numero || 'X'} ». Cette modification ne crée pas de révision.`}
           </p>
           {error ? <p className="font-semibold text-red-800">{error}</p> : null}

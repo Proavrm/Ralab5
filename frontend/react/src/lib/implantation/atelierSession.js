@@ -47,6 +47,28 @@ export function escapeOperation(session) {
   }
 }
 
+export function calageLayerChrome(membership, active) {
+  const reference = Boolean(membership?.reference)
+  const mobile = Boolean(membership?.mobile)
+  if (!active) return { frame: '', roleLabel: '', dimmed: false }
+  return {
+    frame: reference ? 'reference' : mobile ? 'mobile' : '',
+    roleLabel: reference && mobile ? 'Référence et mobile' : reference ? 'Référence' : mobile ? 'Mobile' : '',
+    dimmed: !reference && !mobile,
+  }
+}
+
+export function unionContentBounds(left, right) {
+  if (!left) return right || null
+  if (!right) return left
+  return {
+    minX: Math.min(left.minX, right.minX),
+    minY: Math.min(left.minY, right.minY),
+    maxX: Math.max(left.maxX, right.maxX),
+    maxY: Math.max(left.maxY, right.maxY),
+  }
+}
+
 export function framingOnSplitChange({ split = false, held = null } = {}) {
   if (split) return { action: 'hold' }
   const scale = Number(held?.scale)

@@ -41,6 +41,7 @@ export function initialPersistence() {
     savedAt: null,
     error: '',
     publications: [],
+    referentielId: null,
     origineAValider: false,
     divergences: [],
   }

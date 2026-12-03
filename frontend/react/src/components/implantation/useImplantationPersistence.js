@@ -90,6 +90,7 @@ export default function useImplantationPersistence({
       savedAt: document.saved_at,
       error: '',
       publications: Array.isArray(document.publications) ? document.publications : [],
+      referentielId: document.referentiel_id ?? null,
       origineAValider: Boolean(document.origine_a_valider),
       divergences: document.divergences || [],
     })

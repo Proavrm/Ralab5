@@ -79,11 +79,13 @@ import {
   writeViewPreference,
 } from '@/lib/implantation/atelierDisplay'
 import {
+  calageLayerChrome,
   chooseTool,
   escapeOperation,
   finishCalage,
   framingOnSplitChange,
   toggleSplit,
+  unionContentBounds,
 } from '@/lib/implantation/atelierSession'
 import { admissiblePlanRows, familyLabel, mergeGraphicSources } from '@/lib/implantation/graphicSources'
 import { screenDeltaToAssembly } from '@/lib/implantation/graphicView'
@@ -95,7 +97,7 @@ import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
 import { nextPublicationNumber, publicationOptionLabel } from '@/lib/implantation/publicationLabel'
 import { publishedViewportLayers } from '@/lib/implantation/publishedView'
 import { affairesApi, plansImplantationApi } from '@/services/api'
-import { associatePoint, createPoint, deletePoint, listPoints, openPublishedRevision, pmtImplantationContext, prepareImplantationRestitution, updatePoint } from '@/services/implantationApi'
+import { associatePoint, createPoint, deletePoint, designatePlanGeneral, listPoints, openPublishedRevision, pmtImplantationContext, prepareImplantationRestitution, readPlanGeneral, updatePoint } from '@/services/implantationApi'
 
 function IconCommand({ title, onClick, disabled = false, active = false, inherited = false, children }) {
   return (
@@ -232,7 +234,7 @@ function reading(value) {
   return Math.round(number * 1000) / 1000
 }
 
-const LEAVE_WARNING = 'L’assemblage n’est pas encore enregistré. Quitter l’atelier abandonne ce travail.'
+const LEAVE_WARNING = 'Le groupe n’est pas encore enregistré. Quitter l’atelier abandonne ce travail.'
 
 function leaveWarning(saved) {
   return saved
@@ -285,6 +287,7 @@ export default function PlansCalagePage() {
   const [cropDraft, setCropDraft] = useState(null)
   const [viewState, setViewState] = useState({ zoomPercent: 100, scale: 1 })
   const [showNames, setShowNames] = useState(true)
+  const [addingPlan, setAddingPlan] = useState(false)
   const [isolateCalage, setIsolateCalage] = useState(false)
   const [splitCalage, setSplitCalage] = useState(false)
   const [groupNameDraft, setGroupNameDraft] = useState(null)
@@ -362,6 +365,22 @@ export default function PlansCalagePage() {
     planFiles: imagesQuery.data?.files || [],
   }), [documentsQuery.data, imagesQuery.data])
   const rows = useMemo(() => admissiblePlanRows(sources), [sources])
+  const planGeneralQuery = useQuery({
+    queryKey: ['implantation-plan-general', affaireUid],
+    queryFn: () => readPlanGeneral(affaireUid),
+    enabled: Boolean(affaireUid),
+  })
+  const planGeneral = planGeneralQuery.data?.revision_id ? planGeneralQuery.data : null
+  const sharesPlan = Boolean(
+    planGeneral
+    && Number(planGeneral.referentiel_id) === Number(record.persistence.referentielId)
+    && Number(planGeneral.representation_id) !== Number(record.persistence.id),
+  )
+  const planCompositionQuery = useQuery({
+    queryKey: ['implantation-plan-composition', planGeneral?.revision_id],
+    queryFn: () => openPublishedRevision(planGeneral.revision_id),
+    enabled: sharesPlan,
+  })
   const plans = Array.isArray(plansQuery.data) ? plansQuery.data : []
   const publications = record.persistence.publications || []
   const publicationKey = publications.map((item) => item.id).join(',')
@@ -393,6 +412,22 @@ export default function PlansCalagePage() {
   }, [pointsQuery.data])
   pointsRef.current = points
   const publishedLayers = useMemo(() => publishedViewportLayers(publishedAssembly), [publishedAssembly])
+  const composedAssembly = useMemo(
+    () => (sharesPlan && planCompositionQuery.data ? assemblyFromDocument(planCompositionQuery.data) : null),
+    [sharesPlan, planCompositionQuery.data],
+  )
+  const composedLayers = useMemo(() => publishedViewportLayers(composedAssembly).map((layer) => ({
+    ...layer,
+    id: `plan-general-${layer.id}`,
+    order: (Number(layer.order) || 0) - 1000,
+    shortName: 'Plan général',
+    showFrame: false,
+    selected: false,
+    frame: '',
+    roleLabel: '',
+    guides: [],
+  })), [composedAssembly])
+  const composedBounds = composedAssembly ? assemblyBounds(composedAssembly) : null
   const bounds = assemblyBounds(assembly)
   const shown = visibleLayers(assembly)
   const selectedLayers = assembly.selection.kind === 'layer'
@@ -475,7 +510,7 @@ export default function PlansCalagePage() {
         event.preventDefault()
         const current = recordRef.current
         if (current.persistence.id) void current.save()
-        else askName('Nom de l’assemblage', (name) => { void current.createNamed(name) })
+        else askName('Nom du groupe', (name) => { void current.createNamed(name) })
         return
       }
       if (event.key === 'Escape') {
@@ -545,7 +580,7 @@ export default function PlansCalagePage() {
       return
     }
     heldViewRef.current = null
-    if (!assemblyBounds(assembly)) {
+    if (!assemblyBounds(assembly) && !composedBounds) {
       fittedRef.current = false
       return
     }
@@ -559,7 +594,7 @@ export default function PlansCalagePage() {
     }
     fittedRef.current = true
     viewportRef.current?.fit()
-  }, [assembly, record.persistence.id, splitCalage])
+  }, [assembly, composedBounds, record.persistence.id, splitCalage])
 
   useEffect(() => {
     if (splitCalage) return undefined
@@ -670,6 +705,7 @@ export default function PlansCalagePage() {
     if (event.button !== 0) return
     const current = assemblyRef.current
     const layer = current.layers.find((item) => item.id === layerId)
+    if (!layer) return
     if ((tool === 'repere' || tool === 'mesure') && local && layer) {
       const point = transformPoint(displayMatrix(current, layer), local.x, local.y)
       if (tool === 'mesure') {
@@ -785,6 +821,7 @@ export default function PlansCalagePage() {
     if (calageActive && isolateCalage && !membership.reference && !membership.mobile) return []
     const matrix = displayMatrix(assembly, layer)
     const axes = transformAxes(layer.transform)
+    const chrome = calageLayerChrome(membership, calageActive)
     const guides = !calageActive ? [] : (assembly.calage?.marks || []).flatMap((mark, index) => {
       const number = String(index + 1)
       const rows = []
@@ -797,16 +834,14 @@ export default function PlansCalagePage() {
     if (calageActive && pick && pick.sourceLayerId === layer.id) {
       guides.push({ id: 'pending', tone: 'pending', x: pick.sourceX, y: pick.sourceY, label: 'Source en cours', number: '…' })
     }
-    const frame = membership.reference ? 'reference' : membership.mobile ? 'mobile' : ''
-      const roleLabel = !calageActive ? '' : membership.reference && membership.mobile
-      ? 'Référence et mobile'
-      : membership.reference ? 'Référence' : membership.mobile ? 'Mobile' : ''
+    const frame = chrome.frame
+    const roleLabel = chrome.roleLabel
     return [{
       id: layer.id,
       kind: layer.kind,
       src: layer.src,
       pageNumber: layer.pageNumber,
-      opacity: calageActive && !membership.reference && !membership.mobile ? layer.opacity * 0.28 : layer.opacity,
+      opacity: chrome.dimmed ? layer.opacity * 0.28 : layer.opacity,
       order: layer.order,
       matrix,
       crop: layer.crop,
@@ -952,6 +987,20 @@ export default function PlansCalagePage() {
 
   const namedPublication = (implanting && publications.find((item) => item.id === revisionId)) || publications.at(-1) || null
 
+  async function definePlanGeneral() {
+    const revision = revisionId || publications.at(-1)?.id
+    if (!affaireUid || !record.persistence.id || !revision) return
+    try {
+      await designatePlanGeneral(affaireUid, {
+        representation_id: Number(record.persistence.id),
+        revision_id: Number(revision),
+      })
+      await planGeneralQuery.refetch()
+    } catch (error) {
+      setCalageError(error.message || 'Le plan général n’a pas été désigné.')
+    }
+  }
+
   async function confirmPublication(values) {
     setPublicationBusy(true)
     setPublicationError('')
@@ -971,9 +1020,10 @@ export default function PlansCalagePage() {
       commands={(
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-nge-yellow">
           <span className="max-w-[14rem] truncate text-white">{record.persistence.name || 'Sans nom'}</span>
-          <button type="button" onClick={() => { if (!dirtyRef.current || window.confirm(leaveWarning(record.persistence.id))) askName('Nom du nouvel assemblage', (name) => { void record.createNamed(name, { blank: true }) }) }}>Nouveau</button>
+          <button type="button" onClick={() => { if (!dirtyRef.current || window.confirm(leaveWarning(record.persistence.id))) askName('Nom du nouveau groupe', (name) => { void record.createNamed(name, { blank: true }) }) }}>Nouveau groupe</button>
           <button type="button" onClick={() => { void record.refresh() }}>Ouvrir</button>
-          <button type="button" onClick={() => { if (record.persistence.id) void record.save(); else askName('Nom de l’assemblage', (name) => { void record.createNamed(name) }) }}>Enregistrer</button>
+          <button type="button" onClick={() => { if (record.persistence.id) void record.save(); else askName('Nom du groupe', (name) => { void record.createNamed(name) }) }}>Enregistrer</button>
+          {publications.length && Number(planGeneral?.representation_id) !== Number(record.persistence.id) ? <button type="button" disabled={dirty} title="Désigne la dernière publication de ce groupe comme plan général de l’affaire" onClick={() => { void definePlanGeneral() }}>Plan général</button> : null}
           <button type="button" disabled={!record.persistence.id || dirty} title={dirty ? 'Enregistrez le brouillon avant de publier.' : 'Publier une révision figée. Le brouillon reste modifiable.'} onClick={() => { setPublicationError(''); setPublicationDialog({ mode: 'publish' }) }}>Publier</button>
           {record.persistence.origineAValider ? <button type="button" disabled={!record.persistence.id || dirty} title="Le premier document définit l’origine du référentiel, sans points homologues" onClick={() => { void record.validateOrigin().then((result) => { if (result?.ok) applySession(finishCalage()) }) }}>Valider l’origine</button> : null}
           <button type="button" disabled={!assembly.selection.ids?.length} title="Ouvre la modification spatiale. Elle n’est enregistrée qu’après validation." onClick={() => {
@@ -1000,13 +1050,14 @@ export default function PlansCalagePage() {
           <button type="button" disabled={!record.persistence.id} onClick={() => askName('Nouveau nom', (name) => { void record.rename(name) })}>Renommer</button>
           {record.catalogOpen ? (
             <span className="flex max-w-full flex-wrap gap-1">
-              {record.catalog.length === 0 ? <span className="text-white">Aucun assemblage enregistré.</span> : record.catalog.map((item) => (
+              {record.catalog.length === 0 ? <span className="text-white">Aucun groupe enregistré.</span> : record.catalog.map((item) => (
                 <button key={item.id} type="button" className="rounded bg-white/10 px-1.5 py-0.5 text-white" onClick={() => { void record.open(item.id) }}>{item.nom}</button>
               ))}
             </span>
           ) : null}
         </div>
       )}
+      leftLabel="Calques"
       leftWidth={leftWidth}
       rightWidth={rightWidth}
       setLeftWidth={setLeftWidth}
@@ -1027,11 +1078,11 @@ export default function PlansCalagePage() {
         <>
           <BarButton pressed={tool === 'select'} title="Sélectionner un calque" onClick={() => activateTool('select')}>Sélection</BarButton>
           <BarButton pressed={tool === 'move'} title="Déplacer le calque ou le groupe sélectionné" onClick={() => activateTool('move')}>Déplacer</BarButton>
-          <BarButton pressed={tool === 'pan'} title="Déplacer la vue, sans modifier l’assemblage" onClick={() => activateTool('pan')}>Vue</BarButton>
+          <BarButton pressed={tool === 'pan'} title="Déplacer la vue, sans modifier le groupe" onClick={() => activateTool('pan')}>Vue</BarButton>
           <span className="mx-1 h-4 w-px bg-border" />
           <BarButton title="Zoom avant" onClick={() => viewportRef.current?.zoomIn()}>Zoom +</BarButton>
           <BarButton title="Zoom arrière" onClick={() => viewportRef.current?.zoomOut()}>Zoom −</BarButton>
-          <BarButton title="Ajuster l’assemblage à la fenêtre" onClick={() => viewportRef.current?.fit()}>Ajuster</BarButton>
+          <BarButton title="Ajuster le groupe à la fenêtre" onClick={() => viewportRef.current?.fit()}>Ajuster</BarButton>
           <BarButton pressed={viewState.overview} title="Vue d’ensemble" onClick={() => viewportRef.current?.toggleOverview()}>Vue d’ensemble</BarButton>
           <BarButton title="Plein écran" onClick={() => viewportRef.current?.toggleFullscreen()}>Plein écran</BarButton>
           <span className="mx-1 h-4 w-px bg-border" />
@@ -1060,10 +1111,19 @@ export default function PlansCalagePage() {
       )}
       left={(
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <section className="flex min-h-0 flex-1 flex-col">
-            <PanelTitle onCollapse={() => setLeftOpen(false)} collapseLabel="Replier">Documents</PanelTitle>
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 py-2">
-              {!selected ? <p className="px-1 text-sm text-text-muted">Choisissez une affaire.</p> : null}
+          <div className="shrink-0 border-b border-border px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="truncate text-[13px] font-semibold text-[#172033]">{record.persistence.name || 'Groupe'}</h2>
+              <button type="button" className="shrink-0 rounded border border-[#003170] px-2 py-1 text-[12px] font-semibold text-[#003170]" onClick={() => setAddingPlan((value) => !value)}>
+                {addingPlan ? 'Fermer' : 'Ajouter un plan'}
+              </button>
+            </div>
+            <p className="mt-1 text-[12px] leading-snug text-text-muted">
+              {!selected ? 'Choisissez une affaire.' : !planGeneral ? 'Aucun plan général désigné.' : Number(planGeneral.representation_id) === Number(record.persistence.id) ? 'Plan général de l’affaire.' : sharesPlan ? 'Le plan général est référencé, sans copie des calques.' : 'Ce groupe conserve son référentiel historique.'}
+            </p>
+          </div>
+          {addingPlan ? (
+            <div className="max-h-56 shrink-0 overflow-y-auto border-b border-border px-2 py-2">
               {documentsQuery.isError || imagesQuery.isError ? <p className="px-1 text-sm text-red-700">La lecture des documents a échoué.</p> : null}
               {selected && rows.length === 0 && !documentsQuery.isLoading ? <p className="px-1 text-sm text-text-muted">Aucun plan image.</p> : null}
               <ul className="flex flex-col gap-1">
@@ -1077,7 +1137,7 @@ export default function PlansCalagePage() {
                       type="button"
                       title="Ajouter un calque. Le fichier original n’est pas modifié."
                       onClick={() => addDocument(row)}
-                      className="shrink-0 rounded-md px-1.5 py-1 text-[11px] font-semibold text-nge disabled:text-text-muted/50"
+                      className="shrink-0 rounded-md px-1.5 py-1 text-[11px] font-semibold text-nge"
                     >
                       Ajouter
                     </button>
@@ -1085,8 +1145,8 @@ export default function PlansCalagePage() {
                 ))}
               </ul>
             </div>
-          </section>
-          <section className="flex min-h-0 flex-1 flex-col border-t border-border">
+          ) : null}
+          <section className="flex min-h-0 flex-1 flex-col">
             <div className="flex items-center gap-2 px-3 py-2">
               <input
                 ref={(node) => { if (node) node.indeterminate = selectedLayerIds.length > 0 && !allLayersSelected }}
@@ -1135,7 +1195,7 @@ export default function PlansCalagePage() {
                       <IconCommand title="Descendre le calque" disabled={index === orderedLayers.length - 1} onClick={() => commit((current) => moveLayerOrder(current, layer.id, -1))}>
                         <ArrowDown size={14} strokeWidth={2} />
                       </IconCommand>
-                      <IconCommand title="Retirer le calque de l’assemblage. Le document source est conservé." onClick={() => commit((current) => removeLayer(current, layer.id))}>
+                      <IconCommand title="Retirer le calque du groupe. Le document source est conservé." onClick={() => commit((current) => removeLayer(current, layer.id))}>
                         <X size={14} strokeWidth={2} />
                       </IconCommand>
                     </li>
@@ -1268,8 +1328,8 @@ export default function PlansCalagePage() {
       ) : (
         <GraphicViewport
           ref={viewportRef}
-          layers={implanting ? publishedLayers : (selected ? viewportLayers : null)}
-          contentBounds={implanting ? assemblyBounds(publishedAssembly || assembly) : bounds}
+          layers={implanting ? publishedLayers : (selected ? [...composedLayers, ...viewportLayers] : null)}
+          contentBounds={implanting ? assemblyBounds(publishedAssembly || assembly) : unionContentBounds(bounds, composedBounds)}
           label={implanting ? 'Révision publiée indisponible.' : (selected ? 'Ajoutez un document de l’affaire pour constituer un calque.' : 'Sélectionnez une affaire.')}
           tool={implanting ? 'point' : tool}
           fullscreenTarget={workspaceRef}

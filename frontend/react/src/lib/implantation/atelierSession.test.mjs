@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  calageLayerChrome,
   chooseTool,
   escapeOperation,
   finishCalage,
@@ -66,6 +67,15 @@ test('échap abandonne l’opération en cours', () => {
   const idle = escapeOperation(session({ rightTab: 'informations' }))
   assert.equal(idle.abandon, null)
   assert.equal(idle.rightTab, 'informations')
+})
+
+test('les bordures de calage disparaissent hors de l’opération', () => {
+  const membership = { reference: true, mobile: true }
+  assert.equal(calageLayerChrome(membership, false).frame, '')
+  assert.equal(calageLayerChrome(membership, false).roleLabel, '')
+  const active = calageLayerChrome({ reference: false, mobile: true }, true)
+  assert.equal(active.frame, 'mobile')
+  assert.equal(active.roleLabel, 'Mobile')
 })
 
 test('quitter côte à côte restaure le cadrage au lieu d’ajuster', () => {

@@ -89,15 +89,28 @@ def create_assemblage(affaire_id: int, payload: dict, actor: str) -> dict:
     def work(conn):
         affaire = _affaire(conn, affaire_id)
         name = _name(payload.get("nom"))
-        referentiel_id = conn.execute(
+        shared = conn.execute(
             """
-            INSERT INTO implantation.referentiel (
-                affaire_rst_id, libelle, nature, unite, georeference, created_by
-            ) VALUES (?, ?, 'graphique', 'px', false, ?)
-            RETURNING id
+            SELECT representation.referentiel_id
+            FROM implantation.plan_general AS plan
+            JOIN implantation.representation AS representation
+              ON representation.id = plan.representation_id
+            WHERE plan.affaire_rst_id = ?
             """,
-            (affaire["id"], _text(payload.get("referentiel_libelle"), "Référentiel de travail"), actor),
-        ).fetchone()[0]
+            (affaire["id"],),
+        ).fetchone()
+        if shared is not None:
+            referentiel_id = int(shared["referentiel_id"])
+        else:
+            referentiel_id = conn.execute(
+                """
+                INSERT INTO implantation.referentiel (
+                    affaire_rst_id, libelle, nature, unite, georeference, created_by
+                ) VALUES (?, ?, 'graphique', 'px', false, ?)
+                RETURNING id
+                """,
+                (affaire["id"], _text(payload.get("referentiel_libelle"), "Référentiel de travail"), actor),
+            ).fetchone()[0]
         representation_id = _insert_representation(conn, referentiel_id, affaire["id"], name, actor)
         revision_id = _insert_revision(conn, representation_id)
         notices = _replace_contents(conn, affaire, representation_id, revision_id, payload, actor)
