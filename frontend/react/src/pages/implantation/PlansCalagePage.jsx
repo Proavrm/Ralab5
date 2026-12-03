@@ -1018,44 +1018,12 @@ export default function PlansCalagePage() {
       workspaceRef={workspaceRef}
       title="Plans & Calage"
       commands={(
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-nge-yellow">
-          <span className="max-w-[14rem] truncate text-white">{record.persistence.name || 'Sans nom'}</span>
-          <button type="button" onClick={() => { if (!dirtyRef.current || window.confirm(leaveWarning(record.persistence.id))) askName('Nom du nouveau groupe', (name) => { void record.createNamed(name, { blank: true }) }) }}>Nouveau groupe</button>
-          <button type="button" onClick={() => { void record.refresh() }}>Ouvrir</button>
-          <button type="button" onClick={() => { if (record.persistence.id) void record.save(); else askName('Nom du groupe', (name) => { void record.createNamed(name) }) }}>Enregistrer</button>
-          {publications.length && Number(planGeneral?.representation_id) !== Number(record.persistence.id) ? <button type="button" disabled={dirty} title="Désigne la dernière publication de ce groupe comme plan général de l’affaire" onClick={() => { void definePlanGeneral() }}>Plan général</button> : null}
-          <button type="button" disabled={!record.persistence.id || dirty} title={dirty ? 'Enregistrez le brouillon avant de publier.' : 'Publier une révision figée. Le brouillon reste modifiable.'} onClick={() => { setPublicationError(''); setPublicationDialog({ mode: 'publish' }) }}>Publier</button>
-          {record.persistence.origineAValider ? <button type="button" disabled={!record.persistence.id || dirty} title="Le premier document définit l’origine du référentiel, sans points homologues" onClick={() => { void record.validateOrigin().then((result) => { if (result?.ok) applySession(finishCalage()) }) }}>Valider l’origine</button> : null}
-          <button type="button" disabled={!assembly.selection.ids?.length} title="Ouvre la modification spatiale. Elle n’est enregistrée qu’après validation." onClick={() => {
-            const current = assemblyRef.current
-            const selected = current.selection?.ids || []
-            const layerIds = current.selection?.kind === 'group'
-              ? current.layers.filter((layer) => selected.includes(layer.groupId)).map((layer) => layer.id)
-              : selected
-            if (!layerIds.length) return
-            const next = { ...current, spatialEditIds: [...new Set([...(current.spatialEditIds || []), ...layerIds])] }
-            assemblyRef.current = next
-            setAssembly(next)
-            activateTool('move')
-          }}>Recaler le document</button>
-          {(assembly.spatialEditIds || []).length ? (
-            <>
-              <button type="button" onClick={() => { void record.cancelRecalage().then((result) => { if (result?.ok) applySession(finishCalage()) }) }}>Annuler le recalage</button>
-              <button type="button" onClick={() => { void record.validateRecalage().then((result) => { if (result?.ok) applySession(finishCalage()) }) }}>Valider le recalage</button>
-            </>
-          ) : null}
-          <span className="max-w-[18rem] truncate text-white/80">{record.persistence.id ? 'Brouillon' : 'Non enregistré'}{publications.length ? ` · ${publicationOptionLabel(publications.at(-1))}` : ''}</span>
-          <button type="button" disabled={!namedPublication} title="Renseigner ou modifier le nom et la description de la publication" onClick={() => { setPublicationError(''); setPublicationDialog({ mode: 'edit', revision: namedPublication }) }}>Nom</button>
-          <button type="button" disabled={!record.persistence.id} onClick={() => askName('Nom de la copie', (name) => { void record.saveCurrentAs(name) })}>Enregistrer sous</button>
-          <button type="button" disabled={!record.persistence.id} onClick={() => askName('Nouveau nom', (name) => { void record.rename(name) })}>Renommer</button>
-          {record.catalogOpen ? (
-            <span className="flex max-w-full flex-wrap gap-1">
-              {record.catalog.length === 0 ? <span className="text-white">Aucun groupe enregistré.</span> : record.catalog.map((item) => (
-                <button key={item.id} type="button" className="rounded bg-white/10 px-1.5 py-0.5 text-white" onClick={() => { void record.open(item.id) }}>{item.nom}</button>
-              ))}
-            </span>
-          ) : null}
-        </div>
+        <p className="mt-0.5 max-w-[18rem] truncate text-[12px] text-white/80">
+          {record.persistence.name || 'Sans nom'}
+          {' · '}
+          {record.persistence.id ? 'Brouillon' : 'Non enregistré'}
+          {publications.length ? ` · ${publicationOptionLabel(publications.at(-1))}` : ''}
+        </p>
       )}
       leftLabel="Calques"
       leftWidth={leftWidth}
@@ -1076,6 +1044,12 @@ export default function PlansCalagePage() {
       )}
       toolbar={(
         <>
+          <BarButton title="Créer un groupe vide dans l’affaire" onClick={() => { if (!dirtyRef.current || window.confirm(leaveWarning(record.persistence.id))) askName('Nom du nouveau groupe', (name) => { void record.createNamed(name, { blank: true }) }) }}>Nouveau groupe</BarButton>
+          <BarButton pressed={record.catalogOpen} title="Afficher les groupes de l’affaire" onClick={() => { void record.refresh() }}>Groupes</BarButton>
+          <BarButton title="Enregistrer le brouillon" onClick={() => { if (record.persistence.id) void record.save(); else askName('Nom du groupe', (name) => { void record.createNamed(name) }) }}>Enregistrer</BarButton>
+          <BarButton disabled={!record.persistence.id || dirty} title={dirty ? 'Enregistrez le brouillon avant de publier.' : 'Publier une révision figée. Le brouillon reste modifiable.'} onClick={() => { setPublicationError(''); setPublicationDialog({ mode: 'publish' }) }}>Publier</BarButton>
+          {publications.length && Number(planGeneral?.representation_id) !== Number(record.persistence.id) ? <BarButton disabled={dirty} title="Désigne la dernière publication de ce groupe comme plan général de l’affaire" onClick={() => { void definePlanGeneral() }}>Plan général</BarButton> : null}
+          <span className="mx-1 h-4 w-px bg-border" />
           <BarButton pressed={tool === 'select'} title="Sélectionner un calque" onClick={() => activateTool('select')}>Sélection</BarButton>
           <BarButton pressed={tool === 'move'} title="Déplacer le calque ou le groupe sélectionné" onClick={() => activateTool('move')}>Déplacer</BarButton>
           <BarButton pressed={tool === 'pan'} title="Déplacer la vue, sans modifier le groupe" onClick={() => activateTool('pan')}>Vue</BarButton>
@@ -1104,6 +1078,25 @@ export default function PlansCalagePage() {
             if (feuilleId) search.set('feuille', String(feuilleId))
             navigate(buildPathWithReturnTo(`/implantation/registre?${search}`, resolveReturnTo(searchParams, '')))
           }}>Implanter</BarButton>
+          <span className="mx-1 h-4 w-px bg-border" />
+          {record.persistence.origineAValider ? <BarButton disabled={!record.persistence.id || dirty} title="Le premier document définit l’origine du référentiel, sans points homologues" onClick={() => { void record.validateOrigin().then((result) => { if (result?.ok) applySession(finishCalage()) }) }}>Valider l’origine</BarButton> : null}
+          <BarButton disabled={!assembly.selection.ids?.length} title="Ouvre la modification spatiale. Elle n’est enregistrée qu’après validation." onClick={() => {
+            const current = assemblyRef.current
+            const selectedIds = current.selection?.ids || []
+            const layerIds = current.selection?.kind === 'group'
+              ? current.layers.filter((layer) => selectedIds.includes(layer.groupId)).map((layer) => layer.id)
+              : selectedIds
+            if (!layerIds.length) return
+            const next = { ...current, spatialEditIds: [...new Set([...(current.spatialEditIds || []), ...layerIds])] }
+            assemblyRef.current = next
+            setAssembly(next)
+            activateTool('move')
+          }}>Recaler</BarButton>
+          {(assembly.spatialEditIds || []).length ? <BarButton title="Abandonner la modification spatiale non validée" onClick={() => { void record.cancelRecalage().then((result) => { if (result?.ok) applySession(finishCalage()) }) }}>Annuler le recalage</BarButton> : null}
+          {(assembly.spatialEditIds || []).length ? <BarButton title="Enregistrer la modification spatiale" onClick={() => { void record.validateRecalage().then((result) => { if (result?.ok) applySession(finishCalage()) }) }}>Valider le recalage</BarButton> : null}
+          <BarButton disabled={!namedPublication} title="Renseigner ou modifier le nom et la description de la publication" onClick={() => { setPublicationError(''); setPublicationDialog({ mode: 'edit', revision: namedPublication }) }}>Nom</BarButton>
+          <BarButton disabled={!record.persistence.id} title="Créer une copie du groupe" onClick={() => askName('Nom de la copie', (name) => { void record.saveCurrentAs(name) })}>Enregistrer sous</BarButton>
+          <BarButton disabled={!record.persistence.id} title="Renommer le groupe" onClick={() => askName('Nouveau nom', (name) => { void record.rename(name) })}>Renommer</BarButton>
           <BarButton title="Effacer les mesures temporaires" disabled={measure.length === 0} onClick={() => setMeasure([])}>Effacer</BarButton>
           <BarButton title="Annuler la dernière opération" disabled={!history.past.length} onClick={undo}>Annuler</BarButton>
           <BarButton title="Rétablir l’opération annulée" disabled={!history.future.length} onClick={redo}>Rétablir</BarButton>
@@ -1121,6 +1114,17 @@ export default function PlansCalagePage() {
             <p className="mt-1 text-[12px] leading-snug text-text-muted">
               {!selected ? 'Choisissez une affaire.' : !planGeneral ? 'Aucun plan général désigné.' : Number(planGeneral.representation_id) === Number(record.persistence.id) ? 'Plan général de l’affaire.' : sharesPlan ? 'Le plan général est référencé, sans copie des calques.' : 'Ce groupe conserve son référentiel historique.'}
             </p>
+            {record.catalogOpen ? (
+              <ul className="mt-2 flex max-h-28 flex-col gap-0.5 overflow-y-auto">
+                {record.catalog.length === 0 ? <li className="text-[12px] text-text-muted">Aucun groupe enregistré.</li> : record.catalog.map((item) => (
+                  <li key={item.id}>
+                    <button type="button" className={`block w-full truncate rounded px-1 py-0.5 text-left text-[13px] ${Number(item.id) === Number(record.persistence.id) ? 'bg-[#e7eef8] font-semibold text-[#003170]' : 'text-text hover:bg-[#f4f7fb]'}`} onClick={() => { void record.open(item.id) }}>
+                      {item.nom}{Number(planGeneral?.representation_id) === Number(item.id) ? ' · Plan général' : ''}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
           {addingPlan ? (
             <div className="max-h-56 shrink-0 overflow-y-auto border-b border-border px-2 py-2">
