@@ -1,83 +1,147 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
+import Input from '@/components/ui/Input'
 import { FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/components/layout/FicheLayout'
+import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
 import { useFtpAccess } from '@/lib/ftp/access'
-import { toSheetModel } from '@/lib/ftp/publishedSheet'
-import { sheetContent, visibleSections } from '@/lib/ftp/sections'
-import GranulometryView from '@/components/ftp/GranulometryView'
 import { ftpDocumentApi } from '@/services/api'
 
 const VERSION_LABEL = {
-  publiee: 'Publiée',
-  brouillon: 'Brouillon',
+  publiee: 'Version interne en vigueur',
+  brouillon: 'Brouillon de correction',
   a_verifier: 'À vérifier',
-  archivee: 'Archivée',
+  archivee: 'Version interne conservée',
   verifiee: 'Vérifiée',
 }
 
-function statusLabel(value) {
-  return VERSION_LABEL[value] || value || '—'
+const EVENT_LABEL = {
+  publication: 'Publication',
+  correction: 'Correction documentaire',
+  retrait: 'Retrait du référentiel actif',
+  suspension: 'Suspension temporaire',
+  retablissement: 'Rétablissement',
+  nouvelle_version: 'Préparation d’une version interne',
+  depot: 'Dépôt du document',
 }
+
+const ACTIONS = [
+  ['Corriger la fiche', 'Corrige une erreur de la représentation numérique. Le PDF, la révision du producteur et le numéro de FTP restent les mêmes.'],
+  ['Ajouter une révision', 'Traite un nouveau document émis par le producteur. Ce n’est pas une correction de la fiche actuelle.'],
+  ['Retirer la FTP', 'Retire la fiche du référentiel actif. Le document, les versions et la traçabilité sont conservés.'],
+]
 
 export default function FtpProduitPage() {
   const { id } = useParams()
   const navigate = useNavigate()
   const access = useFtpAccess()
   const [payload, setPayload] = useState(null)
+  const [families, setFamilies] = useState([])
+  const [parameters, setParameters] = useState([])
+  const [organisations, setOrganisations] = useState([])
+  const [sites, setSites] = useState([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const model = useMemo(() => toSheetModel(payload), [payload])
+  const [mode, setMode] = useState('consultation')
+  const [dialog, setDialog] = useState('')
+  const [motif, setMotif] = useState('')
+
+  async function load() {
+    const loaded = await ftpDocumentApi.product(id)
+    setPayload(loaded)
+    return loaded
+  }
 
   useEffect(() => {
     let cancelled = false
     setError('')
-    ftpDocumentApi.product(id).then((loaded) => {
-      if (!cancelled) setPayload(loaded)
+    Promise.all([
+      ftpDocumentApi.product(id),
+      ftpDocumentApi.families(),
+      ftpDocumentApi.parameters({}),
+      ftpDocumentApi.organisations(),
+    ]).then(([loaded, familyList, parameterList, organisationList]) => {
+      if (cancelled) return
+      setPayload(loaded)
+      setFamilies(familyList.familles || [])
+      setParameters(parameterList.parametres || [])
+      setOrganisations(organisationList.organisations || [])
+      setSites(organisationList.sites || [])
     }).catch((reason) => {
       if (!cancelled) setError(reason?.message || 'La fiche publiée est indisponible.')
     })
     return () => { cancelled = true }
   }, [id])
 
-  async function withdraw() {
-    const motif = window.prompt('Motif du retrait documentaire')
-    if (!motif || !motif.trim()) return
-    const preview = await ftpDocumentApi.withdrawalPreview(id)
-    const references = (preview.references || []).map((item) => item.code).join(', ')
-    const warning = references
-      ? `Les références de catalogue ${references} seront détachées et conservées. Le PDF et son empreinte restent. Confirmer le retrait ?`
-      : 'Le PDF et son empreinte restent. La fiche quitte la liste des FTP publiées. Confirmer le retrait ?'
-    if (!window.confirm(warning)) return
+  const dossier = useMemo(() => {
+    const document = payload?.documents?.[0]
+    if (!payload?.revision_id) return null
+    return {
+      revision: {
+        id: payload.revision_id,
+        numero: document?.numero || 1,
+        nom_original: document?.nom_original || 'document.pdf',
+        taille_octets: 1,
+      },
+    }
+  }, [payload])
+
+  const catalogueContext = useMemo(() => {
+    const context = payload?.contexte
+    if (!context?.code && !context?.site && !context?.organisation) return null
+    return {
+      code: context.code || '',
+      site: context.site || '',
+      organisation: context.organisation || '',
+      catalogueId: context.catalogue_id ? String(context.catalogue_id) : '',
+      referenceId: context.reference_id ? String(context.reference_id) : '',
+    }
+  }, [payload])
+
+  async function startCorrection() {
     setBusy(true)
     setError('')
     try {
-      await ftpDocumentApi.withdrawProduct(id, motif.trim())
-      navigate('/ftp')
+      await ftpDocumentApi.beginCorrection(id)
+      setMode('correction')
+      setNotice('Brouillon de correction ouvert. La version publiée reste inchangée tant que la correction n’est pas publiée.')
     } catch (reason) {
-      setError(reason?.message || 'Le retrait a été refusé.')
+      setError(reason?.message || 'La correction n’a pas été ouverte.')
     } finally {
       setBusy(false)
     }
   }
 
-  async function prepareVersion() {
+  async function confirmDialog() {
+    const reason = motif.trim()
+    if (!reason) {
+      setError('Le motif est requis.')
+      return
+    }
     setBusy(true)
     setError('')
     try {
-      const created = await ftpDocumentApi.prepareVersion(id)
-      const loaded = await ftpDocumentApi.product(id)
-      setPayload(loaded)
-      setNotice(`Révision interne ${String(created.numero).padStart(2, '0')} préparée. Le numéro FTP n’a pas changé.`)
-    } catch (reason) {
-      setError(reason?.message || 'La nouvelle version n’a pas été préparée.')
+      if (dialog === 'retrait') {
+        await ftpDocumentApi.withdrawProduct(id, reason)
+        navigate('/ftp')
+        return
+      }
+      await ftpDocumentApi.setAvailability(id, dialog === 'suspension', reason)
+      setDialog('')
+      setMotif('')
+      setNotice(dialog === 'suspension'
+        ? 'FTP suspendue. Elle n’est plus proposée aux modules consommateurs.'
+        : 'FTP rétablie. Elle redevient sélectionnable.')
+      await load()
+    } catch (reasonError) {
+      setError(reasonError?.message || 'L’opération a été refusée.')
     } finally {
       setBusy(false)
     }
   }
 
-  if (!model) {
+  if (!payload) {
     return (
       <FichePageShell>
         <FicheTopbar eyebrow="Référentiels techniques" title="Fiche publiée" backLabel="Référentiel FTP" onBack={() => navigate('/ftp')} />
@@ -88,187 +152,89 @@ export default function FtpProduitPage() {
     )
   }
 
-  const { product, values } = model
-  const documents = product.documents || []
-  const frames = visibleSections(product, values)
-  const content = sheetContent(product, values)
-  const shown = new Set(frames.map((item) => item.id))
-  const bothMeasures = content.characteristics.length > 0 && content.performances.length > 0
+  const suspended = payload.disponibilite === 'suspendue'
+  const version = payload.version || {}
 
   return (
     <FichePageShell>
       <FicheTopbar
-        eyebrow={`${product.familyLabel || product.familyCode} · ${product.categoryLabel || product.categoryCode}`}
-        title={product.designation}
-        subtitle="Fiche technique"
+        eyebrow={`${payload.famille_libelle || payload.famille_code || 'FTP'} · ${payload.categorie_libelle || payload.categorie_code || ''}`}
+        title={payload.nom}
+        subtitle={payload.contexte?.code ? `${payload.contexte.code} · ${payload.contexte.organisation || ''} · ${payload.contexte.site || ''}` : 'Fiche technique'}
         backLabel="Référentiel FTP"
         onBack={() => navigate('/ftp')}
       >
-        <span className="rounded-full bg-bg px-2 py-1 text-xs text-text">{statusLabel(product.status)}</span>
-        <Button size="sm" disabled={!access.canUpdate || busy} onClick={prepareVersion}>Préparer une nouvelle version</Button>
-        <Button size="sm" disabled={!access.canValidate || busy} onClick={withdraw}>Retirer du référentiel</Button>
+        <span className="rounded-full bg-bg px-2 py-1 text-xs text-text">{suspended ? 'FTP suspendue' : 'FTP en vigueur'}</span>
       </FicheTopbar>
       <FicheMain>
         {error ? <p className="text-sm text-red-700">{error}</p> : null}
         {notice ? <p className="text-sm">{notice}</p> : null}
-        {shown.has('identification') ? (
-          <SectionCard title="Identification et acteurs">
-            <dl className="grid gap-3 text-sm sm:grid-cols-2">
-              <div><dt className="text-xs text-text-muted">Numéro FTP</dt><dd>{product.documentaryNumber || 'Non indiqué dans le document'}</dd></div>
-              <div><dt className="text-xs text-text-muted">Référence fabricant</dt><dd>{product.reference || '—'}</dd></div>
-              <div><dt className="text-xs text-text-muted">Indice du document source</dt><dd>{product.sourceIndex || '—'}</dd></div>
-              <div><dt className="text-xs text-text-muted">Famille</dt><dd>{product.familyLabel || product.familyCode}</dd></div>
-              <div><dt className="text-xs text-text-muted">Catégorie</dt><dd>{product.categoryLabel || product.categoryCode}</dd></div>
-              <div><dt className="text-xs text-text-muted">Fabricant</dt><dd><ActorLinks items={product.manufacturers} kind="organisations" navigate={navigate} /></dd></div>
-              <div><dt className="text-xs text-text-muted">Fournisseurs</dt><dd><ActorLinks items={product.suppliers} kind="organisations" navigate={navigate} /></dd></div>
-              <div><dt className="text-xs text-text-muted">Sites</dt><dd><ActorLinks items={product.productionSites} kind="sites" navigate={navigate} /></dd></div>
-              {product.emitterName ? <div><dt className="text-xs text-text-muted">Émetteur</dt><dd>{product.emitterName}</dd></div> : null}
-            </dl>
-          </SectionCard>
-        ) : null}
-
-        {shown.has('formulation') ? (
-          <SectionCard title="Formulation et composition">
-            <div className="grid gap-4 lg:grid-cols-2">
-              {content.formulation.formulations.length ? (
-                <div>
-                  <p className="mb-1 text-xs text-text-muted">Formulations</p>
-                  {content.formulation.formulations.map((item) => (
-                    <p key={item.id} className="text-sm">{item.label}</p>
-                  ))}
-                </div>
-              ) : null}
-              {content.formulation.composition.length ? (
-                <div>
-                  <p className="mb-1 text-xs text-text-muted">Constituants</p>
-                  {content.formulation.composition.map((item) => (
-                    <p key={item.label} className="text-sm">{item.label} · {item.value}</p>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          </SectionCard>
-        ) : null}
-
-        {shown.has('mesures') ? (
-          <SectionCard title="Caractéristiques techniques et performances">
-            <div className={`grid gap-4 ${bothMeasures ? 'lg:grid-cols-2' : ''}`}>
-              {content.characteristics.length ? (
-                <div>
-                  <p className="mb-2 text-xs text-text-muted">Caractéristiques techniques</p>
-                  <ValueTable rows={content.characteristics} />
-                </div>
-              ) : null}
-              {content.performances.length ? (
-                <div>
-                  <p className="mb-2 text-xs text-text-muted">Performances</p>
-                  <ValueTable rows={content.performances} />
-                </div>
-              ) : null}
-            </div>
-          </SectionCard>
-        ) : null}
-
-        {shown.has('courbes') ? (
-          <SectionCard title="Courbes et tableaux de résultats">
-            {content.curves.map((item) => (
-              <CurveBlock key={item.id || item.libelle} series={item} />
+        <SectionCard title="Opérations sur la FTP publiée">
+          <p className="mb-2 text-sm">Numéro FTP du document : {payload.numero_document || 'Non indiqué dans le document'}. Version interne : {version.identifiant || version.numero || '—'} · {VERSION_LABEL[version.statut] || version.statut}.</p>
+          <div className="grid gap-2 md:grid-cols-3">
+            {ACTIONS.map(([title, text]) => (
+              <p key={title} className="text-sm"><span className="font-medium">{title}.</span> {text}</p>
             ))}
-          </SectionCard>
-        ) : null}
-
-        {shown.has('domaine') ? (
-          <SectionCard title="Domaine d'emploi">
-            <p className="text-sm">{product.domaineEmploi}</p>
-          </SectionCard>
-        ) : null}
-
-        {product.complements?.length ? (
-          <SectionCard title="Informations complémentaires">
-            {product.complements.map((item, index) => (
-              <p key={`${item.code}-${index}`} className="text-sm">{item.code} · {item.valeur || '—'} · {item.provenance} · {item.auteur}</p>
-            ))}
-          </SectionCard>
-        ) : null}
-        {shown.has('documents') ? (
-          <SectionCard title="Documents sources">
-            {documents.map((item) => (
-              <p key={item.id} className="text-sm">{item.nom_original}{item.indice_texte ? ` · indice document ${item.indice_texte}` : ''}</p>
-            ))}
-          </SectionCard>
-        ) : null}
-
-        {shown.has('historique') ? (
-          <SectionCard title="Historique des versions et utilisations">
-            {product.versions?.length ? (
-              <div className="border-b border-border py-2">
-                <p className="text-sm font-medium">Révisions internes</p>
-                {product.versions.map((item) => (
-                  <p key={item.id} className="mt-1 text-sm text-text-muted">{item.label} · {statusLabel(item.status)} · {item.validFrom || '—'}</p>
-                ))}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" disabled={!access.canUpdate || busy || mode === 'correction'} onClick={startCorrection}>Corriger la fiche</Button>
+            <Button size="sm" disabled={!access.canCreate || busy} onClick={() => setDialog('revision')}>Ajouter une révision</Button>
+            <Button size="sm" disabled={!access.canValidate || busy} onClick={() => { setMotif(''); setDialog(suspended ? 'retablissement' : 'suspension') }}>{suspended ? 'Rétablir la FTP' : 'Suspendre la FTP'}</Button>
+            <Button size="sm" disabled={!access.canValidate || busy} onClick={() => { setMotif(''); setDialog('retrait') }}>Retirer la FTP</Button>
+          </div>
+        </SectionCard>
+        {dialog ? (
+          <SectionCard title={dialog === 'revision' ? 'Ajouter une révision du producteur' : dialog === 'retrait' ? 'Retirer la FTP' : dialog === 'suspension' ? 'Suspendre la FTP' : 'Rétablir la FTP'}>
+            <p className="mb-2 text-sm">
+              {dialog === 'revision'
+                ? 'Un nouveau PDF émis par le producteur sera déposé. La correction de la fiche actuelle ne demande pas ce dépôt.'
+                : dialog === 'retrait'
+                  ? 'Le PDF, les versions internes et l’historique restent. La fiche quitte le référentiel actif et les références de catalogue sont détachées.'
+                  : 'La suspension retire la FTP des sélections. Le document, les versions et les associations restent.'}
+            </p>
+            {dialog === 'revision' ? (
+              <div className="flex gap-2">
+                <Button size="sm" variant="primary" onClick={() => navigate('/ftp?vue=documents')}>Ouvrir les documents</Button>
+                <Button size="sm" onClick={() => setDialog('')}>Fermer</Button>
               </div>
-            ) : null}
-            {product.history?.map((item) => (
-              <p key={item.id} className="mt-1 text-sm text-text-muted">{item.at} · {item.label}</p>
-            ))}
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <Input aria-label="Motif" value={motif} onChange={(event) => setMotif(event.target.value)} placeholder="Motif" />
+                <Button size="sm" variant="primary" disabled={busy} onClick={confirmDialog}>Confirmer</Button>
+                <Button size="sm" onClick={() => setDialog('')}>Fermer</Button>
+              </div>
+            )}
           </SectionCard>
         ) : null}
+        {dossier ? (
+          <FtpVerificationPanel
+            mode={mode}
+            seed={payload.representation}
+            productId={payload.id}
+            dossier={dossier}
+            families={families}
+            parameters={parameters}
+            organisations={organisations}
+            sites={sites}
+            catalogueContext={catalogueContext}
+            onReturn={() => { setMode('consultation'); load() }}
+            onPublished={() => { setMode('consultation'); setNotice('Correction publiée. Une seule FTP reste en vigueur.'); load() }}
+          />
+        ) : <p className="text-sm text-text-muted">Le document original de cette fiche est introuvable.</p>}
+        <SectionCard title="Historique">
+          <p className="text-sm font-medium">Versions internes de la représentation numérique</p>
+          {(payload.versions || []).map((item) => (
+            <p key={item.id} className="mt-1 text-sm text-text-muted">{item.identifiant || `Version ${item.numero}`} · {VERSION_LABEL[item.statut] || item.statut} · {item.date_publication || '—'}</p>
+          ))}
+          <p className="mt-3 text-sm font-medium">Révision documentaire du producteur et événements</p>
+          {(payload.documents || []).map((item) => (
+            <p key={item.id} className="mt-1 text-sm">{item.nom_original}{item.indice_texte ? ` · indice ${item.indice_texte}` : ''} · révision documentaire {item.numero}</p>
+          ))}
+          {(payload.historique || []).map((item, index) => (
+            <p key={`${item.type}-${index}`} className="mt-1 text-sm text-text-muted">{item.survenu_le} · {EVENT_LABEL[item.type] || item.type}{item.detail ? ` · ${item.detail}` : ''}{item.auteur ? ` · ${item.auteur}` : ''}</p>
+          ))}
+        </SectionCard>
       </FicheMain>
     </FichePageShell>
-  )
-}
-
-function ActorLinks({ items = [], kind, navigate }) {
-  if (!items.length) return '—'
-  return items.map((item) => item.id ? (
-    <button key={`${kind}-${item.id}`} type="button" className="mr-2 text-nge" onClick={() => navigate(`/ftp/${kind}/${item.id}`)}>{item.libelle || item.nom}</button>
-  ) : <span key={item.nom} className="mr-2">{item.libelle || item.nom}</span>)
-}
-
-function CurveBlock({ series }) {
-  const points = series.points || []
-  const title = series.libelle || series.famille_serie || 'Série'
-  return (
-    <div className="mb-3">
-      <p className="mb-1 text-xs text-text-muted">{title}</p>
-      {series.chart ? <GranulometryView layout={series.chart} caption={title} /> : null}
-      {points.length ? (
-        <table className="w-full text-sm">
-          <tbody>
-            {points.map((point, index) => (
-              <tr key={point.id || index} className="border-b border-border">
-                <td className="py-1 pr-2">{point.x ?? point.libelle ?? index + 1}</td>
-                <td className="py-1">{point.valeur ?? '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : <p className="text-sm">{title}</p>}
-    </div>
-  )
-}
-
-function ValueTable({ rows }) {
-  return (
-    <table className="w-full text-sm">
-      <thead>
-        <tr className="border-b border-border text-left text-xs text-text-muted">
-          <th className="py-1 pr-2 font-medium">Paramètre</th>
-          <th className="py-1 pr-2 font-medium">Valeur</th>
-          <th className="py-1 pr-2 font-medium">Unité</th>
-          <th className="py-1 font-medium">Conditions</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((item) => (
-          <tr key={item.id} className="border-b border-border">
-            <td className="py-2 pr-2">{item.label}</td>
-            <td className="py-2 pr-2">{item.value == null ? 'Absent' : item.originalValue || item.value}</td>
-            <td className="py-2 pr-2">{item.originalUnit || '—'}</td>
-            <td className="py-2">{item.conditions || '—'}{item.method ? ` · ${item.method}` : ''}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   )
 }

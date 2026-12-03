@@ -5,6 +5,7 @@ Ouvrir une extraction ne publie rien. Une correspondance proposée reste
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import uuid
@@ -1040,65 +1041,7 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
             """,
             (version_id, author, now),
         )
-        for item in contenu.get("resultats") or []:
-            prepared = catalogue_copy(item)
-            if prepared is None:
-                continue
-            parameter_id = _parameter_id(connection, prepared, author)
-            if parameter_id is None:
-                continue
-            _insert_result(connection, version_id, int(revision_id), parameter_id, prepared, author)
-        for series_item in contenu.get("series") or []:
-            original = series_item.get("original") or {}
-            serie_id = int(_execute(
-                connection,
-                """
-                INSERT INTO referentiel.serie (version_id, famille_serie, libelle, methode_figee, norme_figee)
-                VALUES (%s, %s, %s, %s, %s)
-                RETURNING id
-                """,
-                (
-                    version_id,
-                    original.get("famille_serie") or "autre",
-                    original.get("libelle") or "",
-                    original.get("methode") or "",
-                    original.get("norme") or "",
-                ),
-            ).fetchone()[0])
-            axes = {}
-            for order, axis in enumerate(original.get("axes") or [], start=1):
-                axis_id = int(_execute(
-                    connection,
-                    """
-                    INSERT INTO referentiel.serie_axe (serie_id, ordre, nom, unite_symbole_fige)
-                    VALUES (%s, %s, %s, %s)
-                    RETURNING id
-                    """,
-                    (serie_id, order, axis.get("nom") or f"axe{order}", axis.get("unite") or ""),
-                ).fetchone()[0])
-                axes[axis.get("nom")] = axis_id
-            for point in series_item.get("points") or []:
-                prepared = catalogue_copy(point)
-                if prepared is None:
-                    continue
-                parameter_id = _parameter_id(connection, prepared, author)
-                if parameter_id is None:
-                    continue
-                result_id = _insert_result(connection, version_id, int(revision_id), parameter_id, prepared, author, serie_id)
-                for name, coordinate in (_merged(point).get("coordonnees") or {}).items():
-                    if name not in axes:
-                        continue
-                    numeric = coordinate if isinstance(coordinate, (int, float)) else None
-                    text = None if numeric is not None else str(coordinate)
-                    _execute(
-                        connection,
-                        """
-                        INSERT INTO referentiel.resultat_coordonnee
-                            (resultat_id, axe_id, valeur_numerique, valeur_texte)
-                        VALUES (%s, %s, %s, %s)
-                        """,
-                        (result_id, axes[name], numeric, text),
-                    )
+        _write_measures(connection, version_id, int(revision_id), contenu, author)
         _execute(
             connection,
             """
@@ -1294,7 +1237,9 @@ def documentary_results(draft: dict) -> list:
     """Valeurs fidèles au document qui ne sont pas devenues des paramètres."""
     found = []
     for index, item in enumerate((draft or {}).get("resultats") or []):
-        if str(item.get("section") or "") == "documentaire":
+        section = str(item.get("section") or "")
+        nature = str(((item.get("corrige") or {}).get("nature") or (item.get("original") or {}).get("nature") or ""))
+        if section in {"documentaire", "condition", "applicabilite"} or nature in {"condition_essai", "en_tete"}:
             continue
         point = _documentary_point(item, index, "resultat")
         if point is not None:
@@ -1312,9 +1257,9 @@ def documentary_series(draft: dict) -> list:
             if point.get("resolution") == "ecarte" or catalogue_copy(point) is not None:
                 continue
             value = _merged(point)
-            if point.get("resolution") != "documentaire" and value.get("presence") in {"absente", "inconnue"}:
+            if value.get("presence") in {"absente", "inconnue"}:
                 continue
-            if point.get("resolution") != "documentaire" and value.get("valeur") in (None, "") and not value.get("valeur_texte"):
+            if value.get("valeur") in (None, "") and not value.get("valeur_texte"):
                 continue
             points.append({
                 "id": f"documentaire-{original.get('famille_serie') or 'serie'}-{index}",
@@ -1331,6 +1276,91 @@ def documentary_series(draft: dict) -> list:
                 "points": points,
             })
     return found
+
+
+def published_representation(draft: dict | None) -> dict:
+    """Représentation publiée, distincte d'une correction en cours."""
+    if not isinstance(draft, dict):
+        return {}
+    correction = draft.get("_correction") or {}
+    if correction.get("active") and isinstance(correction.get("origine"), dict):
+        return copy.deepcopy(correction["origine"])
+    return {key: value for key, value in draft.items() if key != "_correction"}
+
+
+_PERFORMANCE_SERIES = {"pcg", "ornierage", "module", "fatigue"}
+
+
+def _measured_series(series: list) -> list:
+    kept = []
+    for item in series:
+        if item.get("famille_serie") not in _PERFORMANCE_SERIES:
+            kept.append(item)
+            continue
+        if any(point.get("valeur") not in (None, "") for point in item.get("points") or []):
+            kept.append(item)
+    return kept
+
+
+def _availability(connection, version_id: int) -> str:
+    if not _column_ready(connection, "version_technique", "disponibilite"):
+        return "disponible"
+    value = _one(
+        connection,
+        "SELECT disponibilite FROM referentiel.version_technique WHERE id = %s",
+        (int(version_id),),
+    )
+    return value or "disponible"
+
+
+def _production_context(connection, product_id: int) -> dict:
+    row = _execute(
+        connection,
+        """
+        SELECT r.id, r.code, r.catalogue_id, s.nom,
+               CASE
+                   WHEN o.id IS NULL THEN ''
+                   WHEN btrim(COALESCE(o.sigle, '')) <> '' THEN o.sigle
+                   ELSE o.nom
+               END
+        FROM referentiel.reference_production r
+        LEFT JOIN referentiel.site s ON s.id = r.site_id
+        LEFT JOIN LATERAL (
+            SELECT so.organisation_id
+            FROM referentiel.site_organisation so
+            WHERE so.site_id = r.site_id
+            ORDER BY CASE so.role WHEN 'exploitant' THEN 0 ELSE 1 END, so.organisation_id
+            LIMIT 1
+        ) site_org ON true
+        LEFT JOIN referentiel.catalogue_production c ON c.id = r.catalogue_id
+        LEFT JOIN referentiel.organisation o ON o.id = COALESCE(c.organisation_id, site_org.organisation_id)
+        WHERE r.produit_id = %s
+        ORDER BY r.code, r.id
+        LIMIT 1
+        """,
+        (int(product_id),),
+    ).fetchone()
+    if row is None:
+        return {}
+    return {
+        "reference_id": int(row[0]),
+        "code": row[1] or "",
+        "catalogue_id": None if row[2] is None else int(row[2]),
+        "site": row[3] or "",
+        "organisation": row[4] or "",
+    }
+
+
+def _column_ready(connection, table: str, column: str) -> bool:
+    return _one(
+        connection,
+        """
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'referentiel' AND table_name = %s AND column_name = %s
+        """,
+        (table, column),
+    ) is not None
 
 
 def product_sheet(connection, product_id: int) -> dict:
@@ -1361,7 +1391,9 @@ def product_sheet(connection, product_id: int) -> dict:
         "SELECT revision_id FROM referentiel.revision_version WHERE version_id = %s ORDER BY revision_id DESC LIMIT 1",
         (version_id,),
     )
-    draft = _draft_context(connection, int(revision_id)) if revision_id else {}
+    stored = _draft_context(connection, int(revision_id)) if revision_id else {}
+    draft = published_representation(stored)
+    correction_en_cours = bool((stored or {}).get("_correction", {}).get("active"))
     identification = draft.get("identification") or {}
     from app.services.ftp_annuaire import _product_organisations
     fabricants = _product_organisations(connection, int(product_id), "fabricant")
@@ -1607,7 +1639,18 @@ def product_sheet(connection, product_id: int) -> dict:
         "domaine": " ; ".join(str(item) for item in (draft.get("domaines_emploi") or []) if str(item).strip()),
         "numero_ftp": int(row[11]),
         "identifiant": ftp_identifiant(row[11], row[9]),
-        "version": {"id": version_id, "numero": int(row[9]), "statut": row[10], "identifiant": ftp_identifiant(row[11], row[9])},
+        "revision_id": None if revision_id is None else int(revision_id),
+        "representation": draft,
+        "correction_en_cours": correction_en_cours,
+        "disponibilite": _availability(connection, version_id),
+        "contexte": _production_context(connection, int(product_id)),
+        "version": {
+            "id": version_id,
+            "numero": int(row[9]),
+            "statut": row[10],
+            "identifiant": ftp_identifiant(row[11], row[9]),
+            "disponibilite": _availability(connection, version_id),
+        },
         "fabricants": fabricants,
         "fournisseurs": fournisseurs,
         "sites": sites,
@@ -1618,7 +1661,7 @@ def product_sheet(connection, product_id: int) -> dict:
         ],
         "formulations": formulations,
         "resultats": results,
-        "series": series,
+        "series": _measured_series(series),
         "documents": documents,
         "versions": versions,
         "historique": historique,
@@ -1749,6 +1792,272 @@ def withdraw_published(connection, product_id: int, auteur: str, motif: str) -> 
         _rollback(connection)
         raise
     return {**preview, "retire": True, "motif": reason}
+
+
+def _write_measures(connection, version_id: int, revision_id: int, contenu: dict, author: str) -> None:
+    for item in contenu.get("resultats") or []:
+        prepared = catalogue_copy(item)
+        if prepared is None:
+            continue
+        parameter_id = _parameter_id(connection, prepared, author)
+        if parameter_id is None:
+            continue
+        _insert_result(connection, version_id, int(revision_id), parameter_id, prepared, author)
+    for series_item in contenu.get("series") or []:
+        original = series_item.get("original") or {}
+        retained = [point for point in (series_item.get("points") or []) if catalogue_copy(point) is not None]
+        if not retained:
+            continue
+        serie_id = int(_execute(
+            connection,
+            """
+            INSERT INTO referentiel.serie (version_id, famille_serie, libelle, methode_figee, norme_figee)
+            VALUES (%s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                version_id,
+                original.get("famille_serie") or "autre",
+                original.get("libelle") or "",
+                original.get("methode") or "",
+                original.get("norme") or "",
+            ),
+        ).fetchone()[0])
+        axes = {}
+        for order, axis in enumerate(original.get("axes") or [], start=1):
+            axis_id = int(_execute(
+                connection,
+                """
+                INSERT INTO referentiel.serie_axe (serie_id, ordre, nom, unite_symbole_fige)
+                VALUES (%s, %s, %s, %s)
+                RETURNING id
+                """,
+                (serie_id, order, axis.get("nom") or f"axe{order}", axis.get("unite") or ""),
+            ).fetchone()[0])
+            axes[axis.get("nom")] = axis_id
+        for point in retained:
+            prepared = catalogue_copy(point)
+            if prepared is None:
+                continue
+            parameter_id = _parameter_id(connection, prepared, author)
+            if parameter_id is None:
+                continue
+            result_id = _insert_result(connection, version_id, int(revision_id), parameter_id, prepared, author, serie_id)
+            for name, coordinate in (_merged(point).get("coordonnees") or {}).items():
+                if name not in axes:
+                    continue
+                numeric = coordinate if isinstance(coordinate, (int, float)) else None
+                text = None if numeric is not None else str(coordinate)
+                _execute(
+                    connection,
+                    """
+                    INSERT INTO referentiel.resultat_coordonnee
+                        (resultat_id, axe_id, valeur_numerique, valeur_texte)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (result_id, axes[name], numeric, text),
+                )
+
+
+def _published_version(connection, product_id: int):
+    current = _execute(
+        connection,
+        """
+        SELECT id, numero, formulation_id
+        FROM referentiel.version_technique
+        WHERE produit_id = %s AND statut = 'publiee'
+        ORDER BY numero DESC
+        LIMIT 1
+        """,
+        (int(product_id),),
+    ).fetchone()
+    if current is None:
+        raise FtpDocumentError("Aucune version publiée.")
+    revision_id = _one(
+        connection,
+        "SELECT revision_id FROM referentiel.revision_version WHERE version_id = %s ORDER BY revision_id DESC LIMIT 1",
+        (int(current[0]),),
+    )
+    if revision_id is None:
+        raise FtpDocumentError("La révision documentaire d'origine est introuvable.")
+    return current, int(revision_id)
+
+
+def begin_correction(connection, product_id: int, auteur: str) -> dict:
+    author = str(auteur or "").strip()
+    if not author:
+        raise FtpDocumentError("Auteur de la correction absent.")
+    _current, revision_id = _published_version(connection, product_id)
+    before = int(_one(
+        connection,
+        "SELECT count(*) FROM referentiel.version_technique WHERE produit_id = %s",
+        (int(product_id),),
+    ) or 0)
+    opened = open_verification(connection, revision_id)
+    contenu = opened["contenu"]
+    extraction_id = int(opened["extraction"]["extraction_id"])
+    if not (contenu.get("_correction") or {}).get("active"):
+        snapshot = copy.deepcopy({key: value for key, value in contenu.items() if key != "_correction"})
+        contenu = {**snapshot, "_correction": {"active": True, "origine": snapshot, "auteur": author}}
+        save_draft(connection, revision_id, extraction_id, author, contenu)
+    after = int(_one(
+        connection,
+        "SELECT count(*) FROM referentiel.version_technique WHERE produit_id = %s",
+        (int(product_id),),
+    ) or 0)
+    if after != before:
+        raise FtpDocumentError("Ouvrir une correction ne crée pas de version.")
+    return {
+        "produit_id": int(product_id),
+        "revision_id": revision_id,
+        "extraction_id": extraction_id,
+        "versions": after,
+    }
+
+
+def abandon_correction(connection, product_id: int, auteur: str) -> dict:
+    author = str(auteur or "").strip()
+    if not author:
+        raise FtpDocumentError("Auteur de l'abandon absent.")
+    _current, revision_id = _published_version(connection, product_id)
+    opened = open_verification(connection, revision_id)
+    correction = (opened["contenu"] or {}).get("_correction") or {}
+    if not correction.get("active") or not isinstance(correction.get("origine"), dict):
+        raise FtpDocumentError("Aucune correction en cours.")
+    extraction_id = int(opened["extraction"]["extraction_id"])
+    save_draft(connection, revision_id, extraction_id, author, correction["origine"])
+    return {"produit_id": int(product_id), "revision_id": revision_id, "abandonnee": True}
+
+
+def publish_correction(connection, product_id: int, auteur: str, motif: str) -> dict:
+    author = str(auteur or "").strip()
+    reason = str(motif or "").strip()
+    if not author:
+        raise FtpDocumentError("Auteur de la correction absent.")
+    if not reason:
+        raise FtpDocumentError("Le motif de correction est requis.")
+    current, revision_id = _published_version(connection, product_id)
+    opened = open_verification(connection, revision_id)
+    contenu = opened["contenu"]
+    if not (contenu.get("_correction") or {}).get("active"):
+        raise FtpDocumentError("Aucune correction en cours. La version publiée n'est pas modifiée.")
+    cleaned = {key: value for key, value in contenu.items() if key != "_correction"}
+    problems = publication_problems({**cleaned, "_situation": {"type": "correction"}})
+    if problems:
+        raise FtpDocumentError("\n".join(problems))
+    extraction_id = int(opened["extraction"]["extraction_id"])
+    documents_before = int(_one(
+        connection,
+        "SELECT count(*) FROM referentiel.revision_documentaire WHERE id = %s",
+        (revision_id,),
+    ) or 0)
+    extractions_before = int(_one(
+        connection,
+        "SELECT count(*) FROM referentiel.extraction WHERE revision_id = %s",
+        (revision_id,),
+    ) or 0)
+    try:
+        numero = int(_one(
+            connection,
+            "SELECT COALESCE(MAX(numero), 0) + 1 FROM referentiel.version_technique WHERE produit_id = %s",
+            (int(product_id),),
+        ))
+        version_id = int(_execute(
+            connection,
+            """
+            INSERT INTO referentiel.version_technique
+                (produit_id, formulation_id, numero, statut, precedente_id, motif_revision)
+            VALUES (%s, %s, %s, 'brouillon', %s, %s)
+            RETURNING id
+            """,
+            (int(product_id), current[2], numero, int(current[0]), reason),
+        ).fetchone()[0])
+        _write_measures(connection, version_id, revision_id, cleaned, author)
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.revision_version (revision_id, version_id)
+            VALUES (%s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            (revision_id, version_id),
+        )
+        now = datetime.now(timezone.utc)
+        _execute(
+            connection,
+            """
+            UPDATE referentiel.version_technique
+            SET statut = 'publiee', publiee_par = %s, date_publication = %s, date_validation = %s
+            WHERE id = %s
+            """,
+            (author, now, now, version_id),
+        )
+        _execute(
+            connection,
+            "UPDATE referentiel.version_technique SET statut = 'archivee' WHERE id = %s AND statut = 'publiee'",
+            (int(current[0]),),
+        )
+        _execute(
+            connection,
+            """
+            UPDATE referentiel.reference_production
+            SET version_id = %s
+            WHERE produit_id = %s AND (version_id IS NULL OR version_id = %s)
+            """,
+            (version_id, int(product_id), int(current[0])),
+        )
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.evenement (version_id, revision_id, type_evenement, auteur, detail)
+            VALUES (%s, %s, 'correction', %s, %s)
+            """,
+            (version_id, revision_id, author, reason),
+        )
+        save_draft(connection, revision_id, extraction_id, author, cleaned)
+    except Exception:
+        _rollback(connection)
+        raise
+    if int(_one(connection, "SELECT count(*) FROM referentiel.revision_documentaire WHERE id = %s", (revision_id,)) or 0) != documents_before:
+        raise FtpDocumentError("La correction a modifié la révision documentaire.")
+    if int(_one(connection, "SELECT count(*) FROM referentiel.extraction WHERE revision_id = %s", (revision_id,)) or 0) != extractions_before:
+        raise FtpDocumentError("La correction a modifié l'extraction originale.")
+    return {
+        "produit_id": int(product_id),
+        "version_id": version_id,
+        "numero": numero,
+        "revision_id": revision_id,
+        "precedente_id": int(current[0]),
+        "publie": True,
+    }
+
+
+def set_availability(connection, product_id: int, auteur: str, motif: str, suspended: bool) -> dict:
+    author = str(auteur or "").strip()
+    reason = str(motif or "").strip()
+    if not author:
+        raise FtpDocumentError("Auteur de la suspension absent.")
+    if not reason:
+        raise FtpDocumentError("Le motif est requis.")
+    if not _column_ready(connection, "version_technique", "disponibilite"):
+        raise FtpDocumentError("La suspension n'est pas disponible sur cette base.")
+    current, revision_id = _published_version(connection, product_id)
+    value = "suspendue" if suspended else "disponible"
+    _execute(
+        connection,
+        "UPDATE referentiel.version_technique SET disponibilite = %s WHERE id = %s AND statut = 'publiee'",
+        (value, int(current[0])),
+    )
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.evenement (version_id, revision_id, type_evenement, auteur, detail)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (int(current[0]), revision_id, "suspension" if suspended else "retablissement", author, reason),
+    )
+    connection.commit()
+    return {"produit_id": int(product_id), "version_id": int(current[0]), "disponibilite": value}
 
 
 def prepare_next_version(connection, product_id: int, auteur: str) -> dict:

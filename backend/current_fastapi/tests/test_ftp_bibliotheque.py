@@ -17,6 +17,7 @@ def _upgrade(url: str) -> None:
         "0027_ftp_numero",
         "0030_ftp_classification",
         "0031_ftp_rattachement",
+        "0032_ftp_disponibilite",
     ):
         completed = _alembic(url, "upgrade", revision)
         if completed.returncode != 0:
@@ -220,6 +221,17 @@ def test_une_seule_ligne_par_produit_et_les_etats_documentaires(database_url):
         assert revised["entrees"][0]["statut"] == "revision"
         assert revised["entrees"][0]["selectable"] is True
         assert revised["entrees"][0]["version_id"] == published_id
+        connection.execute(
+            "UPDATE referentiel.version_technique SET disponibilite = 'suspendue' WHERE id = %s",
+            (published_id,),
+        )
+        suspended = library_entries(connection, {"q": "PUB-01"})
+        assert suspended["entrees"][0]["statut"] == "suspended"
+        assert suspended["entrees"][0]["selectable"] is False
+        connection.execute(
+            "UPDATE referentiel.version_technique SET disponibilite = 'disponible' WHERE id = %s",
+            (published_id,),
+        )
 
         withdrawn = library_entries(connection, {"statut": "archived"})
         assert [item["id"] for item in withdrawn["entrees"]] == [f"produit:{archived_product_id}"]

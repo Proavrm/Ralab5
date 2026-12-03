@@ -340,6 +340,68 @@ def post_product_withdrawal(product_id: int, body: dict = Body(...), current=Dep
         connection.close()
 
 
+@router.post("/produits/{product_id}/correction")
+def post_product_correction(product_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "update")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import begin_correction
+        return begin_correction(connection, product_id, str(current.get("sub") or ""))
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/produits/{product_id}/correction/abandon")
+def post_product_correction_abandon(product_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "update")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import abandon_correction
+        return abandon_correction(connection, product_id, str(current.get("sub") or ""))
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/produits/{product_id}/correction/publier")
+def post_product_correction_publish(product_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "validate")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import publish_correction
+        return publish_correction(connection, product_id, str(current.get("sub") or ""), str(body.get("motif") or ""))
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/produits/{product_id}/disponibilite")
+def post_product_availability(product_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "validate")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import set_availability
+        return set_availability(
+            connection,
+            product_id,
+            str(current.get("sub") or ""),
+            str(body.get("motif") or ""),
+            bool(body.get("suspendue")),
+        )
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
 @router.post("/produits/{product_id}/versions")
 def post_product_version(product_id: int, current=Depends(get_current_user)):
     ensure_ftp(authorizations_for_user(current), "update")

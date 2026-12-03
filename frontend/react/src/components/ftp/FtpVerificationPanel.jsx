@@ -88,11 +88,13 @@ const SECTIONS = [
   ['fatigue', 'Résistance à la fatigue'],
 ]
 
-export default function FtpVerificationPanel({ dossier, families = [], parameters = [], organisations = [], sites = [], catalogueContext = null, onOpenProduct, onReturn, onPublished }) {
+export default function FtpVerificationPanel({ dossier, families = [], parameters = [], organisations = [], sites = [], catalogueContext = null, onOpenProduct, onReturn, onPublished, mode = 'verification', seed = null, productId = null }) {
   const access = useFtpAccess()
   const { user } = useAuth()
   const author = user?.email || ''
+  const readOnly = mode === 'consultation'
   const revisionId = dossier?.revision?.id
+  const [motif, setMotif] = useState('')
   const [state, setState] = useState(null)
   const [contenu, setContenu] = useState(null)
   const [extractionId, setExtractionId] = useState(null)
@@ -135,6 +137,12 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   }, [revisionId])
 
   useEffect(() => {
+    if (readOnly) {
+      setContenu(seed || null)
+      setState({ publie: true, produit_id: productId })
+      setBusy(false)
+      return undefined
+    }
     if (!revisionId) return undefined
     let cancelled = false
     setBusy(true)
@@ -151,7 +159,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       if (!cancelled) setBusy(false)
     })
     return () => { cancelled = true }
-  }, [revisionId, extractionId])
+  }, [revisionId, extractionId, readOnly, seed, productId])
 
   useEffect(() => {
     suggestionApplied.current = false
@@ -334,6 +342,43 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
     }
   }
 
+  async function publishCorrection() {
+    const reason = motif.trim()
+    if (!reason) {
+      setError('Le motif de correction est requis.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await ftpDocumentApi.saveVerification(revisionId, {
+        extraction_id: state.extraction.extraction_id,
+        contenu,
+      })
+      const published = await ftpDocumentApi.publishCorrection(productId, reason)
+      setMessage(`Correction publiée. Version interne ${String(published.numero).padStart(2, '0')}. Le document original et son numéro de FTP sont inchangés.`)
+      onPublished?.({ produitId: published.produit_id, attach: false, correction: true })
+    } catch (reasonError) {
+      setError(reasonError?.message || 'La correction n’a pas été publiée.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function abandonCorrection() {
+    setBusy(true)
+    setError('')
+    try {
+      await ftpDocumentApi.abandonCorrection(productId)
+      setMessage('Correction abandonnée. La version publiée est inchangée.')
+      onReturn?.()
+    } catch (reason) {
+      setError(reason?.message || 'La correction n’a pas été abandonnée.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function confirmSection(id) {
     patch((current) => ({
       ...current,
@@ -371,12 +416,21 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </div>
         ) : null}
         <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-[18px] border border-[#dbe1ea] bg-white/95 px-3 py-2 shadow-[0_6px_22px_rgba(0,49,112,0.06)]">
-          <Button size="sm" disabled={!access.canUpdate || busy} onClick={save}>Enregistrer le brouillon</Button>
-          <Button size="sm" disabled={busy} onClick={recalculate}>Recalculer les correspondances</Button>
-          <Button size="sm" onClick={() => setShowPending((value) => !value)}>
-            Problèmes documentaires ({pending.length})
-          </Button>
-          {publishedProduct ? (
+          {readOnly ? <p className="text-sm">Consultation. La fiche publiée est en lecture seule.</p> : null}
+          {mode === 'correction' ? <Input aria-label="Motif de correction" value={motif} onChange={(event) => setMotif(event.target.value)} placeholder="Motif de la correction documentaire" /> : null}
+          {readOnly ? null : <Button size="sm" disabled={!access.canUpdate || busy} onClick={save}>Enregistrer le brouillon</Button>}
+          {readOnly ? null : <Button size="sm" disabled={busy} onClick={recalculate}>Recalculer les correspondances</Button>}
+          {readOnly ? null : (
+            <Button size="sm" onClick={() => setShowPending((value) => !value)}>
+              Problèmes documentaires ({pending.length})
+            </Button>
+          )}
+          {readOnly ? null : mode === 'correction' ? (
+            <>
+              <Button size="sm" variant="primary" disabled={!access.canValidate || busy} onClick={publishCorrection}>Publier la correction</Button>
+              <Button size="sm" disabled={busy} onClick={abandonCorrection}>Abandonner la correction</Button>
+            </>
+          ) : publishedProduct ? (
             <>
               <Button size="sm" variant="primary" onClick={() => onOpenProduct?.(publishedProduct)}>Consulter la fiche publiée</Button>
               <Button size="sm" onClick={() => onReturn?.()}>Retour au référentiel</Button>
@@ -390,7 +444,9 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         </div>
         <div>
           <h2 className="text-base font-medium">{dossier?.revision?.nom_original}</h2>
-          <p className="text-xs text-text-muted">Révision {dossier?.revision?.numero} · extraction {state?.extraction?.statut}. La publication reste explicite.</p>
+          <p className="text-xs text-text-muted">
+            {mode === 'consultation' ? 'Consultation de la représentation publiée.' : mode === 'correction' ? 'Correction de la représentation numérique. Le document du producteur ne change pas.' : `Révision ${dossier?.revision?.numero} · extraction ${state?.extraction?.statut}. La publication reste explicite.`}
+          </p>
           {catalogueContext ? (
             <p className="text-xs text-text-muted">
               Contexte du catalogue, distinct du document
@@ -417,7 +473,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         ) : null}
 
         <SectionCard title="Identification documentaire">
-          <SectionEdit id="documentaire" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+          <SectionEdit hidden={readOnly} id="documentaire" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
           <ResultTable
             rows={sheet.documentary.filter((item) => visibleRow(item, showAbsent))}
             parameters={catalogue}
@@ -501,7 +557,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               )}
             </div>
           ) : null}
-          <div className="mt-2 flex justify-end"><Button size="sm" onClick={() => setEditing(editing === 'produit' ? '' : 'produit')}>{editing === 'produit' ? 'Terminer' : 'Corriger l’extraction'}</Button></div>
+          {readOnly ? null : <div className="mt-2 flex justify-end"><Button size="sm" onClick={() => setEditing(editing === 'produit' ? '' : 'produit')}>{editing === 'produit' ? 'Terminer' : 'Corriger l’extraction'}</Button></div>}
         </SectionCard>
 
         <SectionCard title="Classification">
@@ -540,7 +596,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         </div>
 
         <SectionCard title="Organisations et provenance">
-          <SectionEdit id="acteurs" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+          <SectionEdit hidden={readOnly} id="acteurs" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
           <table className="w-full table-fixed text-sm">
             <thead>
               <tr className="border-b border-border text-left text-xs text-text-muted">
@@ -588,7 +644,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {sheet.constituents.length || sheet.fractions?.length || editing === 'constituants' ? (
           <SectionCard title="Composition et constituants">
-            <SectionEdit id="constituants" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="constituants" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
             {sheet.constituents.map((series) => (
               <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'constituants'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author, x: fields.libelle }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
             ))}
@@ -605,13 +661,13 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             {(sheet.autres || []).map((series) => (
               <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'autres'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} />
             ))}
-            <SectionEdit id="autres" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="autres" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
           </SectionCard>
         ) : null}
 
         {sheet.composition.length || editing === 'granulometrie' ? (
           <SectionCard title="Granulométrie">
-            <SectionEdit id="granulometrie" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="granulometrie" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
             {sheet.composition.map((series) => (
               <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'granulometrie'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} granulometry onChange={updateCle} onValidate={validateKeys} onChoosePrincipal={(column) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? { ...item, courbe_principale: column } : item) }))} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
             ))}
@@ -620,7 +676,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {sheet.binder?.length || sheet.binderIdentity?.length || editing === 'liant' ? (
           <SectionCard title="Caractéristiques du liant">
-            <SectionEdit id="liant" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="liant" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
             {sheet.binderIdentity?.length ? <p className="mb-2 text-sm">Grade : {sheet.binderIdentity.map((item) => item.original?.libelle).join(' · ')}</p> : null}
             <ResultTable
               rows={sheet.binder.filter((item) => visibleRow(item, showAbsent))}
@@ -639,7 +695,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {sheet.mixture.length || editing === 'melange' ? (
           <SectionCard title={contenu.famille?.famille_code && contenu.famille.famille_code !== 'bitumineux' && !sheet.binder?.length ? 'Caractéristiques' : 'Caractéristiques du mélange'}>
-            <SectionEdit id="melange" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="melange" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
             <ResultTable
               rows={sheet.mixture.filter((item) => visibleRow(item, showAbsent))}
               parameters={catalogue}
@@ -652,15 +708,18 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               onValidate={(row) => validateKeys([row])}
               onValidateAll={() => validateKeys(sheet.mixture.filter((item) => visibleRow(item, showAbsent)))}
             />
-            {editing === 'melange' ? <QuickAdd title="Ajouter une caractéristique technique" onSubmit={(fields) => addResult({ ...fields, section: 'melange', nature: 'mesure' })} /> : null}
+            {editing === 'melange' ? <QuickAdd title="Reprendre une caractéristique présente dans le document" onSubmit={(fields) => addResult({ ...fields, section: 'melange', nature: 'mesure' })} /> : null}
           </SectionCard>
         ) : null}
 
         {sheet.performances.filter((group) => performanceHasResult(group, showAbsent)).map((group) => (
           <SectionCard key={group.id} title={group.label}>
-            <SectionEdit id={group.id} editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id={group.id} editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            {group.conditions?.length && performanceHasResult(group, showAbsent) ? (
+              <p className="mb-2 text-xs text-text-muted">Condition d’essai : {group.conditions.map((item) => item.original?.libelle).filter(Boolean).join(', ')}</p>
+            ) : null}
             <ResultTable
-              rows={[...(group.applicability || []), ...group.conditions, ...group.rows].filter((item) => visibleRow(item, showAbsent))}
+              rows={group.rows.filter((item) => visibleRow(item, showAbsent))}
               parameters={catalogue}
               rowAction={rowAction}
               editing={editing === group.id}
@@ -671,7 +730,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               onValidate={(row) => validateKeys([row])}
               onValidateAll={() => validateKeys([...(group.applicability || []), ...group.conditions, ...group.rows].filter((item) => visibleRow(item, showAbsent)))}
             />
-            {group.series.filter((series) => (series.points || []).some((point) => visibleRow(point, showAbsent)) || editing === group.id).map((series) => (
+            {group.series.filter((series) => seriesHasMeasure(series) || editing === group.id).map((series) => (
               <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === group.id} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
             ))}
           </SectionCard>
@@ -681,11 +740,11 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <summary className="cursor-pointer text-sm">Essais cités sans valeur dans le document ({mentionedGroups(sheet).length})</summary>
             {mentionedGroups(sheet).map((group) => {
               const conditions = (group.conditions || []).map((item) => item.original?.libelle).filter(Boolean)
-              return <p key={group.id} className="mt-1 text-sm text-text-muted">{group.label}{conditions.length ? ` — ${conditions.join(', ')}` : ''}</p>
+              return <p key={group.id} className="mt-1 text-sm text-text-muted">Essai cité sans résultat · {group.label}{conditions.length ? ` · condition : ${conditions.join(', ')}` : ''}</p>
             })}
           </details>
         ) : null}
-        {editing === 'reprise' ? (
+        {readOnly ? null : editing === 'reprise' ? (
           <SectionCard title="Reprendre une information présente dans le document">
             <QuickAdd title="Information omise par l’extraction" onSubmit={(fields) => addResult({ ...fields, section: 'melange', nature: 'information' })} />
           </SectionCard>
@@ -729,7 +788,8 @@ function originLabel(produit) {
   return 'Non indiquée'
 }
 
-function SectionEdit({ id, editing, setEditing, confirmations, onConfirm }) {
+function SectionEdit({ id, editing, setEditing, confirmations, onConfirm, hidden = false }) {
+  if (hidden) return null
   const open = editing === id
   const confirmed = Boolean(confirmations?.[id])
   return (
@@ -738,6 +798,13 @@ function SectionEdit({ id, editing, setEditing, confirmations, onConfirm }) {
       <Button size="sm" onClick={() => setEditing(open ? '' : id)}>{open ? 'Terminer' : 'Corriger l’extraction'}</Button>
     </div>
   )
+}
+
+function seriesHasMeasure(series) {
+  return (series?.points || []).some((point) => {
+    const value = point?.corrige?.valeur ?? point?.original?.valeur ?? point?.valeur
+    return value !== null && value !== undefined && value !== ''
+  })
 }
 
 function mentionedGroups(sheet) {

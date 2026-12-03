@@ -51,6 +51,7 @@ export const STATUSES = {
   pending: { label: 'En vérification', icon: 'clock', className: 'pending' },
   catalogue: { label: 'FTP à déposer', icon: 'plus', className: 'catalogue' },
   archived: { label: 'Retirée', icon: 'file', className: 'catalogue' },
+  suspended: { label: 'FTP suspendue', icon: 'clock', className: 'pending' },
 }
 
 const STORAGE = 'ralab5.ftp.bibliotheque'

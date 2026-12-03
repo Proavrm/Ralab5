@@ -348,3 +348,113 @@ def test_les_conditions_et_les_coordonnees_suivent_la_contrainte_postgres(databa
     assert measures[0][1] != measures[1][1]
     assert len(points) == 5
     assert len({row[1] for row in points}) == 5
+
+
+def test_une_condition_n_est_pas_reprise_comme_resultat():
+    from app.services.ftp_verification import _measured_series, documentary_results
+
+    found = documentary_results({
+        "resultats": [
+            {
+                "section": "condition",
+                "resolution": "documentaire",
+                "original": {"libelle": "7,5 % VIDES", "valeur": 7.5, "presence": "connue", "nature": "information"},
+            },
+            {
+                "section": "melange",
+                "resolution": "documentaire",
+                "original": {"libelle": "Teneur en liant", "valeur": 5.8, "presence": "connue", "nature": "mesure"},
+            },
+        ],
+    })
+    assert [item["libelle"] for item in found] == ["Teneur en liant"]
+    visible = _measured_series([
+        {"famille_serie": "pcg", "points": [{"valeur": None}]},
+        {"famille_serie": "granulometrie", "points": [{"valeur": 100}]},
+    ])
+    assert [item["famille_serie"] for item in visible] == ["granulometrie"]
+
+
+def test_la_correction_publiee_conserve_le_document_et_une_seule_fiche(database_url, root):
+    from app.services.ftp_verification import abandon_correction, begin_correction, open_verification, publish_correction, save_draft
+
+    revision = _deposit(database_url, root)
+    revision_id = revision["revision"]["id"]
+    with psycopg.connect(_native(database_url)) as connection:
+        saved = store(connection, revision_id, _minimal(revision), "marco@nge.fr")
+        connection.commit()
+        opened = open_verification(connection, revision_id, saved["extraction_id"])
+        contenu = opened["contenu"]
+        contenu["famille"] = {
+            "extrait": "enrobes",
+            "famille_code": "bitumineux",
+            "categorie_code": "enrobes",
+            "statut": "valide",
+            "propositions": contenu["famille"]["propositions"],
+        }
+        contenu["produit"] = {"action": "creer", "produit_id": None, "nom": "BB correction isolée", "origine_recyclee": False}
+        contenu["resultats"][0]["resolution"] = "associe"
+        contenu["resultats"][0]["parametre_code"] = "penetrabilite"
+        contenu["series"] = [{
+            "cle": "pcg-vide",
+            "original": {"famille_serie": "pcg", "libelle": "PCG", "axes": []},
+            "points": [{"cle": "vide", "resolution": "documentaire", "section": "condition", "original": {"libelle": "PCG", "presence": "connue", "valeur": None}}],
+        }]
+        save_draft(connection, revision_id, saved["extraction_id"], "marco@nge.fr", contenu)
+        published = publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+        product_id = published["produit_id"]
+        extractions = connection.execute(
+            "SELECT count(*) FROM referentiel.extraction WHERE revision_id = %s",
+            (revision_id,),
+        ).fetchone()[0]
+        documents = connection.execute("SELECT count(*) FROM referentiel.document").fetchone()[0]
+        started = begin_correction(connection, product_id, "marco@nge.fr")
+        assert started["revision_id"] == revision_id
+        assert connection.execute(
+            "SELECT count(*) FROM referentiel.version_technique WHERE produit_id = %s",
+            (product_id,),
+        ).fetchone()[0] == 1
+        current = open_verification(connection, revision_id, saved["extraction_id"])["contenu"]
+        current["resultats"][0]["corrige"] = {"valeur": 99}
+        save_draft(connection, revision_id, saved["extraction_id"], "marco@nge.fr", current)
+        abandon_correction(connection, product_id, "marco@nge.fr")
+        restored = open_verification(connection, revision_id, saved["extraction_id"])["contenu"]
+        assert restored["resultats"][0].get("corrige", {}).get("valeur") != 99
+        assert connection.execute(
+            "SELECT statut FROM referentiel.version_technique WHERE id = %s",
+            (published["version_id"],),
+        ).fetchone()[0] == "publiee"
+        begin_correction(connection, product_id, "marco@nge.fr")
+        edited = open_verification(connection, revision_id, saved["extraction_id"])["contenu"]
+        edited["resultats"][0]["corrige"] = {"valeur": 40}
+        save_draft(connection, revision_id, saved["extraction_id"], "marco@nge.fr", edited)
+        corrected = publish_correction(connection, product_id, "marco@nge.fr", "Valeur de pénétrabilité mal transcrite")
+        assert corrected["revision_id"] == revision_id
+        assert corrected["precedente_id"] == published["version_id"]
+        assert connection.execute(
+            "SELECT statut FROM referentiel.version_technique WHERE id = %s",
+            (published["version_id"],),
+        ).fetchone()[0] == "archivee"
+        assert connection.execute(
+            "SELECT statut, motif_revision FROM referentiel.version_technique WHERE id = %s",
+            (corrected["version_id"],),
+        ).fetchone() == ("publiee", "Valeur de pénétrabilité mal transcrite")
+        assert connection.execute(
+            "SELECT count(*) FROM referentiel.version_technique WHERE produit_id = %s AND statut = 'publiee'",
+            (product_id,),
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT count(*) FROM referentiel.extraction WHERE revision_id = %s",
+            (revision_id,),
+        ).fetchone()[0] == extractions
+        assert connection.execute("SELECT count(*) FROM referentiel.document").fetchone()[0] == documents
+        assert connection.execute(
+            "SELECT count(*) FROM referentiel.serie WHERE famille_serie = 'pcg' AND version_id = %s",
+            (corrected["version_id"],),
+        ).fetchone()[0] == 0
+        sheet = __import__("app.services.ftp_verification", fromlist=["product_sheet"]).product_sheet(connection, product_id)
+        assert sheet["revision_id"] == revision_id
+        assert sheet["correction_en_cours"] is False
+        labels = [item["libelle"] for item in sheet["resultats"]]
+        assert "7,5 % VIDES" not in labels
+        assert all(item.get("famille_serie") != "pcg" for item in sheet["series"])

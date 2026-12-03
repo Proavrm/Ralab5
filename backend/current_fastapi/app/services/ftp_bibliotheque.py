@@ -105,7 +105,7 @@ def _where(filters: dict, alias: str = "") -> tuple[str, list]:
         params.append(f"%{filters['q']}%")
     statut = filters["statut"]
     if statut == "published":
-        clauses.append(f"{column('statut')} IN ('published', 'revision')")
+        clauses.append(f"{column('statut')} IN ('published', 'revision', 'suspended')")
     elif statut == "all":
         clauses.append(f"{column('statut')} <> 'archived'")
     else:
@@ -114,19 +114,34 @@ def _where(filters: dict, alias: str = "") -> tuple[str, list]:
     return " AND ".join(clauses), params
 
 
-def _entries_sql() -> str:
+def _availability_ready(connection) -> bool:
+    row = connection.execute(
+        """
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'referentiel'
+          AND table_name = 'version_technique'
+          AND column_name = 'disponibilite'
+        """
+    ).fetchone()
+    return row is not None
+
+
+def _entries_sql(availability: bool = False) -> str:
     fold = _fold_sql
     return f"""
     WITH current_version AS (
         SELECT DISTINCT ON (produit_id)
-            produit_id, id AS version_id, formulation_id, date_technique, date_publication
+            produit_id, id AS version_id, formulation_id, date_technique, date_publication,
+            {"COALESCE(disponibilite, 'disponible')" if availability else "'disponible'"} AS disponibilite
         FROM referentiel.version_technique
         WHERE statut = 'publiee'
         ORDER BY produit_id, numero DESC
     ),
     archived_version AS (
         SELECT DISTINCT ON (v.produit_id)
-            v.produit_id, v.id AS version_id, v.formulation_id, v.date_technique, v.date_publication
+            v.produit_id, v.id AS version_id, v.formulation_id, v.date_technique, v.date_publication,
+            {"COALESCE(v.disponibilite, 'disponible')" if availability else "'disponible'"} AS disponibilite
         FROM referentiel.version_technique v
         WHERE v.statut = 'archivee'
           AND NOT EXISTS (
@@ -151,7 +166,7 @@ def _entries_sql() -> str:
 
 def _product_select(fold, kind: str) -> str:
     version = "current_version" if kind == "current" else "archived_version"
-    statut = """
+    base_statut = """
         CASE
             WHEN pending.revision_id IS NOT NULL OR EXISTS (
                 SELECT 1 FROM referentiel.version_technique ouvert
@@ -160,9 +175,17 @@ def _product_select(fold, kind: str) -> str:
             ELSE 'published'
         END
     """ if kind == "current" else "'archived'"
-    selectable = "TRUE" if kind == "current" else "FALSE"
+    statut = f"""
+        CASE
+            WHEN COALESCE(v.disponibilite, 'disponible') = 'suspendue' THEN 'suspended'
+            ELSE {base_statut}
+        END
+    """
+    selectable = "COALESCE(v.disponibilite, 'disponible') = 'disponible'" if kind == "current" else "FALSE"
     note = """
         CASE
+            WHEN COALESCE(v.disponibilite, 'disponible') = 'suspendue'
+                THEN 'FTP suspendue. Elle reste consultable et n''est pas proposée aux modules consommateurs.'
             WHEN pending.revision_id IS NOT NULL OR EXISTS (
                 SELECT 1 FROM referentiel.version_technique ouvert
                 WHERE ouvert.produit_id = p.id AND ouvert.statut IN ('brouillon', 'a_verifier')
@@ -607,7 +630,7 @@ def library_entries(connection, raw: dict | None = None) -> dict:
     offset = max(0, _int((raw or {}).get("offset"), 0))
     where, params = _where(filters)
     rows = connection.execute(
-        _entries_sql()
+        _entries_sql(_availability_ready(connection))
         + f"""
         SELECT id, kind, statut, selectable, code, nom, designation_documentaire, categorie, categorie_code,
                type_libelle, type_code, libelle_source,
@@ -626,7 +649,7 @@ def library_entries(connection, raw: dict | None = None) -> dict:
     total = int(rows[0][-1]) if rows else 0
     if not rows and offset:
         counted = connection.execute(
-            _entries_sql() + f"SELECT count(*) FROM entries WHERE {where}",
+            _entries_sql(_availability_ready(connection)) + f"SELECT count(*) FROM entries WHERE {where}",
             params,
         ).fetchone()
         total = int(counted[0] if counted else 0)
@@ -646,7 +669,7 @@ def library_facets(connection, dimension: str, raw: dict | None = None) -> dict:
     include_empty = str((raw or {}).get("avec_vides") or "") in {"1", "true", "oui"}
     if dimension == "family":
         rows = connection.execute(
-            _entries_sql()
+            _entries_sql(_availability_ready(connection))
             + f"""
             SELECT e.famille_code, max(e.famille), count(*)
             FROM entries e
@@ -662,7 +685,7 @@ def library_facets(connection, dimension: str, raw: dict | None = None) -> dict:
         ]
     elif dimension == "category":
         rows = connection.execute(
-            _entries_sql()
+            _entries_sql(_availability_ready(connection))
             + f"""
             SELECT (array_agg(e.categorie_code ORDER BY e.categorie_code))[1],
                    (array_agg(e.categorie ORDER BY e.categorie))[1],
@@ -680,7 +703,7 @@ def library_facets(connection, dimension: str, raw: dict | None = None) -> dict:
         ]
     elif dimension == "type":
         rows = connection.execute(
-            _entries_sql()
+            _entries_sql(_availability_ready(connection))
             + f"""
             SELECT (array_agg(e.type_code ORDER BY e.type_code))[1],
                    (array_agg(e.type_libelle ORDER BY e.type_libelle))[1],
@@ -698,7 +721,7 @@ def library_facets(connection, dimension: str, raw: dict | None = None) -> dict:
         ]
     elif dimension == "site":
         rows = connection.execute(
-            _entries_sql()
+            _entries_sql(_availability_ready(connection))
             + f"""
             SELECT s.id, s.nom, count(e.id)
             FROM referentiel.site s
@@ -716,7 +739,7 @@ def library_facets(connection, dimension: str, raw: dict | None = None) -> dict:
         ]
     elif dimension == "organisation":
         rows = connection.execute(
-            _entries_sql()
+            _entries_sql(_availability_ready(connection))
             + f"""
             SELECT o.id,
                    CASE WHEN btrim(o.sigle) <> '' THEN o.sigle ELSE o.nom END,
@@ -744,7 +767,7 @@ def library_facets(connection, dimension: str, raw: dict | None = None) -> dict:
         ]
     else:
         rows = connection.execute(
-            _entries_sql()
+            _entries_sql(_availability_ready(connection))
             + f"""
             SELECT c.id, c.titre, count(e.id)
             FROM referentiel.catalogue_production c
