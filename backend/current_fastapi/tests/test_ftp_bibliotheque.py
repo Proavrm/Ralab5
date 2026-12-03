@@ -11,7 +11,13 @@ DATABASE = "ralab5_beta_tmp_ftp_bibliotheque"
 
 
 def _upgrade(url: str) -> None:
-    for revision in ("0022_ftp_organisations_sites", "0025_ftp_catalogue_import", "0027_ftp_numero", "0030_ftp_classification"):
+    for revision in (
+        "0022_ftp_organisations_sites",
+        "0025_ftp_catalogue_import",
+        "0027_ftp_numero",
+        "0030_ftp_classification",
+        "0031_ftp_rattachement",
+    ):
         completed = _alembic(url, "upgrade", revision)
         if completed.returncode != 0:
             raise AssertionError((completed.stderr or "") + (completed.stdout or ""))
@@ -303,3 +309,279 @@ def test_un_brouillon_sans_original_se_retire_et_un_pdf_reste(database_url):
             (kept_id,),
         ).fetchone() is not None
         connection.rollback()
+
+
+def test_le_depot_contextualise_publie_une_seule_ligne(database_url):
+    from app.services.ftp_document_depot import FtpDocumentError, list_documents
+    from app.services.ftp_extraction import store
+    from app.services.ftp_verification import (
+        bind_document_reference,
+        open_verification,
+        publish,
+        repair_established_associations,
+        save_draft,
+    )
+    from tests.test_ftp_extraction import _payload, _value
+
+    with psycopg.connect(_native(database_url)) as connection:
+        site_id = connection.execute("SELECT id FROM referentiel.site WHERE nom = 'Chêne-en-Semine'").fetchone()[0]
+        organisation = connection.execute(
+            """
+            SELECT CASE WHEN btrim(o.sigle) <> '' THEN o.sigle ELSE o.nom END
+            FROM referentiel.site_organisation so
+            JOIN referentiel.organisation o ON o.id = so.organisation_id
+            WHERE so.site_id = %s
+            ORDER BY CASE so.role WHEN 'exploitant' THEN 0 ELSE 1 END, so.organisation_id
+            LIMIT 1
+            """,
+            (site_id,),
+        ).fetchone()[0]
+        catalogue_id = connection.execute(
+            """
+            INSERT INTO referentiel.catalogue_production (titre, organisation_id, disponible)
+            VALUES ('Catalogue dépôt contextualisé', NULL, true)
+            RETURNING id
+            """
+        ).fetchone()[0]
+        reference_id = connection.execute(
+            """
+            INSERT INTO referentiel.reference_production (
+                catalogue_id, site_id, code, appellation_francaise, famille, categorie
+            ) VALUES (%s, %s, 'CTX-060', 'BB 0/6 Perrin 50/70', 'enrobés', 'BB')
+            RETURNING id
+            """,
+            (catalogue_id, site_id),
+        ).fetchone()[0]
+        other_id = connection.execute(
+            """
+            INSERT INTO referentiel.reference_production (
+                catalogue_id, site_id, code, appellation_francaise, famille, categorie
+            ) VALUES (%s, %s, 'CTX-SEUL', 'Formule sans document', 'enrobés', 'BB')
+            RETURNING id
+            """,
+            (catalogue_id, site_id),
+        ).fetchone()[0]
+        document_id = connection.execute(
+            """
+            INSERT INTO referentiel.document (titre, origine, usage)
+            VALUES ('060P BB 0-6 PERRIN 50-70.pdf', 'externe', 'ftp')
+            RETURNING id
+            """
+        ).fetchone()[0]
+        fingerprint = "f" * 64
+        revision_id = connection.execute(
+            """
+            INSERT INTO referentiel.revision_documentaire (
+                document_id, numero, empreinte_sha256, stockage_chemin, nom_original, taille_octets
+            ) VALUES (%s, 1, %s, 'originaux/ctx-060.pdf', '060P BB 0-6 PERRIN 50-70.pdf', 128)
+            RETURNING id
+            """,
+            (document_id, fingerprint),
+        ).fetchone()[0]
+        wrapped = {
+            "revision": {
+                "id": revision_id,
+                "nom_original": "060P BB 0-6 PERRIN 50-70.pdf",
+                "empreinte_sha256": fingerprint,
+            }
+        }
+        saved = store(connection, revision_id, _payload(
+            wrapped,
+            produits=[{
+                "temp_id": "P1",
+                "designation": "BB 6 Perrin 50/70 Roulement",
+                "reference": "CTX-060",
+                "famille_code": "bitumineux",
+                "categorie": None,
+                "fabricant": None,
+                "fournisseur": None,
+                "sites": [],
+                "domaines_emploi": ["couche de roulement"],
+                "formulations": [],
+            }],
+            resultats=[_value(
+                parametre_code="penetrabilite",
+                libelle="Pénétrabilité",
+                formulation_temp_id=None,
+                valeur=42,
+                unite_originale="1/10 mm",
+                conditions=[],
+            )],
+            series=[],
+            laboratoires_essais=[],
+            auteurs=[],
+            organisations_emettrices=[],
+            contradictions=[],
+            avertissements=[],
+        ), "marco@nge.fr")
+        connection.commit()
+        opened = open_verification(connection, revision_id, saved["extraction_id"])
+        contenu = opened["contenu"]
+        contenu["famille"] = {
+            "extrait": "enrobes",
+            "famille_code": "bitumineux",
+            "categorie_code": "enrobes",
+            "statut": "valide",
+            "propositions": contenu["famille"]["propositions"],
+        }
+        contenu["produit"] = {
+            "action": "creer",
+            "produit_id": None,
+            "nom": "BB 6 Perrin 50/70 Roulement",
+            "origine_recyclee": False,
+        }
+        contenu["resultats"][0]["resolution"] = "associe"
+        contenu["resultats"][0]["parametre_code"] = "penetrabilite"
+        save_draft(connection, revision_id, saved["extraction_id"], "marco@nge.fr", contenu)
+        connection.execute(
+            """
+            INSERT INTO referentiel.document_lien (revision_id, site_id, catalogue_id, reference_id, nature)
+            VALUES (%s, %s, %s, %s, 'technique')
+            """,
+            (revision_id, site_id, catalogue_id, reference_id),
+        )
+        connection.commit()
+        extractions_before = connection.execute(
+            "SELECT id, statut FROM referentiel.extraction WHERE revision_id = %s ORDER BY id",
+            (revision_id,),
+        ).fetchall()
+        original = connection.execute(
+            "SELECT stockage_chemin, taille_octets, nom_original FROM referentiel.revision_documentaire WHERE id = %s",
+            (revision_id,),
+        ).fetchone()
+        versions_before = connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0]
+        published = publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+        assert published["rattache"] is True
+        versions_after = connection.execute(
+            "SELECT count(*) FROM referentiel.version_technique WHERE produit_id = %s",
+            (published["produit_id"],),
+        ).fetchone()[0]
+        assert versions_after == 1
+        assert connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0] == versions_before + 1
+        linked = connection.execute(
+            "SELECT produit_id, version_id FROM referentiel.reference_production WHERE id = %s",
+            (reference_id,),
+        ).fetchone()
+        assert linked[0] == published["produit_id"]
+        assert linked[1] == published["version_id"]
+        assert connection.execute(
+            "SELECT produit_id FROM referentiel.reference_production WHERE id = %s",
+            (other_id,),
+        ).fetchone()[0] is None
+        stored_name = connection.execute(
+            "SELECT nom FROM referentiel.produit WHERE id = %s",
+            (published["produit_id"],),
+        ).fetchone()[0]
+        assert stored_name == "BB 6 Perrin 50/70 Roulement"
+        assert connection.execute(
+            "SELECT id, statut FROM referentiel.extraction WHERE revision_id = %s ORDER BY id",
+            (revision_id,),
+        ).fetchall() == extractions_before
+        assert connection.execute(
+            "SELECT stockage_chemin, taille_octets, nom_original FROM referentiel.revision_documentaire WHERE id = %s",
+            (revision_id,),
+        ).fetchone() == original
+        with pytest.raises(FtpDocumentError, match="déjà publiée"):
+            publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+        found = library_entries(connection, {"q": "CTX-060", "limit": 40})
+        assert len(found["entrees"]) == 1
+        row = found["entrees"][0]
+        assert row["kind"] == "produit"
+        assert row["code"] == "CTX-060"
+        assert row["nom"] == "BB 0/6 Perrin 50/70"
+        assert row["designation_documentaire"] == "BB 6 Perrin 50/70 Roulement"
+        assert row["organisation"] == organisation
+        assert row["site"] == "Chêne-en-Semine"
+        assert row["statut"] == "published"
+        assert row["note"] == "FTP en vigueur."
+        assert all(item["id"] != f"reference:{reference_id}" for item in found["entrees"])
+        alone = library_entries(connection, {"q": "CTX-SEUL", "limit": 40})
+        assert [item["id"] for item in alone["entrees"]] == [f"reference:{other_id}"]
+        resumed = next(item for item in list_documents(connection) if item["revision"]["id"] == revision_id)
+        assert resumed["statut"] == "traitee"
+        assert resumed["statut_extraction"] == "interpretee"
+        assert resumed["liens"][0]["reference_code"] == "CTX-060"
+        assert resumed["liens"][0]["site_nom"] == "Chêne-en-Semine"
+        assert resumed["liens"][0]["organisation_nom"] == organisation
+        connection.execute(
+            "UPDATE referentiel.reference_production SET produit_id = NULL, version_id = NULL WHERE id = %s",
+            (reference_id,),
+        )
+        assert repair_established_associations(connection) == 1
+        restored = connection.execute(
+            "SELECT produit_id, version_id FROM referentiel.reference_production WHERE id = %s",
+            (reference_id,),
+        ).fetchone()
+        assert restored[0] == published["produit_id"]
+        assert restored[1] == published["version_id"]
+        assert connection.execute(
+            "SELECT count(*) FROM referentiel.version_technique WHERE produit_id = %s",
+            (published["produit_id"],),
+        ).fetchone()[0] == 1
+        assert repair_established_associations(connection) == 0
+        foreign_product = connection.execute(
+            """
+            INSERT INTO referentiel.produit (categorie_id, nom)
+            SELECT id, 'Produit déjà lié' FROM referentiel.categorie WHERE code = 'enrobes'
+            RETURNING id
+            """
+        ).fetchone()[0]
+        foreign_reference = connection.execute(
+            """
+            INSERT INTO referentiel.reference_production (
+                catalogue_id, site_id, code, appellation_francaise, produit_id
+            ) VALUES (%s, %s, 'CTX-AUTRE', 'Autre produit', %s)
+            RETURNING id
+            """,
+            (catalogue_id, site_id, foreign_product),
+        ).fetchone()[0]
+        foreign_revision = connection.execute(
+            """
+            INSERT INTO referentiel.revision_documentaire (
+                document_id, numero, empreinte_sha256, nom_original
+            ) VALUES (%s, 2, %s, 'autre.pdf')
+            RETURNING id
+            """,
+            (document_id, "9" * 64),
+        ).fetchone()[0]
+        connection.execute(
+            """
+            INSERT INTO referentiel.document_lien (revision_id, catalogue_id, reference_id, nature)
+            VALUES (%s, %s, %s, 'technique')
+            """,
+            (foreign_revision, catalogue_id, foreign_reference),
+        )
+        assert bind_document_reference(
+            connection, foreign_revision, published["produit_id"], published["version_id"],
+        ) is False
+        assert connection.execute(
+            "SELECT produit_id FROM referentiel.reference_production WHERE id = %s",
+            (foreign_reference,),
+        ).fetchone()[0] == foreign_product
+        second = connection.execute(
+            """
+            INSERT INTO referentiel.reference_production (
+                catalogue_id, site_id, code, appellation_francaise
+            ) VALUES (%s, %s, 'CTX-DEUX', 'Seconde référence')
+            RETURNING id
+            """,
+            (catalogue_id, site_id),
+        ).fetchone()[0]
+        connection.execute(
+            """
+            INSERT INTO referentiel.document_lien (revision_id, catalogue_id, reference_id, nature)
+            VALUES (%s, %s, %s, 'technique')
+            """,
+            (revision_id, catalogue_id, second),
+        )
+        assert bind_document_reference(
+            connection, revision_id, published["produit_id"], published["version_id"],
+        ) is False
+        assert connection.execute(
+            "SELECT produit_id, version_id FROM referentiel.reference_production WHERE id = %s",
+            (reference_id,),
+        ).fetchone() == restored
+        assert connection.execute(
+            "SELECT produit_id FROM referentiel.reference_production WHERE id = %s",
+            (second,),
+        ).fetchone()[0] is None

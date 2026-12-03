@@ -60,6 +60,28 @@ export function readDepositContext(searchParams) {
   }
 }
 
+export function contextFromDocument(dossier) {
+  const lien = (dossier?.liens || []).find((link) => text(link.reference_id) && text(link.catalogue_id))
+  if (!lien) return null
+  const catalogueId = text(lien.catalogue_id)
+  const referenceId = text(lien.reference_id)
+  return {
+    catalogueId,
+    catalogueTitle: text(lien.catalogue_titre),
+    siteId: text(lien.site_id),
+    site: text(lien.site_nom),
+    organisationId: text(lien.organisation_id),
+    organisation: text(lien.organisation_nom),
+    referenceId,
+    code: text(lien.reference_code),
+    famille: text(lien.famille),
+    categorie: text(lien.categorie),
+    action: 'reprendre',
+    revisionId: text(dossier?.revision?.id),
+    retour: `/ftp/catalogues/${catalogueId}?reference=${referenceId}`,
+  }
+}
+
 export function pendingRevision(documents, referenceId) {
   const id = text(referenceId)
   if (!id) return null

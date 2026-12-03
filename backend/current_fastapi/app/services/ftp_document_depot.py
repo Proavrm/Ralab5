@@ -301,10 +301,32 @@ def _snapshot(connection, revision_id: int) -> dict:
         family_code, family_label = None, None
     link_rows = connection.execute(
         """
-        SELECT organisation_id, site_id, catalogue_id, reference_id, nature
-        FROM referentiel.document_lien
-        WHERE revision_id = %s
-        ORDER BY id
+        SELECT l.organisation_id, l.site_id, l.catalogue_id, l.reference_id, l.nature,
+               COALESCE(r.code, ''),
+               COALESCE(s.nom, ''),
+               COALESCE(c.titre, ''),
+               CASE
+                   WHEN o.id IS NULL THEN ''
+                   WHEN btrim(COALESCE(o.sigle, '')) <> '' THEN o.sigle
+                   ELSE o.nom
+               END,
+               COALESCE(r.famille, ''),
+               COALESCE(r.categorie, '')
+        FROM referentiel.document_lien l
+        LEFT JOIN referentiel.reference_production r ON r.id = l.reference_id
+        LEFT JOIN referentiel.site s ON s.id = COALESCE(l.site_id, r.site_id)
+        LEFT JOIN referentiel.catalogue_production c ON c.id = COALESCE(l.catalogue_id, r.catalogue_id)
+        LEFT JOIN LATERAL (
+            SELECT so.organisation_id
+            FROM referentiel.site_organisation so
+            WHERE so.site_id = COALESCE(l.site_id, r.site_id)
+            ORDER BY CASE so.role WHEN 'exploitant' THEN 0 ELSE 1 END, so.organisation_id
+            LIMIT 1
+        ) site_org ON true
+        LEFT JOIN referentiel.organisation o
+            ON o.id = COALESCE(l.organisation_id, c.organisation_id, site_org.organisation_id)
+        WHERE l.revision_id = %s
+        ORDER BY l.id
         """,
         (int(row[6]),),
     ).fetchall()
@@ -355,6 +377,12 @@ def _snapshot(connection, revision_id: int) -> dict:
                 "catalogue_id": None if item[2] is None else int(item[2]),
                 "reference_id": None if item[3] is None else int(item[3]),
                 "nature": item[4],
+                "reference_code": item[5] or "",
+                "site_nom": item[6] or "",
+                "catalogue_titre": item[7] or "",
+                "organisation_nom": item[8] or "",
+                "famille": item[9] or "",
+                "categorie": item[10] or "",
             }
             for item in link_rows
         ],

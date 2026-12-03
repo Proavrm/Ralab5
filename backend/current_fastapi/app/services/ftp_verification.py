@@ -776,6 +776,84 @@ def document_situation(connection, revision_id: int, contenu: dict) -> dict:
     return {"type": "nouvelle", "produit_id": None, "nom": name}
 
 
+def bind_document_reference(connection, revision_id: int, product_id: int, version_id: int) -> bool:
+    """Rattache la référence du dépôt à la fiche publiée.
+
+    Le lien documentaire est le contexte durable. Une seule référence, non
+    déjà liée à une autre fiche, est mise à jour. Aucune fiche ni version
+    n'est créée.
+    """
+    rows = _execute(
+        connection,
+        """
+        SELECT DISTINCT reference_id
+        FROM referentiel.document_lien
+        WHERE revision_id = %s AND reference_id IS NOT NULL
+        """,
+        (int(revision_id),),
+    ).fetchall()
+    if len(rows) != 1:
+        return False
+    reference_id = int(rows[0][0])
+    current = _execute(
+        connection,
+        """
+        SELECT produit_id, version_id
+        FROM referentiel.reference_production
+        WHERE id = %s
+        """,
+        (reference_id,),
+    ).fetchone()
+    if current is None:
+        return False
+    linked_product = None if current[0] is None else int(current[0])
+    linked_version = None if current[1] is None else int(current[1])
+    if linked_product not in (None, int(product_id)):
+        return False
+    if linked_version not in (None, int(version_id)):
+        return False
+    if linked_product == int(product_id) and linked_version == int(version_id):
+        return False
+    updated = _execute(
+        connection,
+        """
+        UPDATE referentiel.reference_production
+        SET produit_id = %s, version_id = %s
+        WHERE id = %s
+          AND (produit_id IS NULL OR produit_id = %s)
+          AND (version_id IS NULL OR version_id = %s)
+        """,
+        (int(product_id), int(version_id), reference_id, int(product_id), int(version_id)),
+    )
+    return bool(getattr(updated, "rowcount", 0))
+
+
+def repair_established_associations(connection) -> int:
+    """Répare les références dont le document publié identifie déjà la fiche."""
+    rows = _execute(
+        connection,
+        """
+        SELECT lien.revision_id, version.produit_id, version.id
+        FROM referentiel.document_lien lien
+        JOIN referentiel.revision_version lien_version ON lien_version.revision_id = lien.revision_id
+        JOIN referentiel.version_technique version ON version.id = lien_version.version_id
+        WHERE lien.reference_id IS NOT NULL
+          AND version.statut = 'publiee'
+        """,
+    ).fetchall()
+    grouped: dict[int, set[tuple[int, int]]] = {}
+    for revision_id, linked_product, linked_version in rows:
+        grouped.setdefault(int(revision_id), set()).add((int(linked_product), int(linked_version)))
+    repaired = 0
+    for revision_id, pairs in grouped.items():
+        if len(pairs) != 1:
+            continue
+        linked_product, linked_version = next(iter(pairs))
+        if bind_document_reference(connection, revision_id, linked_product, linked_version):
+            repaired += 1
+    return repaired
+
+
 def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> dict:
     author = str(auteur or "").strip()
     if not author:
@@ -819,7 +897,22 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
             """,
             (int(situation["produit_id"]),),
         )
-        return {"produit_id": int(situation["produit_id"]), "version_id": int(version_id), "publie": True, "identique": True}
+        product_id = int(situation["produit_id"])
+        rattache = False
+        if version_id is not None:
+            try:
+                rattache = bind_document_reference(connection, int(revision_id), product_id, int(version_id))
+                connection.commit()
+            except Exception:
+                _rollback(connection)
+                raise
+        return {
+            "produit_id": product_id,
+            "version_id": int(version_id),
+            "publie": True,
+            "identique": True,
+            "rattache": rattache,
+        }
     if situation.get("type") == "revision" and confirmation == "revision":
         product_choice["action"] = "rattacher"
         product_choice["produit_id"] = situation["produit_id"]
@@ -1048,11 +1141,12 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
                 (version_id, mapped, actor.get("_interne"), actor.get("_externe")),
             )
         apply_complement(connection, product_id, version_id, int(revision_id), formulation_id, contenu, author)
+        rattache = bind_document_reference(connection, int(revision_id), product_id, version_id)
         connection.commit()
     except Exception:
         _rollback(connection)
         raise
-    return {"produit_id": product_id, "version_id": version_id, "publie": True}
+    return {"produit_id": product_id, "version_id": version_id, "publie": True, "rattache": rattache}
 
 
 def _published_product(connection, revision_id: int) -> int | None:

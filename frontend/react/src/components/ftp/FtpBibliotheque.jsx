@@ -80,7 +80,7 @@ function EntryRow({ entry, selected, onClick }) {
       <span>
         <b>{entry.nom}</b>
         <small>
-          {[entry.categorie, entry.libelle_source || entry.type_libelle].filter(Boolean).join(' · ') || entry.famille || 'Référence'}
+          {[entry.designation_documentaire, entry.categorie, entry.libelle_source || entry.type_libelle].filter(Boolean).join(' · ') || entry.famille || 'Référence'}
           {entry.statut === 'revision' ? ' · Nouvelle révision en cours' : ''}
         </small>
       </span>

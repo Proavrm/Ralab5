@@ -318,12 +318,12 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       if (catalogueContext) {
         const issues = catalogueContradictions(saved.contenu || contenu, catalogueContext, families)
         if (issues.length) {
-          setAttachPrompt({ issues, produitId: published.produit_id })
+          setAttachPrompt({ issues, produitId: published.produit_id, rattache: Boolean(published.rattache) })
           setMessage('La fiche a été publiée. Une divergence réelle doit être confirmée avant le rattachement.')
           return
         }
         setMessage('La fiche a été publiée. Rattachement à la référence du catalogue.')
-        await onPublished?.({ produitId: published.produit_id, attach: true })
+        await onPublished?.({ produitId: published.produit_id, attach: true, rattache: Boolean(published.rattache) })
         return
       }
       setMessage('La fiche a été publiée.')
@@ -354,7 +354,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
     setMessage(attach
       ? 'La fiche a été publiée. Rattachement à la référence du catalogue.'
       : 'La fiche a été publiée. Elle n’est pas rattachée à la référence du catalogue.')
-    await onPublished?.({ produitId, attach })
+    await onPublished?.({ produitId, attach, rattache: Boolean(attachPrompt?.rattache) })
   }
 
   return (

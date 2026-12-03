@@ -8,6 +8,7 @@ import {
   documentaryAction,
   documentaryState,
   familyMatch,
+  contextFromDocument,
   pendingRevision,
   readDepositContext,
 } from './catalogueDeposit.js'
@@ -29,6 +30,31 @@ const context = {
   categorie: 'Béton bitumineux',
   retour: '/ftp/catalogues/4?reference=15',
 }
+
+test('la reprise depuis Documents retrouve la référence du dépôt', () => {
+  const restored = contextFromDocument({
+    revision: { id: 3 },
+    liens: [{
+      catalogue_id: 2,
+      reference_id: 1,
+      site_id: 18,
+      organisation_id: null,
+      reference_code: '060 P',
+      site_nom: 'Chêne-en-Semine',
+      organisation_nom: 'SEG',
+      catalogue_titre: 'Catalogue SEG',
+      famille: 'enrobés',
+      categorie: 'BB',
+    }],
+  })
+  assert.equal(restored.code, '060 P')
+  assert.equal(restored.site, 'Chêne-en-Semine')
+  assert.equal(restored.organisation, 'SEG')
+  assert.equal(restored.catalogueId, '2')
+  assert.equal(restored.referenceId, '1')
+  assert.equal(restored.retour, '/ftp/catalogues/2?reference=1')
+  assert.equal(contextFromDocument({ liens: [{ nature: 'catalogue_production' }] }), null)
+})
 
 test('le parcours reprend un document en attente lié à la référence', () => {
   const pending = { statut: 'recue', liens: [{ reference_id: 15 }] }

@@ -177,7 +177,13 @@ def _product_select(fold, kind: str) -> str:
             {statut} AS statut,
             {selectable} AS selectable,
             COALESCE(ref.code, '') AS code,
-            p.nom AS nom,
+            COALESCE(NULLIF(btrim(ref.appellation_francaise), ''), p.nom) AS nom,
+            CASE
+                WHEN NULLIF(btrim(ref.appellation_francaise), '') IS NOT NULL
+                 AND btrim(ref.appellation_francaise) <> btrim(p.nom)
+                THEN p.nom
+                ELSE ''
+            END AS designation_documentaire,
             c.libelle AS categorie,
             c.code AS categorie_code,
             COALESCE(tp.libelle, '') AS type_libelle,
@@ -212,7 +218,7 @@ def _product_select(fold, kind: str) -> str:
         JOIN referentiel.categorie c ON c.id = p.categorie_id
         JOIN referentiel.famille f ON f.id = c.famille_id
         LEFT JOIN LATERAL (
-            SELECT r.id, r.code, r.categorie, r.type_produit_id, r.site_id, r.catalogue_id
+            SELECT r.id, r.code, r.categorie, r.type_produit_id, r.site_id, r.catalogue_id, r.appellation_francaise
             FROM referentiel.reference_production r
             WHERE r.produit_id = p.id
             ORDER BY r.code, r.id
@@ -358,6 +364,7 @@ def _reference_select(fold) -> str:
                 NULLIF(btrim(ref.appellation_europeenne), ''),
                 ref.code
             ),
+            '',
             COALESCE(classe.libelle, ''),
             COALESCE(classe.code, ''),
             COALESCE(tp.libelle, ''),
@@ -490,6 +497,7 @@ def _orphan_select(fold) -> str:
             '',
             '',
             '',
+            '',
             COALESCE(fam.libelle, ''),
             COALESCE(fam.code, ''),
             COALESCE(org.libelle, ''),
@@ -558,7 +566,8 @@ def _orphan_select(fold) -> str:
 
 
 _COLUMNS = (
-    "id", "kind", "statut", "selectable", "code", "nom", "categorie", "categorie_code",
+    "id", "kind", "statut", "selectable", "code", "nom", "designation_documentaire",
+    "categorie", "categorie_code",
     "type_libelle", "type_code", "libelle_source",
     "famille", "famille_code", "organisation", "organisation_id", "site", "site_id",
     "catalogue", "catalogue_id", "reference_id", "produit_id", "version_id",
@@ -600,7 +609,7 @@ def library_entries(connection, raw: dict | None = None) -> dict:
     rows = connection.execute(
         _entries_sql()
         + f"""
-        SELECT id, kind, statut, selectable, code, nom, categorie, categorie_code,
+        SELECT id, kind, statut, selectable, code, nom, designation_documentaire, categorie, categorie_code,
                type_libelle, type_code, libelle_source,
                famille, famille_code, organisation_nom, organisation_id, site_nom, site_id,
                catalogue_nom, catalogue_id, reference_id, produit_id, version_id,

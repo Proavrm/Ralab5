@@ -10,7 +10,7 @@ import FtpDepotPanel from '@/components/ftp/FtpDepotPanel'
 import CatalogueImportPanel from '@/components/ftp/CatalogueImportPanel'
 import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
 import { useFtpAccess } from '@/lib/ftp/access'
-import { depositPath, readDepositContext } from '@/lib/ftp/catalogueDeposit'
+import { contextFromDocument, depositPath, readDepositContext } from '@/lib/ftp/catalogueDeposit'
 import FtpBibliotheque from '@/components/ftp/FtpBibliotheque'
 import { matchesOrganisation, organisationLabel } from '@/lib/ftp/organisationLabel'
 import { ftpDocumentApi } from '@/services/api'
@@ -109,6 +109,8 @@ export default function FtpReferentielPage() {
   const [newParameter, setNewParameter] = useState({ libelle: '', unite: '', famille: '' })
   const [documentsReady, setDocumentsReady] = useState(false)
   const depositContext = useMemo(() => readDepositContext(searchParams), [searchParams])
+  const storedContext = useMemo(() => contextFromDocument(dossier), [dossier])
+  const catalogueContext = depositContext || storedContext
   const resumeStarted = useRef(false)
   const documentsLoaded = useRef(false)
 
@@ -282,13 +284,24 @@ export default function FtpReferentielPage() {
     }
   }
 
-  async function finishCatalogue({ produitId, attach }) {
-    if (!depositContext) return
-    if (!attach) return
+  async function finishCatalogue({ produitId, attach, rattache }) {
+    if (!catalogueContext) return
+    if (!attach) {
+      if (!rattache) return
+      try {
+        await ftpDocumentApi.detachReferenceFtp(
+          Number(catalogueContext.catalogueId),
+          Number(catalogueContext.referenceId),
+        )
+      } catch (reason) {
+        setLoadError(reason?.message || 'La fiche est publiée, mais le retrait du rattachement a été refusé.')
+      }
+      return
+    }
     try {
       await ftpDocumentApi.attachReferenceFtp(
-        Number(depositContext.catalogueId),
-        Number(depositContext.referenceId),
+        Number(catalogueContext.catalogueId),
+        Number(catalogueContext.referenceId),
         produitId,
       )
     } catch (reason) {
@@ -298,7 +311,7 @@ export default function FtpReferentielPage() {
         return
       }
     }
-    navigate(depositContext.retour)
+    navigate(catalogueContext.retour)
   }
 
   function openTreatment(item) {
@@ -429,7 +442,7 @@ export default function FtpReferentielPage() {
                 parameters={parameters}
                 organisations={organisations}
                 sites={sites}
-                catalogueContext={depositContext}
+                catalogueContext={catalogueContext}
                 onOpenProduct={(productId) => navigate(`/ftp/produits/${productId}`)}
                 onReturn={() => {
                   if (depositContext?.retour) navigate(depositContext.retour)
@@ -442,7 +455,7 @@ export default function FtpReferentielPage() {
               <FtpAnalysePanel
                 dossier={dossier}
                 families={families}
-                catalogueContext={depositContext}
+                catalogueContext={catalogueContext}
                 onExtracted={(saved) => {
                   if (saved?.statut === 'interpretee') {
                     setDossier((current) => (current ? { ...current, statut: 'interpretee', statut_extraction: 'interpretee' } : current))
