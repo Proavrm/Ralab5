@@ -109,11 +109,13 @@ export default function FtpReferentielPage() {
   const [documentsReady, setDocumentsReady] = useState(false)
   const depositContext = useMemo(() => readDepositContext(searchParams), [searchParams])
   const resumeStarted = useRef(false)
+  const documentsLoaded = useRef(false)
 
   const heavy = view !== 'bibliotheque' || Boolean(dossier) || Boolean(depositContext)
 
   useEffect(() => {
     let cancelled = false
+    if (heavy) documentsLoaded.current = false
     const done = (familyList, organisationList, directoryList, listed, historic, parameterList, productList) => {
       if (cancelled) return
       setFamilies(familyList.familles || parameterList?.familles || [])
@@ -126,6 +128,7 @@ export default function FtpReferentielPage() {
         setParameters(parameterList.parametres || [])
         setCatalogueNote(parameterList.note || '')
         setProducts(productList.produits || [])
+        documentsLoaded.current = true
       }
       setDocumentsReady(true)
       setLoadError('')
@@ -151,6 +154,7 @@ export default function FtpReferentielPage() {
       })
     request.catch((reason) => {
       if (!cancelled) {
+        if (heavy) documentsLoaded.current = true
         setDocumentsReady(true)
         setLoadError(reason?.message || 'Les données PostgreSQL n’ont pas pu être chargées.')
       }
@@ -216,14 +220,18 @@ export default function FtpReferentielPage() {
   }), [docFamily, docOrigin, docQuery, docStatus, documents])
 
   useEffect(() => {
-    if (!depositContext || resumeStarted.current) return
+    if (!depositContext) {
+      resumeStarted.current = false
+      return
+    }
+    if (resumeStarted.current) return
     if (depositContext.action !== 'reprendre') {
       resumeStarted.current = true
       setRevisionTarget('')
       setDepositOpen(true)
       return
     }
-    if (!documentsReady) return
+    if (!documentsLoaded.current) return
     resumeStarted.current = true
     const chosen = documents.find((item) => String(item.revision?.id) === depositContext.revisionId)
     if (chosen) {
