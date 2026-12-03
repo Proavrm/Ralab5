@@ -105,12 +105,9 @@
 .ftp-biblio .subgrid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
 .ftp-biblio .subgrid .tile { min-height: 135px; max-width: 320px; }
 .ftp-biblio .subgrid .tile .symbol { width: 48px; height: 48px; }
-.ftp-biblio.is-page {
-  margin: calc(var(--app-main-pt, 1.5rem) * -1) calc(var(--app-main-px, 1.5rem) * -1) 0;
-}
 .ftp-biblio.is-page .shell {
   max-width: none;
-  margin: 24px;
+  margin: 0 0 24px;
 }
 @media (max-width: 900px) {
   .ftp-biblio.is-page .shell { margin: 10px; }
