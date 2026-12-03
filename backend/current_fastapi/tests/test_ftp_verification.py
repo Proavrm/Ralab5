@@ -142,6 +142,22 @@ def test_resume_keeps_a_proposal_until_explicit_publication(database_url, root):
         assert again["identifiant"] == sheet["identifiant"]
         assert again["version"]["statut"] == "publiee"
         assert any(item["numero"] == 2 and item["statut"] == "brouillon" for item in again["versions"])
+        from app.services.ftp_verification import list_products, withdraw_published
+        fingerprint = connection.execute(
+            "SELECT empreinte_sha256 FROM referentiel.revision_documentaire WHERE id = %s",
+            (revision_id,),
+        ).fetchone()[0]
+        withdrawn = withdraw_published(connection, published["produit_id"], "marco@nge.fr", "Reprise documentaire")
+        assert withdrawn["retire"] is True
+        assert connection.execute(
+            "SELECT statut FROM referentiel.version_technique WHERE id = %s",
+            (published["version_id"],),
+        ).fetchone()[0] == "archivee"
+        assert connection.execute(
+            "SELECT empreinte_sha256 FROM referentiel.revision_documentaire WHERE id = %s",
+            (revision_id,),
+        ).fetchone()[0] == fingerprint
+        assert all(item["id"] != published["produit_id"] for item in list_products(connection))
     assert published["publie"] is True
     assert prepared["numero"] == 2
     assert prepared["statut"] == "brouillon"

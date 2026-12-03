@@ -1329,6 +1329,8 @@ export const ftpDocumentApi = {
   },
   products: () => api.get('/referentiel-ftp/produits'),
   product: (id) => api.get(`/referentiel-ftp/produits/${id}`),
+  withdrawalPreview: (id) => api.get(`/referentiel-ftp/produits/${id}/retrait`),
+  withdrawProduct: (id, motif) => api.post(`/referentiel-ftp/produits/${id}/retrait`, { motif }),
   prepareVersion: (id) => api.post(`/referentiel-ftp/produits/${id}/versions`, {}),
   organisations: () => api.get('/referentiel-ftp/organisations'),
   directory: () => api.get('/referentiel-ftp/annuaire'),

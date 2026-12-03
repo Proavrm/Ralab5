@@ -59,23 +59,8 @@ const ROLE_LABEL = {
   site: 'Site',
 }
 
-const DECISION_LABEL = {
-  attente: 'En attente',
-  retrouver: 'Retrouver',
-  creer: 'Créer',
-  ecarter: 'Écarter',
-}
-
-const PRODUCT_ACTION = {
-  creer: 'Créer le produit',
-  rattacher: 'Rattacher',
-}
-
 const LINE_ACTIONS = [
-  ['modifier', 'Modifier'],
-  ['conditions', 'Conditions'],
-  ['reclasser', 'Reclasser'],
-  ['ecarter', 'Écarter'],
+  ['modifier', 'Corriger l’extraction'],
   ['source', 'Consulter la source'],
 ]
 
@@ -337,6 +322,13 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
     }
   }
 
+  function confirmSection(id) {
+    patch((current) => ({
+      ...current,
+      confirmations: { ...(current.confirmations || {}), [id]: { auteur: author, le: new Date().toISOString() } },
+    }))
+  }
+
   if (!contenu) {
     return <p className="text-sm text-text-muted">{busy ? 'Ouverture de l’extraction enregistrée.' : error}</p>
   }
@@ -351,7 +343,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           <Button size="sm" disabled={!access.canUpdate || busy} onClick={save}>Enregistrer le brouillon</Button>
           <Button size="sm" disabled={busy} onClick={recalculate}>Recalculer les correspondances</Button>
           <Button size="sm" onClick={() => setShowPending((value) => !value)}>
-            Afficher les informations restant à vérifier ({pending.length})
+            Problèmes documentaires ({pending.length})
           </Button>
           {publishedProduct ? (
             <>
@@ -376,7 +368,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               {catalogueContext.organisation ? ` · ${catalogueContext.organisation}` : ''}
               {catalogueContext.famille ? ` · ${catalogueContext.famille}` : ''}
               {catalogueContext.categorie ? ` · ${catalogueContext.categorie}` : ''}.
-              Le numéro de FTP vient du document publié.
+              Le numéro de FTP vient exclusivement du document original. Le code de production n’est pas un numéro de FTP.
             </p>
           ) : null}
         </div>
@@ -394,7 +386,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         ) : null}
 
         <SectionCard title="Identification documentaire">
-          <SectionEdit id="documentaire" editing={editing} setEditing={setEditing} />
+          <SectionEdit id="documentaire" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
           <ResultTable
             rows={sheet.documentary.filter((item) => visibleRow(item, showAbsent))}
             parameters={catalogue}
@@ -418,11 +410,24 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <dd className="truncate">{document.reference || contenu.identification?.reference || '—'}</dd>
             <dt className="text-text-muted">Origine</dt>
             <dd>{originLabel(contenu.produit)}</dd>
-            <dt className="text-text-muted">Décision</dt>
-            <dd>{PRODUCT_ACTION[contenu.produit?.action] || 'À décider'}</dd>
           </dl>
-          <div className="mt-2"><RowActions cle="produit" active={rowAction.produit} onToggle={toggleAction} actions={[['modifier', 'Modifier']]} /></div>
-          {rowEditors(rowAction.produit).modifier ? (
+          <p className="mt-2 text-xs text-text-muted">Le produit, la formulation et le document sont reliés à partir de cette identification. Aucune décision technique n’est demandée.</p>
+          {contenu._situation?.type === 'identique' ? (
+            <div className="mt-2 grid gap-2">
+              <p className="text-sm">Ce document est déjà publié sous « {contenu._situation.nom} ». Confirmez qu’il s’agit du même document. Aucune seconde fiche n’est créée.</p>
+              <Button size="sm" onClick={() => patch((current) => ({ ...current, produit: { ...current.produit, confirmation: 'identique', produit_id: current._situation?.produit_id } }))}>Confirmer le document déjà publié</Button>
+            </div>
+          ) : null}
+          {contenu._situation?.type === 'revision' ? (
+            <div className="mt-2 grid gap-2">
+              <p className="text-sm">Une fiche publiée porte déjà le nom « {contenu._situation.nom} ».</p>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => patch((current) => ({ ...current, produit: { ...current.produit, confirmation: 'revision', produit_id: current._situation?.produit_id } }))}>Nouvelle révision de cette fiche</Button>
+                <Button size="sm" onClick={() => patch((current) => ({ ...current, produit: { ...current.produit, confirmation: 'distincte', produit_id: null } }))}>Produit distinct</Button>
+              </div>
+            </div>
+          ) : null}
+          {editing === 'produit' ? (
             <div className="mt-2 grid gap-2">
               <Input aria-label="Désignation" value={contenu.produit?.nom || ''} onChange={(event) => patch((current) => ({ ...current, produit: { ...current.produit, nom: event.target.value } }))} />
               <Select aria-label="Origine recyclée" value={originChoice(contenu.produit)} onChange={(event) => patch((current) => ({
@@ -437,26 +442,9 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                 <option value="recyclee">Recyclée</option>
                 <option value="non">Non recyclée</option>
               </Select>
-              <Select aria-label="Rattachement du produit" value={contenu.produit?.action || ''} onChange={(event) => patch((current) => ({ ...current, produit: { ...current.produit, action: event.target.value, produit_id: event.target.value === 'creer' ? null : current.produit?.produit_id } }))}>
-                <option value="">Produit à décider</option>
-                <option value="creer">Créer le produit</option>
-                <option value="rattacher">Rattacher à un produit existant</option>
-              </Select>
-              {contenu.produit?.action === 'rattacher' ? (
-                <div>
-                  <Input aria-label="Rechercher un produit" value={productQuery} placeholder="Rechercher un produit existant" onChange={(event) => setProductQuery(event.target.value)} />
-                  <div className="mt-2 flex flex-col gap-1">
-                    {productMatches.map((item) => (
-                      <button key={item.id} type="button" className="text-left text-sm text-nge" onClick={() => patch((current) => ({ ...current, produit: { ...current.produit, action: 'rattacher', produit_id: item.id, nom: item.nom } }))}>
-                        {item.nom}{contenu.produit?.produit_id === item.id ? ' · retenu' : ''}
-                      </button>
-                    ))}
-                    {productQuery && !productMatches.length ? <p className="text-xs text-text-muted">Aucun produit publié ne correspond.</p> : null}
-                  </div>
-                </div>
-              ) : null}
             </div>
           ) : null}
+          <div className="mt-2 flex justify-end"><Button size="sm" onClick={() => setEditing(editing === 'produit' ? '' : 'produit')}>{editing === 'produit' ? 'Terminer' : 'Corriger l’extraction'}</Button></div>
         </SectionCard>
 
         <SectionCard title="Classification">
@@ -486,81 +474,59 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         </SectionCard>
         </div>
 
-        <SectionCard title="Organisations et laboratoires">
-          <SectionEdit id="acteurs" editing={editing} setEditing={setEditing} />
+        <SectionCard title="Organisations et provenance">
+          <SectionEdit id="acteurs" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
           <table className="w-full table-fixed text-sm">
             <thead>
               <tr className="border-b border-border text-left text-xs text-text-muted">
                 <th className="w-[22%] py-1 pr-2 font-medium">Rôle</th>
                 <th className="w-[34%] py-1 pr-2 font-medium">Nom</th>
-                <th className="w-[18%] py-1 pr-2 font-medium">Décision</th>
-                <th className="py-1 font-medium">Actions</th>
+                <th className="py-1 font-medium">Provenance</th>
               </tr>
             </thead>
             <tbody>
               {(contenu.acteurs || []).map((actor, index) => {
                 if (!actor.nom) return null
                 const cle = actor.cle || `acteur-${index}`
-                const editors = rowEditors(rowAction[cle])
-                const open = editors.modifier || editors.reclasser || editors.ecarter || editors.source
                 return (
-                  <Fragment key={cle}>
-                    <tr className="border-b border-border align-middle">
-                      <td className="truncate py-1 pr-2">{ROLE_LABEL[actor.role] || actor.role}</td>
-                      <td className="truncate py-1 pr-2">{actor.nom}</td>
-                      <td className="truncate py-1 pr-2">{DECISION_LABEL[actor.action || 'attente'] || actor.action}</td>
-                      <td className="py-1">{editing === 'acteurs' ? <RowActions cle={cle} active={rowAction[cle]} onToggle={toggleAction} /> : DECISION_LABEL[actor.action || 'attente']}</td>
-                    </tr>
-                    {open ? (
-                      <tr className="border-b border-border">
-                        <td colSpan={4} className="bg-[#f7f9fc] px-2 py-2">
-                          {editors.modifier ? (
-                            <Select aria-label={`Décision ${actor.nom}`} value={actor.action || 'attente'} onChange={(event) => patch((current) => ({ ...current, acteurs: current.acteurs.map((item, position) => (position === index ? { ...item, action: event.target.value } : item)) }))}>
-                              <option value="attente">En attente</option>
-                              <option value="retrouver">Retrouver</option>
-                              <option value="creer">Créer après vérification</option>
-                              <option value="ecarter">Écarter</option>
-                            </Select>
-                          ) : null}
-                          {editors.reclasser ? (
-                            <Select aria-label={`Rôle ${actor.nom}`} value={actor.role || ''} onChange={(event) => patch((current) => ({ ...current, acteurs: current.acteurs.map((item, position) => (position === index ? { ...item, role: event.target.value } : item)) }))}>
-                              {Object.entries(ROLE_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                            </Select>
-                          ) : null}
-                          {editors.ecarter ? <Button size="sm" onClick={() => patch((current) => ({ ...current, acteurs: current.acteurs.map((item, position) => (position === index ? { ...item, action: 'ecarter' } : item)) }))}>Confirmer l'écart</Button> : null}
-                          {editors.source ? <Provenance item={actor} /> : null}
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
+                  <tr key={cle} className="border-b border-border align-middle">
+                    <td className="truncate py-1 pr-2">{ROLE_LABEL[actor.role] || actor.role}</td>
+                    <td className="truncate py-1 pr-2">{actor.nom}</td>
+                    <td className="truncate py-1">Document</td>
+                  </tr>
                 )
               })}
             </tbody>
           </table>
-          {editing === 'acteurs' ? <QuickAdd title="Ajouter une organisation ou un laboratoire" withRole onSubmit={(fields) => patch((current) => addActor(current, { ...fields, author, nom: fields.libelle }))} /> : null}
+          {catalogueContext ? (
+            <div className="mt-2 text-sm">
+              {catalogueContext.organisation ? <p>Organisation exploitante · {catalogueContext.organisation} · Catalogue de production</p> : null}
+              {catalogueContext.site ? <p>Site de production · {catalogueContext.site} · Catalogue de production</p> : null}
+              {catalogueContext.code ? <p>Code de production · {catalogueContext.code} · Catalogue de production</p> : null}
+            </div>
+          ) : null}
+          <FtpComplementPanel embedded contenu={contenu} patch={patch} author={author} organisations={organisations} sites={sites} />
         </SectionCard>
-
-        <FtpComplementPanel contenu={contenu} patch={patch} author={author} organisations={organisations} sites={sites} />
 
         {formulation || sheet.formulation?.length || sheet.binderIdentity?.length ? (
           <SectionCard title="Formulation">
             {formulation ? <p className="text-sm">{formulation.designation}</p> : null}
             {formulation?.laboratoire_formulateur ? <p className="text-sm text-text-muted">Laboratoire formulateur : {formulation.laboratoire_formulateur}</p> : null}
             {sheet.formulation?.length ? <p className="text-sm">Niveau de formulation : {sheet.formulation.map((item) => item.original?.libelle).join(' · ')}</p> : null}
-            {sheet.binderIdentity?.length ? <p className="text-sm">Liant : {sheet.binderIdentity.map((item) => item.original?.libelle).join(' · ')}</p> : null}
           </SectionCard>
         ) : null}
 
         {sheet.constituents.length || sheet.fractions?.length || editing === 'constituants' ? (
           <SectionCard title="Composition et constituants">
-            <SectionEdit id="constituants" editing={editing} setEditing={setEditing} />
+            <SectionEdit id="constituants" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
             {sheet.constituents.map((series) => (
               <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'constituants'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author, x: fields.libelle }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
             ))}
+            {(sheet.fractions || []).length ? <p className="mt-3 text-xs text-text-muted">Caractéristiques des fractions. Une fraction citée seulement ici n’est pas un constituant de la formule.</p> : null}
             {(sheet.fractions || []).map((series) => (
               <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'constituants'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} />
             ))}
-            {editing === 'constituants' ? <QuickAdd title="Ajouter un constituant" onSubmit={(fields) => patch((current) => addConstituent(current, { ...fields, author }))} /> : null}
+            {editing === 'constituants' ? <QuickAdd title="Reprendre une information présente dans le document" onSubmit={(fields) => patch((current) => addConstituent(current, { ...fields, author }))} /> : null}
           </SectionCard>
         ) : null}
 
@@ -569,22 +535,23 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             {(sheet.autres || []).map((series) => (
               <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'autres'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} />
             ))}
-            <SectionEdit id="autres" editing={editing} setEditing={setEditing} />
+            <SectionEdit id="autres" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
           </SectionCard>
         ) : null}
 
         {sheet.composition.length || editing === 'granulometrie' ? (
           <SectionCard title="Granulométrie">
-            <SectionEdit id="granulometrie" editing={editing} setEditing={setEditing} />
+            <SectionEdit id="granulometrie" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
             {sheet.composition.map((series) => (
               <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'granulometrie'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} granulometry onChange={updateCle} onValidate={validateKeys} onChoosePrincipal={(column) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? { ...item, courbe_principale: column } : item) }))} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
             ))}
           </SectionCard>
         ) : null}
 
-        {sheet.binder?.length || editing === 'liant' ? (
+        {sheet.binder?.length || sheet.binderIdentity?.length || editing === 'liant' ? (
           <SectionCard title="Caractéristiques du liant">
-            <SectionEdit id="liant" editing={editing} setEditing={setEditing} />
+            <SectionEdit id="liant" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            {sheet.binderIdentity?.length ? <p className="mb-2 text-sm">Grade : {sheet.binderIdentity.map((item) => item.original?.libelle).join(' · ')}</p> : null}
             <ResultTable
               rows={sheet.binder.filter((item) => visibleRow(item, showAbsent))}
               parameters={catalogue}
@@ -602,7 +569,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {sheet.mixture.length || editing === 'melange' ? (
           <SectionCard title={contenu.famille?.famille_code && contenu.famille.famille_code !== 'bitumineux' && !sheet.binder?.length ? 'Caractéristiques' : 'Caractéristiques du mélange'}>
-            <SectionEdit id="melange" editing={editing} setEditing={setEditing} />
+            <SectionEdit id="melange" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
             <ResultTable
               rows={sheet.mixture.filter((item) => visibleRow(item, showAbsent))}
               parameters={catalogue}
@@ -621,7 +588,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {sheet.performances.filter((group) => groupHasVisible(group, showAbsent)).map((group) => (
           <SectionCard key={group.id} title={group.label}>
-            <SectionEdit id={group.id} editing={editing} setEditing={setEditing} />
+            <SectionEdit id={group.id} editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
             <ResultTable
               rows={[...(group.applicability || []), ...group.conditions, ...group.rows].filter((item) => visibleRow(item, showAbsent))}
               parameters={catalogue}
@@ -641,18 +608,15 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         ))}
         {mentionedGroups(sheet).length && !showAbsent ? (
           <details className="rounded-[18px] border border-[#dbe1ea] bg-white px-3 py-2">
-            <summary className="cursor-pointer text-sm">Essais mentionnés mais non renseignés ({mentionedGroups(sheet).length})</summary>
+            <summary className="cursor-pointer text-sm">Essais cités sans valeur dans le document ({mentionedGroups(sheet).length})</summary>
             {mentionedGroups(sheet).map((group) => <p key={group.id} className="mt-1 text-sm text-text-muted">{group.label}</p>)}
           </details>
         ) : null}
-        {editing === 'completer' ? (
-          <SectionCard title="Compléter la fiche">
-            <QuickAdd title="Ajouter une série de résultats" withFamily onSubmit={(fields) => patch((current) => addSeries(current, { ...fields, author, famille: fields.famille }))} />
-            <QuickAdd title="Ajouter une condition d'essai" withGroup onSubmit={(fields) => addResult({ ...fields, section: 'condition', nature: 'information', groupe: fields.groupe })} />
-            <QuickAdd title="Ajouter une mesure" withGroup onSubmit={(fields) => addResult({ ...fields, section: fields.groupe || 'melange', nature: 'mesure' })} />
-            <QuickAdd title="Ajouter une exigence" withGroup onSubmit={(fields) => addResult({ ...fields, section: fields.groupe || 'melange', nature: 'exigence' })} />
+        {editing === 'reprise' ? (
+          <SectionCard title="Reprendre une information présente dans le document">
+            <QuickAdd title="Information omise par l’extraction" onSubmit={(fields) => addResult({ ...fields, section: 'melange', nature: 'information' })} />
           </SectionCard>
-        ) : <Button size="sm" onClick={() => setEditing('completer')}>Compléter la fiche</Button>}
+        ) : <Button size="sm" onClick={() => setEditing('reprise')}>Reprendre une information présente dans le document</Button>}
 
         {(contenu.domaines_emploi || []).length ? (
           <SectionCard title="Domaine d'emploi">
@@ -660,13 +624,11 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </SectionCard>
         ) : null}
 
-        <SectionCard title="Sources et contradictions">
-          <p className="text-sm">{sources.bloquants.length ? `Bilan bloquant : ${sources.bloquants.join(' · ')}.` : 'Aucun problème bloquant dans le bilan actuel.'}</p>
-          <p className="mt-2 text-xs font-medium text-[#003170]">Correspondances restant à résoudre</p>
-          {sources.correspondances.length ? sources.correspondances.map((label) => <p key={label} className="text-sm">{label}</p>) : <p className="text-sm text-text-muted">Aucune correspondance active.</p>}
-          <p className="mt-2 text-xs font-medium text-[#003170]">Contradictions techniques</p>
-          {sources.contradictions.length ? sources.contradictions.map((item) => <p key={item.sujet} className="text-sm">{item.sujet} — {item.detail}</p>) : <p className="text-sm text-text-muted">Aucune contradiction technique.</p>}
-          <p className="mt-2 text-xs font-medium text-[#003170]">Informations absentes</p>
+        <SectionCard title="Problèmes documentaires">
+          <p className="text-sm">{sources.bloquants.length ? sources.bloquants.join(' · ') : 'Aucun problème documentaire. Une correspondance de dictionnaire non résolue n’empêche pas la publication.'}</p>
+          <p className="mt-2 text-xs font-medium text-[#003170]">Contradictions dans le document</p>
+          {sources.contradictions.length ? sources.contradictions.map((item) => <p key={item.sujet} className="text-sm">{item.sujet} — {item.detail}</p>) : <p className="text-sm text-text-muted">Aucune contradiction.</p>}
+          <p className="mt-2 text-xs font-medium text-[#003170]">Valeurs absentes du document</p>
           <p className="text-sm text-text-muted">{sources.absentes.length ? `${sources.absentes.length} valeur(s) absente(s) ou inconnue(s). Elles ne bloquent pas la publication.` : 'Aucune valeur absente.'}</p>
           <p className="mt-2 text-xs font-medium text-[#003170]">Avertissements historiques</p>
           <p className="text-sm text-text-muted">{sources.historiquesConserves} avertissement(s) conservé(s), dont {sources.historiquesRetires} ne sont plus actifs.</p>
@@ -694,9 +656,15 @@ function originLabel(produit) {
   return 'Non indiquée'
 }
 
-function SectionEdit({ id, editing, setEditing }) {
+function SectionEdit({ id, editing, setEditing, confirmations, onConfirm }) {
   const open = editing === id
-  return <div className="mb-2 flex justify-end"><Button size="sm" onClick={() => setEditing(open ? '' : id)}>{open ? 'Terminer' : 'Modifier la section'}</Button></div>
+  const confirmed = Boolean(confirmations?.[id])
+  return (
+    <div className="mb-2 flex flex-wrap justify-end gap-2">
+      <Button size="sm" onClick={() => onConfirm?.(id)}>{confirmed ? 'Conformité confirmée' : 'Confirmer la conformité au document source'}</Button>
+      <Button size="sm" onClick={() => setEditing(open ? '' : id)}>{open ? 'Terminer' : 'Corriger l’extraction'}</Button>
+    </div>
+  )
 }
 
 function groupHasVisible(group, showAbsent) {
@@ -732,7 +700,7 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
   if (!rows.length) return <p className="text-sm text-text-muted">Aucune valeur à afficher.</p>
   return (
     <div>
-      {editing ? <div className="mb-2 flex justify-end"><Button size="sm" onClick={onValidateAll}>Valider le tableau</Button></div> : null}
+      {editing ? null : null}
       <table className="w-full table-fixed border-collapse text-sm">
         <thead>
           <tr className="border-b border-border text-left text-xs text-text-muted">
@@ -767,7 +735,7 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
                   <td className="py-1 pr-2">
                     <span>{decisionText(item, suggestion)}</span>
                     {pageNumber(item.original?.page) ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onToggleAction(item.cle, 'source')}>Page {pageNumber(item.original.page)}</button> : null}
-                    {editing ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onValidate(item)}>Valider</button> : null}
+                    {editing ? null : null}
                   </td>
                   {editing ? (
                     <td className="py-1">
@@ -783,21 +751,6 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
                       {editors.modifier ? (
                         <div className="grid gap-2 md:grid-cols-2">
                           <Input aria-label={`Valeur retenue ${item.original?.libelle || item.cle}`} value={item.corrige?.valeur ?? ''} placeholder={retainedValue(item)} onChange={(event) => onChange(item.cle, (current) => retainValue(current, event.target.value))} />
-                          {!documentary ? (
-                            <Select aria-label={`Paramètre ${item.original?.libelle || item.cle}`} value={item.parametre_code || ''} onChange={(event) => onChange(item.cle, (current) => ({ ...current, parametre_code: event.target.value, resolution: 'attente' }))}>
-                              <option value="">Paramètre du catalogue</option>
-                              {parameters.filter((parameter) => parameter.actif !== false).map((parameter) => <option key={parameter.code} value={parameter.code}>{parameter.libelle}</option>)}
-                            </Select>
-                          ) : null}
-                          {!documentary && canCreate ? (
-                            <ParameterCreator
-                              label={item.original?.libelle || ''}
-                              onCreate={async (libelle, unite) => {
-                                const created = await onCreateParameter(libelle, unite)
-                                onChange(item.cle, (current) => ({ ...current, parametre_code: created.code, resolution: 'attente' }))
-                              }}
-                            />
-                          ) : null}
                         </div>
                       ) : null}
                       {editors.conditions ? <ConditionEditor item={item} onChange={onChange} /> : null}
@@ -878,12 +831,7 @@ function SeriesBlock({ series, showAbsent, editing = false, parameters, rowActio
     <div className="mt-3">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-medium">{series.original?.libelle || series.original?.famille_serie}</p>
-        {editing ? (
-          <div className="flex items-center gap-3">
-            <RowActions cle={series.cle} active={rowAction[series.cle]} onToggle={onToggleAction} actions={[['reclasser', 'Reclasser']]} />
-            <Button size="sm" onClick={() => onValidate(series.points || [])}>Valider la série</Button>
-          </div>
-        ) : null}
+        {editing ? <p className="text-xs text-text-muted">Correction des valeurs extraites</p> : null}
       </div>
       {seriesEditors.reclasser ? (
         <Select className="mb-2" aria-label={`Famille ${series.original?.libelle || series.cle}`} value={series.original?.famille_serie || 'autre'} onChange={(event) => onReclassify?.(series.cle, event.target.value)}>

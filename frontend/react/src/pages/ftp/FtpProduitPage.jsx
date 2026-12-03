@@ -41,6 +41,27 @@ export default function FtpProduitPage() {
     return () => { cancelled = true }
   }, [id])
 
+  async function withdraw() {
+    const motif = window.prompt('Motif du retrait documentaire')
+    if (!motif || !motif.trim()) return
+    const preview = await ftpDocumentApi.withdrawalPreview(id)
+    const references = (preview.references || []).map((item) => item.code).join(', ')
+    const warning = references
+      ? `Les références de catalogue ${references} seront détachées et conservées. Le PDF et son empreinte restent. Confirmer le retrait ?`
+      : 'Le PDF et son empreinte restent. La fiche quitte la liste des FTP publiées. Confirmer le retrait ?'
+    if (!window.confirm(warning)) return
+    setBusy(true)
+    setError('')
+    try {
+      await ftpDocumentApi.withdrawProduct(id, motif.trim())
+      navigate('/ftp')
+    } catch (reason) {
+      setError(reason?.message || 'Le retrait a été refusé.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function prepareVersion() {
     setBusy(true)
     setError('')
@@ -79,12 +100,13 @@ export default function FtpProduitPage() {
       <FicheTopbar
         eyebrow={`${product.familyLabel || product.familyCode} · ${product.categoryLabel || product.categoryCode}`}
         title={product.designation}
-        subtitle={product.identifiant || 'Fiche technique'}
+        subtitle="Fiche technique"
         backLabel="Référentiel FTP"
         onBack={() => navigate('/ftp')}
       >
         <span className="rounded-full bg-bg px-2 py-1 text-xs text-text">{statusLabel(product.status)}</span>
         <Button size="sm" disabled={!access.canUpdate || busy} onClick={prepareVersion}>Préparer une nouvelle version</Button>
+        <Button size="sm" disabled={!access.canValidate || busy} onClick={withdraw}>Retirer du référentiel</Button>
       </FicheTopbar>
       <FicheMain>
         {error ? <p className="text-sm text-red-700">{error}</p> : null}
@@ -92,7 +114,7 @@ export default function FtpProduitPage() {
         {shown.has('identification') ? (
           <SectionCard title="Identification et acteurs">
             <dl className="grid gap-3 text-sm sm:grid-cols-2">
-              <div><dt className="text-xs text-text-muted">Numéro FTP</dt><dd>{product.identifiant || '—'}</dd></div>
+              <div><dt className="text-xs text-text-muted">Numéro FTP</dt><dd>{product.documentaryNumber || 'Non indiqué dans le document'}</dd></div>
               <div><dt className="text-xs text-text-muted">Référence fabricant</dt><dd>{product.reference || '—'}</dd></div>
               <div><dt className="text-xs text-text-muted">Indice du document source</dt><dd>{product.sourceIndex || '—'}</dd></div>
               <div><dt className="text-xs text-text-muted">Famille</dt><dd>{product.familyLabel || product.familyCode}</dd></div>

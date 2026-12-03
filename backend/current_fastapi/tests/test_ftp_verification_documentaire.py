@@ -101,16 +101,14 @@ def test_un_reclassement_documentaire_ne_bloque_plus_la_publication():
     assert publication_problems(_ready_sheet([item])) == []
 
 
-def test_une_information_en_attente_nomme_le_libelle_et_l_action():
+def test_une_correspondance_non_resolue_ne_bloque_pas_la_publication():
     problems = publication_problems(_ready_sheet([{
         "cle": "resultats[36]",
         "resolution": "attente",
         "original": {"libelle": "Spécif. Norme", "presence": "connue", "nature": "information"},
     }]))
-    assert len(problems) == 1
-    assert "Spécif. Norme" in problems[0]
-    assert "resultats[36]" not in problems[0]
-    assert "applicabilité" in problems[0]
+    assert problems == []
+    assert "Spécif. Norme" not in "\n".join(problems)
 
 
 def test_une_information_d_applicabilite_reste_hors_catalogue():

@@ -139,10 +139,7 @@ export function blocksVerification(item) {
   const role = technicalRole(item)
   if (role === 'condition-ornierage' || role === 'formulation' || role === 'liant-grade' || isConditionRow(item)) return false
   if (item?.section === 'documentaire' || item?.section === 'condition' || item?.section === 'applicabilite') return false
-  const resolution = item?.resolution || 'attente'
-  if (resolution !== 'attente') return false
-  if (isAbsent(item) && !isRequirement(item)) return false
-  return true
+  return false
 }
 
 const SERIES_PARAMETER = {
@@ -172,7 +169,7 @@ export function decisionText(item, suggestion = null) {
   const resolution = item?.resolution || 'attente'
   if (resolution === 'ecarte') return 'Écarté'
   if (resolution === 'attente') {
-    return suggestion?.code ? `Proposition : ${suggestion.libelle}` : 'À vérifier'
+    return suggestion?.code && !suggestion.ambiguous ? `Reconnu : ${suggestion.libelle}` : 'Libellé d’origine'
   }
   return 'Validé'
 }
@@ -762,9 +759,11 @@ export function sourceReport(contenu, parameters = []) {
   }
   const blocking = []
   if (contenu?.famille?.statut !== 'valide') blocking.push('Classification à valider')
-  if (!['creer', 'rattacher'].includes(contenu?.produit?.action)) blocking.push('Produit à décider')
-  if (exigences.length) blocking.push(`${exigences.length} exigence(s) à confirmer`)
-  if (correspondances.length) blocking.push(`${correspondances.length} correspondance(s) à résoudre`)
+  const situation = contenu?._situation || {}
+  const confirmation = contenu?.produit?.confirmation || ''
+  if (situation.type === 'identique' && confirmation !== 'identique') blocking.push('Document déjà publié à confirmer')
+  if (situation.type === 'revision' && !['revision', 'distincte'].includes(confirmation)) blocking.push('Révision potentielle à confirmer')
+  if ((contenu?.contradictions || []).length) blocking.push(`${contenu.contradictions.length} contradiction(s) documentaire(s)`)
   return {
     correspondances,
     exigences,

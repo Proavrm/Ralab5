@@ -7,11 +7,12 @@ import { ftpDocumentApi } from '@/services/api'
 
 const LIST_KEYS = new Set(['fabricants', 'fournisseurs', 'sites', 'laboratoires'])
 
-export default function FtpComplementPanel({ contenu, patch, author, organisations = [], sites = [] }) {
+export default function FtpComplementPanel({ contenu, patch, author, organisations = [], sites = [], embedded = false }) {
   const complement = contenu?.identification_complementaire || {}
   const family = contenu?.famille?.famille_code || ''
-  const prompts = missingPrompts(family, complement)
+  const prompts = missingPrompts(family, complement).filter((prompt) => !knownAlready(complement, prompt.key))
   const [catalogues, setCatalogues] = useState([])
+  const [tools, setTools] = useState(false)
   const knownSites = (complement.sites || []).filter((item) => item.entite_id)
 
   function write(recipe) {
@@ -47,9 +48,9 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
     }
   }
 
-  return (
-    <SectionCard title="Identification complémentaire">
-      <p className="mb-2 text-xs text-text-muted">Ces informations sont facultatives. Une donnée non connue n’empêche pas la publication. Le laboratoire n’est pas déduit de la centrale.</p>
+  const body = (
+    <>
+      <p className="mb-2 text-xs text-text-muted">Les informations déjà connues ne sont pas redemandées. Le laboratoire vient de la FTP et n’est pas déduit de la centrale. L’exploitant n’est pas déclaré fabricant ou fournisseur sans indication du document.</p>
       <KnownLines title="Fabricants extraits ou retenus" items={complement.fabricants} />
       <KnownLines title="Fournisseurs" items={complement.fournisseurs} />
       <KnownLines title="Sites" items={complement.sites} />
@@ -58,7 +59,7 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
       <KnownValue label="Désignation commerciale" entry={complement.designation_commerciale} />
       <KnownValue label="Code de production" entry={complement.code_production} />
       <KnownValue label="Référence de catalogue" entry={complement.reference_catalogue} />
-      {prompts.map((prompt) => (
+      {tools ? prompts.map((prompt) => (
         <Prompt
           key={prompt.key}
           prompt={prompt}
@@ -70,10 +71,11 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
           onValue={setValue}
           onSite={chooseSite}
         />
-      ))}
-      {(complement.fabricants || []).length ? <ExtraList label="Ajouter un autre fabricant" kind="organisation" role="fabricant" organisations={organisations} author={author} onAdd={(entry) => addList('fabricants', entry)} /> : null}
-      {(complement.fournisseurs || []).length ? <ExtraList label="Ajouter un autre fournisseur" kind="organisation" role="fournisseur" organisations={organisations} author={author} onAdd={(entry) => addList('fournisseurs', entry)} /> : null}
-      {(complement.sites || []).length ? <ExtraList label="Ajouter un autre site" kind="site" sites={sites} author={author} onAdd={(entry) => addList('sites', entry)} onSite={chooseSite} /> : null}
+      )) : null}
+      <div className="mt-2"><Button size="sm" onClick={() => setTools((value) => !value)}>{tools ? 'Masquer les outils' : 'Compléter ou corriger'}</Button></div>
+      {tools && (complement.fabricants || []).length ? <ExtraList label="Ajouter un autre fabricant" kind="organisation" role="fabricant" organisations={organisations} author={author} onAdd={(entry) => addList('fabricants', entry)} /> : null}
+      {tools && (complement.fournisseurs || []).length ? <ExtraList label="Ajouter un autre fournisseur" kind="organisation" role="fournisseur" organisations={organisations} author={author} onAdd={(entry) => addList('fournisseurs', entry)} /> : null}
+      {tools && (complement.sites || []).length ? <ExtraList label="Ajouter un autre site" kind="site" sites={sites} author={author} onAdd={(entry) => addList('sites', entry)} onSite={chooseSite} /> : null}
       {knownSites.length && catalogues.length ? (
         <div className="mt-3">
           <p className="text-xs text-text-muted">Catalogues du site sélectionné</p>
@@ -89,8 +91,15 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
           ))}
         </div>
       ) : null}
-    </SectionCard>
+    </>
   )
+  if (embedded) return body
+  return <SectionCard title="Organisations et provenance">{body}</SectionCard>
+}
+
+function knownAlready(complement, key) {
+  if (key === 'laboratoires') return (complement.laboratoires || []).some((item) => item.valeur)
+  return false
 }
 
 function KnownLines({ title, items = [] }) {

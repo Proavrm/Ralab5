@@ -437,7 +437,7 @@ export default function FtpReferentielPage() {
                     emptyText="Aucun produit publié dans PostgreSQL."
                     onRowClick={(row) => navigate(`/ftp/produits/${row.id}`)}
                     columns={[
-                      { key: 'identifiant', label: 'N° FTP' },
+                      { key: 'identifiant', label: 'Repère interne' },
                       { key: 'nom', label: 'Désignation' },
                       { key: 'reference', label: 'Référence fabricant' },
                       { key: 'formulation', label: 'Formulation' },

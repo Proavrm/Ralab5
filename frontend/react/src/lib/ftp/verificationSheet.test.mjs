@@ -89,7 +89,7 @@ test('une mesure absente ne bloque pas et une exigence reste distincte', () => {
   assert.equal(valueNature(exigence).natureLabel, 'Exigence')
   assert.equal(valueNature(exigence).operatorLabel, '≥')
   assert.deepEqual(pendingLabels({ resultats: [absente], series: [] }), [])
-  assert.deepEqual(pendingLabels({ resultats: [exigence], series: [] }), ['ITSR'])
+  assert.deepEqual(pendingLabels({ resultats: [exigence], series: [] }), [])
   const report = sourceReport({
     resultats: [mesure, exigence, absente],
     avertissements: ['Paramètre non catalogué : Date étude.', 'Paramètre non catalogué : Date étude.', 'Unité non cataloguée : Mg/m³.'],
@@ -170,11 +170,11 @@ test('reclasser une information en identification retire le blocage sans modifie
   assert.equal(item.resolution, 'attente')
   assert.equal(moved.section, 'documentaire')
   assert.equal(moved.resolution, 'documentaire')
-  assert.equal(blocksVerification(item), true)
+  assert.equal(blocksVerification(item), false)
   assert.equal(blocksVerification(moved), false)
   const restored = reclassify(moved, 'melange')
   assert.equal(restored.resolution, 'attente')
-  assert.equal(blocksVerification(restored), true)
+  assert.equal(blocksVerification(restored), false)
 })
 
 test('une information d’applicabilité reste dans l’essai d’origine et peut être restaurée', () => {
@@ -266,7 +266,7 @@ test('modifier la valeur retenue annule la validation', () => {
   assert.equal(next.resolution, 'attente')
   assert.equal(next.corrige.valeur, '80')
   assert.equal(next.original.valeur, 82)
-  assert.equal(pendingLabels({ resultats: [next], series: [] }).length, 1)
+  assert.equal(pendingLabels({ resultats: [next], series: [] }).length, 0)
 })
 
 test('la granulométrie SEG 060 P sépare la formule des constituants', () => {
@@ -322,7 +322,7 @@ test('060 P classe le niveau, le grade, la densité et la condition d orniérage
   assert.equal(blocksVerification(sheet.formulation[0]), false)
   assert.equal(blocksVerification(sheet.binderIdentity[0]), false)
   assert.equal(blocksVerification(sheet.performances[0].conditions[0]), false)
-  assert.equal(decisionText({ resolution: 'attente' }, { code: 'masse_volumique', libelle: 'Masse volumique' }), 'Proposition : Masse volumique')
+  assert.equal(decisionText({ resolution: 'attente' }, { code: 'masse_volumique', libelle: 'Masse volumique' }), 'Reconnu : Masse volumique')
   assert.equal(decisionText({ resolution: 'associe' }, { code: 'masse_volumique', libelle: 'Masse volumique' }), 'Validé')
   const report = sourceReport({
     resultats: [],

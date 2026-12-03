@@ -138,6 +138,7 @@ def open_verification(connection, revision_id: int, extraction_id: int | None = 
         contenu = json.loads(contenu)
     from app.services.ftp_annuaire import ensure_complement
     contenu = ensure_complement(contenu)
+    contenu["_situation"] = document_situation(connection, int(revision_id), contenu)
     return {
         "revision_id": int(revision_id),
         "extraction": selected,
@@ -410,39 +411,68 @@ def _collision_messages(items: list[dict]) -> list[str]:
     return messages
 
 
+def _proposal_codes(item: dict) -> set[str]:
+    return {str(proposal.get("code") or "").strip() for proposal in (item.get("propositions") or []) if proposal.get("code")}
+
+
+def catalogue_copy(item: dict) -> dict | None:
+    """Prépare une copie pour le dictionnaire, sans modifier l'extraction conservée.
+
+    Une correspondance n'est retenue que si elle est déjà explicite ou unique.
+    Le libellé et la valeur d'origine restent ceux du document.
+    """
+    resolution = item.get("resolution") or "attente"
+    if resolution in {"ecarte", "documentaire"} or _outside_catalogue(item):
+        return None
+    code = str(item.get("parametre_code") or "").strip()
+    if resolution in {"associe", "connu", "synonyme", "cree"} and (code or resolution == "cree"):
+        return item
+    codes = _proposal_codes(item)
+    if resolution == "attente" and len(codes) == 1:
+        return {**item, "parametre_code": next(iter(codes)), "resolution": "associe"}
+    return None
+
+
 def publication_problems(contenu: dict) -> list[str]:
     problems = []
     family = contenu.get("famille") or {}
     if family.get("statut") != "valide" or not family.get("categorie_code") or not family.get("famille_code"):
         problems.append("La famille et la catégorie doivent être validées. Ouvrez Modifier dans Classification, puis enregistrez le brouillon.")
-    product_choice = contenu.get("produit") or {}
-    if product_choice.get("action") not in {"creer", "rattacher"}:
-        problems.append("Le produit doit être créé ou rattaché. Ouvrez Modifier dans Identification du produit, puis enregistrez le brouillon.")
+    situation = contenu.get("_situation") or {}
+    confirmation = str((contenu.get("produit") or {}).get("confirmation") or "")
+    if situation.get("type") == "identique" and confirmation != "identique":
+        problems.append(
+            f"Le document de « {situation.get('nom') or 'cette fiche'} » est déjà publié. "
+            "Confirmez qu'il s'agit du même document. Aucune seconde fiche n'est créée."
+        )
+    elif situation.get("type") == "revision" and confirmation not in {"revision", "distincte"}:
+        problems.append(
+            f"Une fiche publiée porte déjà le nom « {situation.get('nom')} ». "
+            "Confirmez s'il s'agit d'une nouvelle révision de cette fiche ou d'un produit distinct."
+        )
+    ready = []
     for item in contenu.get("resultats") or []:
-        if needs_confirmation(item) or (item.get("resolution") or "attente") != "attente":
+        prepared = catalogue_copy(item)
+        if prepared is None:
+            continue
+        ready.append(prepared)
+        try:
+            _require_ready(prepared, _item_label(item, item.get("cle") or "Résultat"))
+        except FtpDocumentError as exc:
+            problems.append(exc.message)
+    problems.extend(_collision_messages(ready))
+    for series in contenu.get("series") or []:
+        points = []
+        for point in series.get("points") or []:
+            prepared = catalogue_copy(point)
+            if prepared is None:
+                continue
+            points.append(prepared)
             try:
-                _require_ready(item, _item_label(item, item.get("cle") or "Résultat"))
+                _require_ready(prepared, _item_label(point, point.get("cle") or "Point de série"))
             except FtpDocumentError as exc:
                 problems.append(exc.message)
-    problems.extend(_collision_messages(contenu.get("resultats") or []))
-    for series in contenu.get("series") or []:
-        original = series.get("original") or {}
-        family_name = original.get("famille_serie") or ""
-        label = original.get("libelle") or family_name or "Série"
-        pending = False
-        for point in series.get("points") or []:
-            if needs_confirmation(point):
-                pending = True
-                continue
-            if (point.get("resolution") or "attente") != "attente":
-                try:
-                    _require_ready(point, _item_label(point, point.get("cle") or "Point de série"))
-                except FtpDocumentError as exc:
-                    problems.append(exc.message)
-        if pending:
-            detail = _SERIES_CONFIRMATION.get(family_name) or "Une série reste à confirmer."
-            problems.append(f"« {label} » : {detail} Validez les points présents, ou écartez ceux qui ne sont pas retenus.")
-        problems.extend(_collision_messages(series.get("points") or []))
+        problems.extend(_collision_messages(points))
     return problems
 
 
@@ -511,15 +541,15 @@ def _organisation(connection, actor: dict) -> int | None:
     if not name:
         return None
     action = actor.get("action") or "attente"
-    if action == "attente":
-        raise FtpDocumentError(f"L'organisation « {name} » est encore en attente. Ouvrez Modifier et choisissez retrouver, créer ou écarter.")
+    if action == "ecarter":
+        return None
     found = _execute(
         connection,
         "SELECT id FROM referentiel.organisation WHERE lower(nom) = lower(%s)",
         (name,),
     ).fetchone()
     if found is None and action != "creer":
-        raise FtpDocumentError(f"L'organisation « {name} » est introuvable. Ouvrez Modifier et choisissez la créer, ou écartez-la.")
+        return None
     if found is None:
         found = _execute(
             connection,
@@ -550,8 +580,9 @@ def _laboratory(connection, actor: dict) -> tuple[int | None, int | None]:
     name = str(actor.get("nom") or "").strip()
     if not name:
         return None, None
-    if (actor.get("action") or "attente") == "attente":
-        raise FtpDocumentError(f"Le laboratoire « {name} » est encore en attente. Ouvrez Modifier et choisissez le retrouver, le créer ou l'écarter.")
+    action = actor.get("action") or "attente"
+    if action == "ecarter":
+        return None, None
     if _is_lc2(name):
         row = _execute(
             connection,
@@ -573,14 +604,59 @@ def _laboratory(connection, actor: dict) -> tuple[int | None, int | None]:
     ).fetchone()
     if internal is not None:
         return int(internal[0]), None
-    if actor.get("action") != "creer":
-        raise FtpDocumentError(f"Le laboratoire « {name} » est introuvable. Ouvrez Modifier et choisissez de le créer, ou écartez-le.")
+    if action != "creer":
+        return None, None
     created = _execute(
         connection,
         "INSERT INTO referentiel.laboratoire_externe (nom) VALUES (%s) RETURNING id",
         (name,),
     ).fetchone()
     return None, int(created[0])
+
+
+def document_situation(connection, revision_id: int, contenu: dict) -> dict:
+    """Signale un document déjà publié ou une fiche de même nom. Ne crée rien."""
+    fingerprint = _one(
+        connection,
+        "SELECT empreinte_sha256 FROM referentiel.revision_documentaire WHERE id = %s",
+        (int(revision_id),),
+    )
+    if fingerprint:
+        identical = _execute(
+            connection,
+            """
+            SELECT p.id, p.nom
+            FROM referentiel.revision_documentaire revision
+            JOIN referentiel.revision_version lien ON lien.revision_id = revision.id
+            JOIN referentiel.version_technique version ON version.id = lien.version_id
+            JOIN referentiel.produit p ON p.id = version.produit_id
+            WHERE revision.empreinte_sha256 = %s
+              AND revision.id <> %s
+              AND version.statut = 'publiee'
+            ORDER BY p.id
+            LIMIT 1
+            """,
+            (fingerprint, int(revision_id)),
+        ).fetchone()
+        if identical is not None:
+            return {"type": "identique", "produit_id": int(identical[0]), "nom": identical[1]}
+    name = str((contenu.get("produit") or {}).get("nom") or (contenu.get("identification") or {}).get("designation") or "").strip()
+    if name:
+        same = _execute(
+            connection,
+            """
+            SELECT p.id, p.nom
+            FROM referentiel.produit p
+            JOIN referentiel.version_technique version ON version.produit_id = p.id AND version.statut = 'publiee'
+            WHERE lower(p.nom) = lower(%s)
+            ORDER BY p.id
+            LIMIT 1
+            """,
+            (name,),
+        ).fetchone()
+        if same is not None:
+            return {"type": "revision", "produit_id": int(same[0]), "nom": same[1]}
+    return {"type": "nouvelle", "produit_id": None, "nom": name}
 
 
 def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> dict:
@@ -595,11 +671,32 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
             "Cette vérification est déjà publiée. Consultez la fiche publiée, ou préparez une nouvelle version technique."
         )
     contenu = opened["contenu"]
+    situation = document_situation(connection, int(revision_id), contenu)
+    contenu = {**contenu, "_situation": situation}
     problems = publication_problems(contenu)
     if problems:
         raise FtpDocumentError("\n".join(problems))
     family = contenu.get("famille") or {}
-    product_choice = contenu.get("produit") or {}
+    product_choice = dict(contenu.get("produit") or {})
+    confirmation = str(product_choice.get("confirmation") or "")
+    if situation.get("type") == "identique" and confirmation == "identique":
+        version_id = _one(
+            connection,
+            """
+            SELECT version.id
+            FROM referentiel.version_technique version
+            WHERE version.produit_id = %s AND version.statut = 'publiee'
+            ORDER BY version.numero DESC
+            LIMIT 1
+            """,
+            (int(situation["produit_id"]),),
+        )
+        return {"produit_id": int(situation["produit_id"]), "version_id": int(version_id), "publie": True, "identique": True}
+    if situation.get("type") == "revision" and confirmation == "revision":
+        product_choice["action"] = "rattacher"
+        product_choice["produit_id"] = situation["produit_id"]
+    elif product_choice.get("action") != "rattacher":
+        product_choice["action"] = "creer"
     try:
         category_id = _one(
             connection,
@@ -657,7 +754,7 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
                 continue
             if actor.get("role") in {"laboratoire_essais", "laboratoire_formulateur", "laboratoire_controle", "laboratoire_emetteur"}:
                 internal, external = _laboratory(connection, actor)
-                if actor.get("role") == "laboratoire_essais":
+                if actor.get("role") == "laboratoire_essais" and (internal is not None or external is not None):
                     _execute(
                         connection,
                         """
@@ -670,26 +767,13 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
                 actor["_interne"] = internal
                 actor["_externe"] = external
             elif actor.get("role") == "site":
-                organisation_id = _organisation(connection, {**actor, "role": "fabricant"})
                 site_id = _one(
                     connection,
-                    "SELECT id FROM referentiel.site WHERE organisation_id = %s AND lower(nom) = lower(%s)",
-                    (organisation_id, actor["nom"]),
+                    "SELECT id FROM referentiel.site WHERE lower(nom) = lower(%s)",
+                    (actor["nom"],),
                 )
                 if site_id is None:
-                    site_id = _one(
-                        connection,
-                        "SELECT id FROM referentiel.site WHERE lower(nom) = lower(%s)",
-                        (actor["nom"],),
-                    )
-                if site_id is None and actor.get("action") == "creer":
-                    site_id = int(_execute(
-                        connection,
-                        "INSERT INTO referentiel.site (organisation_id, nom) VALUES (%s, %s) RETURNING id",
-                        (organisation_id, actor["nom"]),
-                    ).fetchone()[0])
-                if site_id is None:
-                    raise FtpDocumentError(f"Site introuvable : {actor['nom']}.")
+                    continue
                 _execute(
                     connection,
                     """
@@ -736,10 +820,13 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
             (version_id, author, now),
         )
         for item in contenu.get("resultats") or []:
-            parameter_id = _parameter_id(connection, item, author)
+            prepared = catalogue_copy(item)
+            if prepared is None:
+                continue
+            parameter_id = _parameter_id(connection, prepared, author)
             if parameter_id is None:
                 continue
-            _insert_result(connection, version_id, int(revision_id), parameter_id, item, author)
+            _insert_result(connection, version_id, int(revision_id), parameter_id, prepared, author)
         for series_item in contenu.get("series") or []:
             original = series_item.get("original") or {}
             serie_id = int(_execute(
@@ -770,10 +857,13 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
                 ).fetchone()[0])
                 axes[axis.get("nom")] = axis_id
             for point in series_item.get("points") or []:
-                parameter_id = _parameter_id(connection, point, author)
+                prepared = catalogue_copy(point)
+                if prepared is None:
+                    continue
+                parameter_id = _parameter_id(connection, prepared, author)
                 if parameter_id is None:
                     continue
-                result_id = _insert_result(connection, version_id, int(revision_id), parameter_id, point, author, serie_id)
+                result_id = _insert_result(connection, version_id, int(revision_id), parameter_id, prepared, author, serie_id)
                 for name, coordinate in (_merged(point).get("coordonnees") or {}).items():
                     if name not in axes:
                         continue
@@ -951,6 +1041,45 @@ def _draft_context(connection, revision_id: int) -> dict:
     return contenu if isinstance(contenu, dict) else {}
 
 
+def _documentary_point(item: dict, index: int, family: str) -> dict | None:
+    if catalogue_copy(item) is not None or item.get("resolution") == "ecarte":
+        return None
+    value = _merged(item)
+    if value.get("presence") in {"absente", "inconnue"} and value.get("nature") not in {"exigence", "minimale", "maximale"}:
+        return None
+    if value.get("valeur") in (None, "") and not value.get("valeur_texte") and value.get("nature") not in {"exigence", "minimale", "maximale"}:
+        label = str(value.get("libelle") or "").strip()
+        if not label:
+            return None
+    return {
+        "id": f"documentaire-{family}-{index}",
+        "libelle": value.get("libelle") or "",
+        "nature": value.get("nature") or "information",
+        "presence": value.get("presence") or "connue",
+        "statut": "documentaire",
+        "valeur": value.get("valeur") if value.get("valeur") not in (None, "") else value.get("valeur_texte"),
+        "unite": value.get("unite_originale") or value.get("unite") or "",
+        "methode": value.get("methode") or "",
+        "norme": value.get("norme") or "",
+        "operateur": value.get("operateur"),
+        "conditions": value.get("conditions") or [],
+        "coordonnees": value.get("coordonnees") or {},
+        "parametre_code": "",
+    }
+
+
+def documentary_results(draft: dict) -> list:
+    """Valeurs fidèles au document qui ne sont pas devenues des paramètres."""
+    found = []
+    for index, item in enumerate((draft or {}).get("resultats") or []):
+        if str(item.get("section") or "") == "documentaire":
+            continue
+        point = _documentary_point(item, index, "resultat")
+        if point is not None:
+            found.append(point)
+    return found
+
+
 def documentary_series(draft: dict) -> list:
     """Relit les points documentaires conservés dans le brouillon, sans les transformer en paramètres."""
     found = []
@@ -958,9 +1087,13 @@ def documentary_series(draft: dict) -> list:
         original = item.get("original") or {}
         points = []
         for index, point in enumerate(item.get("points") or []):
-            if point.get("resolution") != "documentaire":
+            if point.get("resolution") == "ecarte" or catalogue_copy(point) is not None:
                 continue
             value = _merged(point)
+            if point.get("resolution") != "documentaire" and value.get("presence") in {"absente", "inconnue"}:
+                continue
+            if point.get("resolution") != "documentaire" and value.get("valeur") in (None, "") and not value.get("valeur_texte"):
+                continue
             points.append({
                 "id": f"documentaire-{original.get('famille_serie') or 'serie'}-{index}",
                 "libelle": value.get("libelle") or "",
@@ -1039,6 +1172,15 @@ def product_sheet(connection, product_id: int) -> dict:
             (int(product_id),),
         ).fetchall()
     ]
+    known_formulations = {item["nom"] for item in formulations}
+    for item in (draft.get("resultats") or []):
+        label = str((item.get("original") or {}).get("libelle") or "").strip()
+        folded = label.lower()
+        if "formulation de niveau" not in folded and "niveau de formulation" not in folded:
+            continue
+        if label and label not in known_formulations:
+            formulations.append({"id": 0, "nom": label})
+            known_formulations.add(label)
     if not formulations:
         formulations = [
             {"id": index + 1, "nom": item.get("designation") or item.get("nom") or "Formulation"}
@@ -1084,6 +1226,12 @@ def product_sheet(connection, product_id: int) -> dict:
             "operateur": item[10],
             "conditions": conditions,
         })
+    known = {(item["libelle"], item["valeur"]) for item in results}
+    for extra in documentary_results(draft):
+        if (extra["libelle"], extra["valeur"]) in known:
+            continue
+        results.append(extra)
+        known.add((extra["libelle"], extra["valeur"]))
     series = []
     for item in _execute(
         connection,
@@ -1233,6 +1381,7 @@ def product_sheet(connection, product_id: int) -> dict:
         "categorie_code": row[6],
         "categorie_libelle": row[7],
         "reference": identification.get("reference") or "",
+        "numero_document": str(identification.get("numero_ftp") or identification.get("numero_document") or "").strip(),
         "domaine": " ; ".join(str(item) for item in (draft.get("domaines_emploi") or []) if str(item).strip()),
         "numero_ftp": int(row[11]),
         "identifiant": ftp_identifiant(row[11], row[9]),
@@ -1272,6 +1421,112 @@ def product_sheet(connection, product_id: int) -> dict:
             ).fetchall()
         ],
     }
+
+
+def withdrawal_preview(connection, product_id: int) -> dict:
+    product = _execute(
+        connection,
+        "SELECT id, nom FROM referentiel.produit WHERE id = %s",
+        (int(product_id),),
+    ).fetchone()
+    if product is None:
+        raise FtpDocumentError("Fiche introuvable.")
+    versions = [
+        {"id": int(item[0]), "numero": int(item[1])}
+        for item in _execute(
+            connection,
+            """
+            SELECT id, numero FROM referentiel.version_technique
+            WHERE produit_id = %s AND statut = 'publiee'
+            ORDER BY numero
+            """,
+            (int(product_id),),
+        ).fetchall()
+    ]
+    documents = [
+        {"revision_id": int(item[0]), "nom_original": item[1], "empreinte_sha256": item[2]}
+        for item in _execute(
+            connection,
+            """
+            SELECT revision.id, revision.nom_original, revision.empreinte_sha256
+            FROM referentiel.revision_version lien
+            JOIN referentiel.revision_documentaire revision ON revision.id = lien.revision_id
+            JOIN referentiel.version_technique version ON version.id = lien.version_id
+            WHERE version.produit_id = %s
+            ORDER BY revision.id
+            """,
+            (int(product_id),),
+        ).fetchall()
+    ]
+    references = [
+        {"id": int(item[0]), "code": item[1], "catalogue_id": int(item[2])}
+        for item in _execute(
+            connection,
+            """
+            SELECT id, code, catalogue_id
+            FROM referentiel.reference_production
+            WHERE produit_id = %s
+            ORDER BY id
+            """,
+            (int(product_id),),
+        ).fetchall()
+    ]
+    return {
+        "produit_id": int(product[0]),
+        "nom": product[1],
+        "versions": versions,
+        "documents": documents,
+        "references": references,
+        "bloquant": [],
+    }
+
+
+def withdraw_published(connection, product_id: int, auteur: str, motif: str) -> dict:
+    author = str(auteur or "").strip()
+    reason = str(motif or "").strip()
+    if not author:
+        raise FtpDocumentError("Auteur du retrait absent.")
+    if not reason:
+        raise FtpDocumentError("Le motif du retrait est requis.")
+    preview = withdrawal_preview(connection, product_id)
+    if preview["bloquant"]:
+        raise FtpDocumentError("\n".join(preview["bloquant"]))
+    if not preview["versions"]:
+        raise FtpDocumentError("Aucune fiche publiée à retirer.")
+    try:
+        for version in preview["versions"]:
+            revision_id = _one(
+                connection,
+                "SELECT revision_id FROM referentiel.revision_version WHERE version_id = %s ORDER BY revision_id DESC LIMIT 1",
+                (version["id"],),
+            )
+            _execute(
+                connection,
+                "UPDATE referentiel.version_technique SET statut = 'archivee' WHERE id = %s AND statut = 'publiee'",
+                (version["id"],),
+            )
+            _execute(
+                connection,
+                """
+                INSERT INTO referentiel.evenement (version_id, revision_id, type_evenement, auteur, detail)
+                VALUES (%s, %s, 'retrait', %s, %s)
+                """,
+                (version["id"], revision_id, author, reason),
+            )
+        _execute(
+            connection,
+            """
+            UPDATE referentiel.reference_production
+            SET produit_id = NULL, version_id = NULL
+            WHERE produit_id = %s
+            """,
+            (int(product_id),),
+        )
+        connection.commit()
+    except Exception:
+        _rollback(connection)
+        raise
+    return {**preview, "retire": True, "motif": reason}
 
 
 def prepare_next_version(connection, product_id: int, auteur: str) -> dict:

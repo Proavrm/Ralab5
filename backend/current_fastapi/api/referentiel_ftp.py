@@ -313,6 +313,33 @@ def get_product(product_id: int, current=Depends(get_current_user)):
         connection.close()
 
 
+@router.get("/produits/{product_id}/retrait")
+def get_product_withdrawal(product_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "validate")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import withdrawal_preview
+        return withdrawal_preview(connection, product_id)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/produits/{product_id}/retrait")
+def post_product_withdrawal(product_id: int, body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "validate")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import withdraw_published
+        return withdraw_published(connection, product_id, str(current.get("sub") or ""), str(body.get("motif") or ""))
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
 @router.post("/produits/{product_id}/versions")
 def post_product_version(product_id: int, current=Depends(get_current_user)):
     ensure_ftp(authorizations_for_user(current), "update")

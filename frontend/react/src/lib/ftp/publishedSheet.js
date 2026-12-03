@@ -58,6 +58,7 @@ export function toSheetModel(payload) {
     familyLabel: payload.famille_libelle,
     categoryLabel: payload.categorie_libelle,
     reference: payload.reference || '',
+    documentaryNumber: payload.numero_document || '',
     identifiant: payload.identifiant || '',
     sourceIndex: (payload.documents || []).map((item) => item.indice_texte).filter(Boolean).join(', '),
     manufacturerName: actorNames(payload.fabricants),
