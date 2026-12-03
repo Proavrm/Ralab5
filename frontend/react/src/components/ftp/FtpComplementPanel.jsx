@@ -71,7 +71,7 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
           onValue={setValue}
           onSite={chooseSite}
         />
-      )) : null}
+      ))}
       {readOnly ? null : <div className="mt-2"><Button size="sm" onClick={() => setTools((value) => !value)}>{tools ? 'Masquer les outils' : 'Compléter ou corriger'}</Button></div>}
       {!readOnly && tools && (complement.fabricants || []).length ? <ExtraList label="Ajouter un autre fabricant" kind="organisation" role="fabricant" organisations={organisations} author={author} onAdd={(entry) => addList('fabricants', entry)} /> : null}
       {!readOnly && tools && (complement.fournisseurs || []).length ? <ExtraList label="Ajouter un autre fournisseur" kind="organisation" role="fournisseur" organisations={organisations} author={author} onAdd={(entry) => addList('fournisseurs', entry)} /> : null}
