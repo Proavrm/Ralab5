@@ -107,7 +107,7 @@
 .ftp-biblio .subgrid .tile .symbol { width: 48px; height: 48px; }
 .ftp-biblio.is-page .shell {
   max-width: none;
-  margin: 0 0 24px;
+  margin: 24px;
 }
 @media (max-width: 900px) {
   .ftp-biblio.is-page .shell { margin: 10px; }
