@@ -506,19 +506,17 @@ export function removeLayer(assembly, layerId) {
 }
 
 export function moveLayerOrder(assembly, layerId, direction) {
-  const ordered = [...assembly.layers].sort((a, b) => a.order - b.order)
+  const ordered = [...assembly.layers].sort((a, b) => b.order - a.order)
   const index = ordered.findIndex((layer) => layer.id === layerId)
-  const target = index + direction
+  const target = index - direction
   if (index < 0 || target < 0 || target >= ordered.length) return assembly
-  const current = ordered[index]
-  const neighbor = ordered[target]
+  const next = ordered.slice()
+  const [moved] = next.splice(index, 1)
+  next.splice(target, 0, moved)
+  const rank = new Map(next.map((layer, position) => [layer.id, next.length - position]))
   return {
     ...assembly,
-    layers: assembly.layers.map((layer) => {
-      if (layer.id === current.id) return { ...layer, order: neighbor.order }
-      if (layer.id === neighbor.id) return { ...layer, order: current.order }
-      return layer
-    }),
+    layers: assembly.layers.map((layer) => ({ ...layer, order: rank.get(layer.id) })),
   }
 }
 

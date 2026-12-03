@@ -118,3 +118,7 @@ export function mergeGraphicSources({ documents = [], planFiles = [] } = {}) {
 
   return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name, 'fr'))
 }
+
+export function admissiblePlanRows(rows = []) {
+  return rows.filter((row) => row?.kind === 'image')
+}

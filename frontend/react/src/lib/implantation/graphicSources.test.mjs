@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { classifyGraphicSource, mergeGraphicSources } from './graphicSources.js'
+import { admissiblePlanRows, classifyGraphicSource, mergeGraphicSources } from './graphicSources.js'
 
 test('un plan de situation reste un document de situation', () => {
   const row = classifyGraphicSource({
@@ -44,4 +44,18 @@ test('le même fichier n’est pas dupliqué quand deux origines le citent', () 
   assert.equal(rows[0].origins.length, 2)
   assert.equal(rows[0].origins[0].kind, 'dossier_plans')
   assert.equal(rows[0].origins[1].kind, 'demande_document')
+})
+
+test('l’atelier ne propose que les plans image', () => {
+  const rows = mergeGraphicSources({
+    planFiles: [
+      { name: 'plan.png', path: 'Plans/AFFAIRE/plan.png' },
+      { name: 'plan.pdf', path: 'Plans/AFFAIRE/plan.pdf' },
+      { name: 'note.txt', path: 'Plans/AFFAIRE/note.txt' },
+    ],
+    documents: [],
+  })
+  const admissible = admissiblePlanRows(rows)
+  assert.deepEqual(admissible.map((row) => row.name), ['plan.png'])
+  assert.equal(rows.some((row) => row.kind === 'pdf'), true)
 })

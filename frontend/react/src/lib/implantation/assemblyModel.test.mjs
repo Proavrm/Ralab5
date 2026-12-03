@@ -16,6 +16,7 @@ import {
   noteContentSize,
   pushEdit,
   removeLayersFromGroup,
+  moveLayerOrder,
   resetLayerCrop,
   resetLayerTransform,
   setLayerCenter,
@@ -270,6 +271,27 @@ test('annuler le recadrage restaure les limites et le centre par défaut', () =>
   close(assembly.layers[0].transform.cy, 55)
   close(assembly.layers[0].transform.rotation, 0)
   close(assembly.layers[0].transform.scale, 1)
+})
+
+test('monter un calque suit l’ordre affiché, même si deux ordres sont identiques', () => {
+  let assembly = createAssembly()
+  assembly = addLayer(assembly, { documentKey: 'a', name: 'A', kind: 'image', src: 'a.png', family: 'plan' })
+  assembly = addLayer(assembly, { documentKey: 'b', name: 'B', kind: 'image', src: 'b.png', family: 'plan' })
+  assembly = addLayer(assembly, { documentKey: 'c', name: 'C', kind: 'image', src: 'c.png', family: 'plan' })
+  const [first, second, third] = assembly.layers
+  assembly = {
+    ...assembly,
+    layers: [
+      { ...first, order: 2 },
+      { ...second, order: 2 },
+      { ...third, order: 1 },
+    ],
+  }
+  const moved = moveLayerOrder(assembly, second.id, 1)
+  const displayed = [...moved.layers].sort((left, right) => right.order - left.order)
+  assert.equal(displayed[0].id, second.id)
+  assert.equal(displayed[1].id, first.id)
+  assert.equal(new Set(moved.layers.map((layer) => layer.order)).size, 3)
 })
 
 test('une transformation validée bloque la translation et laisse le recadrage libre', () => {
