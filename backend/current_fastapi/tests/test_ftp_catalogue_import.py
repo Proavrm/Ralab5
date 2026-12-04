@@ -207,6 +207,38 @@ def test_un_catalogue_vide_se_supprime_apres_confirmation_et_le_prompt_ne_contac
         assert str(revision_id) in prompt["prompt"]
         assert prompt["nom_original"] == "catalogue.pdf"
         assert "espaces" in prompt["prompt"]
+        assert "Matériaux bitumineux" in prompt["prompt"]
+        assert "carrière" in prompt["prompt"]
+        assert '"type": ""' in prompt["prompt"]
+
+
+def test_date_indice_emetteur_et_type_denrobe_sont_renseignes(database_url):
+    from app.services.ftp_annuaire import ensure_organisation
+    with psycopg.connect(_native(database_url)) as connection:
+        ensure_organisation(connection, "Autoroutes et Aménagements du Velay", "emetteur", sigle="AAV")
+        connection.commit()
+        controlled = control_catalogue_json(connection, {
+            "titre": "Liste des formules d'enrobés",
+            "indice": "mars 2024",
+            "date": "19 mars 2024",
+            "organisation": "AAV",
+            "references": [
+                {"code": "100 P", "designation": "BBSG 0/10", "famille": "BBSG"},
+                {"code": "GB 0/14", "designation": "Grave bitume", "famille": "GB"},
+                {"code": "GNT", "designation": "Grave", "famille": "granulats", "categorie": "gravillons"},
+            ],
+        })
+        assert controlled["identite"]["date_edition"] == "2024-03-19"
+        assert controlled["identite"]["indice"] == "mars 2024"
+        assert controlled["identite"]["organisation_id"] is not None
+        by_code = {item["code"]: item for item in controlled["references"]}
+        assert by_code["100 P"]["famille"] == "Matériaux bitumineux"
+        assert by_code["100 P"]["categorie"] == "Enrobés"
+        assert by_code["100 P"]["type_produit"] == "BBSG"
+        assert by_code["100 P"]["libelle_documentaire"] == "BBSG"
+        assert by_code["GB 0/14"]["type_produit"] == "GB"
+        assert by_code["GNT"]["famille"] == "granulats"
+        assert by_code["GNT"]["categorie"] == "gravillons"
 
 
 def test_les_codes_json_restent_entiers_et_un_emetteur_inconnu_est_seulement_propose(database_url):

@@ -13,6 +13,8 @@ const COLUMNS = [
   ['designation_commerciale', 'Désignation commerciale'],
   ['famille', 'Famille'],
   ['categorie', 'Catégorie'],
+  ['type_produit', 'Type de produit'],
+  ['libelle_documentaire', 'Libellé documentaire'],
   ['groupe', 'Groupe'],
   ['granularite', 'Granularité'],
   ['classe', 'Classe'],
@@ -33,6 +35,23 @@ function fieldWidth(value, label) {
 }
 
 const EMPTY_GAPS = { titre: '', indice: '', date_edition: '', organisation_id: '' }
+
+function siteRank(site, organisationId) {
+  const mine = organisationId && String(site.organisation_id || '') === String(organisationId) ? 0 : 2
+  const quarry = site.type_site === 'carriere' ? 1 : 0
+  return mine + quarry
+}
+
+function orderedSites(sites, organisationId) {
+  return [...(sites || [])].sort((left, right) => (
+    siteRank(left, organisationId) - siteRank(right, organisationId)
+    || String(left.nom || '').localeCompare(String(right.nom || ''), 'fr')
+  ))
+}
+
+function siteOptionLabel(site) {
+  return site.type_site === 'carriere' ? `${site.nom} · carrière (granulats)` : site.nom
+}
 
 export default function CatalogueImportPanel({
   catalogue = null,
@@ -55,6 +74,9 @@ export default function CatalogueImportPanel({
   const [organisations, setOrganisations] = useState([])
   const [knownSites, setKnownSites] = useState([])
   const [warnings, setWarnings] = useState([])
+  const [principalSite, setPrincipalSite] = useState('')
+  const [newOrganisation, setNewOrganisation] = useState('')
+  const [newSite, setNewSite] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [sourcesOpen, setSourcesOpen] = useState(true)
@@ -64,9 +86,8 @@ export default function CatalogueImportPanel({
   const creating = !catalogue
   useEffect(() => {
     ftpDocumentApi.organisations().then((loaded) => setOrganisations(loaded.organisations || [])).catch(() => setOrganisations([]))
-    if (!creating) return
     ftpDocumentApi.directory().then((loaded) => setKnownSites(loaded.sites || [])).catch(() => setKnownSites([]))
-  }, [creating])
+  }, [])
 
   useEffect(() => {
     if (sourceMode !== 'existant') return undefined
@@ -111,7 +132,13 @@ export default function CatalogueImportPanel({
     })))
     const found = preview.identite || null
     setIdentity(found)
-    setGaps(EMPTY_GAPS)
+    setGaps({
+      titre: found?.titre || '',
+      indice: found?.indice || '',
+      date_edition: found?.date_edition || '',
+      organisation_id: found?.organisation_id ? String(found.organisation_id) : '',
+    })
+    setPrincipalSite((found?.sites || []).length === 1 ? String(found.sites[0]) : '')
     setWarnings(preview.avertissements || [])
     setVerifyOpen(true)
     setNotice(preview.references?.length
@@ -213,6 +240,52 @@ export default function CatalogueImportPanel({
     setRows((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, [key]: value } : item)))
   }
 
+  function applyPrincipalSite() {
+    if (!principalSite) return
+    setRows((current) => (current || []).map((item) => ({ ...item, site_id: principalSite })))
+    setNotice('Site de production appliqué à toutes les références. Chaque ligne reste modifiable.')
+  }
+
+  async function createOrganisationInline() {
+    const nom = newOrganisation.trim()
+    if (!nom) return
+    setBusy(true)
+    report('')
+    try {
+      const created = await ftpDocumentApi.createOrganisation({ nom })
+      setOrganisations((current) => [...current.filter((item) => item.id !== created.id), created])
+      setGaps((current) => ({ ...current, organisation_id: String(created.id) }))
+      setNewOrganisation('')
+      setNotice('Organisation créée. Elle est sélectionnée comme émetteur. L’importation n’est pas validée.')
+    } catch (reason) {
+      report(reason?.message || 'L’organisation n’a pas été créée.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function createSiteInline() {
+    const nom = newSite.trim()
+    if (!nom) return
+    setBusy(true)
+    report('')
+    try {
+      const created = await ftpDocumentApi.createSite({
+        nom,
+        type_site: 'centrale_enrobage',
+        ...(gaps.organisation_id ? { organisation_id: Number(gaps.organisation_id) } : {}),
+      })
+      setKnownSites((current) => [...current.filter((item) => item.id !== created.id), created])
+      setPrincipalSite(String(created.id))
+      setNewSite('')
+      setNotice('Site de production créé. Il n’est pas encore appliqué aux références.')
+    } catch (reason) {
+      report(reason?.message || 'Le site n’a pas été créé.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function validate() {
     if (!rows) return
     setBusy(true)
@@ -222,7 +295,17 @@ export default function CatalogueImportPanel({
         ...item,
         site_id: item.site_id || siteContexte?.id || null,
       }))
-      const chosenOrganisation = identity?.organisation_id || (gaps.organisation_id ? Number(gaps.organisation_id) : null)
+      const chosenOrganisation = gaps.organisation_id
+        ? Number(gaps.organisation_id)
+        : (identity?.organisation_id || null)
+      const catalogueSites = [
+        ...(siteContexte ? [siteContexte.id] : []),
+        ...(principalSite ? [Number(principalSite)] : []),
+        ...(identity?.sites || []),
+      ].filter((value, index, list) => value && list.indexOf(value) === index)
+      const titre = gaps.titre.trim() || identity?.titre || ''
+      const indice = gaps.indice.trim() || identity?.indice || ''
+      const dateEdition = gaps.date_edition || identity?.date_edition || ''
       let saved
       if (catalogue) {
         if (excel) {
@@ -230,20 +313,20 @@ export default function CatalogueImportPanel({
         }
         saved = await ftpDocumentApi.commitCatalogueImport(catalogue.id, {
           references,
-          ...(identity?.titre ? { titre: identity.titre } : {}),
-          ...(identity?.indice ? { indice: identity.indice } : {}),
-          ...(identity?.date_edition ? { date_edition: identity.date_edition } : {}),
+          ...(titre ? { titre } : {}),
+          ...(indice ? { indice } : {}),
+          ...(dateEdition ? { date_edition: dateEdition } : {}),
           ...(chosenOrganisation ? { organisation_id: chosenOrganisation } : {}),
-          ...((identity?.sites?.length || siteContexte) ? { sites: [...(siteContexte ? [siteContexte.id] : []), ...(identity?.sites || [])] } : {}),
+          ...(catalogueSites.length ? { sites: catalogueSites } : {}),
         })
       } else {
         saved = await ftpDocumentApi.beginCatalogueImport({
-          titre: identity?.titre || gaps.titre.trim() || (file?.name || '').replace(/\.[^.]+$/, ''),
-          indice: identity?.indice || gaps.indice.trim(),
-          date_edition: identity?.date_edition || gaps.date_edition,
+          titre: titre || (file?.name || '').replace(/\.[^.]+$/, ''),
+          indice,
+          date_edition: dateEdition,
           emetteur: identity?.emetteur || '',
           organisation_id: chosenOrganisation,
-          sites: [...(siteContexte ? [siteContexte.id] : []), ...(identity?.sites || [])],
+          sites: catalogueSites,
           references,
           ...(revisionId ? { revision_id: revisionId } : {}),
         })
@@ -337,7 +420,18 @@ export default function CatalogueImportPanel({
               gaps={gaps}
               setGaps={setGaps}
               organisations={organisations}
+              sites={orderedSites(knownSites, gaps.organisation_id)}
+              principalSite={principalSite}
+              setPrincipalSite={setPrincipalSite}
+              onApplySite={applyPrincipalSite}
+              newOrganisation={newOrganisation}
+              setNewOrganisation={setNewOrganisation}
+              onCreateOrganisation={createOrganisationInline}
+              newSite={newSite}
+              setNewSite={setNewSite}
+              onCreateSite={createSiteInline}
               siteContexte={siteContexte}
+              busy={busy}
             />
             <table className="w-max border-separate border-spacing-0 text-sm">
               <thead>
@@ -366,7 +460,7 @@ export default function CatalogueImportPanel({
                       <td className="px-1 py-1">
                         <Select aria-label={`Site ${index + 1}`} value={row.site_id || ''} onChange={(event) => editRow(index, 'site_id', event.target.value)}>
                           <option value="">Sans site</option>
-                          {(catalogue?.sites?.length ? catalogue.sites : knownSites).map((site) => <option key={site.id} value={site.id}>{site.nom}</option>)}
+                          {orderedSites(knownSites, gaps.organisation_id).map((site) => <option key={site.id} value={site.id}>{siteOptionLabel(site)}</option>)}
                         </Select>
                       </td>
                     )}
@@ -388,43 +482,76 @@ export default function CatalogueImportPanel({
   )
 }
 
-function VerificationIdentity({ creating, identity, gaps, setGaps, organisations, siteContexte }) {
+function VerificationIdentity({
+  creating,
+  identity,
+  gaps,
+  setGaps,
+  organisations,
+  sites,
+  principalSite,
+  setPrincipalSite,
+  onApplySite,
+  newOrganisation,
+  setNewOrganisation,
+  onCreateOrganisation,
+  newSite,
+  setNewSite,
+  onCreateSite,
+  siteContexte,
+  busy,
+}) {
   const proposals = identity?.propositions_organisation || []
   return (
     <div className="mb-3 grid gap-2">
       <p className="text-xs text-text-muted">Les informations trouvées dans le document sont reprises. Les codes de production restent complets. Rien n’est enregistré tant que l’importation n’est pas validée.</p>
       {creating ? (
         <>
-          {identity?.titre ? <p className="text-sm">Titre : {identity.titre}</p> : (
-            <Input aria-label="Titre absent du document" value={gaps.titre} placeholder="Titre absent, le nom du fichier sera conservé" onChange={(event) => setGaps({ ...gaps, titre: event.target.value })} />
-          )}
-          {identity?.indice ? <p className="text-sm">Indice : {identity.indice}</p> : (
-            <Input aria-label="Indice absent" value={gaps.indice} placeholder="Indice non renseigné" onChange={(event) => setGaps({ ...gaps, indice: event.target.value })} />
-          )}
-          {identity?.date_edition ? <p className="text-sm">Date d’édition : {identity.date_edition}</p> : (
-            <Input aria-label="Date d'édition absente" type="date" value={gaps.date_edition} onChange={(event) => setGaps({ ...gaps, date_edition: event.target.value })} />
-          )}
+          <Input aria-label="Titre du catalogue" value={gaps.titre} placeholder="Titre absent, le nom du fichier sera conservé" onChange={(event) => setGaps({ ...gaps, titre: event.target.value })} />
+          <Input aria-label="Indice du catalogue" value={gaps.indice} placeholder="Indice" onChange={(event) => setGaps({ ...gaps, indice: event.target.value })} />
+          <Input aria-label="Date d'édition" type="date" value={gaps.date_edition || ''} onChange={(event) => setGaps({ ...gaps, date_edition: event.target.value })} />
         </>
-      ) : null}
-      {identity?.organisation_id ? <p className="text-sm">Émetteur reconnu : {identity.emetteur}</p> : (creating || identity?.emetteur) ? (
+      ) : (
         <>
-          {identity?.emetteur ? <p className="text-sm">Émetteur extrait : {identity.emetteur}. Aucune association n’est faite automatiquement.</p> : null}
-          {proposals.length ? (
-            <div className="flex flex-wrap gap-2">
-              {proposals.map((item) => (
-                <Button key={item.id} size="sm" type="button" onClick={() => setGaps({ ...gaps, organisation_id: String(item.id) })}>
-                  {organisationLabel(item)}
-                </Button>
-              ))}
-            </div>
-          ) : identity?.emetteur ? <p className="text-xs text-text-muted">Aucune organisation existante ne correspond à cet émetteur.</p> : null}
-          <Select aria-label="Émetteur à choisir" value={gaps.organisation_id} onChange={(event) => setGaps({ ...gaps, organisation_id: event.target.value })}>
-            <option value="">Émetteur non renseigné</option>
-            {organisations.map((item) => <option key={item.id} value={item.id}>{organisationLabel(item)}</option>)}
-          </Select>
+          {identity?.indice || gaps.indice ? <Input aria-label="Indice du catalogue" value={gaps.indice} onChange={(event) => setGaps({ ...gaps, indice: event.target.value })} /> : null}
+          {identity?.date_edition || gaps.date_edition ? <Input aria-label="Date d'édition" type="date" value={gaps.date_edition || ''} onChange={(event) => setGaps({ ...gaps, date_edition: event.target.value })} /> : null}
         </>
+      )}
+      {identity?.emetteur && !gaps.organisation_id ? <p className="text-sm">Émetteur extrait : {identity.emetteur}. Choisissez l’organisation, ou créez-la.</p> : null}
+      {identity?.organisation_id && String(gaps.organisation_id) === String(identity.organisation_id) ? <p className="text-sm">Émetteur reconnu : {identity.emetteur}</p> : null}
+      {proposals.length && !gaps.organisation_id ? (
+        <div className="flex flex-wrap gap-2">
+          {proposals.map((item) => (
+            <Button key={item.id} size="sm" type="button" onClick={() => setGaps({ ...gaps, organisation_id: String(item.id) })}>
+              {organisationLabel(item)}
+            </Button>
+          ))}
+        </div>
       ) : null}
-      {siteContexte ? <p className="text-sm">Site : {siteContexte.nom}</p> : null}
+      <Select aria-label="Organisation émettrice" value={gaps.organisation_id} onChange={(event) => setGaps({ ...gaps, organisation_id: event.target.value })}>
+        <option value="">Émetteur non renseigné</option>
+        {organisations.map((item) => <option key={item.id} value={item.id}>{organisationLabel(item)}</option>)}
+      </Select>
+      <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); onCreateOrganisation() }}>
+        <Input aria-label="Nouvelle organisation" value={newOrganisation} placeholder="Créer une organisation" onChange={(event) => setNewOrganisation(event.target.value)} />
+        <Button size="sm" type="submit" disabled={busy || !newOrganisation.trim()}>Créer l’organisation</Button>
+      </form>
+      {siteContexte ? <p className="text-sm">Site de production : {siteContexte.nom}</p> : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select aria-label="Site de production principal" value={principalSite} onChange={(event) => setPrincipalSite(event.target.value)}>
+              <option value="">Site de production principal</option>
+              {sites.map((site) => <option key={site.id} value={site.id}>{siteOptionLabel(site)}</option>)}
+            </Select>
+            <Button size="sm" type="button" disabled={!principalSite} onClick={onApplySite}>Appliquer à toutes les références</Button>
+          </div>
+          <p className="text-xs text-text-muted">Les sites de l’organisation choisie sont listés en premier. Une carrière d’origine des granulats n’est pas le site de production des enrobés. Chaque référence reste modifiable.</p>
+          <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); onCreateSite() }}>
+            <Input aria-label="Nouveau site de production" value={newSite} placeholder="Créer un site de production" onChange={(event) => setNewSite(event.target.value)} />
+            <Button size="sm" type="submit" disabled={busy || !newSite.trim()}>Créer le site</Button>
+          </form>
+        </>
+      )}
     </div>
   )
 }

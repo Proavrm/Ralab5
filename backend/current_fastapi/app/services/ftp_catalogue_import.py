@@ -24,6 +24,8 @@ from app.services.ftp_annuaire import (
     create_catalogue,
     link_document,
 )
+from app.services.ftp_catalogue import fold_label
+from app.services.ftp_classification import ENROBE_TYPES
 from app.services.ftp_document_depot import FtpDocumentError
 
 HEADER_FIELDS = {
@@ -36,6 +38,10 @@ HEADER_FIELDS = {
     "designation commerciale": "designation_commerciale",
     "famille": "famille",
     "categorie": "categorie",
+    "type": "type_produit",
+    "type de produit": "type_produit",
+    "type produit": "type_produit",
+    "libelle documentaire": "libelle_documentaire",
     "groupe": "groupe",
     "gamme": "groupe",
     "groupe ou gamme": "groupe",
@@ -70,6 +76,10 @@ JSON_FIELDS = {
     "designation_commerciale": "designation_commerciale",
     "famille": "famille",
     "categorie": "categorie",
+    "type": "type_produit",
+    "type_produit": "type_produit",
+    "type_de_produit": "type_produit",
+    "libelle_documentaire": "libelle_documentaire",
     "groupe": "groupe",
     "gamme": "groupe",
     "granularite": "granularite",
@@ -111,6 +121,103 @@ def _fold(value) -> str:
 
 JSON_FOLDED = {_fold(key): field for key, field in JSON_FIELDS.items()}
 
+_MONTHS = {
+    "janvier": 1, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5, "juin": 6,
+    "juillet": 7, "aout": 8, "septembre": 9, "octobre": 10, "novembre": 11, "decembre": 12,
+}
+_IDENTITY_ALIASES = {
+    "date": "date_edition",
+    "date_catalogue": "date_edition",
+    "date_document": "date_edition",
+    "index": "indice",
+    "revision": "indice",
+    "indice_revision": "indice",
+    "organisation": "emetteur",
+    "organisation_emettrice": "emetteur",
+    "emetteur_catalogue": "emetteur",
+}
+_BITUMEN_FAMILY = {fold_label("bitumineux"), fold_label("Matériaux bitumineux")}
+_ENROBE_CATEGORY = {fold_label("enrobes"), fold_label("Enrobés"), fold_label("enrobe")}
+_TYPE_BY_FOLD = {}
+for _code, _label, _established, _synonyms in ENROBE_TYPES:
+    _TYPE_BY_FOLD[fold_label(_code)] = _code
+    _TYPE_BY_FOLD[fold_label(_label)] = _code
+    for _synonym in _synonyms:
+        _TYPE_BY_FOLD[fold_label(_synonym)] = _code
+
+
+def edition_date(value) -> str:
+    """Date écrite dans le catalogue, sans en inventer une."""
+    text = _blank(value)
+    if not text:
+        return ""
+    head = text[:10]
+    if len(head) == 10 and head[4] == "-" and head[7] == "-":
+        try:
+            return _date(head).isoformat()
+        except ValueError:
+            return ""
+    for separator in ("/", "-", "."):
+        parts = text.split(separator)
+        if len(parts) == 3 and all(part.isdigit() for part in parts):
+            day, month, year = (int(part) for part in parts)
+            if year < 100:
+                year += 2000
+            try:
+                return _date(f"{year:04d}-{month:02d}-{day:02d}").isoformat()
+            except ValueError:
+                return ""
+    words = fold_label(text).split()
+    if len(words) >= 3 and words[0].isdigit() and words[-1].isdigit():
+        month = _MONTHS.get(words[1])
+        if month:
+            try:
+                return _date(f"{int(words[-1]):04d}-{month:02d}-{int(words[0]):02d}").isoformat()
+            except ValueError:
+                return ""
+    return ""
+
+
+def _type_code(value) -> str:
+    folded = fold_label(value)
+    if not folded:
+        return ""
+    if folded in _TYPE_BY_FOLD:
+        return _TYPE_BY_FOLD[folded]
+    token = folded.split(" ", 1)[0]
+    return _TYPE_BY_FOLD.get(token, "")
+
+
+def classify_reference(raw: dict) -> dict:
+    """Famille, catégorie et type restent trois niveaux. Le libellé d'origine est conservé."""
+    original_family = _blank(raw.get("famille"))
+    original_category = _blank(raw.get("categorie"))
+    original_type = _blank(raw.get("type_produit"))
+    documentary = _blank(raw.get("libelle_documentaire")) or original_type or original_family
+    type_code = _type_code(original_type) or _type_code(original_family) or _type_code(original_category)
+    family_fold = fold_label(original_family)
+    category_fold = fold_label(original_category)
+    bituminous = bool(type_code) or family_fold in _BITUMEN_FAMILY or category_fold in _ENROBE_CATEGORY
+    if not bituminous:
+        return raw
+    prepared = dict(raw)
+    if type_code or family_fold in _BITUMEN_FAMILY:
+        prepared["famille"] = "Matériaux bitumineux"
+    if not original_category or _type_code(original_category) or category_fold in _ENROBE_CATEGORY:
+        prepared["categorie"] = "Enrobés"
+    if type_code:
+        prepared["type_produit"] = type_code
+        prepared["libelle_documentaire"] = documentary
+    return prepared
+
+
+def _identity_payload(payload: dict) -> dict:
+    data = dict(payload or {})
+    for source, target in _IDENTITY_ALIASES.items():
+        if not _blank(data.get(target)) and _blank(data.get(source)):
+            data[target] = data.get(source)
+    return data
+
 
 def _blank(value) -> str:
     text = _text(value)
@@ -141,18 +248,36 @@ def _liant(raw: dict) -> str:
     return " ".join(part for part in (_blank(raw.get("liant_type")), _blank(raw.get("liant_grade"))) if part)
 
 
-def _known_sites(connection) -> list[tuple[int, str]]:
-    return [(int(item[0]), item[1]) for item in _rows(connection, "SELECT id, nom FROM referentiel.site ORDER BY nom")]
+def _known_sites(connection) -> list[dict]:
+    return [
+        {
+            "id": int(item[0]),
+            "nom": item[1],
+            "type_site": item[2] or "",
+            "organisation_id": None if item[3] is None else int(item[3]),
+        }
+        for item in _rows(
+            connection,
+            "SELECT id, nom, type_site, organisation_id FROM referentiel.site ORDER BY nom",
+        )
+    ]
 
 
-def _match_site(sites: list[tuple[int, str]], label: str) -> int | None:
+def _match_site(sites: list[dict], label: str) -> int | None | str:
+    """Site de production. Une carrière d'origine des granulats n'est pas retenue."""
     folded = _fold(label)
     if not folded:
         return None
-    for site_id, nom in sites:
-        if _fold(nom) == folded:
-            return site_id
-    return None
+    hits = [site for site in sites if _fold(site["nom"]) == folded]
+    if not hits:
+        return None
+    plants = [site for site in hits if site.get("type_site") != "carriere"]
+    if not plants:
+        return "carriere"
+    identities = {int(site["id"]) for site in plants}
+    if len(identities) != 1:
+        return None
+    return int(plants[0]["id"])
 
 
 def _match_organisation(connection, label: str) -> int | None:
@@ -196,18 +321,29 @@ def _reference_from_map(raw: dict, sites: list[tuple[int, str]], warnings: list[
     site_label = _blank(raw.get("site"))
     site_id = raw.get("site_id")
     if site_id in ("", None):
-        site_id = _match_site(sites, site_label) if site_label else None
-        if site_label and site_id is None:
-            warnings.append(f"Ligne {line} : le site « {site_label} » n'est pas reconnu. Aucun site n'a été créé.")
+        matched = _match_site(sites, site_label) if site_label else None
+        if matched == "carriere":
+            warnings.append(
+                f"Ligne {line} : « {site_label} » est une carrière d'origine des granulats, pas le site de production. Aucun site n'a été affecté."
+            )
+            site_id = None
+        else:
+            site_id = matched
+            if site_label and site_id is None:
+                warnings.append(f"Ligne {line} : le site « {site_label} » n'est pas reconnu. Aucun site n'a été créé.")
     else:
         site_id = int(site_id)
+    prepared = classify_reference(raw)
     reference = {"code": code, "site_id": site_id, "site": site_label}
     for key in STORED_FIELDS:
-        reference[key] = _liant(raw) if key == "liant" else _blank(raw.get(key))
+        reference[key] = _liant(prepared) if key == "liant" else _blank(prepared.get(key))
+    reference["type_produit"] = _blank(prepared.get("type_produit"))
+    reference["libelle_documentaire"] = _blank(prepared.get("libelle_documentaire"))
     return reference
 
 
 def _identity(connection, payload: dict, warnings: list[str]) -> dict:
+    payload = _identity_payload(payload)
     emetteur = _blank(payload.get("emetteur"))
     organisation_id = _match_organisation(connection, emetteur) if emetteur else None
     proposals = [] if organisation_id or not emetteur else _propose_organisations(connection, emetteur)
@@ -220,18 +356,19 @@ def _identity(connection, payload: dict, warnings: list[str]) -> dict:
             site_ids.append(int(label))
             continue
         found = _match_site(sites, _blank(label))
-        if found is None and _blank(label):
+        if found == "carriere" and _blank(label):
+            warnings.append(
+                f"« {_blank(label)} » est une carrière d'origine des granulats, pas le site de production du catalogue."
+            )
+        elif found is None and _blank(label):
             warnings.append(f"Le site « {_blank(label)} » n'est pas reconnu. Aucun site n'a été créé.")
-        elif found is not None:
+        elif isinstance(found, int):
             site_ids.append(found)
     date_edition = ""
     if _blank(payload.get("date_edition")):
-        try:
-            parsed = _date(payload.get("date_edition"))
-        except ValueError:
+        date_edition = edition_date(payload.get("date_edition"))
+        if not date_edition:
             warnings.append("La date d'édition n'est pas une date. Elle n'a pas été inventée.")
-            parsed = None
-        date_edition = parsed.isoformat() if parsed else ""
     return {
         "titre": _blank(payload.get("titre")),
         "indice": _blank(payload.get("indice")),
@@ -330,6 +467,57 @@ def control_catalogue_json(connection, payload: dict) -> dict:
     }
 
 
+def _column_ready(connection, table: str, column: str) -> bool:
+    found = _one(
+        connection,
+        """
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'referentiel' AND table_name = %s AND column_name = %s
+        """,
+        (table, column),
+    )
+    return found is not None
+
+
+def _bind_classification(connection, reference_id: int, reference: dict) -> None:
+    """Relie la référence au référentiel commun lorsque les colonnes existent. Le texte d'origine reste."""
+    if not _column_ready(connection, "reference_production", "type_produit_id"):
+        return
+    if _blank(reference.get("famille")) != "Matériaux bitumineux":
+        return
+    family_id = _one(connection, "SELECT id FROM referentiel.famille WHERE code = 'bitumineux'")
+    category_id = _one(
+        connection,
+        """
+        SELECT c.id
+        FROM referentiel.categorie c
+        JOIN referentiel.famille f ON f.id = c.famille_id
+        WHERE f.code = 'bitumineux' AND c.code = 'enrobes'
+        """,
+    )
+    type_id = None
+    type_code = _blank(reference.get("type_produit"))
+    if type_code and category_id:
+        type_id = _one(
+            connection,
+            """
+            SELECT id FROM referentiel.type_produit
+            WHERE categorie_id = %s AND code = %s
+            """,
+            (int(category_id), type_code),
+        )
+    _execute(
+        connection,
+        """
+        UPDATE referentiel.reference_production
+        SET famille_id = %s, categorie_id = %s, type_produit_id = %s
+        WHERE id = %s
+        """,
+        (family_id, category_id, type_id, int(reference_id)),
+    )
+
+
 def _require_catalogue(connection, catalogue_id: int) -> None:
     if _one(connection, "SELECT id FROM referentiel.catalogue_production WHERE id = %s", (int(catalogue_id),)) is None:
         raise FtpDocumentError("Catalogue introuvable.")
@@ -407,7 +595,7 @@ def commit_catalogue_import(connection, catalogue_id: int, payload: dict, auteur
         ).fetchone()
         values = [_blank(reference.get(key)) for key in STORED_FIELDS]
         if existing is None:
-            _execute(
+            inserted = _execute(
                 connection,
                 """
                 INSERT INTO referentiel.reference_production (
@@ -415,10 +603,13 @@ def commit_catalogue_import(connection, catalogue_id: int, payload: dict, auteur
                     famille, categorie, groupe, granularite, classe, liant, taux_recyclage,
                     niveau_etude, reference_normative, complement, disponible
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false)
+                RETURNING id
                 """,
                 (int(catalogue_id), site_id, code, *values),
-            )
+            ).fetchone()
+            reference_id = int(inserted[0])
         else:
+            reference_id = int(existing[0])
             _execute(
                 connection,
                 """
@@ -428,8 +619,9 @@ def commit_catalogue_import(connection, catalogue_id: int, payload: dict, auteur
                     taux_recyclage = %s, niveau_etude = %s, reference_normative = %s, complement = %s
                 WHERE id = %s
                 """,
-                (*values, int(existing[0])),
+                (*values, reference_id),
             )
+        _bind_classification(connection, reference_id, reference)
     _event(connection, auteur, "Importation de catalogue validée.", catalogue_id=int(catalogue_id))
     _commit(connection)
     sheet = catalogue_sheet(connection, int(catalogue_id))
