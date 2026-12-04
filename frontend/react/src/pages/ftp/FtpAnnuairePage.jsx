@@ -382,8 +382,8 @@ function SiteBody({ item, reload, report = () => {} }) {
           ))}
           {!item.catalogues?.length ? <p className="text-sm text-text-muted">Aucun catalogue de production.</p> : null}
           <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" type="button" onClick={() => setManualOpen((open) => !open)}>Nouveau catalogue</Button>
             <Button size="sm" type="button" onClick={() => setImportOpen(true)}>Importer un catalogue</Button>
-            <Button size="sm" type="button" onClick={() => setManualOpen((open) => !open)}>Créer un catalogue manuellement</Button>
           </div>
           {manualOpen ? (
             <form className="mt-2 grid gap-2" onSubmit={(event) => {

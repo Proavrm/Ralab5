@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { useFtpAccess } from '@/lib/ftp/access'
 import { describeDeposit, revisionLabel } from '@/lib/ftp/documentDeposit'
+import { DEPOSIT_KINDS, depositFields, depositKind, kindFromContext } from '@/lib/ftp/documentNature'
 import { ftpDocumentApi } from '@/services/api'
 
 const ORIGINS = [
@@ -12,10 +13,19 @@ const ORIGINS = [
   ['collaboration', 'Collaboration'],
 ]
 
-export default function FtpDepotPanel({ documentId = '', onDeposited }) {
+export default function FtpDepotPanel({
+  documentId = '',
+  context = null,
+  lockedKind = '',
+  defaultKind = '',
+  onDeposited,
+}) {
   const access = useFtpAccess()
+  const contextual = lockedKind || kindFromContext(context) || defaultKind || 'ftp'
+  const locked = Boolean(lockedKind || kindFromContext(context))
   const [file, setFile] = useState(null)
   const [targetId, setTargetId] = useState(documentId)
+  const [kind, setKind] = useState(contextual)
   const [origine, setOrigine] = useState('inconnue')
   const [confidentialite, setConfidentialite] = useState('interne')
   const [diffusion, setDiffusion] = useState('')
@@ -26,6 +36,14 @@ export default function FtpDepotPanel({ documentId = '', onDeposited }) {
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
 
+  useEffect(() => {
+    setTargetId(documentId)
+  }, [documentId])
+
+  useEffect(() => {
+    setKind(contextual)
+  }, [contextual])
+
   async function submit(event) {
     event.preventDefault()
     if (!file || !access.canCreate) return
@@ -33,17 +51,18 @@ export default function FtpDepotPanel({ documentId = '', onDeposited }) {
     setError('')
     setNotice('Dépôt en cours.')
     try {
-      const response = await ftpDocumentApi.deposit(file, {
+      const chosen = depositKind(kind)
+      const response = await ftpDocumentApi.deposit(file, depositFields(kind, {
         document_id: targetId,
         origine,
         confidentialite,
         diffusion,
         indice,
         date_emission: dateEmission,
-      })
+      }))
       setResult(response)
       setNotice(describeDeposit(response))
-      onDeposited?.(response)
+      onDeposited?.(response, chosen)
     } catch (reason) {
       setResult(null)
       setNotice('')
@@ -56,7 +75,16 @@ export default function FtpDepotPanel({ documentId = '', onDeposited }) {
   return (
     <form className="flex flex-col gap-3 rounded border border-border bg-surface p-3" onSubmit={submit}>
       <h2 className="text-sm font-medium">Dépôt documentaire</h2>
-      <p className="text-xs text-text-muted">Le PDF original est conservé. Ce dépôt ne publie pas de fiche et n’attribue pas de numéro de FTP.</p>
+      <p className="text-xs text-text-muted">Le PDF original est conservé. Le traitement dépend de la nature choisie. Aucun numéro de FTP n’est attribué ici.</p>
+      <Select
+        aria-label="Nature du document"
+        value={kind}
+        disabled={locked || busy}
+        onChange={(event) => setKind(event.target.value)}
+      >
+        {DEPOSIT_KINDS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+      </Select>
+      {locked ? <p className="text-xs text-text-muted">Nature imposée par le contexte d’appel.</p> : null}
       <input
         type="file"
         accept="application/pdf,.pdf"

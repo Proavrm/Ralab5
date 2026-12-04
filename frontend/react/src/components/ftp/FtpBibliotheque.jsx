@@ -412,11 +412,14 @@ export default function FtpBibliotheque({
                   <div className="sectionhead">
                     <div>
                       <h2>Gestion du référentiel</h2>
-                      <span className="muted">Documents et paramètres, selon vos droits.</span>
+                      <span className="muted">Documents, catalogues, organisations et sites, selon vos droits.</span>
                     </div>
                   </div>
                   <div className="grid">
                     <Tile icon="file" title="Documents" desc="Dépôts, traitements, publications et archives" meta="Gestion documentaire" onClick={onOpenDocuments} />
+                    <Tile icon="book" title="Catalogues de production" desc="Création, importation PDF ou Excel, références" meta={hints.catalogue || 'Catalogues'} onClick={() => onManage?.({ kind: 'catalogues' })} />
+                    <Tile icon="building" title="Organisations" desc="Création et fiche des producteurs" meta={hints.org || 'Organisations'} onClick={() => onManage?.({ kind: 'organisations' })} />
+                    <Tile icon="factory" title="Sites de production" desc="Création et fiche des centrales" meta={hints.site || 'Sites'} onClick={() => onManage?.({ kind: 'sites' })} />
                     <Tile icon="grid" title="Paramètres" desc="Familles, classification, unités et correspondances" meta="Outils de gestion" onClick={onOpenParameters} />
                   </div>
                 </div>
@@ -474,7 +477,24 @@ export default function FtpBibliotheque({
                       <h2>{FIELDS[key]}</h2>
                       <span className="muted">Choisissez une entrée pour affiner la navigation.</span>
                     </div>
-                    <button type="button" className="btn" onClick={() => { setScopeAll(true); setSelectedId(null) }}>Voir les produits de ce périmètre</button>
+                    <div className="flex flex-wrap gap-2">
+                      {mode === 'referentiel' && key === 'catalogue' && canCreate ? (
+                        <>
+                          <button type="button" className="btn" onClick={() => onManage?.({ kind: 'catalogues', action: 'nouveau' })}>Nouveau catalogue</button>
+                          <button type="button" className="btn" onClick={() => onManage?.({ kind: 'catalogues', action: 'importer' })}>Importer un catalogue</button>
+                        </>
+                      ) : null}
+                      {mode === 'referentiel' && key === 'organisation' && canCreate ? (
+                        <button type="button" className="btn" onClick={() => onManage?.({ kind: 'organisations', action: 'creer' })}>Nouvelle organisation</button>
+                      ) : null}
+                      {mode === 'referentiel' && key === 'site' && canCreate ? (
+                        <button type="button" className="btn" onClick={() => onManage?.({ kind: 'sites', action: 'creer' })}>Nouveau site de production</button>
+                      ) : null}
+                      {mode === 'referentiel' && (key === 'catalogue' || key === 'organisation' || key === 'site') ? (
+                        <button type="button" className="btn" onClick={() => onManage?.({ kind: key === 'catalogue' ? 'catalogues' : key === 'organisation' ? 'organisations' : 'sites' })}>Gérer</button>
+                      ) : null}
+                      <button type="button" className="btn" onClick={() => { setScopeAll(true); setSelectedId(null) }}>Voir les produits de ce périmètre</button>
+                    </div>
                   </div>
                   {loading && facets.length === 0 ? <div className="empty">Chargement du référentiel…</div> : null}
                   <div className="grid subgrid">

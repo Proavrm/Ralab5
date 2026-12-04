@@ -149,7 +149,7 @@ export default function FtpPicker({
           <div className="ftp-biblio">
             <section className="shell">
               <main>
-                <FtpDepotPanel onDeposited={deposited} />
+                <FtpDepotPanel lockedKind="ftp" onDeposited={deposited} />
                 <button type="button" className="btn" onClick={() => setDepositOpen(false)}>Annuler</button>
               </main>
             </section>

@@ -94,6 +94,8 @@ export default function FtpReferentielPage() {
   const [catalogueTitle, setCatalogueTitle] = useState('')
   const [catalogueManual, setCatalogueManual] = useState(false)
   const [catalogueImport, setCatalogueImport] = useState(false)
+  const [catalogueRevisionId, setCatalogueRevisionId] = useState(null)
+  const [depositKindLock, setDepositKindLock] = useState('')
   const [docQuery, setDocQuery] = useState('')
   const [docOrigin, setDocOrigin] = useState('')
   const [docFamily, setDocFamily] = useState('')
@@ -317,6 +319,68 @@ export default function FtpReferentielPage() {
   function openTreatment(item) {
     setDossier(item)
     setDepositOpen(false)
+    setCatalogueImport(false)
+  }
+
+  function openCatalogueImport(revisionId = null) {
+    setDossier(null)
+    setDepositOpen(false)
+    setCatalogueRevisionId(revisionId ? Number(revisionId) : null)
+    setCatalogueImport(true)
+  }
+
+  function openManage(target) {
+    if (target?.kind === 'site' && target.id) {
+      navigate(`/ftp/sites/${target.id}`)
+      return
+    }
+    if (target?.kind === 'organisation' && target.id) {
+      navigate(`/ftp/organisations/${target.id}`)
+      return
+    }
+    if (target?.kind === 'catalogue' && target.id) {
+      navigate(`/ftp/catalogues/${target.id}?origine=catalogues`)
+      return
+    }
+    if (target?.kind === 'sites') {
+      setFocusedView('sites')
+      setView('sites')
+      if (target.action === 'creer') setSiteName('')
+      return
+    }
+    if (target?.kind === 'organisations') {
+      setFocusedView('organisations')
+      setView('organisations')
+      if (target.action === 'creer') setOrganisationName('')
+      return
+    }
+    if (target?.kind === 'catalogues') {
+      setFocusedView('catalogues')
+      setView('catalogues')
+      if (target.action === 'nouveau') {
+        setCatalogueManual(true)
+        setCatalogueImport(false)
+      } else if (target.action === 'importer') {
+        openCatalogueImport(null)
+      }
+    }
+  }
+
+  async function afterDeposit(item, kind) {
+    setDepositOpen(false)
+    const route = kind?.route || 'ftp'
+    if (route === 'catalogue') {
+      openCatalogueImport(item?.revision?.id)
+      return
+    }
+    if (route === 'store') {
+      setLoadError('')
+      setRefreshKey((value) => value + 1)
+      setView('documents')
+      setFocusedView('documents')
+      return
+    }
+    setDossier(await rememberCatalogue(item))
   }
 
   async function createFamily(event) {
@@ -377,6 +441,7 @@ export default function FtpReferentielPage() {
       return
     }
     setRevisionTarget('')
+    setDepositKindLock('ftp')
     setDepositOpen(true)
   }
 
@@ -404,20 +469,13 @@ export default function FtpReferentielPage() {
           onDeposit={depositFromLibrary}
           onOpenDocuments={() => { setFocusedView('documents'); setView('documents') }}
           onOpenParameters={() => { setFocusedView('catalogue'); setView('catalogue') }}
-          onManage={(target) => {
-            if (target?.kind === 'site' && target.id) navigate(`/ftp/sites/${target.id}`)
-            else if (target?.kind === 'organisation' && target.id) navigate(`/ftp/organisations/${target.id}`)
-            else if (target?.kind === 'catalogue' && target.id) navigate(`/ftp/catalogues/${target.id}?origine=catalogues`)
-            else if (target?.kind === 'sites') { setFocusedView('sites'); setView('sites') }
-            else if (target?.kind === 'organisations') { setFocusedView('organisations'); setView('organisations') }
-            else if (target?.kind === 'catalogues') { setFocusedView('catalogues'); setView('catalogues') }
-          }}
+          onManage={openManage}
         />
       ) : (
       <>
       <FicheTopbar eyebrow="Référentiels techniques" title="Fiches techniques produits" backLabel="Retour" onBack={dossier ? leaveDossier : null}>
         {!dossier ? <Button size="sm" onClick={() => { setFocusedView(null); setView('bibliotheque'); navigate('/ftp') }}>Bibliothèque</Button> : null}
-        {view === 'documents' ? <Button size="sm" disabled={!access.canCreate} onClick={() => { setRevisionTarget(''); setDepositOpen(true) }}>Déposer un document</Button> : null}
+        {view === 'documents' ? <Button size="sm" disabled={!access.canCreate} onClick={() => { setRevisionTarget(''); setDepositKindLock(''); setDepositOpen(true) }}>Déposer un document</Button> : null}
       </FicheTopbar>
       <FicheMain>
         {loadError ? <p className="text-sm text-red-700">{loadError}</p> : null}
@@ -611,10 +669,14 @@ export default function FtpReferentielPage() {
             {view === 'catalogues' ? (
               <>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" type="button" onClick={() => setCatalogueImport(true)}>Importer un catalogue</Button>
-                <Button size="sm" type="button" onClick={() => setCatalogueManual((open) => !open)}>Créer un catalogue manuellement</Button>
+                {access.canCreate ? (
+                  <>
+                    <Button size="sm" type="button" onClick={() => setCatalogueManual((open) => !open)}>Nouveau catalogue</Button>
+                    <Button size="sm" type="button" onClick={() => openCatalogueImport(null)}>Importer un catalogue</Button>
+                  </>
+                ) : null}
               </div>
-              {catalogueManual ? (
+              {catalogueManual && access.canCreate ? (
                 <form className="flex flex-wrap gap-2" onSubmit={async (event) => {
                   event.preventDefault()
                   if (!catalogueTitle.trim()) return
@@ -631,13 +693,6 @@ export default function FtpReferentielPage() {
                   <Button size="sm" type="button" onClick={() => setCatalogueManual(false)}>Annuler</Button>
                 </form>
               ) : null}
-              <Modal open={catalogueImport} onClose={() => setCatalogueImport(false)} title="Importer un catalogue" size="4xl">
-                <CatalogueImportPanel
-                  onCancel={() => setCatalogueImport(false)}
-                  onImported={(saved) => navigate(`/ftp/catalogues/${saved.id}?origine=catalogues`)}
-                  report={setLoadError}
-                />
-              </Modal>
               <DirectoryTable
                 rows={directory.catalogues}
                 emptyText="Aucun catalogue de production."
@@ -687,8 +742,13 @@ export default function FtpReferentielPage() {
                           const url = URL.createObjectURL(blob)
                           window.open(url, '_blank', 'noopener')
                         }}>Consulter l’original</Button> : null}
-                        {item.statut === 'recue' || item.statut === 'interpretee' ? <Button type="button" onClick={() => openTreatment(item)}>Reprendre</Button> : null}
-                        {item.revision?.taille_octets > 0 ? <Button type="button" onClick={() => { setRevisionTarget(String(item.document.id)); setDepositOpen(true) }}>Ajouter une révision</Button> : null}
+                        {item.statut === 'recue' || item.statut === 'interpretee' ? (
+                          <>
+                            <Button type="button" onClick={() => openTreatment(item)}>Reprendre (FTP)</Button>
+                            <Button type="button" onClick={() => openCatalogueImport(item.revision?.id)}>Importer comme catalogue</Button>
+                          </>
+                        ) : null}
+                        {item.revision?.taille_octets > 0 ? <Button type="button" onClick={() => { setRevisionTarget(String(item.document.id)); setDepositKindLock(''); setDepositOpen(true) }}>Ajouter une révision</Button> : null}
                         {access.canUpdate && !(item.revision?.taille_octets > 0) ? <Button type="button" onClick={async () => {
                           if (!window.confirm('Supprimer ce brouillon non publié ?')) return
                           try {
@@ -783,10 +843,22 @@ export default function FtpReferentielPage() {
       <Modal open={depositOpen} onClose={() => setDepositOpen(false)} title="Déposer un document">
         <FtpDepotPanel
           documentId={revisionTarget}
-          onDeposited={async (item) => {
-            setDepositOpen(false)
-            setDossier(await rememberCatalogue(item))
+          context={depositContext}
+          lockedKind={depositKindLock || (depositContext ? 'ftp' : '')}
+          onDeposited={afterDeposit}
+        />
+      </Modal>
+      <Modal open={catalogueImport} onClose={() => { setCatalogueImport(false); setCatalogueRevisionId(null) }} title="Importer un catalogue" size="4xl">
+        <CatalogueImportPanel
+          revisionId={catalogueRevisionId}
+          onCancel={() => { setCatalogueImport(false); setCatalogueRevisionId(null) }}
+          onImported={(saved) => {
+            setCatalogueImport(false)
+            setCatalogueRevisionId(null)
+            if (saved?.id) navigate(`/ftp/catalogues/${saved.id}?origine=catalogues`)
+            else setRefreshKey((value) => value + 1)
           }}
+          report={setLoadError}
         />
       </Modal>
     </FichePageShell>

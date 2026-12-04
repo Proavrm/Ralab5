@@ -34,14 +34,24 @@ function fieldWidth(value, label) {
 
 const EMPTY_GAPS = { titre: '', indice: '', date_edition: '', organisation_id: '' }
 
-export default function CatalogueImportPanel({ catalogue = null, siteContexte = null, onImported, onCancel, report }) {
+export default function CatalogueImportPanel({
+  catalogue = null,
+  siteContexte = null,
+  revisionId: initialRevisionId = null,
+  onImported,
+  onCancel,
+  report,
+}) {
+  const [sourceMode, setSourceMode] = useState(initialRevisionId ? 'existant' : 'fichier')
   const [file, setFile] = useState(null)
   const [prompt, setPrompt] = useState('')
   const [raw, setRaw] = useState('')
   const [rows, setRows] = useState(null)
   const [identity, setIdentity] = useState(null)
   const [gaps, setGaps] = useState(EMPTY_GAPS)
-  const [revisionId, setRevisionId] = useState(null)
+  const [revisionId, setRevisionId] = useState(initialRevisionId ? Number(initialRevisionId) : null)
+  const [existingId, setExistingId] = useState(initialRevisionId ? String(initialRevisionId) : '')
+  const [revisions, setRevisions] = useState([])
   const [organisations, setOrganisations] = useState([])
   const [knownSites, setKnownSites] = useState([])
   const [warnings, setWarnings] = useState([])
@@ -57,6 +67,30 @@ export default function CatalogueImportPanel({ catalogue = null, siteContexte = 
     if (!creating) return
     ftpDocumentApi.directory().then((loaded) => setKnownSites(loaded.sites || [])).catch(() => setKnownSites([]))
   }, [creating])
+
+  useEffect(() => {
+    if (sourceMode !== 'existant') return undefined
+    let cancelled = false
+    ftpDocumentApi.revisions().then((loaded) => {
+      if (!cancelled) setRevisions(loaded.revisions || [])
+    }).catch(() => { if (!cancelled) setRevisions([]) })
+    return () => { cancelled = true }
+  }, [sourceMode])
+
+  useEffect(() => {
+    if (!initialRevisionId) return undefined
+    let cancelled = false
+    setBusy(true)
+    ftpDocumentApi.cataloguePrompt(Number(initialRevisionId)).then((response) => {
+      if (cancelled) return
+      setRevisionId(Number(initialRevisionId))
+      setPrompt(response.prompt || '')
+      setNotice('Document déjà déposé. Copiez le prompt, joignez le PDF vous-même dans Copilot, puis collez le JSON. Aucun nouveau dépôt.')
+    }).catch((reason) => {
+      if (!cancelled) report(reason?.message || 'Le document déjà déposé n’a pas pu être repris.')
+    }).finally(() => { if (!cancelled) setBusy(false) })
+    return () => { cancelled = true }
+  }, [initialRevisionId, report])
 
   useEffect(() => {
     if (!verifyOpen) return undefined
@@ -85,7 +119,40 @@ export default function CatalogueImportPanel({ catalogue = null, siteContexte = 
       : 'Aucune référence reconnue. Aucune valeur n’a été inventée.')
   }
 
+  async function prepareExisting() {
+    if (!existingId) return
+    setBusy(true)
+    report('')
+    setPrompt('')
+    setRows(null)
+    setWarnings([])
+    try {
+      const revision = Number(existingId)
+      if (catalogue) {
+        await ftpDocumentApi.linkDocument({
+          revision_id: revision,
+          nature: 'catalogue_production',
+          catalogue_id: catalogue.id,
+        })
+      }
+      setRevisionId(revision)
+      const response = await ftpDocumentApi.cataloguePrompt(revision)
+      setPrompt(response.prompt || '')
+      setNotice('Document déjà déposé repris. Aucun doublon créé. Copiez le prompt, joignez le PDF vous-même dans Copilot, puis collez le JSON.')
+      if (catalogue) onImported(await ftpDocumentApi.catalogue(catalogue.id))
+    } catch (reason) {
+      setNotice('')
+      report(reason?.message || 'Le document déjà déposé n’a pas pu être repris.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function prepare() {
+    if (sourceMode === 'existant') {
+      await prepareExisting()
+      return
+    }
     if (!file) return
     setBusy(true)
     report('')
@@ -100,7 +167,7 @@ export default function CatalogueImportPanel({ catalogue = null, siteContexte = 
       } else if (pdf) {
         const deposited = catalogue
           ? await ftpDocumentApi.depositLinkedDocument('catalogues', catalogue.id, file, { nature: 'catalogue_production' })
-          : await ftpDocumentApi.deposit(file, { titre: file.name, origine: 'externe', confidentialite: 'interne' })
+          : await ftpDocumentApi.deposit(file, { titre: file.name, origine: 'externe', confidentialite: 'interne', usage: 'justificatif' })
         const revision = catalogue ? (deposited.documents || []).at(-1)?.revision_id : deposited.revision?.id
         if (!revision) throw new Error('Le document original n’a pas été conservé.')
         setRevisionId(revision)
@@ -201,10 +268,28 @@ export default function CatalogueImportPanel({ catalogue = null, siteContexte = 
   return (
     <section className="rounded border border-border bg-surface p-3">
       <h2 className="text-sm font-medium">Importer un catalogue</h2>
-      <p className="mt-1 text-xs text-text-muted">Le fichier original est conservé. Les cases vides restent vides. Aucune FTP n’est créée.</p>
+      <p className="mt-1 text-xs text-text-muted">Le fichier original est conservé. Les cases vides restent vides. Aucune FTP n’est créée. Un document déjà déposé peut être repris sans doublon.</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <input aria-label="Fichier de catalogue PDF ou Excel" type="file" accept=".pdf,.xlsx,.xlsm,application/pdf" onChange={(event) => { setFile(event.target.files?.[0] || null); setRows(null); setVerifyOpen(false); setPrompt(''); setRaw('') }} />
-        <Button size="sm" type="button" disabled={!file || busy} onClick={prepare}>{pdf ? 'Conserver et préparer le prompt' : 'Lire le fichier'}</Button>
+        <Select aria-label="Source du catalogue" value={sourceMode} onChange={(event) => { setSourceMode(event.target.value); setFile(null); setRows(null); setVerifyOpen(false); setPrompt(''); setRaw('') }}>
+          <option value="fichier">Nouveau fichier PDF ou Excel</option>
+          <option value="existant">Document déjà déposé</option>
+        </Select>
+        {sourceMode === 'fichier' ? (
+          <>
+            <input aria-label="Fichier de catalogue PDF ou Excel" type="file" accept=".pdf,.xlsx,.xlsm,application/pdf" onChange={(event) => { setFile(event.target.files?.[0] || null); setRows(null); setVerifyOpen(false); setPrompt(''); setRaw('') }} />
+            <Button size="sm" type="button" disabled={!file || busy} onClick={prepare}>{pdf ? 'Conserver et préparer le prompt' : 'Lire le fichier'}</Button>
+          </>
+        ) : (
+          <>
+            <Select aria-label="Document déjà déposé" value={existingId} onChange={(event) => setExistingId(event.target.value)}>
+              <option value="">Choisir un document</option>
+              {revisions.map((revision) => (
+                <option key={revision.id} value={revision.id}>{revision.nom_original || revision.titre}</option>
+              ))}
+            </Select>
+            <Button size="sm" type="button" disabled={!existingId || busy} onClick={prepare}>Reprendre sans redéposer</Button>
+          </>
+        )}
       </div>
       {notice ? <p className="mt-2 text-sm text-text-muted">{notice}</p> : null}
       {warnings.length ? <ul className="mt-2 list-disc pl-5 text-sm text-text-muted">{warnings.map((item) => <li key={item}>{item}</li>)}</ul> : null}

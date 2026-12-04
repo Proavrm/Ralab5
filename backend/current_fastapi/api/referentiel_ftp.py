@@ -107,6 +107,7 @@ def post_document(
     organisation_id: str = Form(""),
     laboratoire_id: str = Form(""),
     laboratoire_externe_id: str = Form(""),
+    usage: str = Form(""),
     current=Depends(get_current_user),
 ):
     action = "update" if str(document_id or "").strip() else "create"
@@ -132,6 +133,7 @@ def post_document(
                 "organisation_id": organisation_id,
                 "laboratoire_id": laboratoire_id,
                 "laboratoire_externe_id": laboratoire_externe_id,
+                "usage": usage,
             }),
         )
     except FtpStorageError as exc:
