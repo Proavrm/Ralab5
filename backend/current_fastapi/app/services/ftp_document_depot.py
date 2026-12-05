@@ -245,9 +245,21 @@ def _date(value: str | None) -> date | None:
         raise FtpDocumentError("Date d'émission invalide.") from exc
 
 
-def _snapshot(connection, revision_id: int) -> dict:
-    row = connection.execute(
+def _has_column(connection, table: str, column: str) -> bool:
+    return connection.execute(
         """
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'referentiel' AND table_name = %s AND column_name = %s
+        """,
+        (table, column),
+    ).fetchone() is not None
+
+
+def _snapshot(connection, revision_id: int) -> dict:
+    nature_sql = "COALESCE(d.nature_depot, '')" if _has_column(connection, "document", "nature_depot") else "''"
+    row = connection.execute(
+        f"""
         SELECT d.id, d.titre, d.origine, d.confidentialite, d.diffusion, d.famille_id,
                r.id, r.numero, r.indice_texte, r.nom_original, r.empreinte_sha256,
                r.type_mime, r.taille_octets, r.depose_par, r.date_depot, r.date_emission,
@@ -256,7 +268,9 @@ def _snapshot(connection, revision_id: int) -> dict:
                    SELECT e.statut FROM referentiel.extraction e
                    WHERE e.revision_id = r.id
                    ORDER BY e.id DESC LIMIT 1
-               ), '')
+               ), ''),
+               d.usage,
+               {nature_sql}
         FROM referentiel.revision_documentaire r
         JOIN referentiel.document d ON d.id = r.document_id
         WHERE r.id = %s
@@ -286,6 +300,7 @@ def _snapshot(connection, revision_id: int) -> dict:
         (revision_id, row[0]),
     ).fetchall()
     extraction_statut = row[17] or "recue"
+    from app.services.ftp_dossier import attach_situation
     from app.services.ftp_verification import treatment_statut
     statut = treatment_statut(connection, int(row[6]), extraction_statut)
     if row[5] is not None:
@@ -299,8 +314,10 @@ def _snapshot(connection, revision_id: int) -> dict:
             family_code, family_label = None, None
     else:
         family_code, family_label = None, None
+    family_sql = "COALESCE(r.famille, '')" if _has_column(connection, "reference_production", "famille") else "''"
+    category_sql = "COALESCE(r.categorie, '')" if _has_column(connection, "reference_production", "categorie") else "''"
     link_rows = connection.execute(
-        """
+        f"""
         SELECT l.organisation_id, l.site_id, l.catalogue_id, l.reference_id, l.nature,
                COALESCE(r.code, ''),
                COALESCE(s.nom, ''),
@@ -310,8 +327,8 @@ def _snapshot(connection, revision_id: int) -> dict:
                    WHEN btrim(COALESCE(o.sigle, '')) <> '' THEN o.sigle
                    ELSE o.nom
                END,
-               COALESCE(r.famille, ''),
-               COALESCE(r.categorie, '')
+               {family_sql},
+               {category_sql}
         FROM referentiel.document_lien l
         LEFT JOIN referentiel.reference_production r ON r.id = l.reference_id
         LEFT JOIN referentiel.site s ON s.id = COALESCE(l.site_id, r.site_id)
@@ -330,7 +347,7 @@ def _snapshot(connection, revision_id: int) -> dict:
         """,
         (int(row[6]),),
     ).fetchall()
-    return {
+    snapshot = {
         "document": {
             "id": int(row[0]),
             "titre": row[1],
@@ -340,6 +357,8 @@ def _snapshot(connection, revision_id: int) -> dict:
             "famille_id": None if row[5] is None else int(row[5]),
             "famille_code": family_code,
             "famille_libelle": family_label,
+            "usage": row[18] or "ftp",
+            "nature_depot": row[19] or "",
         },
         "revision": {
             "id": int(row[6]),
@@ -388,6 +407,7 @@ def _snapshot(connection, revision_id: int) -> dict:
         ],
         "stockage_chemin": row[16],
     }
+    return attach_situation(connection, snapshot)
 
 
 def _number(value) -> int:
@@ -512,6 +532,12 @@ def register(connection, stored: dict, author: str, metadata: dict | None = None
                     "UPDATE referentiel.document SET usage = 'justificatif' WHERE id = %s",
                     (int(document_id),),
                 )
+            nature_depot = _optional_text(metadata.get("nature_depot"))
+            if nature_depot in {"ftp", "catalogue", "complementaire", "autre"} and _has_column(connection, "document", "nature_depot"):
+                connection.execute(
+                    "UPDATE referentiel.document SET nature_depot = %s WHERE id = %s",
+                    (nature_depot, int(document_id)),
+                )
             numero = 1
         else:
             document_id = int(found[0])
@@ -628,7 +654,7 @@ def list_documents(connection) -> list[dict]:
         """
         SELECT r.id
         FROM referentiel.revision_documentaire r
-        JOIN referentiel.document d ON d.id = r.document_id AND d.usage = 'ftp'
+        JOIN referentiel.document d ON d.id = r.document_id
         JOIN (
             SELECT document_id, MAX(numero) AS numero
             FROM referentiel.revision_documentaire

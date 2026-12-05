@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { copyTextToClipboard } from '@/lib/copilotPrompts'
 import { prepareFtpCopilotPaste } from '@/lib/ftp/copilotPaste'
 import { importColumns } from '@/lib/ftp/catalogueImportColumns'
+import { formatInformation } from '@/lib/ftp/documentSituation'
+import { registerUnsaved, requestLeave } from '@/lib/unsavedChanges'
 import { organisationLabel } from '@/lib/ftp/organisationLabel'
 import {
   compatibleSite,
@@ -94,11 +96,24 @@ export default function CatalogueImportPanel({
   }, [initialRevisionId, report])
 
   useEffect(() => {
+    registerUnsaved('catalogue-import', { dirty: Boolean(verifyOpen && rows) })
+    return () => registerUnsaved('catalogue-import', { dirty: false })
+  }, [verifyOpen, rows])
+
+  async function abandonVerification(closePanel) {
+    const choice = await requestLeave()
+    if (choice === 'stay') return
+    setRows(null)
+    setVerifyOpen(false)
+    if (closePanel) onCancel?.()
+  }
+
+  useEffect(() => {
     if (!verifyOpen) return undefined
     function onKey(event) {
       if (event.key !== 'Escape') return
       event.stopImmediatePropagation()
-      setVerifyOpen(false)
+      abandonVerification(false)
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
@@ -174,7 +189,7 @@ export default function CatalogueImportPanel({
       } else if (pdf) {
         const deposited = catalogue
           ? await ftpDocumentApi.depositLinkedDocument('catalogues', catalogue.id, file, { nature: 'catalogue_production' })
-          : await ftpDocumentApi.deposit(file, { titre: file.name, origine: 'externe', confidentialite: 'interne', usage: 'justificatif' })
+          : await ftpDocumentApi.deposit(file, { titre: file.name, origine: 'externe', confidentialite: 'interne', usage: 'justificatif', nature_depot: 'catalogue' })
         const revision = catalogue ? (deposited.documents || []).at(-1)?.revision_id : deposited.revision?.id
         if (!revision) throw new Error('Le document original n’a pas été conservé.')
         setRevisionId(revision)
@@ -445,7 +460,8 @@ export default function CatalogueImportPanel({
               </thead>
               <tbody>
                 {rows.map((row, index) => (
-                  <tr key={`${index}-${row.code}`}>
+                  <Fragment key={`${index}-${row.code}`}>
+                  <tr>
                     {columns.map((column) => (
                       <td key={column.key} className="border-b border-border px-1 py-1 align-middle">
                         <Input
@@ -465,6 +481,14 @@ export default function CatalogueImportPanel({
                       </td>
                     )}
                   </tr>
+                  {Array.isArray(row.informations) && row.informations.length ? (
+                    <tr>
+                      <td colSpan={columns.length + (siteContexte ? 0 : 1)} className="border-b border-border px-2 py-1 text-xs text-text-muted">
+                        {row.informations.map((info, infoIndex) => <span key={infoIndex} className="mr-3">{formatInformation(info)}</span>)}
+                      </td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -472,7 +496,7 @@ export default function CatalogueImportPanel({
           <div className="flex shrink-0 gap-2 border-t border-border px-4 py-3">
             <Button size="sm" type="button" onClick={() => setRows((current) => [...current, emptyReference()])}>Ajouter une référence</Button>
             <Button size="sm" type="button" disabled={busy} onClick={validate}>Valider l’importation</Button>
-            {onCancel ? <Button size="sm" type="button" onClick={onCancel}>Annuler</Button> : null}
+            {onCancel ? <Button size="sm" type="button" onClick={() => abandonVerification(true)}>Annuler</Button> : null}
           </div>
         </div>,
         document.body,

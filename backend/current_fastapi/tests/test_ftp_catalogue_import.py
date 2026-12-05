@@ -58,6 +58,9 @@ def test_excel_ignore_une_colonne_inconnue_et_n_invente_pas_le_liant(database_ur
             [["GNT 0/20", "Grave non traitée", "granulats", "hors modèle"]],
         ))
         assert preview["colonnes_ignorees"] == ["Commentaire interne"]
+        assert preview["references"][0]["informations"][0]["intitule"] == "Commentaire interne"
+        assert preview["references"][0]["informations"][0]["valeur"] == "hors modèle"
+        assert preview["references"][0]["informations"][0]["etat"] == "renseigne"
         assert preview["references"][0]["liant"] == ""
         assert preview["references"][0]["taux_recyclage"] == ""
         assert preview["references"][0]["appellation_francaise"] == "Grave non traitée"

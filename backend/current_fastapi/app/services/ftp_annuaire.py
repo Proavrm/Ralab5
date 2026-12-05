@@ -20,7 +20,21 @@ DOCUMENT_NATURES = {
     "manuel_maitrise", "manuel_enrobes", "certificat_ce", "certificat_aqp",
     "declaration_performances", "plan_controle", "liste_fournisseurs",
     "catalogue_production", "technique", "autre",
+    "etude_formulation", "rapport_essai",
 }
+
+
+def _stored_informations(value) -> list:
+    if isinstance(value, str):
+        import json
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return []
+    if isinstance(value, dict):
+        items = value.get("informations")
+        return items if isinstance(items, list) else []
+    return []
 def ftp_identifiant(numero_ftp, revision) -> str:
     """FTPxxx.xx : numéro permanent du produit et indice de la version technique."""
     if numero_ftp in (None, "") or revision in (None, ""):
@@ -649,6 +663,11 @@ def _references(connection, catalogue_id: int, site_id: int | None = None) -> li
         if _has_column(connection, "reference_production", "libelle_documentaire")
         else "''"
     )
+    documentary_data = (
+        "COALESCE(r.donnees_documentaires, '{}'::jsonb)"
+        if _has_column(connection, "reference_production", "donnees_documentaires")
+        else "'{}'::jsonb"
+    )
     return [
         {
             "id": int(item[0]),
@@ -674,6 +693,7 @@ def _references(connection, catalogue_id: int, site_id: int | None = None) -> li
             "produit_nom": item[20] or "",
             "identifiant": ftp_identifiant(item[21], item[22]),
             "libelle_documentaire": item[23] or "",
+            "informations": _stored_informations(item[24]),
         }
         for item in _rows(
             connection,
@@ -687,10 +707,11 @@ def _references(connection, catalogue_id: int, site_id: int | None = None) -> li
                        SELECT v.numero
                        FROM referentiel.version_technique v
                        WHERE v.produit_id = p.id AND v.statut = 'publiee'
-                       ORDER BY v.numero DESC
-                       LIMIT 1
+                   ORDER BY v.numero DESC
+                   LIMIT 1
                    ),
-                   {documentary}
+                   {documentary},
+                   {documentary_data}
             FROM referentiel.reference_production r
             LEFT JOIN referentiel.site s ON s.id = r.site_id
             LEFT JOIN referentiel.produit p ON p.id = r.produit_id

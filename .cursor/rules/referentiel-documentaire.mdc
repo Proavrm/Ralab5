@@ -1,0 +1,18 @@
+---
+description: Règles permanentes du référentiel documentaire FTP et de la protection des modifications
+alwaysApply: true
+---
+
+# Référentiel documentaire FTP
+
+Avant un développement du référentiel FTP ou d'un module qui consomme ses documents, lire `docs/architecture/REFERENTIEL_DOCUMENTAIRE_FTP.md`.
+
+- Extraire l'intégralité du document, sans analyse technique, normative ou de conformité. Conserver les intitulés, valeurs, unités, conditions et divergences. Une cellule vide n'est pas nulle. Une croix d'essai n'est pas un résultat ni la preuve d'un rapport.
+- Conserver les originaux dans le stockage documentaire existant, avec l'empreinte SHA-256. Ne pas créer un second système. Un fichier peut être rattaché à plusieurs entités sans duplication physique.
+- Tracer chaque information jusqu'à sa source.
+- Demander et suivre les documents techniques associés. Les états sont : à vérifier, à demander, demandé, reçu, non disponible, non applicable. L'absence de document ne bloque pas l'enregistrement. La complétude n'est pas une validation technique. Pas d'intégration de messagerie.
+- Mutualiser la bibliothèque entre les laboratoires autorisés. Un catalogue n'est pas un prérequis au dépôt d'un autre document.
+- Séparer l'extraction, la complétude documentaire et l'analyse technique. Ne pas introduire ici d'intégration PMT, ALIZÉ ou d'une autre méthodologie.
+- Protéger les modifications non enregistrées dans toute l'application. Ne jamais publier, valider une importation ou approuver une donnée à l'occasion d'une fermeture. Ne rien demander si aucune modification n'existe.
+
+Les modules futurs passent par les services communs du référentiel.

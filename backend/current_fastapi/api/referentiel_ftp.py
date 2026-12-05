@@ -108,6 +108,7 @@ def post_document(
     laboratoire_id: str = Form(""),
     laboratoire_externe_id: str = Form(""),
     usage: str = Form(""),
+    nature_depot: str = Form(""),
     current=Depends(get_current_user),
 ):
     action = "update" if str(document_id or "").strip() else "create"
@@ -134,6 +135,7 @@ def post_document(
                 "laboratoire_id": laboratoire_id,
                 "laboratoire_externe_id": laboratoire_externe_id,
                 "usage": usage,
+                "nature_depot": nature_depot,
             }),
         )
     except FtpStorageError as exc:
@@ -712,6 +714,47 @@ def get_available_revisions(q: str = "", current=Depends(get_current_user)):
 def post_external_laboratory(body: dict = Body(...), current=Depends(get_current_user)):
     from app.services.ftp_annuaire import create_external_laboratory
     return _annuaire_call("create", lambda connection, author: create_external_laboratory(connection, body, author), current)
+
+
+@router.get("/references/{reference_id}/dossier")
+def get_reference_dossier(reference_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_dossier import reference_dossier
+        return reference_dossier(connection, reference_id)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=404, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.get("/produits/{produit_id}/dossier")
+def get_product_dossier(produit_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_dossier import product_dossier
+        return product_dossier(connection, produit_id)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=404, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/suivi-documentaire")
+def post_documentary_followup(body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "update")
+    author = str(current.get("sub") or "").strip()
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_dossier import record_suivi
+        return record_suivi(connection, body, author)
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
 
 
 @router.get("/catalogues/{catalogue_id}")

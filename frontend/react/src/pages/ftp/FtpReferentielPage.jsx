@@ -14,6 +14,7 @@ import { contextFromDocument, depositPath, readDepositContext } from '@/lib/ftp/
 import FtpBibliotheque from '@/components/ftp/FtpBibliotheque'
 import { matchesOrganisation, organisationLabel } from '@/lib/ftp/organisationLabel'
 import { compatibleSite, siteChoiceLabel, siteSearch, sitesForOrganisation } from '@/lib/ftp/siteChoices'
+import { visibleActions } from '@/lib/ftp/documentSituation'
 import { ftpDocumentApi } from '@/services/api'
 
 const VIEWS = [
@@ -99,6 +100,7 @@ export default function FtpReferentielPage() {
   const [catalogueRevisionId, setCatalogueRevisionId] = useState(null)
   const [depositKindLock, setDepositKindLock] = useState('')
   const [docQuery, setDocQuery] = useState('')
+  const [historyName, setHistoryName] = useState('')
   const [docOrigin, setDocOrigin] = useState('')
   const [docFamily, setDocFamily] = useState('')
   const [docStatus, setDocStatus] = useState('')
@@ -329,6 +331,40 @@ export default function FtpReferentielPage() {
     setDepositOpen(false)
     setCatalogueRevisionId(revisionId ? Number(revisionId) : null)
     setCatalogueImport(true)
+  }
+
+  async function runDocumentAction(item, action) {
+    if (action === 'original') {
+      const blob = await ftpDocumentApi.original(item.revision.id)
+      window.open(URL.createObjectURL(blob), '_blank', 'noopener')
+      return
+    }
+    if (action === 'reprendre_catalogue') {
+      openCatalogueImport(item.revision?.id)
+      return
+    }
+    if (action === 'reprendre_ftp') {
+      openTreatment(item)
+      return
+    }
+    if (action === 'ouvrir_catalogue' && item.situation?.catalogue_id) {
+      navigate(`/ftp/catalogues/${item.situation.catalogue_id}?origine=catalogues`)
+      return
+    }
+    if (action === 'ouvrir_ftp' && item.situation?.produit_id) {
+      navigate(`/ftp/produits/${item.situation.produit_id}`)
+      return
+    }
+    if (action === 'ajouter_revision') {
+      setRevisionTarget(String(item.document.id))
+      setDepositKindLock('')
+      setDepositOpen(true)
+      return
+    }
+    if (action === 'historique') {
+      setHistoryName(item.revision?.nom_original || '')
+      document.getElementById('historique-documentaire')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
   }
 
   function openManage(target) {
@@ -743,22 +779,17 @@ export default function FtpReferentielPage() {
                           {' · '}{formatWhen(item.revision.date_depot)}
                           {' · révision '}{item.revision.numero}{item.revision.indice_texte ? ` · ${item.revision.indice_texte}` : ''}
                           {' · '}{item.document.famille_libelle || 'famille non connue'}
-                          {' · '}{STATUS_LABELS[item.statut] || item.statut}
+                          {' · '}{item.situation?.libelle || STATUS_LABELS[item.statut] || item.statut}
                         </p>
                       </div>
                       <div className="flex gap-2">
-                        {item.revision?.taille_octets > 0 ? <Button type="button" onClick={async () => {
-                          const blob = await ftpDocumentApi.original(item.revision.id)
-                          const url = URL.createObjectURL(blob)
-                          window.open(url, '_blank', 'noopener')
-                        }}>Consulter l’original</Button> : null}
-                        {item.statut === 'recue' || item.statut === 'interpretee' ? (
-                          <>
-                            <Button type="button" onClick={() => openTreatment(item)}>Reprendre (FTP)</Button>
-                            <Button type="button" onClick={() => openCatalogueImport(item.revision?.id)}>Importer comme catalogue</Button>
-                          </>
-                        ) : null}
-                        {item.revision?.taille_octets > 0 ? <Button type="button" onClick={() => { setRevisionTarget(String(item.document.id)); setDepositKindLock(''); setDepositOpen(true) }}>Ajouter une révision</Button> : null}
+                        {visibleActions(item.situation).map((action) => {
+                          if (action.id === 'original' && !(item.revision?.taille_octets > 0)) return null
+                          if (action.id === 'ajouter_revision' && !(item.revision?.taille_octets > 0)) return null
+                          return (
+                            <Button key={action.id} type="button" onClick={() => runDocumentAction(item, action.id)}>{action.label}</Button>
+                          )
+                        })}
                         {access.canUpdate && !(item.revision?.taille_octets > 0) ? <Button type="button" onClick={async () => {
                           if (!window.confirm('Supprimer ce brouillon non publié ?')) return
                           try {
@@ -773,10 +804,10 @@ export default function FtpReferentielPage() {
                   ))}
                 </div>
               </div>
-                <h2 className="text-sm font-medium">Historique documentaire</h2>
+                <h2 id="historique-documentaire" className="text-sm font-medium">Historique documentaire</h2>
                 <div className="overflow-hidden rounded border border-border bg-surface">
                 {history.length === 0 ? <p className="px-3 py-4 text-sm text-text-muted">Aucun événement documentaire.</p> : null}
-                {history.map((item, index) => (
+                {history.filter((item) => !historyName || item.nom_original === historyName).map((item, index) => (
                   <p key={`${item.survenu_le}-${index}`} className="border-b border-border px-3 py-2 text-sm last:border-0">
                     <span className="font-medium">{item.nom_original}</span>
                     <span className="mt-0.5 block text-xs text-text-muted">

@@ -7,6 +7,7 @@ n'est déduite.
 """
 from __future__ import annotations
 
+import json
 import unicodedata
 from io import BytesIO
 
@@ -27,6 +28,7 @@ from app.services.ftp_annuaire import (
 from app.services.ftp_catalogue import fold_label
 from app.services.ftp_classification import ENROBE_TYPES
 from app.services.ftp_document_depot import FtpDocumentError
+from app.services.ftp_informations import expand_informations, group_for, information_entry
 
 HEADER_FIELDS = {
     "code": "code",
@@ -405,6 +407,11 @@ def _reference_from_map(raw: dict, sites: list[tuple[int, str]], warnings: list[
 
 def _identity(connection, payload: dict, warnings: list[str]) -> dict:
     payload = _identity_payload(payload)
+    proposed = _blank(payload.get("identification_proposee"))
+    if proposed:
+        warnings.append(
+            f"Identification proposée à confirmer : {proposed}. Elle n'est pas retenue comme émetteur ni comme site."
+        )
     emetteur = _blank(payload.get("emetteur"))
     organisation_id = _match_organisation(connection, emetteur) if emetteur else None
     proposals = [] if organisation_id or not emetteur else _propose_organisations(connection, emetteur)
@@ -454,6 +461,7 @@ def preview_excel(connection, content: bytes) -> dict:
     fields = []
     recognised = []
     ignored = []
+    conserved = []
     for cell in header:
         label = _fold(cell)
         field = HEADER_FIELDS.get(label)
@@ -463,10 +471,12 @@ def preview_excel(connection, content: bytes) -> dict:
         if field:
             recognised.append(str(cell).strip())
         else:
-            ignored.append(str(cell).strip())
+            heading = str(cell).strip()
+            ignored.append(heading)
+            conserved.append((len(fields) - 1, heading))
     if "code" not in fields:
         raise FtpDocumentError("La colonne du code de production est absente. Aucune référence n'a été importée.")
-    warnings = [f"Colonne ignorée : {name}." for name in ignored]
+    warnings = [f"Colonne conservée dans le détail : {name}." for name in ignored]
     sites = _known_sites(connection)
     references = []
     for index, row in enumerate(rows, start=2):
@@ -477,6 +487,13 @@ def preview_excel(connection, content: bytes) -> dict:
             if field:
                 raw[field] = "" if cell is None else cell
         reference = _reference_from_map(raw, sites, warnings, index)
+        if reference is not None:
+            reference["informations"] = [
+                item
+                for index_cell, heading in conserved
+                for item in [information_entry(heading, "" if index_cell >= len(row) or row[index_cell] is None else row[index_cell])]
+                if item
+            ]
         if reference:
             references.append(reference)
     workbook.close()
@@ -502,23 +519,25 @@ def control_catalogue_json(connection, payload: dict) -> dict:
         raise FtpDocumentError("Les références doivent être une liste.")
     sites = _known_sites(connection)
     references = []
-    unknown = set()
     for index, item in enumerate(references_in, start=1):
         if not isinstance(item, dict):
             warnings.append(f"Référence {index} ignorée : ce n'est pas un objet.")
             continue
         raw = {}
+        extras = []
         for key, value in item.items():
+            if _fold(key) == "informations":
+                extras.extend(expand_informations("Information", value, "document"))
+                continue
             mapped = JSON_FIELDS.get(str(key)) or JSON_FOLDED.get(_fold(key))
             if mapped is None:
-                unknown.add(str(key))
+                extras.extend(expand_informations(str(key), value, group_for(str(key))))
                 continue
             raw[mapped] = value
         reference = _reference_from_map(raw, sites, warnings, index)
         if reference:
+            reference["informations"] = extras
             references.append(reference)
-    for key in sorted(unknown):
-        warnings.append(f"Champ ignoré : {key}.")
     return {
         "references": references,
         "avertissements": warnings,
@@ -539,6 +558,21 @@ def _column_ready(connection, table: str, column: str) -> bool:
         (table, column),
     )
     return found is not None
+
+
+def _persist_informations(connection, reference_id: int, reference: dict) -> None:
+    if not _column_ready(connection, "reference_production", "donnees_documentaires"):
+        return
+    payload = {"informations": reference.get("informations") or []}
+    _execute(
+        connection,
+        """
+        UPDATE referentiel.reference_production
+        SET donnees_documentaires = %s::jsonb
+        WHERE id = %s
+        """,
+        (json.dumps(payload, ensure_ascii=False), int(reference_id)),
+    )
 
 
 def _persist_documentary(connection, reference_id: int, reference: dict) -> None:
@@ -703,6 +737,7 @@ def commit_catalogue_import(connection, catalogue_id: int, payload: dict, auteur
                 (*values, reference_id),
             )
         _persist_documentary(connection, reference_id, reference)
+        _persist_informations(connection, reference_id, reference)
         _bind_classification(connection, reference_id, reference)
     _event(connection, auteur, "Importation de catalogue validée.", catalogue_id=int(catalogue_id))
     _commit(connection)

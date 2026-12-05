@@ -258,6 +258,8 @@ def test_valid_import_keeps_candidates_unpublished(database_url, root):
     with psycopg.connect(_native(database_url)) as connection:
         before_versions = connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0]
         before_results = connection.execute("SELECT count(*) FROM referentiel.resultat").fetchone()[0]
+        before_products = connection.execute("SELECT count(*) FROM referentiel.produit").fetchone()[0]
+        before_organisations = connection.execute("SELECT count(*) FROM referentiel.organisation").fetchone()[0]
         saved = store(connection, revision["revision"]["id"], payload, "marco@nge.fr")
         connection.commit()
         brut = connection.execute(
@@ -292,8 +294,8 @@ def test_valid_import_keeps_candidates_unpublished(database_url, root):
     assert saved["interpretation"]["contradictions"]
     assert versions == before_versions
     assert results == before_results
-    assert products == 0
-    assert organisations == 0
+    assert products == before_products
+    assert organisations == before_organisations
     assert lc2 == 0
 
 

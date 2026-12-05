@@ -25,6 +25,7 @@ export function depositFields(kindId, fields = {}) {
   const kind = depositKind(kindId)
   return {
     ...fields,
+    nature_depot: kind.id,
     ...(kind.usage === 'justificatif' ? { usage: 'justificatif' } : {}),
   }
 }

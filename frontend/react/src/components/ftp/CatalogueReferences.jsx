@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { registerUnsaved, requestLeave } from '@/lib/unsavedChanges'
 import { useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
@@ -13,6 +14,8 @@ import {
 } from '@/lib/ftp/catalogueDeposit'
 import { referenceColumns } from '@/lib/ftp/catalogueColumns'
 import { compatibleSite, siteChoiceLabel, sitesForOrganisation } from '@/lib/ftp/siteChoices'
+import { formatInformation } from '@/lib/ftp/documentSituation'
+import ReferenceDossier from '@/components/ftp/ReferenceDossier'
 import { ftpDocumentApi } from '@/services/api'
 
 const EDIT_FIELDS = [
@@ -107,7 +110,27 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
     return reference?.site_nom || item.sites?.find((site) => site.id === reference?.site_id)?.nom || (item.sites?.length === 1 ? item.sites[0].nom : '')
   }
 
-  function toggleRow(row) {
+  useEffect(() => {
+    const current = draft
+    registerUnsaved('catalogue-reference', {
+      dirty: Boolean(current),
+      save: current ? async () => {
+        const body = Object.fromEntries(EDIT_FIELDS.map(([key]) => [key, current[key] || '']))
+        await commit(async () => {
+          const saved = await ftpDocumentApi.updateReference(item.id, current.id, body)
+          setDraft(null)
+          return saved
+        })
+      } : null,
+    })
+    return () => registerUnsaved('catalogue-reference', { dirty: false })
+  }, [commit, draft, item.id])
+
+  async function toggleRow(row) {
+    if (draft) {
+      const choice = await requestLeave()
+      if (choice === 'stay') return
+    }
     setDraft(null)
     setProductId('')
     setSelectedId((current) => (current === row.id ? null : row.id))
@@ -215,7 +238,7 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
 
 function ReferenceDetail({
   reference, draft, setDraft, siteLabel, products, productId, setProductId,
-  catalogueId, commit, navigate, onDeposit, onResume, onOpenPdf,
+  catalogueId, commit, report, navigate, onDeposit, onResume, onOpenPdf,
 }) {
   const linked = Boolean(reference.version_id || reference.produit_id)
   const state = documentaryState(reference)
@@ -251,6 +274,16 @@ function ReferenceDetail({
           {String(reference.libelle_documentaire || '').trim() ? (
             <div><dt className="text-xs text-text-muted">Libellé documentaire</dt><dd>{reference.libelle_documentaire}</dd></div>
           ) : null}
+          {Array.isArray(reference.informations) && reference.informations.length ? (
+            <div className="sm:col-span-2">
+              <dt className="text-xs text-text-muted">Informations du document</dt>
+              <dd>
+                <ul className="flex flex-col gap-1">
+                  {reference.informations.map((info, index) => <li key={`${info.intitule}-${index}`}>{formatInformation(info)}</li>)}
+                </ul>
+              </dd>
+            </div>
+          ) : null}
           {siteLabel ? <div><dt className="text-xs text-text-muted">Site</dt><dd>{siteLabel}</dd></div> : null}
           <div><dt className="text-xs text-text-muted">FTP associée</dt><dd>{reference.identifiant || 'Aucune'}</dd></div>
         </dl>
@@ -283,6 +316,7 @@ function ReferenceDetail({
       </div>
       <div className="flex flex-col gap-2">
         <p className="text-xs text-text-muted">Documents FTP</p>
+        <ReferenceDossier referenceId={reference.id} report={report} />
         {documents.length === 0 ? <p className="text-sm">Aucun document déposé pour cette référence.</p> : documents.map((document) => (
           <div key={document.revision_id} className="flex flex-wrap items-center gap-2">
             <span className="text-sm">{document.nom_original || document.titre} · {DOCUMENT_STATUS_LABELS[document.statut] || document.statut}</span>
