@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Input from '@/components/ui/Input'
 import { FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/components/layout/FicheLayout'
 import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
+import ReferenceDossier from '@/components/ftp/ReferenceDossier'
 import { useFtpAccess } from '@/lib/ftp/access'
 import { ftpDocumentApi } from '@/services/api'
 
@@ -34,6 +35,12 @@ const ACTIONS = [
 export default function FtpProduitPage() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const retour = searchParams.get('retour') || ''
+  function back() {
+    if (retour.startsWith('/ftp')) navigate(retour)
+    else navigate('/ftp')
+  }
   const access = useFtpAccess()
   const [payload, setPayload] = useState(null)
   const [families, setFamilies] = useState([])
@@ -69,7 +76,7 @@ export default function FtpProduitPage() {
       setOrganisations(organisationList.organisations || [])
       setSites(organisationList.sites || [])
     }).catch((reason) => {
-      if (!cancelled) setError(reason?.message || 'La fiche publiée est indisponible.')
+      if (!cancelled) setError(reason?.message || 'La fiche est indisponible.')
     })
     return () => { cancelled = true }
   }, [id])
@@ -124,7 +131,7 @@ export default function FtpProduitPage() {
     try {
       if (dialog === 'retrait') {
         await ftpDocumentApi.withdrawProduct(id, reason)
-        navigate('/ftp')
+        back()
         return
       }
       await ftpDocumentApi.setAvailability(id, dialog === 'suspension', reason)
@@ -144,7 +151,7 @@ export default function FtpProduitPage() {
   if (!payload) {
     return (
       <FichePageShell>
-        <FicheTopbar eyebrow="Référentiels techniques" title="Fiche publiée" backLabel="Référentiel FTP" onBack={() => navigate('/ftp')} />
+        <FicheTopbar eyebrow="Référentiels techniques" title="Fiche technique" backLabel="Référentiel FTP" onBack={back} />
         <FicheMain>
           <p className="text-sm text-text-muted">{error || 'Ouverture de la fiche publiée.'}</p>
         </FicheMain>
@@ -162,13 +169,20 @@ export default function FtpProduitPage() {
         title={payload.nom}
         subtitle={payload.contexte?.code ? `${payload.contexte.code} · ${payload.contexte.organisation || ''} · ${payload.contexte.site || ''}` : 'Fiche technique'}
         backLabel="Référentiel FTP"
-        onBack={() => navigate('/ftp')}
+        onBack={back}
       >
-        <span className="rounded-full bg-bg px-2 py-1 text-xs text-text">{suspended ? 'FTP suspendue' : 'FTP en vigueur'}</span>
+        <span className="rounded-full bg-bg px-2 py-1 text-xs text-text">{payload.base ? 'FTP de base' : suspended ? 'FTP suspendue' : 'FTP en vigueur'}</span>
       </FicheTopbar>
       <FicheMain>
         {error ? <p className="text-sm text-red-700">{error}</p> : null}
         {notice ? <p className="text-sm">{notice}</p> : null}
+        {payload.base ? (
+          <SectionCard title="FTP de base">
+            <p className="text-sm">Aucun numéro documentaire n’est attribué. Les caractéristiques non documentées restent vides. Cette FTP n’est pas publiée et n’est pas utilisable dans les modules de calcul.</p>
+            {payload.contexte?.reference_id ? <div className="mt-3"><ReferenceDossier referenceId={payload.contexte.reference_id} report={setError} /></div> : null}
+          </SectionCard>
+        ) : null}
+        {payload.base ? null : (
         <SectionCard title="Opérations sur la FTP publiée">
           <p className="mb-2 text-sm">Numéro FTP du document : {payload.numero_document || 'Non indiqué dans le document'}. Version interne : {version.identifiant || version.numero || '—'} · {VERSION_LABEL[version.statut] || version.statut}.</p>
           <div className="grid gap-2 md:grid-cols-3">
@@ -183,6 +197,7 @@ export default function FtpProduitPage() {
             <Button size="sm" disabled={!access.canValidate || busy} onClick={() => { setMotif(''); setDialog('retrait') }}>Retirer la FTP</Button>
           </div>
         </SectionCard>
+        )}
         {dialog ? (
           <SectionCard title={dialog === 'revision' ? 'Ajouter une révision du producteur' : dialog === 'retrait' ? 'Retirer la FTP' : dialog === 'suspension' ? 'Suspendre la FTP' : 'Rétablir la FTP'}>
             <p className="mb-2 text-sm">

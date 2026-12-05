@@ -595,12 +595,13 @@ export default function FtpBibliotheque({
                           disabled={selected.statut === 'catalogue' && !canCreate}
                           onClick={() => {
                             if (selected.statut === 'pending' || (selected.statut === 'revision' && selected.reprise_revision_id)) onResume?.(selected)
+                            else if (selected.statut === 'catalogue' && selected.produit_id) onConsult?.(selected)
                             else if (selected.statut === 'catalogue') onDeposit?.(selected)
                             else onConsult?.(selected)
                           }}
                         >
                           <Icon name={selected.statut === 'pending' || (selected.statut === 'revision' && selected.reprise_revision_id) ? 'clock' : selected.statut === 'catalogue' ? 'plus' : 'file'} />
-                          {selected.statut === 'pending' || (selected.statut === 'revision' && selected.reprise_revision_id) ? 'Reprendre la vérification' : selected.statut === 'catalogue' ? 'Déposer la FTP' : selected.statut === 'archived' ? 'Consulter l’historique' : 'Consulter la FTP'}
+                          {selected.statut === 'pending' || (selected.statut === 'revision' && selected.reprise_revision_id) ? 'Reprendre la vérification' : selected.statut === 'catalogue' && selected.produit_id ? 'Consulter la FTP' : selected.statut === 'catalogue' ? 'Déposer la FTP' : selected.statut === 'archived' ? 'Consulter l’historique' : 'Consulter la FTP'}
                         </button>
                         {selected.statut === 'revision' ? (
                           <button type="button" className="btn" onClick={() => onConsult?.(selected)}>Consulter la FTP en vigueur</button>

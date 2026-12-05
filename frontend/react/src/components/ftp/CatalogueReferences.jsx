@@ -14,8 +14,6 @@ import {
 } from '@/lib/ftp/catalogueDeposit'
 import { referenceColumns } from '@/lib/ftp/catalogueColumns'
 import { compatibleSite, siteChoiceLabel, sitesForOrganisation } from '@/lib/ftp/siteChoices'
-import { formatInformation } from '@/lib/ftp/documentSituation'
-import ReferenceDossier from '@/components/ftp/ReferenceDossier'
 import { ftpDocumentApi } from '@/services/api'
 
 const EDIT_FIELDS = [
@@ -58,7 +56,7 @@ function detailLabel(reference, key, label) {
   return label
 }
 
-export default function CatalogueReferences({ item, commit, report, navigate }) {
+export default function CatalogueReferences({ item, commit, report, navigate, editing = false }) {
   const [searchParams] = useSearchParams()
   const references = item.references || []
   const asked = Number(searchParams.get('reference'))
@@ -127,6 +125,12 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
   }, [commit, draft, item.id])
 
   async function toggleRow(row) {
+    if (!editing && row.produit_id) {
+      const back = encodeURIComponent(`${window.location.pathname}${window.location.search}`)
+      navigate(`/ftp/produits/${row.produit_id}?retour=${back}`)
+      return
+    }
+    if (!editing) return
     if (draft) {
       const choice = await requestLeave()
       if (choice === 'stay') return
@@ -193,7 +197,7 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
           rows={visible}
           columns={columns}
           emptyText="Aucune référence pour ce filtre."
-          expandedRowId={selectedId}
+          expandedRowId={editing ? selectedId : null}
           onRowClick={toggleRow}
           renderExpanded={(row) => (
             <ReferenceDetail
@@ -215,7 +219,7 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
           )}
         />
       </div>
-      <form className="grid gap-2 md:grid-cols-4" onSubmit={(event) => {
+      {editing ? <form className="grid gap-2 md:grid-cols-4" onSubmit={(event) => {
         event.preventDefault()
         commit(async () => {
           await ftpDocumentApi.addReference(item.id, { code, appellation_francaise: appellation, site_id: siteId || null })
@@ -231,7 +235,7 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
           {referenceSites.map((site) => <option key={site.id} value={site.id}>{siteChoiceLabel(site)}</option>)}
         </Select>
         <Button size="sm" type="submit" disabled={!code.trim()}>Ajouter la référence</Button>
-      </form>
+      </form> : null}
     </div>
   )
 }
@@ -274,18 +278,8 @@ function ReferenceDetail({
           {String(reference.libelle_documentaire || '').trim() ? (
             <div><dt className="text-xs text-text-muted">Libellé documentaire</dt><dd>{reference.libelle_documentaire}</dd></div>
           ) : null}
-          {Array.isArray(reference.informations) && reference.informations.length ? (
-            <div className="sm:col-span-2">
-              <dt className="text-xs text-text-muted">Informations du document</dt>
-              <dd>
-                <ul className="flex flex-col gap-1">
-                  {reference.informations.map((info, index) => <li key={`${info.intitule}-${index}`}>{formatInformation(info)}</li>)}
-                </ul>
-              </dd>
-            </div>
-          ) : null}
           {siteLabel ? <div><dt className="text-xs text-text-muted">Site</dt><dd>{siteLabel}</dd></div> : null}
-          <div><dt className="text-xs text-text-muted">FTP associée</dt><dd>{reference.identifiant || 'Aucune'}</dd></div>
+          <div><dt className="text-xs text-text-muted">N° FTP du producteur</dt><dd>{reference.identifiant || 'Non indiqué'}</dd></div>
         </dl>
       )}
       <div className="flex flex-wrap gap-2">
@@ -305,7 +299,7 @@ function ReferenceDetail({
         )}
         {state === 'plusieurs' || single ? null : state === 'publiee' ? null : <Button size="sm" type="button" onClick={onDeposit}>Déposer une FTP</Button>}
         {single ? <Button size="sm" type="button" onClick={() => onResume(single)}>{documentaryAction(reference, single)}</Button> : null}
-        {reference.produit_id ? <Button size="sm" type="button" onClick={() => navigate(`/ftp/produits/${reference.produit_id}`)}>Consulter la FTP</Button> : null}
+        {reference.produit_id ? <Button size="sm" type="button" onClick={() => navigate(`/ftp/produits/${reference.produit_id}?retour=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`)}>Consulter la FTP</Button> : null}
         {state === 'sans' ? null : <Button size="sm" type="button" onClick={onDeposit}>Déposer un autre document</Button>}
         {linked ? (
           <Button size="sm" type="button" onClick={() => {
@@ -316,7 +310,6 @@ function ReferenceDetail({
       </div>
       <div className="flex flex-col gap-2">
         <p className="text-xs text-text-muted">Documents FTP</p>
-        <ReferenceDossier referenceId={reference.id} report={report} />
         {documents.length === 0 ? <p className="text-sm">Aucun document déposé pour cette référence.</p> : documents.map((document) => (
           <div key={document.revision_id} className="flex flex-wrap items-center gap-2">
             <span className="text-sm">{document.nom_original || document.titre} · {DOCUMENT_STATUS_LABELS[document.statut] || document.statut}</span>

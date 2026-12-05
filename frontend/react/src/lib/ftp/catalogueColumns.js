@@ -43,6 +43,6 @@ export function referenceColumns(references = []) {
 }
 
 export function catalogueCounters(references = []) {
-  const withFtp = references.filter((row) => row.version_id || row.produit_id).length
-  return { total: references.length, avecFtp: withFtp, sansFtp: references.length - withFtp }
+  const received = references.filter((row) => row.version_id).length
+  return { total: references.length, avecFtp: received, sansFtp: references.length - received }
 }

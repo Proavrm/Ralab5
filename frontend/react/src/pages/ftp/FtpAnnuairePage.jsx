@@ -546,7 +546,6 @@ function CatalogueBody({ item, reload, report = () => {} }) {
         ) : null}
         <EditSwitch editing={editing} onClick={() => (editing ? setEditing(false) : openEdit())} />
       </div>
-      <div className="mb-3"><CatalogueImportPanel catalogue={item} onImported={reload} report={report} /></div>
       <div className="grid items-start gap-3 lg:grid-cols-2">
         <SectionCard title="Identification">
           {editing && form ? (
@@ -581,8 +580,8 @@ function CatalogueBody({ item, reload, report = () => {} }) {
               {item.date_edition ? <div><dt className="text-xs text-text-muted">Date d’édition</dt><dd>{item.date_edition}</dd></div> : null}
               {item.indice ? <div><dt className="text-xs text-text-muted">Indice</dt><dd>{item.indice}</dd></div> : null}
               <div><dt className="text-xs text-text-muted">Références</dt><dd>{counters.total}</dd></div>
-              <div><dt className="text-xs text-text-muted">Avec FTP</dt><dd>{counters.avecFtp}</dd></div>
-              <div><dt className="text-xs text-text-muted">Sans FTP</dt><dd>{counters.sansFtp}</dd></div>
+              <div><dt className="text-xs text-text-muted">FTP reçues</dt><dd>{counters.avecFtp}</dd></div>
+              <div><dt className="text-xs text-text-muted">FTP à demander</dt><dd>{counters.sansFtp}</dd></div>
             </dl>
             {item.disponible ? null : <p className="mt-2 text-xs text-text-muted">La disponibilité actuelle n’est pas déduite du catalogue.</p>}
             </>
@@ -615,7 +614,7 @@ function CatalogueBody({ item, reload, report = () => {} }) {
         </SectionCard>
         <div className="lg:col-span-2">
           <SectionCard title="Références de production">
-            <CatalogueReferences item={item} commit={commit} report={report} navigate={navigate} />
+            <CatalogueReferences item={item} commit={commit} report={report} navigate={navigate} editing={editing} />
           </SectionCard>
         </div>
         <div className="lg:col-span-2">

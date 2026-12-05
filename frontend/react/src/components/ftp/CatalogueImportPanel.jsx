@@ -1,11 +1,10 @@
-import { Fragment, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { copyTextToClipboard } from '@/lib/copilotPrompts'
 import { prepareFtpCopilotPaste } from '@/lib/ftp/copilotPaste'
 import { importColumns } from '@/lib/ftp/catalogueImportColumns'
-import { formatInformation } from '@/lib/ftp/documentSituation'
 import { registerUnsaved, requestLeave } from '@/lib/unsavedChanges'
 import { organisationLabel } from '@/lib/ftp/organisationLabel'
 import {
@@ -52,6 +51,9 @@ export default function CatalogueImportPanel({
   const [organisations, setOrganisations] = useState([])
   const [knownSites, setKnownSites] = useState([])
   const [warnings, setWarnings] = useState([])
+  const [links, setLinks] = useState([])
+  const [choices, setChoices] = useState({})
+  const [catalogueInformations, setCatalogueInformations] = useState([])
   const [principalSite, setPrincipalSite] = useState('')
   const [siteQuery, setSiteQuery] = useState('')
   const [newOrganisation, setNewOrganisation] = useState('')
@@ -135,6 +137,9 @@ export default function CatalogueImportPanel({
     })
     setPrincipalSite((found?.sites || []).length === 1 ? String(found.sites[0]) : '')
     setWarnings(preview.avertissements || [])
+    setLinks(preview.correspondances || [])
+    setChoices({})
+    setCatalogueInformations(preview.informations || [])
     setVerifyOpen(true)
     setNotice(preview.references?.length
       ? `${preview.references.length} référence(s) à vérifier. Rien n'est encore enregistré.`
@@ -300,6 +305,13 @@ export default function CatalogueImportPanel({
         ...item,
         site_id: item.site_id || siteContexte?.id || null,
       }))
+      const resolutions = links
+        .filter((item) => item.situation === 'ambigue')
+        .map((item) => {
+          const choice = choices[`${item.code}::${item.site_id || ''}`]
+          return choice ? { code: item.code, site_id: item.site_id || null, ...choice } : null
+        })
+        .filter(Boolean)
       const chosenOrganisation = gaps.organisation_id
         ? Number(gaps.organisation_id)
         : (identity?.organisation_id || null)
@@ -318,6 +330,8 @@ export default function CatalogueImportPanel({
         }
         saved = await ftpDocumentApi.commitCatalogueImport(catalogue.id, {
           references,
+          informations: catalogueInformations,
+          resolutions,
           ...(titre ? { titre } : {}),
           ...(indice ? { indice } : {}),
           ...(dateEdition ? { date_edition: dateEdition } : {}),
@@ -333,6 +347,8 @@ export default function CatalogueImportPanel({
           organisation_id: chosenOrganisation,
           sites: catalogueSites,
           references,
+          informations: catalogueInformations,
+          resolutions,
           ...(revisionId ? { revision_id: revisionId } : {}),
         })
         if (excel) {
@@ -442,6 +458,31 @@ export default function CatalogueImportPanel({
               siteContexte={siteContexte}
               busy={busy}
             />
+            {links.some((item) => item.situation === 'ambigue') ? (
+              <div className="mb-3 flex flex-col gap-2">
+                <p className="text-sm">Correspondances ambiguës. Le code seul ne désigne pas une FTP. Choisissez avant de valider.</p>
+                {links.filter((item) => item.situation === 'ambigue').map((item) => {
+                  const key = `${item.code}::${item.site_id || ''}`
+                  return (
+                    <label key={key} className="flex flex-wrap items-center gap-2 text-sm">
+                      <span>{item.code}</span>
+                      <Select aria-label={`Correspondance ${item.code}`} value={choices[key] ? `${choices[key].action}${choices[key].produit_id ? `:${choices[key].produit_id}` : ''}` : ''} onChange={(event) => {
+                        const [action, product] = event.target.value.split(':')
+                        setChoices((current) => ({ ...current, [key]: { action, produit_id: product ? Number(product) : null } }))
+                      }}>
+                        <option value="">Choisir</option>
+                        <option value="creer">Créer une FTP de base</option>
+                        {(item.candidats || []).map((candidate) => (
+                          <option key={candidate.produit_id} value={`rattacher:${candidate.produit_id}`}>
+                            Rattacher {candidate.nom}{candidate.organisation ? ` · ${candidate.organisation}` : ''}{candidate.site ? ` · ${candidate.site}` : ''}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                  )
+                })}
+              </div>
+            ) : null}
             <table
               className="border-separate border-spacing-0 text-sm"
               style={{ tableLayout: 'fixed', width: `${columns.reduce((sum, column) => sum + column.rem, siteContexte ? 0 : 16)}rem` }}
@@ -460,8 +501,7 @@ export default function CatalogueImportPanel({
               </thead>
               <tbody>
                 {rows.map((row, index) => (
-                  <Fragment key={`${index}-${row.code}`}>
-                  <tr>
+                  <tr key={`${index}-${row.code}`}>
                     {columns.map((column) => (
                       <td key={column.key} className="border-b border-border px-1 py-1 align-middle">
                         <Input
@@ -481,21 +521,13 @@ export default function CatalogueImportPanel({
                       </td>
                     )}
                   </tr>
-                  {Array.isArray(row.informations) && row.informations.length ? (
-                    <tr>
-                      <td colSpan={columns.length + (siteContexte ? 0 : 1)} className="border-b border-border px-2 py-1 text-xs text-text-muted">
-                        {row.informations.map((info, infoIndex) => <span key={infoIndex} className="mr-3">{formatInformation(info)}</span>)}
-                      </td>
-                    </tr>
-                  ) : null}
-                  </Fragment>
                 ))}
               </tbody>
             </table>
           </div>
           <div className="flex shrink-0 gap-2 border-t border-border px-4 py-3">
             <Button size="sm" type="button" onClick={() => setRows((current) => [...current, emptyReference()])}>Ajouter une référence</Button>
-            <Button size="sm" type="button" disabled={busy} onClick={validate}>Valider l’importation</Button>
+            <Button size="sm" type="button" disabled={busy || links.some((item) => item.situation === 'ambigue' && !choices[`${item.code}::${item.site_id || ''}`])} onClick={validate}>Valider l’importation</Button>
             {onCancel ? <Button size="sm" type="button" onClick={() => abandonVerification(true)}>Annuler</Button> : null}
           </div>
         </div>,

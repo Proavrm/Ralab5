@@ -62,12 +62,24 @@ function codeFrom(label) {
 
 export default function FtpReferentielPage() {
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const access = useFtpAccess()
-  const [view, setView] = useState(() => {
+  const [view, setViewState] = useState(() => {
     const asked = searchParams.get('vue')
     return VIEWS.some((item) => item.id === asked) ? asked : 'bibliotheque'
   })
+  function setView(next) {
+    const resolved = typeof next === 'function' ? next(view) : next
+    setViewState(resolved)
+    const params = new URLSearchParams(searchParams)
+    if (!resolved || resolved === 'bibliotheque') params.delete('vue')
+    else params.set('vue', resolved)
+    setSearchParams(params, { replace: true })
+  }
+  useEffect(() => {
+    const asked = searchParams.get('vue')
+    setViewState(VIEWS.some((item) => item.id === asked) ? asked : 'bibliotheque')
+  }, [searchParams])
   const [focusedView, setFocusedView] = useState(null)
   const [organisationName, setOrganisationName] = useState('')
   const [siteName, setSiteName] = useState('')
