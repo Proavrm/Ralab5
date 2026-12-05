@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Outlet, NavLink, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@/hooks/useAuth'
+import { confirmLogout } from '@/lib/unsavedChanges'
 import { authApi } from '@/services/api'
 import {
     Archive,
@@ -536,7 +537,7 @@ export default function AppLayout() {
                         </div>
                         <button
                             type="button"
-                            onClick={logout}
+                            onClick={() => confirmLogout(logout)}
                             className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/15 py-2 text-xs font-semibold text-white/85 transition-colors hover:border-[#ffcc00]/50 hover:bg-white/[0.06] hover:text-white"
                         >
                             <LogOut size={13} />

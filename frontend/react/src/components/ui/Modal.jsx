@@ -4,6 +4,7 @@
 import { useEffect } from 'react'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { requestLeave } from '@/lib/unsavedChanges'
 
 export default function Modal({ open, onClose, title, children, size = 'md' }) {
   const sizes = {
@@ -16,10 +17,16 @@ export default function Modal({ open, onClose, title, children, size = 'md' }) {
     '4xl': 'max-w-[min(96vw,90rem)]',
   }
 
+  async function askClose() {
+    const choice = await requestLeave()
+    if (choice === 'stay') return
+    onClose()
+  }
+
   // Close on Escape
   useEffect(() => {
     if (!open) return
-    function onKey(e) { if (e.key === 'Escape') onClose() }
+    function onKey(e) { if (e.key === 'Escape') askClose() }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [open, onClose])
@@ -31,7 +38,7 @@ export default function Modal({ open, onClose, title, children, size = 'md' }) {
       {/* Backdrop */}
       <div
         className="absolute inset-0 bg-black/40"
-        onClick={onClose}
+        onClick={askClose}
       />
       {/* Panel */}
       <div className={cn(
@@ -43,7 +50,7 @@ export default function Modal({ open, onClose, title, children, size = 'md' }) {
         <div className="flex items-center justify-between px-5 py-4 border-b border-border shrink-0">
           <h2 className="text-sm font-semibold text-text">{title}</h2>
           <button
-            onClick={onClose}
+            onClick={askClose}
             className="p-1 rounded hover:bg-bg text-text-muted hover:text-text transition-colors"
           >
             <X size={16} />
