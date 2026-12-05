@@ -210,6 +210,9 @@ def test_un_catalogue_vide_se_supprime_apres_confirmation_et_le_prompt_ne_contac
         assert "Matériaux bitumineux" in prompt["prompt"]
         assert "carrière" in prompt["prompt"]
         assert '"type": ""' in prompt["prompt"]
+        assert "designation_europeenne" in prompt["prompt"]
+        assert "Ne déduis pas une désignation européenne" in prompt["prompt"]
+        assert "désignation commerciale" in prompt["prompt"]
 
 
 def test_date_indice_emetteur_et_type_denrobe_sont_renseignes(database_url):
@@ -315,3 +318,63 @@ def test_retirer_une_association_conserve_le_code_et_ne_cree_pas_de_ftp(database
         assert kept["version_id"] is None
         assert connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0] == versions
         assert connection.execute("SELECT numero_ftp FROM referentiel.produit WHERE id = %s", (product_id,)).fetchone()[0] is not None
+
+
+def test_les_codifications_francaise_et_europeenne_restent_separees(database_url):
+    with psycopg.connect(_native(database_url)) as connection:
+        controlled = control_catalogue_json(connection, {
+            "references": [
+                {
+                    "code": "160",
+                    "designation_francaise": "GB 0/14 CL 4 - 30% AE",
+                    "designation_europeenne": "EB 14 ASSISE 50/70 30% AE",
+                    "designation_commerciale": "EB 14 ASSISE 50/70 30% AE",
+                    "complement": "EB 14 ASSISE 50/70 30% AE",
+                    "famille": "Matériaux bitumineux",
+                    "categorie": "Enrobés",
+                    "type": "GB",
+                    "libelle_documentaire": "GB",
+                },
+                {"code": "GNT", "designation": "Grave non traitée", "famille": "granulats"},
+                {"code": "161", "designation_francaise": "BBSG 0/10"},
+            ],
+        })
+        by_code = {item["code"]: item for item in controlled["references"]}
+        enrobe = by_code["160"]
+        assert enrobe["appellation_francaise"] == "GB 0/14 CL 4 - 30% AE"
+        assert enrobe["appellation_europeenne"] == "EB 14 ASSISE 50/70 30% AE"
+        assert enrobe["designation_commerciale"] == ""
+        assert enrobe["complement"] == ""
+        assert enrobe["designation_produit"] == ""
+        assert enrobe["designation_francaise_identifiee"] is True
+        assert enrobe["type_produit"] == "GB"
+        assert enrobe["famille"] == "Matériaux bitumineux"
+        assert enrobe["categorie"] == "Enrobés"
+        assert enrobe["libelle_documentaire"] == "GB"
+        assert by_code["GNT"]["appellation_francaise"] == "Grave non traitée"
+        assert by_code["GNT"]["appellation_europeenne"] == ""
+        assert by_code["GNT"]["designation_francaise_identifiee"] is False
+        assert by_code["161"]["appellation_europeenne"] == ""
+        assert by_code["161"]["appellation_francaise"] == "BBSG 0/10"
+        catalogue, site_id = _catalogue(connection)
+        connection.execute(
+            """
+            ALTER TABLE referentiel.reference_production
+                ADD COLUMN IF NOT EXISTS libelle_documentaire text NOT NULL DEFAULT ''
+            """
+        )
+        saved = commit_catalogue_import(connection, catalogue["id"], {
+            "references": [
+                {**enrobe, "site_id": site_id},
+                {**by_code["GNT"], "site_id": site_id, "libelle_documentaire": "Grave bitume"},
+            ],
+        }, "marco@nge.fr")
+        stored = {
+            item["code"]: item for item in saved["references"]
+        }
+        assert stored["160"]["appellation_europeenne"] == "EB 14 ASSISE 50/70 30% AE"
+        assert stored["160"]["designation_commerciale"] == ""
+        assert stored["160"]["libelle_documentaire"] == ""
+        assert stored["GNT"]["appellation_francaise"] == "Grave non traitée"
+        assert stored["GNT"]["appellation_europeenne"] == ""
+        assert stored["GNT"]["libelle_documentaire"] == "Grave bitume"

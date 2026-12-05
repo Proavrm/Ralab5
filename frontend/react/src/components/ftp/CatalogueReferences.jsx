@@ -12,11 +12,12 @@ import {
   openFtpDocuments,
 } from '@/lib/ftp/catalogueDeposit'
 import { referenceColumns } from '@/lib/ftp/catalogueColumns'
+import { compatibleSite, siteChoiceLabel, sitesForOrganisation } from '@/lib/ftp/siteChoices'
 import { ftpDocumentApi } from '@/services/api'
 
 const EDIT_FIELDS = [
-  ['appellation_europeenne', 'Appellation européenne'],
-  ['appellation_francaise', 'Appellation française'],
+  ['appellation_europeenne', 'Désignation européenne'],
+  ['appellation_francaise', 'Désignation du produit'],
   ['designation_commerciale', 'Désignation commerciale'],
   ['groupe', 'Gamme de production'],
   ['granularite', 'Granularité'],
@@ -34,13 +35,24 @@ function choices(references, key) {
   return [...new Set((references || []).map((row) => String(row[key] || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }))
 }
 
+function sameText(left, right) {
+  const a = String(left || '').trim()
+  const b = String(right || '').trim()
+  return Boolean(a) && a.localeCompare(b, 'fr', { sensitivity: 'accent' }) === 0
+}
+
 function detailValue(reference, key) {
   if (key === 'designation_commerciale') {
     const commercial = String(reference.designation_commerciale || '').trim()
-    const french = String(reference.appellation_francaise || '').trim()
-    if (!commercial || commercial.localeCompare(french, 'fr', { sensitivity: 'accent' }) === 0) return ''
+    if (!commercial || sameText(commercial, reference.appellation_francaise) || sameText(commercial, reference.appellation_europeenne)) return ''
   }
+  if (key === 'appellation_francaise' && sameText(reference.appellation_francaise, reference.appellation_europeenne)) return String(reference.appellation_francaise || '').trim()
   return String(reference[key] ?? '').trim()
+}
+
+function detailLabel(reference, key, label) {
+  if (key === 'appellation_francaise' && String(reference.appellation_europeenne || '').trim()) return 'Désignation française'
+  return label
 }
 
 export default function CatalogueReferences({ item, commit, report, navigate }) {
@@ -57,7 +69,8 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
   const [products, setProducts] = useState([])
   const [code, setCode] = useState('')
   const [appellation, setAppellation] = useState('')
-  const [siteId, setSiteId] = useState(item.sites?.[0]?.id || '')
+  const referenceSites = sitesForOrganisation(item.sites || [], item.organisation_id)
+  const [siteId, setSiteId] = useState(() => compatibleSite(item.sites?.[0]?.id || '', item.sites || [], item.organisation_id))
   const gammes = choices(references, 'groupe')
   const categories = choices(references, 'categorie')
   const visible = useMemo(() => references.filter((reference) => {
@@ -85,6 +98,10 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
   useEffect(() => {
     ftpDocumentApi.products().then((loaded) => setProducts(loaded.produits || [])).catch(() => setProducts([]))
   }, [item.id])
+
+  useEffect(() => {
+    setSiteId((current) => compatibleSite(current, item.sites || [], item.organisation_id))
+  }, [item.id, item.organisation_id, item.sites])
 
   function siteName(reference) {
     return reference?.site_nom || item.sites?.find((site) => site.id === reference?.site_id)?.nom || (item.sites?.length === 1 ? item.sites[0].nom : '')
@@ -186,9 +203,9 @@ export default function CatalogueReferences({ item, commit, report, navigate }) 
       }}>
         <Input aria-label="Code de production" value={code} placeholder="Code" onChange={(event) => setCode(event.target.value)} />
         <Input aria-label="Appellation française" value={appellation} placeholder="Appellation française" onChange={(event) => setAppellation(event.target.value)} />
-        <Select aria-label="Site de la référence" value={siteId} onChange={(event) => setSiteId(event.target.value)}>
+        <Select aria-label="Site de la référence" className="w-full" value={siteId} onChange={(event) => setSiteId(event.target.value)}>
           <option value="">Site</option>
-          {item.sites?.map((site) => <option key={site.id} value={site.id}>{site.nom}</option>)}
+          {referenceSites.map((site) => <option key={site.id} value={site.id}>{siteChoiceLabel(site)}</option>)}
         </Select>
         <Button size="sm" type="submit" disabled={!code.trim()}>Ajouter la référence</Button>
       </form>
@@ -229,8 +246,11 @@ function ReferenceDetail({
         <dl className="grid gap-3 text-sm sm:grid-cols-2">
           <div><dt className="text-xs text-text-muted">Code de production</dt><dd>{reference.code}</dd></div>
           {EDIT_FIELDS.filter(([key]) => detailValue(reference, key)).map(([key, label]) => (
-            <div key={key}><dt className="text-xs text-text-muted">{label}</dt><dd>{detailValue(reference, key)}</dd></div>
+            <div key={key}><dt className="text-xs text-text-muted">{detailLabel(reference, key, label)}</dt><dd>{detailValue(reference, key)}</dd></div>
           ))}
+          {String(reference.libelle_documentaire || '').trim() ? (
+            <div><dt className="text-xs text-text-muted">Libellé documentaire</dt><dd>{reference.libelle_documentaire}</dd></div>
+          ) : null}
           {siteLabel ? <div><dt className="text-xs text-text-muted">Site</dt><dd>{siteLabel}</dd></div> : null}
           <div><dt className="text-xs text-text-muted">FTP associée</dt><dd>{reference.identifiant || 'Aucune'}</dd></div>
         </dl>

@@ -244,7 +244,7 @@ def test_une_seule_ligne_par_produit_et_les_etats_documentaires(database_url):
         types = library_facets(connection, "type", {"famille": "bitumineux", "categorie": "enrobes"})
         assert {item["code"] for item in types["entrees"]} >= {"BB", "BBSG"}
         sites = library_facets(connection, "site", {"avec_vides": "1"})
-        chene = next(item for item in sites["entrees"] if item["libelle"] == "Chêne-en-Semine")
+        chene = next(item for item in sites["entrees"] if item["libelle"] == "SEG · Chêne-en-Semine")
         assert chene["nombre"] == 3
         assert len(sites["entrees"]) == 18
         for label in ("BBDR", "BBDr"):

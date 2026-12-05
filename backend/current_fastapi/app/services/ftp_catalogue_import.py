@@ -32,9 +32,17 @@ HEADER_FIELDS = {
     "code": "code",
     "code de production": "code",
     "code production": "code",
-    "designation": "appellation_francaise",
-    "appellation": "appellation_francaise",
+    "designation": "designation_produit",
+    "designation du produit": "designation_produit",
+    "appellation": "designation_produit",
     "appellation francaise": "appellation_francaise",
+    "designation francaise": "appellation_francaise",
+    "codification norme francaise": "appellation_francaise",
+    "codification francaise": "appellation_francaise",
+    "appellation europeenne": "appellation_europeenne",
+    "designation europeenne": "appellation_europeenne",
+    "codification norme europeenne": "appellation_europeenne",
+    "codification europeenne": "appellation_europeenne",
     "designation commerciale": "designation_commerciale",
     "famille": "famille",
     "categorie": "categorie",
@@ -71,8 +79,20 @@ HEADER_FIELDS = {
 
 JSON_FIELDS = {
     "code": "code",
-    "designation": "appellation_francaise",
+    "designation": "designation_produit",
+    "designation_produit": "designation_produit",
+    "designation_du_produit": "designation_produit",
+    "appellation": "designation_produit",
     "appellation_francaise": "appellation_francaise",
+    "designation_francaise": "appellation_francaise",
+    "codification_norme_francaise": "appellation_francaise",
+    "codification_francaise": "appellation_francaise",
+    "designation_nf": "appellation_francaise",
+    "appellation_europeenne": "appellation_europeenne",
+    "designation_europeenne": "appellation_europeenne",
+    "codification_norme_europeenne": "appellation_europeenne",
+    "codification_europeenne": "appellation_europeenne",
+    "designation_en": "appellation_europeenne",
     "designation_commerciale": "designation_commerciale",
     "famille": "famille",
     "categorie": "categorie",
@@ -99,6 +119,7 @@ JSON_FIELDS = {
 
 STORED_FIELDS = (
     "appellation_francaise",
+    "appellation_europeenne",
     "designation_commerciale",
     "famille",
     "categorie",
@@ -226,6 +247,44 @@ def _blank(value) -> str:
     return text
 
 
+def _same(left, right) -> bool:
+    return bool(_blank(left)) and fold_label(left) == fold_label(right)
+
+
+def _assign_designations(raw: dict) -> dict:
+    """Sépare les codifications sans recopier l'une dans l'autre ni en inventer."""
+    prepared = dict(raw)
+    product = _blank(prepared.get("designation_produit"))
+    french = _blank(prepared.get("appellation_francaise"))
+    european = _blank(prepared.get("appellation_europeenne"))
+    commercial = _blank(prepared.get("designation_commerciale"))
+    explicit_french = bool(french)
+    if explicit_french and _same(product, french):
+        product = ""
+    if not explicit_french:
+        french = product
+        product = ""
+    if _same(commercial, european) or _same(commercial, french) or _same(commercial, product):
+        commercial = ""
+    if _same(prepared.get("complement"), european):
+        prepared["complement"] = ""
+    prepared["appellation_francaise"] = french
+    prepared["appellation_europeenne"] = european
+    prepared["designation_commerciale"] = commercial
+    prepared["designation_produit"] = product
+    prepared["designation_francaise_identifiee"] = explicit_french
+    return prepared
+
+
+def _documentary_label(reference: dict) -> str:
+    """Le libellé d'origine n'est conservé que s'il diffère du type retenu."""
+    label = _blank(reference.get("libelle_documentaire"))
+    retained = _blank(reference.get("type_produit"))
+    if label and retained and _same(label, retained):
+        return ""
+    return label
+
+
 def _production_code(value) -> str:
     """Conserve le code tel qu'il est extrait : espaces, lettres, chiffres et suffixes."""
     if value is None or isinstance(value, bool):
@@ -333,12 +392,14 @@ def _reference_from_map(raw: dict, sites: list[tuple[int, str]], warnings: list[
                 warnings.append(f"Ligne {line} : le site « {site_label} » n'est pas reconnu. Aucun site n'a été créé.")
     else:
         site_id = int(site_id)
-    prepared = classify_reference(raw)
+    prepared = classify_reference(_assign_designations(raw))
     reference = {"code": code, "site_id": site_id, "site": site_label}
     for key in STORED_FIELDS:
         reference[key] = _liant(prepared) if key == "liant" else _blank(prepared.get(key))
     reference["type_produit"] = _blank(prepared.get("type_produit"))
     reference["libelle_documentaire"] = _blank(prepared.get("libelle_documentaire"))
+    reference["designation_produit"] = _blank(prepared.get("designation_produit"))
+    reference["designation_francaise_identifiee"] = bool(prepared.get("designation_francaise_identifiee"))
     return reference
 
 
@@ -480,6 +541,16 @@ def _column_ready(connection, table: str, column: str) -> bool:
     return found is not None
 
 
+def _persist_documentary(connection, reference_id: int, reference: dict) -> None:
+    if not _column_ready(connection, "reference_production", "libelle_documentaire"):
+        return
+    _execute(
+        connection,
+        "UPDATE referentiel.reference_production SET libelle_documentaire = %s WHERE id = %s",
+        (_documentary_label(reference), int(reference_id)),
+    )
+
+
 def _bind_classification(connection, reference_id: int, reference: dict) -> None:
     """Relie la référence au référentiel commun lorsque les colonnes existent. Le texte d'origine reste."""
     if not _column_ready(connection, "reference_production", "type_produit_id"):
@@ -585,6 +656,15 @@ def commit_catalogue_import(connection, catalogue_id: int, payload: dict, auteur
             continue
         site_id = reference.get("site_id")
         site_id = None if site_id in (None, "") else int(site_id)
+        product = _blank(reference.get("designation_produit"))
+        french = _blank(reference.get("appellation_francaise"))
+        if product and not french:
+            reference = dict(reference)
+            reference["appellation_francaise"] = product
+        elif product and french and not _same(product, french):
+            warnings.append(
+                f"Référence {code} : la désignation du produit « {product} » diffère de la désignation française. Elle n'a pas été fusionnée."
+            )
         existing = _execute(
             connection,
             """
@@ -599,10 +679,10 @@ def commit_catalogue_import(connection, catalogue_id: int, payload: dict, auteur
                 connection,
                 """
                 INSERT INTO referentiel.reference_production (
-                    catalogue_id, site_id, code, appellation_francaise, designation_commerciale,
-                    famille, categorie, groupe, granularite, classe, liant, taux_recyclage,
-                    niveau_etude, reference_normative, complement, disponible
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false)
+                    catalogue_id, site_id, code, appellation_francaise, appellation_europeenne,
+                    designation_commerciale, famille, categorie, groupe, granularite, classe, liant,
+                    taux_recyclage, niveau_etude, reference_normative, complement, disponible
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false)
                 RETURNING id
                 """,
                 (int(catalogue_id), site_id, code, *values),
@@ -614,13 +694,15 @@ def commit_catalogue_import(connection, catalogue_id: int, payload: dict, auteur
                 connection,
                 """
                 UPDATE referentiel.reference_production
-                SET appellation_francaise = %s, designation_commerciale = %s, famille = %s,
-                    categorie = %s, groupe = %s, granularite = %s, classe = %s, liant = %s,
-                    taux_recyclage = %s, niveau_etude = %s, reference_normative = %s, complement = %s
+                SET appellation_francaise = %s, appellation_europeenne = %s,
+                    designation_commerciale = %s, famille = %s, categorie = %s, groupe = %s,
+                    granularite = %s, classe = %s, liant = %s, taux_recyclage = %s,
+                    niveau_etude = %s, reference_normative = %s, complement = %s
                 WHERE id = %s
                 """,
                 (*values, reference_id),
             )
+        _persist_documentary(connection, reference_id, reference)
         _bind_classification(connection, reference_id, reference)
     _event(connection, auteur, "Importation de catalogue validée.", catalogue_id=int(catalogue_id))
     _commit(connection)

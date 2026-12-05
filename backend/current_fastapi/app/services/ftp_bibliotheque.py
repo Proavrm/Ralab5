@@ -723,20 +723,37 @@ def library_facets(connection, dimension: str, raw: dict | None = None) -> dict:
         rows = connection.execute(
             _entries_sql(_availability_ready(connection))
             + f"""
-            SELECT s.id, s.nom, count(e.id)
+            SELECT s.id,
+                   CASE
+                       WHEN btrim(COALESCE(o.sigle, '')) <> '' THEN o.sigle || ' · ' || s.nom
+                       WHEN btrim(COALESCE(o.nom, '')) <> '' THEN o.nom || ' · ' || s.nom
+                       ELSE s.nom
+                   END,
+                   count(e.id),
+                   s.organisation_id,
+                   s.type_site
             FROM referentiel.site s
+            LEFT JOIN referentiel.organisation o ON o.id = s.organisation_id
             LEFT JOIN entries e ON s.id = ANY(e.site_ids) AND ({where})
             WHERE s.actif IS TRUE
-            GROUP BY s.id, s.nom
+            GROUP BY s.id, s.nom, o.sigle, o.nom, s.organisation_id, s.type_site
             HAVING %s OR count(e.id) > 0
-            ORDER BY s.nom
+            ORDER BY 2
             """,
             (*params, include_empty),
         ).fetchall()
-        entries = [
-            {"id": int(row[0]), "code": str(int(row[0])), "libelle": row[1], "nombre": int(row[2])}
-            for row in rows
-        ]
+        entries = []
+        for row in rows:
+            label = row[1]
+            if row[4] == "carriere" and "carrière" not in str(label):
+                label = f"{label} · carrière (granulats)"
+            entries.append({
+                "id": int(row[0]),
+                "code": str(int(row[0])),
+                "libelle": label,
+                "nombre": int(row[2]),
+                "organisation_id": None if row[3] is None else int(row[3]),
+            })
     elif dimension == "organisation":
         rows = connection.execute(
             _entries_sql(_availability_ready(connection))

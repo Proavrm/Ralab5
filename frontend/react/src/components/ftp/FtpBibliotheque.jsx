@@ -16,6 +16,7 @@ import {
   suggestPath,
   writePreference,
 } from '@/lib/ftp/bibliotheque'
+import { compatibleSite, siteSearch, sitesForOrganisation } from '@/lib/ftp/siteChoices'
 import './ftp-bibliotheque.css'
 
 function Icon({ name }) {
@@ -115,6 +116,7 @@ export default function FtpBibliotheque({
   const [selectedId, setSelectedId] = useState(null)
   const [siteId, setSiteId] = useState('')
   const [organisationId, setOrganisationId] = useState('')
+  const [siteQuery, setSiteQuery] = useState('')
   const [refinements, setRefinements] = useState({ sites: [], organisations: [] })
   const [historyTick, setHistoryTick] = useState(0)
   const [preferred, setPreferred] = useState(null)
@@ -527,17 +529,29 @@ export default function FtpBibliotheque({
                   {route === 'material' ? (
                     <div className="sitefilter">
                       <label>
+                        Organisation
+                        <select aria-label="Affiner par organisation" value={organisationId} onChange={(event) => {
+                          const next = event.target.value
+                          setOrganisationId(next)
+                          setSiteId((current) => compatibleSite(current, refinements.sites, next))
+                          if (next) setSiteQuery('')
+                          setSelectedId(null)
+                        }}>
+                          <option value="">Toutes les organisations</option>
+                          {refinements.organisations.map((item) => <option key={item.id || item.code} value={item.id || ''}>{item.libelle}</option>)}
+                        </select>
+                      </label>
+                      {organisationId ? null : (
+                        <label>
+                          Recherche
+                          <input aria-label="Rechercher un site de production" value={siteQuery} placeholder="Site ou sigle" onChange={(event) => setSiteQuery(event.target.value)} />
+                        </label>
+                      )}
+                      <label>
                         Site de production
                         <select aria-label="Affiner par site de production" value={siteId} onChange={(event) => { setSiteId(event.target.value); setSelectedId(null) }}>
                           <option value="">Tous les sites</option>
-                          {refinements.sites.map((item) => <option key={item.id || item.code} value={item.id || ''}>{item.libelle}</option>)}
-                        </select>
-                      </label>
-                      <label>
-                        Organisation
-                        <select aria-label="Affiner par organisation" value={organisationId} onChange={(event) => { setOrganisationId(event.target.value); setSelectedId(null) }}>
-                          <option value="">Toutes les organisations</option>
-                          {refinements.organisations.map((item) => <option key={item.id || item.code} value={item.id || ''}>{item.libelle}</option>)}
+                          {(organisationId ? sitesForOrganisation(refinements.sites, organisationId) : siteSearch(refinements.sites, siteQuery)).map((item) => <option key={item.id || item.code} value={item.id || ''}>{item.libelle}</option>)}
                         </select>
                       </label>
                     </div>

@@ -8,6 +8,7 @@ import CatalogueReferences from '@/components/ftp/CatalogueReferences'
 import { catalogueCounters } from '@/lib/ftp/catalogueColumns'
 import { FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/components/layout/FicheLayout'
 import { organisationLabel } from '@/lib/ftp/organisationLabel'
+import { compatibleSite, siteChoiceLabel, siteSearch, sitesForOrganisation } from '@/lib/ftp/siteChoices'
 import { ftpDocumentApi } from '@/services/api'
 
 const SITE_LABELS = {
@@ -480,12 +481,16 @@ function CatalogueBody({ item, reload, report = () => {} }) {
   const [form, setForm] = useState(null)
   const [sites, setSites] = useState([])
   const [linkSite, setLinkSite] = useState('')
+  const [siteQuery, setSiteQuery] = useState('')
   const [nature, setNature] = useState('catalogue_production')
   const counters = catalogueCounters(item.references || [])
   useEffect(() => {
     if (!editing) return
     ftpDocumentApi.directory().then((loaded) => setSites(loaded.sites || []))
   }, [editing])
+  useEffect(() => {
+    setLinkSite((current) => compatibleSite(current, sites, item.organisation_id))
+  }, [item.organisation_id, sites])
   function openEdit() {
     setForm({
       titre: item.titre || '',
@@ -590,16 +595,19 @@ function CatalogueBody({ item, reload, report = () => {} }) {
           ) : null}
         </SectionCard>
         <SectionCard title="Sites concernés">
-          {item.sites?.map((site) => <button key={site.id} type="button" className="block text-sm text-nge" onClick={() => navigate(`/ftp/sites/${site.id}`)}>{site.nom}</button>)}
+          {item.sites?.map((site) => <button key={site.id} type="button" className="block text-sm text-nge" onClick={() => navigate(`/ftp/sites/${site.id}`)}>{siteChoiceLabel({ ...site, sigle: site.sigle || item.sigle })}</button>)}
           {!item.sites?.length ? <p className="text-sm text-text-muted">Aucun site.</p> : null}
           {editing ? (
             <form className="mt-2 flex flex-wrap gap-2" onSubmit={(event) => {
               event.preventDefault()
               commit(() => ftpDocumentApi.updateCatalogue(item.id, { sites: [Number(linkSite)] }))
             }}>
-              <Select aria-label="Site à rattacher" value={linkSite} onChange={(event) => setLinkSite(event.target.value)}>
+              {item.organisation_id ? null : (
+                <Input aria-label="Recherche de site à rattacher" value={siteQuery} placeholder="Rechercher un site" onChange={(event) => setSiteQuery(event.target.value)} />
+              )}
+              <Select aria-label="Site à rattacher" className="w-full max-w-md" value={linkSite} onChange={(event) => setLinkSite(event.target.value)}>
                 <option value="">Site</option>
-                {sites.map((site) => <option key={site.id} value={site.id}>{site.nom}{site.organisation ? ` · ${site.organisation}` : ''}</option>)}
+                {(item.organisation_id ? sitesForOrganisation(sites, item.organisation_id) : siteSearch(sites, siteQuery)).map((site) => <option key={site.id} value={site.id}>{siteChoiceLabel(site)}</option>)}
               </Select>
               <Button size="sm" type="submit" disabled={!linkSite}>Rattacher le site</Button>
             </form>

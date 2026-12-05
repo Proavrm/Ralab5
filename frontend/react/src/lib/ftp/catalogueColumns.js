@@ -1,6 +1,6 @@
 const OPTIONAL = [
-  ['appellation_europeenne', 'Appellation européenne'],
-  ['appellation_francaise', 'Appellation française'],
+  ['appellation_europeenne', 'Désignation européenne'],
+  ['appellation_francaise', 'Désignation du produit'],
   ['groupe', 'Gamme de production'],
   ['granularite', 'Granularité'],
   ['classe', 'Classe'],
@@ -22,9 +22,14 @@ export function referenceColumns(references = []) {
   for (const [key, label] of OPTIONAL) {
     if (references.some((row) => filled(row[key]))) columns.push({ key, label })
   }
+  const french = columns.find((column) => column.key === 'appellation_francaise')
+  if (french && references.some((row) => filled(row.appellation_europeenne))) {
+    french.label = 'Désignation française'
+  }
   if (references.some((row) => {
     const commercial = filled(row.designation_commerciale)
-    return commercial && commercial.localeCompare(filled(row.appellation_francaise), 'fr', { sensitivity: 'accent' }) !== 0
+    const same = (value) => commercial.localeCompare(filled(value), 'fr', { sensitivity: 'accent' }) === 0
+    return commercial && !same(row.appellation_francaise) && !same(row.appellation_europeenne)
   })) {
     const gamme = columns.findIndex((column) => column.key === 'groupe')
     const column = { key: 'designation_commerciale', label: 'Désignation commerciale' }

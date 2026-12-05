@@ -13,6 +13,7 @@ import { useFtpAccess } from '@/lib/ftp/access'
 import { contextFromDocument, depositPath, readDepositContext } from '@/lib/ftp/catalogueDeposit'
 import FtpBibliotheque from '@/components/ftp/FtpBibliotheque'
 import { matchesOrganisation, organisationLabel } from '@/lib/ftp/organisationLabel'
+import { compatibleSite, siteChoiceLabel, siteSearch, sitesForOrganisation } from '@/lib/ftp/siteChoices'
 import { ftpDocumentApi } from '@/services/api'
 
 const VIEWS = [
@@ -75,6 +76,7 @@ export default function FtpReferentielPage() {
   const [fabricantId, setFabricantId] = useState('')
   const [fournisseurId, setFournisseurId] = useState('')
   const [siteId, setSiteId] = useState('')
+  const [siteQuery, setSiteQuery] = useState('')
   const [productStatus, setProductStatus] = useState('')
   const [directoryQuery, setDirectoryQuery] = useState('')
   const [depositOpen, setDepositOpen] = useState(false)
@@ -554,7 +556,12 @@ export default function FtpReferentielPage() {
                     <option value="">Catégorie</option>
                     {categories.map((item) => <option key={item.key} value={item.code}>{item.libelle}</option>)}
                   </Select>
-                  <Select value={fabricantId} onChange={(event) => setFabricantId(event.target.value)} aria-label="Fabricant">
+                  <Select value={fabricantId} onChange={(event) => {
+                    const next = event.target.value
+                    setFabricantId(next)
+                    setSiteId((current) => compatibleSite(current, directory.sites, next))
+                    if (next) setSiteQuery('')
+                  }} aria-label="Fabricant">
                     <option value="">Fabricant</option>
                     {directory.organisations.map((item) => <option key={item.id} value={item.id}>{organisationLabel(item)}</option>)}
                   </Select>
@@ -562,9 +569,12 @@ export default function FtpReferentielPage() {
                     <option value="">Fournisseur</option>
                     {directory.organisations.map((item) => <option key={item.id} value={item.id}>{organisationLabel(item)}</option>)}
                   </Select>
-                  <Select value={siteId} onChange={(event) => setSiteId(event.target.value)} aria-label="Site de production">
+                  {fabricantId ? null : (
+                    <Input value={siteQuery} onChange={(event) => setSiteQuery(event.target.value)} placeholder="Rechercher un site" aria-label="Recherche de site de production" />
+                  )}
+                  <Select value={siteId} onChange={(event) => setSiteId(event.target.value)} aria-label="Site de production" className="w-full">
                     <option value="">Site de production</option>
-                    {directory.sites.map((item) => <option key={item.id} value={item.id}>{item.nom}</option>)}
+                    {(fabricantId ? sitesForOrganisation(directory.sites, fabricantId) : siteSearch(directory.sites, siteQuery)).map((item) => <option key={item.id} value={item.id}>{siteChoiceLabel(item)}</option>)}
                   </Select>
                   <Select value={productStatus} onChange={(event) => setProductStatus(event.target.value)} aria-label="Statut">
                     <option value="">Statut</option>

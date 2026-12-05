@@ -3,6 +3,7 @@ import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { SectionCard } from '@/components/layout/FicheLayout'
 import { PROVENANCE_LABEL, missingPrompts, siteSuggestion, stamp } from '@/lib/ftp/complement'
+import { siteChoiceLabel } from '@/lib/ftp/siteChoices'
 import { ftpDocumentApi } from '@/services/api'
 
 const LIST_KEYS = new Set(['fabricants', 'fournisseurs', 'sites', 'laboratoires'])
@@ -152,7 +153,7 @@ function ExtraList({ label, kind, role, typeSite, organisations = [], sites = []
     <div className="mt-2 grid gap-2 md:grid-cols-[1fr_auto_auto]">
       <Select aria-label={label} value={choice} onChange={(event) => setChoice(event.target.value)}>
         <option value="">{label}</option>
-        {options.map((item) => <option key={item.id} value={item.id}>{item.nom}{item.organisation ? ` · ${item.organisation}` : ''}</option>)}
+        {options.map((item) => <option key={item.id} value={item.id}>{kind === 'site' ? siteChoiceLabel(item) : (item.libelle || item.nom)}</option>)}
       </Select>
       <Button size="sm" onClick={() => {
         const selected = options.find((item) => String(item.id) === choice)

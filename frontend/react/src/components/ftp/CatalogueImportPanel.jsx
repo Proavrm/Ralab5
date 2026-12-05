@@ -4,54 +4,30 @@ import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { copyTextToClipboard } from '@/lib/copilotPrompts'
 import { prepareFtpCopilotPaste } from '@/lib/ftp/copilotPaste'
+import { importColumns } from '@/lib/ftp/catalogueImportColumns'
 import { organisationLabel } from '@/lib/ftp/organisationLabel'
+import {
+  compatibleSite,
+  optionsWithValue,
+  siteChoiceLabel,
+  siteSearch,
+  sitesForOrganisation,
+} from '@/lib/ftp/siteChoices'
 import { ftpDocumentApi } from '@/services/api'
 
-const COLUMNS = [
-  ['code', 'Code'],
-  ['appellation_francaise', 'Désignation'],
-  ['designation_commerciale', 'Désignation commerciale'],
-  ['famille', 'Famille'],
-  ['categorie', 'Catégorie'],
-  ['type_produit', 'Type de produit'],
-  ['libelle_documentaire', 'Libellé documentaire'],
-  ['groupe', 'Groupe'],
-  ['granularite', 'Granularité'],
-  ['classe', 'Classe'],
-  ['liant', 'Liant'],
-  ['taux_recyclage', 'Recyclage'],
-  ['niveau_etude', 'Niveau'],
-  ['reference_normative', 'Norme'],
-  ['complement', 'Complément'],
+const REFERENCE_FIELDS = [
+  'code', 'appellation_francaise', 'designation_produit', 'appellation_europeenne',
+  'designation_commerciale', 'famille', 'categorie', 'type_produit', 'libelle_documentaire',
+  'groupe', 'granularite', 'classe', 'liant', 'taux_recyclage', 'niveau_etude',
+  'reference_normative', 'complement',
 ]
 
 function emptyReference() {
-  return Object.fromEntries([['site_id', ''], ...COLUMNS.map(([key]) => [key, ''])])
-}
-
-function fieldWidth(value, label) {
-  const length = Math.max(String(value ?? '').length, String(label || '').length, 8)
-  return `${length + 2}ch`
+  return Object.fromEntries([['site_id', ''], ...REFERENCE_FIELDS.map((key) => [key, ''])])
 }
 
 const EMPTY_GAPS = { titre: '', indice: '', date_edition: '', organisation_id: '' }
 
-function siteRank(site, organisationId) {
-  const mine = organisationId && String(site.organisation_id || '') === String(organisationId) ? 0 : 2
-  const quarry = site.type_site === 'carriere' ? 1 : 0
-  return mine + quarry
-}
-
-function orderedSites(sites, organisationId) {
-  return [...(sites || [])].sort((left, right) => (
-    siteRank(left, organisationId) - siteRank(right, organisationId)
-    || String(left.nom || '').localeCompare(String(right.nom || ''), 'fr')
-  ))
-}
-
-function siteOptionLabel(site) {
-  return site.type_site === 'carriere' ? `${site.nom} · carrière (granulats)` : site.nom
-}
 
 export default function CatalogueImportPanel({
   catalogue = null,
@@ -75,6 +51,7 @@ export default function CatalogueImportPanel({
   const [knownSites, setKnownSites] = useState([])
   const [warnings, setWarnings] = useState([])
   const [principalSite, setPrincipalSite] = useState('')
+  const [siteQuery, setSiteQuery] = useState('')
   const [newOrganisation, setNewOrganisation] = useState('')
   const [newSite, setNewSite] = useState('')
   const [notice, setNotice] = useState('')
@@ -84,6 +61,9 @@ export default function CatalogueImportPanel({
   const pdf = file && /\.pdf$/i.test(file.name)
   const excel = file && /\.(xlsx|xlsm)$/i.test(file.name)
   const creating = !catalogue
+  const organisationSites = sitesForOrganisation(knownSites, gaps.organisation_id)
+  const listedSites = gaps.organisation_id ? organisationSites : siteSearch(organisationSites, siteQuery)
+  const columns = importColumns(rows || [])
   useEffect(() => {
     ftpDocumentApi.organisations().then((loaded) => setOrganisations(loaded.organisations || [])).catch(() => setOrganisations([]))
     ftpDocumentApi.directory().then((loaded) => setKnownSites(loaded.sites || [])).catch(() => setKnownSites([]))
@@ -240,6 +220,16 @@ export default function CatalogueImportPanel({
     setRows((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, [key]: value } : item)))
   }
 
+  function chooseOrganisation(organisationId) {
+    setGaps((current) => ({ ...current, organisation_id: organisationId }))
+    setPrincipalSite((current) => compatibleSite(current, knownSites, organisationId))
+    setRows((current) => (current || []).map((row) => ({
+      ...row,
+      site_id: compatibleSite(row.site_id, knownSites, organisationId),
+    })))
+    if (organisationId) setSiteQuery('')
+  }
+
   function applyPrincipalSite() {
     if (!principalSite) return
     setRows((current) => (current || []).map((item) => ({ ...item, site_id: principalSite })))
@@ -254,7 +244,7 @@ export default function CatalogueImportPanel({
     try {
       const created = await ftpDocumentApi.createOrganisation({ nom })
       setOrganisations((current) => [...current.filter((item) => item.id !== created.id), created])
-      setGaps((current) => ({ ...current, organisation_id: String(created.id) }))
+      chooseOrganisation(String(created.id))
       setNewOrganisation('')
       setNotice('Organisation créée. Elle est sélectionnée comme émetteur. L’importation n’est pas validée.')
     } catch (reason) {
@@ -420,7 +410,11 @@ export default function CatalogueImportPanel({
               gaps={gaps}
               setGaps={setGaps}
               organisations={organisations}
-              sites={orderedSites(knownSites, gaps.organisation_id)}
+              sites={listedSites}
+              knownSites={knownSites}
+              siteQuery={siteQuery}
+              setSiteQuery={setSiteQuery}
+              onOrganisation={chooseOrganisation}
               principalSite={principalSite}
               setPrincipalSite={setPrincipalSite}
               onApplySite={applyPrincipalSite}
@@ -433,11 +427,18 @@ export default function CatalogueImportPanel({
               siteContexte={siteContexte}
               busy={busy}
             />
-            <table className="w-max border-separate border-spacing-0 text-sm">
+            <table
+              className="border-separate border-spacing-0 text-sm"
+              style={{ tableLayout: 'fixed', width: `${columns.reduce((sum, column) => sum + column.rem, siteContexte ? 0 : 16)}rem` }}
+            >
+              <colgroup>
+                {columns.map((column) => <col key={column.key} style={{ width: `${column.rem}rem` }} />)}
+                {siteContexte ? null : <col style={{ width: '16rem' }} />}
+              </colgroup>
               <thead>
                 <tr>
-                  {COLUMNS.map(([key, label]) => (
-                    <th key={key} className="sticky top-0 z-10 border-b border-border bg-surface px-1 py-1 text-left text-xs font-medium whitespace-nowrap">{label}</th>
+                  {columns.map((column) => (
+                    <th key={column.key} className="sticky top-0 z-10 border-b border-border bg-surface px-1 py-1 text-left text-xs font-medium">{column.label}</th>
                   ))}
                   {siteContexte ? null : <th className="sticky top-0 z-10 border-b border-border bg-surface px-1 py-1 text-left text-xs font-medium">Site</th>}
                 </tr>
@@ -445,22 +446,21 @@ export default function CatalogueImportPanel({
               <tbody>
                 {rows.map((row, index) => (
                   <tr key={`${index}-${row.code}`}>
-                    {COLUMNS.map(([key, label]) => (
-                      <td key={key} className="px-1 py-1 align-top whitespace-nowrap">
+                    {columns.map((column) => (
+                      <td key={column.key} className="border-b border-border px-1 py-1 align-middle">
                         <Input
-                          aria-label={`${label} ${index + 1}`}
-                          className="w-auto"
-                          style={{ width: fieldWidth(row[key], label), minWidth: fieldWidth(row[key], label) }}
-                          value={row[key] ?? ''}
-                          onChange={(event) => editRow(index, key, event.target.value)}
+                          aria-label={`${column.label} ${index + 1}`}
+                          className="min-w-0"
+                          value={row[column.key] ?? ''}
+                          onChange={(event) => editRow(index, column.key, event.target.value)}
                         />
                       </td>
                     ))}
                     {siteContexte ? null : (
-                      <td className="px-1 py-1">
-                        <Select aria-label={`Site ${index + 1}`} value={row.site_id || ''} onChange={(event) => editRow(index, 'site_id', event.target.value)}>
+                      <td className="border-b border-border px-1 py-1 align-middle">
+                        <Select aria-label={`Site ${index + 1}`} className="w-full min-w-0" value={row.site_id || ''} onChange={(event) => editRow(index, 'site_id', event.target.value)}>
                           <option value="">Sans site</option>
-                          {orderedSites(knownSites, gaps.organisation_id).map((site) => <option key={site.id} value={site.id}>{siteOptionLabel(site)}</option>)}
+                          {optionsWithValue(listedSites, organisationSites, row.site_id).map((site) => <option key={site.id} value={site.id}>{siteChoiceLabel(site)}</option>)}
                         </Select>
                       </td>
                     )}
@@ -489,6 +489,10 @@ function VerificationIdentity({
   setGaps,
   organisations,
   sites,
+  knownSites,
+  siteQuery,
+  setSiteQuery,
+  onOrganisation,
   principalSite,
   setPrincipalSite,
   onApplySite,
@@ -522,13 +526,13 @@ function VerificationIdentity({
       {proposals.length && !gaps.organisation_id ? (
         <div className="flex flex-wrap gap-2">
           {proposals.map((item) => (
-            <Button key={item.id} size="sm" type="button" onClick={() => setGaps({ ...gaps, organisation_id: String(item.id) })}>
+            <Button key={item.id} size="sm" type="button" onClick={() => onOrganisation(String(item.id))}>
               {organisationLabel(item)}
             </Button>
           ))}
         </div>
       ) : null}
-      <Select aria-label="Organisation émettrice" value={gaps.organisation_id} onChange={(event) => setGaps({ ...gaps, organisation_id: event.target.value })}>
+      <Select aria-label="Organisation émettrice" value={gaps.organisation_id} onChange={(event) => onOrganisation(event.target.value)}>
         <option value="">Émetteur non renseigné</option>
         {organisations.map((item) => <option key={item.id} value={item.id}>{organisationLabel(item)}</option>)}
       </Select>
@@ -538,14 +542,17 @@ function VerificationIdentity({
       </form>
       {siteContexte ? <p className="text-sm">Site de production : {siteContexte.nom}</p> : (
         <>
+          {gaps.organisation_id ? null : (
+            <Input aria-label="Recherche de site de production" value={siteQuery} placeholder="Rechercher un site ou une organisation" onChange={(event) => setSiteQuery(event.target.value)} />
+          )}
           <div className="flex flex-wrap items-center gap-2">
-            <Select aria-label="Site de production principal" value={principalSite} onChange={(event) => setPrincipalSite(event.target.value)}>
+            <Select aria-label="Site de production principal" className="w-full max-w-md" value={principalSite} onChange={(event) => setPrincipalSite(event.target.value)}>
               <option value="">Site de production principal</option>
-              {sites.map((site) => <option key={site.id} value={site.id}>{siteOptionLabel(site)}</option>)}
+              {optionsWithValue(sites, sitesForOrganisation(knownSites, gaps.organisation_id), principalSite).map((site) => <option key={site.id} value={site.id}>{siteChoiceLabel(site)}</option>)}
             </Select>
             <Button size="sm" type="button" disabled={!principalSite} onClick={onApplySite}>Appliquer à toutes les références</Button>
           </div>
-          <p className="text-xs text-text-muted">Les sites de l’organisation choisie sont listés en premier. Une carrière d’origine des granulats n’est pas le site de production des enrobés. Chaque référence reste modifiable.</p>
+          <p className="text-xs text-text-muted">Avec une organisation, seuls ses sites sont proposés. Sans organisation, tous les sites restent cherchables, avec leur sigle. Une carrière d’origine des granulats n’est pas la centrale d’enrobés. Le site principal s’applique à toutes les références et chaque ligne reste modifiable. La codification européenne n’est ni un complément ni une désignation commerciale.</p>
           <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); onCreateSite() }}>
             <Input aria-label="Nouveau site de production" value={newSite} placeholder="Créer un site de production" onChange={(event) => setNewSite(event.target.value)} />
             <Button size="sm" type="submit" disabled={busy || !newSite.trim()}>Créer le site</Button>

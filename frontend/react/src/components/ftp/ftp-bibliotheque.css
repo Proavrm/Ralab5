@@ -54,7 +54,8 @@
 .ftp-biblio .manage { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 18px; }
 .ftp-biblio .manage .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ftp-biblio .sitefilter { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
-.ftp-biblio .sitefilter select { padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: white; color: var(--navy); }
+.ftp-biblio .sitefilter select,
+.ftp-biblio .sitefilter input { padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: white; color: var(--navy); }
 .ftp-biblio .crumb button { border: 0; background: none; color: var(--blue); padding: 4px 0; font-weight: 600; }
 .ftp-biblio .strip { display: flex; gap: 8px; flex-wrap: wrap; margin: 15px 0 24px; }
 .ftp-biblio .strip button { border: 1px solid var(--line); background: white; border-radius: 20px; padding: 7px 13px; color: var(--blue); }

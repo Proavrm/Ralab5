@@ -626,12 +626,29 @@ def site_catalogues(connection, site_id: int) -> list[dict]:
     return catalogues
 
 
+def _has_column(connection, table: str, column: str) -> bool:
+    return _one(
+        connection,
+        """
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'referentiel' AND table_name = %s AND column_name = %s
+        """,
+        (table, column),
+    ) is not None
+
+
 def _references(connection, catalogue_id: int, site_id: int | None = None) -> list[dict]:
     params = [catalogue_id]
     site_clause = ""
     if site_id is not None:
         site_clause = "AND (r.site_id = %s OR r.site_id IS NULL)"
         params.append(site_id)
+    documentary = (
+        "COALESCE(r.libelle_documentaire, '')"
+        if _has_column(connection, "reference_production", "libelle_documentaire")
+        else "''"
+    )
     return [
         {
             "id": int(item[0]),
@@ -656,6 +673,7 @@ def _references(connection, catalogue_id: int, site_id: int | None = None) -> li
             "site_nom": item[19] or "",
             "produit_nom": item[20] or "",
             "identifiant": ftp_identifiant(item[21], item[22]),
+            "libelle_documentaire": item[23] or "",
         }
         for item in _rows(
             connection,
@@ -671,7 +689,8 @@ def _references(connection, catalogue_id: int, site_id: int | None = None) -> li
                        WHERE v.produit_id = p.id AND v.statut = 'publiee'
                        ORDER BY v.numero DESC
                        LIMIT 1
-                   )
+                   ),
+                   {documentary}
             FROM referentiel.reference_production r
             LEFT JOIN referentiel.site s ON s.id = r.site_id
             LEFT JOIN referentiel.produit p ON p.id = r.produit_id
@@ -698,13 +717,21 @@ def catalogue_sheet(connection, catalogue_id: int) -> dict:
     if row is None:
         raise FtpDocumentError("Catalogue introuvable.")
     sites = [
-        {"id": int(item[0]), "nom": item[1], "type_site": item[2]}
+        {
+            "id": int(item[0]),
+            "nom": item[1],
+            "type_site": item[2],
+            "organisation_id": None if item[3] is None else int(item[3]),
+            "sigle": item[4] or "",
+            "organisation": organisation_label(item[5], item[4], item[6]),
+        }
         for item in _rows(
             connection,
             """
-            SELECT s.id, s.nom, s.type_site
+            SELECT s.id, s.nom, s.type_site, s.organisation_id, COALESCE(o.sigle, ''), COALESCE(o.nom, ''), COALESCE(o.raison_sociale, '')
             FROM referentiel.catalogue_site lien
             JOIN referentiel.site s ON s.id = lien.site_id
+            LEFT JOIN referentiel.organisation o ON o.id = s.organisation_id
             WHERE lien.catalogue_id = %s
             ORDER BY s.nom
             """,

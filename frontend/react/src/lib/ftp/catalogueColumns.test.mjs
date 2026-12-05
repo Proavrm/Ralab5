@@ -7,8 +7,10 @@ test('les colonnes suivent le contenu et n imposent pas le liant', () => {
     { code: 'GNT 0/31,5', appellation_francaise: 'Grave', designation_commerciale: 'Grave', famille: 'granulats', site_nom: 'Carrière', groupe: 'GNT' },
     { code: 'GNT 0/20', appellation_francaise: 'Grave fine', designation_commerciale: 'Grave fine', famille: 'granulats', site_nom: 'Carrière', groupe: 'GNT' },
   ]
-  const keys = referenceColumns(granulats).map((column) => column.key)
+  const columns = referenceColumns(granulats)
+  const keys = columns.map((column) => column.key)
   assert.deepEqual(keys, ['code', 'appellation_francaise', 'groupe', 'etat', 'identifiant'])
+  assert.equal(columns.find((column) => column.key === 'appellation_francaise').label, 'Désignation du produit')
   assert.equal(keys.includes('liant'), false)
   assert.equal(keys.includes('site_nom'), false)
   assert.equal(keys.includes('famille'), false)
