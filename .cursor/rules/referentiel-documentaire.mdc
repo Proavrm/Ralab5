@@ -7,7 +7,8 @@ alwaysApply: true
 
 Avant un développement du référentiel FTP ou d'un module qui consomme ses documents, lire `docs/architecture/REFERENTIEL_DOCUMENTAIRE_FTP.md`.
 
-- Extraire l'intégralité du document, sans analyse technique, normative ou de conformité. Conserver les intitulés, valeurs, unités, conditions et divergences. Une cellule vide n'est pas nulle. Une croix d'essai n'est pas un résultat ni la preuve d'un rapport.
+- Extraire l'intégralité du document, sans analyse technique, normative ou de conformité. Conserver les intitulés, valeurs, unités, conditions et divergences. Une cellule vide n'est pas nulle. Un tiret reste une valeur. Une croix d'essai n'est pas un résultat ni la preuve d'un rapport.
+- La validation d'un catalogue crée ou rattache une FTP de base, identifiée par l'organisation, le site et le code. Pas de numéro documentaire, pas de version publiée, pas de document original. Elle n'est pas utilisable dans les modules de calcul. Ne pas reprendre rétroactivement les références déjà importées.
 - Conserver les originaux dans le stockage documentaire existant, avec l'empreinte SHA-256. Ne pas créer un second système. Un fichier peut être rattaché à plusieurs entités sans duplication physique.
 - Tracer chaque information jusqu'à sa source.
 - Demander et suivre les documents techniques associés. Les états sont : à vérifier, à demander, demandé, reçu, non disponible, non applicable. L'absence de document ne bloque pas l'enregistrement. La complétude n'est pas une validation technique. Pas d'intégration de messagerie.

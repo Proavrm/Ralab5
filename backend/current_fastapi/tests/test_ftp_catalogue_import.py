@@ -215,6 +215,9 @@ def test_un_catalogue_vide_se_supprime_apres_confirmation_et_le_prompt_ne_contac
         assert '"type": ""' in prompt["prompt"]
         assert "designation_europeenne" in prompt["prompt"]
         assert "Ne déduis pas une désignation européenne" in prompt["prompt"]
+        assert "Un tiret « - » est une valeur écrite" in prompt["prompt"]
+        assert "informations à la racine" in prompt["prompt"]
+        assert "colonne Fraisat alimente taux_recyclage" in prompt["prompt"]
         assert "désignation commerciale" in prompt["prompt"]
 
 
@@ -273,7 +276,10 @@ def test_les_codes_json_restent_entiers_et_un_emetteur_inconnu_est_seulement_pro
         ).fetchone()
         assert tuple(kept) == tuple(before)
         saved = commit_catalogue_import(
-            connection, catalogue["id"], {"references": controlled["references"]}, "marco@nge.fr",
+            connection, catalogue["id"], {
+                "references": controlled["references"],
+                "resolutions": [{"code": "100 P", "site_id": None, "action": "creer"}],
+            }, "marco@nge.fr",
         )
         stored = [item["code"] for item in saved["references"]]
         assert stored.count("CODE ORIGINAL") == 1
@@ -381,3 +387,32 @@ def test_les_codifications_francaise_et_europeenne_restent_separees(database_url
         assert stored["GNT"]["appellation_francaise"] == "Grave non traitée"
         assert stored["GNT"]["appellation_europeenne"] == ""
         assert stored["GNT"]["libelle_documentaire"] == "Grave bitume"
+
+
+def test_le_tiret_et_la_colonne_dediee_restent_sans_copie_des_notes_generales(database_url):
+    with psycopg.connect(_native(database_url)) as connection:
+        controlled = control_catalogue_json(connection, {
+            "informations": [{"intitule": "Légende des provenances", "valeur": "A = alluvionnaire"}],
+            "references": [{
+                "code": "261",
+                "designation_francaise": "BB 0/10",
+                "designation_europeenne": "EB 10 ROUL 35/50",
+                "taux_recyclage": "0",
+                "fraisat": "30 %",
+                "classe": "-",
+                "informations": [
+                    {"intitule": "Légende des provenances", "valeur": "A = alluvionnaire"},
+                    {"intitule": "Observation de la référence", "valeur": "-"},
+                ],
+            }],
+        })
+        reference = controlled["references"][0]
+        assert reference["taux_recyclage"] == "30 %"
+        assert reference["classe"] == "-"
+        assert reference["appellation_francaise"] == "BB 0/10"
+        assert reference["appellation_europeenne"] == "EB 10 ROUL 35/50"
+        titles = [item["intitule"] for item in reference["informations"]]
+        assert "Légende des provenances" not in titles
+        assert "Taux de recyclage" in titles
+        assert any(item["valeur"] == "-" and item["etat"] == "renseigne" for item in reference["informations"])
+        assert controlled["informations"][0]["intitule"] == "Légende des provenances"

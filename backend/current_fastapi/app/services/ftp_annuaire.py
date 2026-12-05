@@ -35,6 +35,20 @@ def _stored_informations(value) -> list:
         items = value.get("informations")
         return items if isinstance(items, list) else []
     return []
+def _documentary_number(raw, numero_ftp, revision) -> str:
+    """Numéro écrit par le producteur. L'identifiant interne FTP000.00 n'est pas affiché."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    internal = ftp_identifiant(numero_ftp, revision)
+    if internal and text == internal:
+        return ""
+    folded = text.upper()
+    if folded.startswith("FTP") and folded[3:].replace(".", "", 1).isdigit():
+        return ""
+    return text
+
+
 def ftp_identifiant(numero_ftp, revision) -> str:
     """FTPxxx.xx : numéro permanent du produit et indice de la version technique."""
     if numero_ftp in (None, "") or revision in (None, ""):
@@ -691,7 +705,8 @@ def _references(connection, catalogue_id: int, site_id: int | None = None) -> li
             "complement": item[18] or "",
             "site_nom": item[19] or "",
             "produit_nom": item[20] or "",
-            "identifiant": ftp_identifiant(item[21], item[22]),
+            "identifiant": _documentary_number(item[25], item[21], item[22]),
+            "etat": "FTP reçue" if item[12] else "FTP à demander",
             "libelle_documentaire": item[23] or "",
             "informations": _stored_informations(item[24]),
         }
@@ -711,7 +726,20 @@ def _references(connection, catalogue_id: int, site_id: int | None = None) -> li
                    LIMIT 1
                    ),
                    {documentary},
-                   {documentary_data}
+                   {documentary_data},
+                   COALESCE((
+                       SELECT NULLIF(btrim(COALESCE(
+                           b.contenu #>> '{{identification,numero_document}}',
+                           b.contenu #>> '{{identification,numero_ftp}}',
+                           ''
+                       )), '')
+                       FROM referentiel.verification_brouillon b
+                       JOIN referentiel.revision_version rv ON rv.revision_id = b.revision_id
+                       JOIN referentiel.version_technique v ON v.id = rv.version_id
+                       WHERE p.id IS NOT NULL AND v.produit_id = p.id AND v.statut = 'publiee'
+                       ORDER BY b.enregistre_le DESC
+                       LIMIT 1
+                   ), '')
             FROM referentiel.reference_production r
             LEFT JOIN referentiel.site s ON s.id = r.site_id
             LEFT JOIN referentiel.produit p ON p.id = r.produit_id

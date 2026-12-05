@@ -402,7 +402,7 @@ def _reference_select(fold) -> str:
             catalogue.titre,
             catalogue.id,
             ref.id,
-            NULL::bigint,
+            ref.produit_id,
             NULL::bigint,
             NULL::bigint,
             pending.revision_id,
@@ -415,6 +415,8 @@ def _reference_select(fold) -> str:
             CASE
                 WHEN pending.revision_id IS NOT NULL
                     THEN 'Document en cours de traitement. Aucune FTP en vigueur.'
+                WHEN ref.produit_id IS NOT NULL
+                    THEN 'FTP de base. Le document original n''est pas déposé. Elle n''est pas publiée.'
                 ELSE 'Référence de production sans FTP. Aucune caractéristique technique n''est créée à partir du catalogue.'
             END,
             {fold("concat_ws(' ', ref.code, ref.designation_commerciale, ref.appellation_francaise, ref.appellation_europeenne, ref.famille, ref.categorie, fam.libelle, fam.code, site.nom, org.libelle, catalogue.titre, pending.nom_original)")},

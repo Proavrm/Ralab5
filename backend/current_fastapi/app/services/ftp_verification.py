@@ -14,7 +14,7 @@ from decimal import Decimal
 
 from app.services.ftp_catalogue_store import add_parameter, add_synonym, proposals_for
 from app.services.ftp_document_depot import FtpDocumentError
-from app.services.ftp_annuaire import ftp_identifiant
+from app.services.ftp_annuaire import _documentary_number, ftp_identifiant
 from app.services.ftp_extraction import list_extractions
 
 LC2_CODES = {"lc2", "lc²", "lc2 nge"}
@@ -1379,6 +1379,56 @@ def _column_ready(connection, table: str, column: str) -> bool:
     ) is not None
 
 
+def _base_product_sheet(connection, row) -> dict:
+    """FTP de base : identité seule, sans document original ni version publiée."""
+    product_id = int(row[0])
+    from app.services.ftp_annuaire import _product_organisations
+    sites = [{"id": int(item[0]), "nom": item[1]} for item in _execute(
+        connection,
+        """
+        SELECT s.id, s.nom FROM referentiel.produit_site lien
+        JOIN referentiel.site s ON s.id = lien.site_id
+        WHERE lien.produit_id = %s
+        ORDER BY s.nom
+        """,
+        (product_id,),
+    ).fetchall()]
+    return {
+        "id": product_id,
+        "nom": row[1],
+        "statut": row[2],
+        "origine_recyclee": bool(row[3]),
+        "famille_code": row[4],
+        "famille_libelle": row[5],
+        "categorie_code": row[6],
+        "categorie_libelle": row[7],
+        "reference": "",
+        "numero_document": "",
+        "domaine": "",
+        "numero_ftp": None if row[11] is None else int(row[11]),
+        "identifiant": "",
+        "base": True,
+        "publiee": False,
+        "revision_id": None,
+        "representation": {},
+        "correction_en_cours": False,
+        "disponibilite": "",
+        "contexte": _production_context(connection, product_id),
+        "version": None,
+        "fabricants": _product_organisations(connection, product_id, "fabricant"),
+        "fournisseurs": _product_organisations(connection, product_id, "fournisseur"),
+        "sites": sites,
+        "emetteurs": [],
+        "formulations": [],
+        "resultats": [],
+        "series": [],
+        "documents": [],
+        "versions": [],
+        "historique": [],
+        "complements": [],
+    }
+
+
 def product_sheet(connection, product_id: int) -> dict:
     row = _execute(
         connection,
@@ -1388,7 +1438,7 @@ def product_sheet(connection, product_id: int) -> dict:
         FROM referentiel.produit p
         JOIN referentiel.categorie c ON c.id = p.categorie_id
         JOIN referentiel.famille f ON f.id = c.famille_id
-        JOIN LATERAL (
+        LEFT JOIN LATERAL (
             SELECT id, numero, statut
             FROM referentiel.version_technique
             WHERE produit_id = p.id AND statut = 'publiee'
@@ -1401,6 +1451,8 @@ def product_sheet(connection, product_id: int) -> dict:
     ).fetchone()
     if row is None:
         raise FtpDocumentError("Fiche publiée introuvable.")
+    if row[8] is None:
+        return _base_product_sheet(connection, row)
     version_id = int(row[8])
     revision_id = _one(
         connection,
@@ -1653,7 +1705,11 @@ def product_sheet(connection, product_id: int) -> dict:
         "categorie_code": row[6],
         "categorie_libelle": row[7],
         "reference": identification.get("reference") or "",
-        "numero_document": str(identification.get("numero_ftp") or identification.get("numero_document") or "").strip(),
+        "numero_document": _documentary_number(
+            identification.get("numero_ftp") or identification.get("numero_document") or "",
+            row[11],
+            row[9],
+        ),
         "domaine": " ; ".join(str(item) for item in (draft.get("domaines_emploi") or []) if str(item).strip()),
         "numero_ftp": int(row[11]),
         "identifiant": ftp_identifiant(row[11], row[9]),

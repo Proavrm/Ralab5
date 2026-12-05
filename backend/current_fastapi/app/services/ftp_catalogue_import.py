@@ -2,8 +2,8 @@
 
 Le document original passe par le dépôt existant. Le PDF réutilise le
 prompt documentaire : RaLab5 ne contacte pas Copilot. Excel est lu
-localement. Aucune FTP publiée n'est créée et aucune disponibilité
-n'est déduite.
+localement. La validation crée ou rattache une FTP de base, sans
+version publiée et sans disponibilité déduite.
 """
 from __future__ import annotations
 
@@ -66,6 +66,7 @@ HEADER_FIELDS = {
     "taux de recyclage": "taux_recyclage",
     "recyclage": "taux_recyclage",
     "taux recyclage": "taux_recyclage",
+    "fraisat": "fraisat",
     "niveau": "niveau_etude",
     "niveau de formulation": "niveau_etude",
     "niveau d etude": "niveau_etude",
@@ -110,6 +111,7 @@ JSON_FIELDS = {
     "type_liant": "liant_type",
     "grade_liant": "liant_grade",
     "taux_recyclage": "taux_recyclage",
+    "fraisat": "fraisat",
     "niveau_formulation": "niveau_etude",
     "niveau_etude": "niveau_etude",
     "norme": "reference_normative",
@@ -276,6 +278,49 @@ def _assign_designations(raw: dict) -> dict:
     prepared["designation_produit"] = product
     prepared["designation_francaise_identifiee"] = explicit_french
     return prepared
+
+
+def _prefer_dedicated(reference: dict, raw: dict) -> None:
+    """La colonne dédiée alimente le champ. Une autre valeur reste dans le détail."""
+    dedicated = _blank(raw.get("fraisat"))
+    if not dedicated:
+        return
+    current = _blank(reference.get("taux_recyclage"))
+    reference.setdefault("informations", [])
+    if current and not _same(current, dedicated):
+        reference["informations"].append(
+            information_entry("Taux de recyclage", current, groupe="composition")
+        )
+    reference["informations"].append(
+        information_entry("fraisat", dedicated, groupe="constituant")
+    )
+    reference["taux_recyclage"] = dedicated
+
+
+def _general_informations(payload: dict) -> list[dict]:
+    entries = []
+    for key in ("informations", "legendes", "definitions", "notes"):
+        if key not in payload:
+            continue
+        title = "Information" if key == "informations" else key
+        entries.extend(expand_informations(title, payload.get(key)))
+    return entries
+
+
+def _strip_general(reference: dict, general: list[dict]) -> None:
+    keys = {
+        (item.get("intitule"), item.get("valeur"), item.get("unite") or "")
+        for item in general
+    }
+    reference["informations"] = [
+        item for item in reference.get("informations") or []
+        if (item.get("intitule"), item.get("valeur"), item.get("unite") or "") not in keys
+    ]
+
+
+def _correspondances(connection, references, organisation_id) -> list[dict]:
+    from app.services.ftp_base import plan_reference
+    return [plan_reference(connection, item, organisation_id) for item in references]
 
 
 def _documentary_label(reference: dict) -> str:
@@ -494,6 +539,7 @@ def preview_excel(connection, content: bytes) -> dict:
                 for item in [information_entry(heading, "" if index_cell >= len(row) or row[index_cell] is None else row[index_cell])]
                 if item
             ]
+            _prefer_dedicated(reference, raw)
         if reference:
             references.append(reference)
     workbook.close()
@@ -503,6 +549,8 @@ def preview_excel(connection, content: bytes) -> dict:
         "colonnes_reconnues": recognised,
         "colonnes_ignorees": ignored,
         "identite": _identity(connection, {}, warnings),
+        "informations": [],
+        "correspondances": _correspondances(connection, references, None),
     }
 
 
@@ -537,13 +585,20 @@ def control_catalogue_json(connection, payload: dict) -> dict:
         reference = _reference_from_map(raw, sites, warnings, index)
         if reference:
             reference["informations"] = extras
+            _prefer_dedicated(reference, raw)
             references.append(reference)
+    identity = _identity(connection, payload, warnings)
+    general = _general_informations(payload)
+    for reference in references:
+        _strip_general(reference, general)
     return {
         "references": references,
         "avertissements": warnings,
         "colonnes_reconnues": [],
         "colonnes_ignorees": [],
-        "identite": _identity(connection, payload, warnings),
+        "identite": identity,
+        "informations": general,
+        "correspondances": _correspondances(connection, references, identity.get("organisation_id")),
     }
 
 
@@ -558,6 +613,21 @@ def _column_ready(connection, table: str, column: str) -> bool:
         (table, column),
     )
     return found is not None
+
+
+def _persist_catalogue_informations(connection, catalogue_id: int, payload: dict) -> None:
+    if not _column_ready(connection, "catalogue_production", "donnees_documentaires"):
+        return
+    entries = payload.get("informations") or []
+    _execute(
+        connection,
+        """
+        UPDATE referentiel.catalogue_production
+        SET donnees_documentaires = %s::jsonb
+        WHERE id = %s
+        """,
+        (json.dumps({"informations": entries}, ensure_ascii=False), int(catalogue_id)),
+    )
 
 
 def _persist_informations(connection, reference_id: int, reference: dict) -> None:
@@ -684,6 +754,8 @@ def commit_catalogue_import(connection, catalogue_id: int, payload: dict, auteur
             """,
             (int(catalogue_id), after[0] or "", after[1], "Édition importée."),
         )
+    created_ids: set[int] = set()
+    from app.services.ftp_base import rattacher_ftp_base
     for reference in payload.get("references") or []:
         code = _production_code(reference.get("code"))
         if not code:
@@ -739,6 +811,12 @@ def commit_catalogue_import(connection, catalogue_id: int, payload: dict, auteur
         _persist_documentary(connection, reference_id, reference)
         _persist_informations(connection, reference_id, reference)
         _bind_classification(connection, reference_id, reference)
+        note = rattacher_ftp_base(
+            connection, int(catalogue_id), reference_id, reference, payload.get("resolutions") or [], created_ids,
+        )
+        if note:
+            warnings.append(note)
+    _persist_catalogue_informations(connection, int(catalogue_id), payload)
     _event(connection, auteur, "Importation de catalogue validée.", catalogue_id=int(catalogue_id))
     _commit(connection)
     sheet = catalogue_sheet(connection, int(catalogue_id))
@@ -785,6 +863,8 @@ def begin_catalogue_import(connection, payload: dict, auteur: str) -> dict:
     saved = commit_catalogue_import(connection, created["id"], {
         "references": payload.get("references") or [],
         "sites": site_ids,
+        "informations": payload.get("informations") or [],
+        "resolutions": payload.get("resolutions") or [],
     }, auteur)
     revision_id = payload.get("revision_id")
     if revision_id not in (None, ""):

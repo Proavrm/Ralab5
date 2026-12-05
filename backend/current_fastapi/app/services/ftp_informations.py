@@ -50,7 +50,7 @@ def group_for(intitule: str) -> str:
 
 
 def documentary_state(value):
-    """None : absent. Chaîne vide : cellule vide. Le reste est recopié."""
+    """None : absent. Chaîne vide : cellule vide. Un tiret « - » reste une valeur."""
     if value is None:
         return None
     if isinstance(value, str):
