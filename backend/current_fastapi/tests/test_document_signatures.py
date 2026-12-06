@@ -215,10 +215,10 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
         "label": "Signature",
         "date_feuille": "2099-01-04",
         "operateur": "ZZ-BETA",
-        "payload": {"meta": {"conclusion_courte": "A"}, "points_rows": [{"point": "P1", "profondeur_macrotexture_mm": 0.6}]},
     })
     assert status == 201, raw[:400]
     report = f"PMT:{feuille['uid']}"
+    colleague = f"zz-operateur-{feuille['uid']}@nge.fr"
 
     def sign(pin, responsibility="realisation", identity=email, auth=headers):
         return _http(
@@ -226,6 +226,27 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
             body=json.dumps({"responsibility": responsibility, "pin": pin, "identity_email": identity}).encode(),
             content_type="application/json",
         )
+
+    status, _without_operator, raw = sign("2468")
+    assert status == 403, raw[:300]
+    assert "Seul un opérateur réel identifié peut signer sa propre participation." in raw.decode()
+    status, _recorded, raw = _http(
+        "PUT", f"/api/feuilles-terrain/{feuille['uid']}", headers=headers,
+        body=json.dumps({
+            "payload": {
+                "meta": {
+                    "conclusion_courte": "A",
+                    "operateur_identites": [
+                        {"email": email, "display_name": "Nom figé", "source": "officiel"},
+                        {"email": colleague, "display_name": "Second opérateur", "source": "officiel"},
+                    ],
+                },
+                "points_rows": [{"point": "P1", "profondeur_macrotexture_mm": 0.6}],
+            },
+        }).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:400]
 
     status, _wrong, raw = sign("0000")
     assert status == 403, raw[:300]
