@@ -29,6 +29,7 @@ STATUS_A_VALIDER = "À valider"
 STATUS_VALIDE = "Validé technique"
 STATUS_EMIS = "Émis"
 STATUS_REFUSE = "Refusé"
+ALREADY_VALIDATED = "Cet essai est déjà validé."
 
 LOCKED_STATUSES = LOCKED_RAPPORT_STATUSES
 EDITABLE_STATUSES = frozenset({STATUS_BROUILLON, STATUS_A_VALIDER, CORRECTION_REQUESTED_STATUS, ""})
@@ -630,6 +631,14 @@ def _load_context(conn: Any, kind: str, row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _frozen_implantation(feuille_id: int) -> dict | None:
+    try:
+        from app.services.implantation_points import read_restitution_if_ready
+    except ImportError:
+        return None
+    return read_restitution_if_ready(feuille_id)
+
+
 def build_snapshot(conn: Any, kind: str, row: dict[str, Any]) -> dict[str, Any]:
     payload = _payload_from_row(kind, row)
     context = _load_context(conn, kind, row)
@@ -638,6 +647,7 @@ def build_snapshot(conn: Any, kind: str, row: dict[str, Any]) -> dict[str, Any]:
     related: dict[str, Any] = {}
     if kind == KIND_FEUILLE:
         related["points"] = _load_related_points(conn, row)
+        related["implantation"] = _frozen_implantation(int(row["id"]))
     elif kind == KIND_TV:
         related["essais"] = _load_tv_essais(conn, int(row["id"]))
     live = {key: value for key, value in row.items() if key not in {"content"}}
@@ -925,7 +935,13 @@ def validate_subject(
     row = load_subject(conn, kind, subject_id, for_update=True)
     from_status = lifecycle_status_from_row(kind, row)
     if is_locked_status(from_status) and from_status == to_status:
-        raise HTTPException(status_code=409, detail="Cet essai est déjà validé.")
+        raise HTTPException(status_code=409, detail=ALREADY_VALIDATED)
+    if kind == KIND_FEUILLE:
+        from app.services.implantation_points import restitution_obsolete_message
+
+        issue = restitution_obsolete_message(int(subject_id))
+        if issue:
+            raise HTTPException(status_code=409, detail=issue)
     snapshot = build_snapshot(conn, kind, row)
     row_payload = _payload_from_row(kind, row)
     model = resolved_presentation_model(presentation_model, row_payload)

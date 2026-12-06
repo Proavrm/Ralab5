@@ -5,6 +5,7 @@ import hashlib
 import json
 from typing import Any
 
+from app.services.point_metier import identity_token
 from app.services.laboratoire_org_catalog import (
     is_org_region_code,
     normalize_labo_code,
@@ -34,6 +35,268 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
 
 
+_GRAPHIC_KEYS = (
+    "symbole", "couleur", "etat", "remplissage", "couleur_contour", "couleur_remplissage",
+    "couleur_texte", "taille", "epaisseur", "rotation", "libelle_visible", "taille_texte",
+    "position_libelle", "decalage_libelle", "rotation_texte", "taille_rapport",
+    "epaisseur_rapport", "taille_texte_rapport", "decalage_libelle_rapport",
+)
+
+
+def _text(value: Any) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def _whole(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _measure(value: Any) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number:
+        return None
+    return round(number, 4)
+
+
+def _ignored_key(key: str) -> bool:
+    token = str(key or "").strip().lower()
+    if "zoom" in token:
+        return True
+    return token in {
+        "prepared_at", "created_at", "updated_at", "saved_at", "horodatage",
+        "created_by", "updated_by", "write_version", "figee",
+    }
+
+
+def _stable(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            str(key): _stable(value[key])
+            for key in sorted(value, key=lambda item: str(item))
+            if not _ignored_key(str(key))
+        }
+    if isinstance(value, list):
+        return [_stable(item) for item in value]
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)):
+        return _measure(value)
+    if isinstance(value, str):
+        return value.strip()
+    return _text(value)
+
+
+def _mapping(source: Any) -> dict:
+    return _stable(source) if isinstance(source, dict) else {}
+
+
+def _annotations(value: Any) -> list:
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if not isinstance(value, list):
+        return []
+    items = []
+    for item in value:
+        if isinstance(item, dict):
+            kept = _mapping(item)
+            if kept:
+                items.append(kept)
+        else:
+            text = _text(item)
+            if text:
+                items.append(text)
+    return items
+
+
+def _point_document(point: dict) -> dict:
+    association = point.get("association") if isinstance(point.get("association"), dict) else {}
+    coordinates = point.get("coordonnees") if isinstance(point.get("coordonnees"), dict) else point
+    representation = point.get("representation") if isinstance(point.get("representation"), dict) else point
+    identification = point.get("identification") or point.get("identification_permanente") or ""
+    graphic = {key: representation.get(key) for key in _GRAPHIC_KEYS if key in representation}
+    if "couleur" in graphic:
+        graphic["couleur"] = _text(graphic["couleur"]).lower()
+    if "symbole" in graphic:
+        graphic["symbole"] = _text(graphic["symbole"]).lower()
+    for key, value in list(graphic.items()):
+        if key in {"remplissage", "libelle_visible"}:
+            graphic[key] = None if value is None else bool(value)
+        elif isinstance(value, bool) or value is None:
+            graphic[key] = value
+        elif isinstance(value, (int, float)):
+            graphic[key] = _measure(value)
+        elif isinstance(value, str):
+            graphic[key] = value.strip()
+    return {
+        "association": {
+            "point_id": _whole(association.get("point_id", point.get("point_id", point.get("id")))),
+            "ligne": _text(association.get("ligne", point.get("ligne"))),
+        },
+        "identification_permanente": identity_token(identification),
+        "coordonnees": {"x": _measure(coordinates.get("x")), "y": _measure(coordinates.get("y"))},
+        "representation": {**graphic, "libelle": _text(identification)},
+        "annotations": _annotations(point.get("annotations", representation.get("annotations"))),
+    }
+
+
+def _view_document(view: dict, index: int) -> dict:
+    points = [
+        _point_document(point)
+        for point in (view.get("points") or [])
+        if isinstance(point, dict)
+    ]
+    points.sort(key=_canonical)
+    reserved = {"ordre", "orientation", "cadrage", "legende", "points", "annotations"}
+    composition = _mapping({key: value for key, value in view.items() if key not in reserved})
+    return {
+        "ordre": int(view.get("ordre") or index + 1),
+        "orientation": _text(view.get("orientation")),
+        "cadrage": _mapping(view.get("cadrage")),
+        "legende": _mapping(view.get("legende")),
+        "composition": composition,
+        "points": points,
+    }
+
+
+def canonical_restitution(document: Any) -> dict | None:
+    """Document préparé destiné au rapport. L'horodatage et le zoom de consultation n'y entrent pas."""
+    if not isinstance(document, dict):
+        return None
+    views = document.get("vues")
+    if not isinstance(views, list) or not views:
+        return None
+    publication = document.get("publication") if isinstance(document.get("publication"), dict) else {}
+    normalized = [_view_document(view, index) for index, view in enumerate(views) if isinstance(view, dict)]
+    if not normalized:
+        return None
+    normalized.sort(key=lambda item: (item["ordre"], item["orientation"], _canonical(item)))
+    return {
+        "publication": {
+            "representation_id": _whole(publication.get("representation_id")),
+            "revision_id": _whole(publication.get("revision_id")),
+        },
+        "vues": normalized,
+    }
+
+
+def restitution_from_records(*, representation_id: Any, revision_id: Any, records: list, orientation: str = "", cadrage: Any = None, legende: Any = None, composition: Any = None) -> dict | None:
+    points = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        points.append({
+            "point_id": record.get("point_id", record.get("id")),
+            "identification": record.get("identification") or "",
+            "x": record.get("x"),
+            "y": record.get("y"),
+            "annotations": record.get("annotations") or [],
+            **{key: record.get(key) for key in _GRAPHIC_KEYS if key in record},
+        })
+    view = {
+        "ordre": 1,
+        "orientation": orientation,
+        "cadrage": cadrage or {},
+        "legende": legende or {},
+        "points": points,
+    }
+    if isinstance(composition, dict):
+        view.update(composition)
+    return canonical_restitution({
+        "publication": {"representation_id": representation_id, "revision_id": revision_id},
+        "vues": [view],
+    })
+
+
+def _localisation(document: dict) -> list:
+    rows = []
+    for view in document["vues"]:
+        for point in view["points"]:
+            rows.append({
+                "ordre": view["ordre"],
+                "association": point["association"],
+                "identification_permanente": point["identification_permanente"],
+                "coordonnees": point["coordonnees"],
+            })
+    return rows
+
+
+def merge_prepared_restitution(payload: dict | None, previous: Any, prepared: Any) -> dict:
+    """N'écrit la restitution préparée que si son contenu documentaire change."""
+    source = payload if isinstance(payload, dict) else {}
+    before = canonical_restitution(previous)
+    after = canonical_restitution(prepared)
+    if before == after:
+        return source
+    current = canonical_restitution(source.get("implantation_documentaire"))
+    if current == after:
+        return source
+    updated = dict(source)
+    updated["implantation_documentaire"] = after
+    return updated
+
+
+def retain_prepared_restitution(previous: Any, incoming: Any) -> Any:
+    """Une sauvegarde de la feuille ne retire pas la restitution préparée qu'elle ignore."""
+    if not isinstance(incoming, dict):
+        return incoming
+    if not isinstance(previous, dict):
+        return incoming
+    if "implantation_documentaire" in incoming:
+        return incoming
+    retained = previous.get("implantation_documentaire")
+    if not isinstance(retained, dict):
+        return incoming
+    kept = dict(incoming)
+    kept["implantation_documentaire"] = retained
+    return kept
+
+
+RESTITUTION_PUBLICATION_OBSOLETE = (
+    "La restitution préparée ne correspond plus à la publication sélectionnée. "
+    "Préparez-la à nouveau avant la validation technique."
+)
+RESTITUTION_POINTS_OBSOLETE = (
+    "La restitution préparée ne correspond plus aux points ou aux associations. "
+    "Préparez-la à nouveau avant la validation technique."
+)
+RESTITUTION_PUBLICATION_CLOSED = (
+    "La restitution ne peut pas être figée : la publication sélectionnée n'est plus ouvrable."
+)
+
+
+def restitution_obsolete_detail(
+    *,
+    absent: bool = False,
+    selection_differs: bool = False,
+    points_differ: bool = False,
+    publication_closed: bool = False,
+    missing_layers: list | None = None,
+) -> str | None:
+    if absent:
+        return None
+    if selection_differs:
+        return RESTITUTION_PUBLICATION_OBSOLETE
+    if points_differ:
+        return RESTITUTION_POINTS_OBSOLETE
+    if publication_closed:
+        return RESTITUTION_PUBLICATION_CLOSED
+    names = [str(item) for item in (missing_layers or []) if str(item).strip()]
+    if names:
+        return "La restitution ne peut pas être figée : le fond graphique n'est plus disponible (" + ", ".join(names) + ")."
+    return None
+
+
 def _meta(payload: dict) -> dict:
     meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
     return meta
@@ -57,13 +320,14 @@ def content_hashes(payload: dict | None) -> dict[str, str]:
         "presentation_model": source.get("presentation_model") or meta.get("presentation_model") or "",
         "redacteur_email": _redacteur_email(source),
     }
-    implantation = {
-        "plans": source.get("implantation_pages") or preparation.get("plans") or preparation.get("plan_uid") or "",
-    }
+    plans = source.get("implantation_pages") or preparation.get("plans") or preparation.get("plan_uid") or ""
+    restitution = canonical_restitution(source.get("implantation_documentaire"))
+    implantation = {"plans": plans} if restitution is None else {"plans": plans, "restitution": restitution}
     return {
         "technical": _digest(technical),
         "documentary": _digest(documentary),
         "implantation": _digest(implantation),
+        "localisation": "" if restitution is None else _digest(_localisation(restitution)),
         "document": _digest({"technical": technical, "documentary": documentary, "implantation": implantation}),
     }
 
@@ -83,6 +347,10 @@ def invalidated_responsibilities(previous: dict | None, current: dict | None) ->
         return set()
     if before.get("technical") != after.get("technical"):
         return set(RESPONSIBILITIES)
+    signed_location = str(before.get("localisation") or "")
+    current_location = str(after.get("localisation") or "")
+    if signed_location and current_location and signed_location != current_location:
+        return set(RESPONSIBILITIES)
     if before.get("documentary") != after.get("documentary") or before.get("implantation") != after.get("implantation"):
         return {"redaction", "validation"}
     if before.get("document") != after.get("document"):
@@ -94,7 +362,13 @@ def signature_applies(record: dict, hashes: dict) -> bool:
     responsibility = str(record.get("responsibility") or "")
     signed = record.get("hashes") if isinstance(record.get("hashes"), dict) else {}
     if responsibility == "realisation":
-        return signed.get("technical") == hashes.get("technical")
+        if signed.get("technical") != hashes.get("technical"):
+            return False
+        signed_location = str(signed.get("localisation") or "")
+        current_location = str(hashes.get("localisation") or "")
+        if signed_location and current_location and signed_location != current_location:
+            return False
+        return True
     if responsibility == "redaction":
         return signed.get("technical") == hashes.get("technical") and signed.get("documentary") == hashes.get("documentary") and signed.get("implantation") == hashes.get("implantation")
     if responsibility == "validation":

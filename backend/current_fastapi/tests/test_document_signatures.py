@@ -384,3 +384,231 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
         with pytest.raises(psycopg.Error):
             connection.execute("UPDATE core.essai_events SET actor_label = 'modifié' WHERE subject_id = %s", (int(feuille["uid"]),))
             connection.commit()
+
+
+def _point(point_id, identification, x, y, **extra):
+    record = {
+        "point_id": point_id,
+        "identification": identification,
+        "x": x,
+        "y": y,
+        "symbole": "cercle",
+        "couleur": "#003170",
+        "etat": "previsionnel",
+    }
+    record.update(extra)
+    return record
+
+
+def _restitution(records, **view):
+    from app.services.document_signatures import restitution_from_records
+
+    return restitution_from_records(
+        representation_id=3,
+        revision_id=9,
+        records=records,
+        orientation=view.get("orientation", "portrait"),
+        cadrage=view.get("cadrage"),
+        legende=view.get("legende"),
+        composition=view.get("composition"),
+    )
+
+
+def _sheet(points_rows, document=None):
+    payload = {"points_rows": points_rows, "meta": {"conclusion_courte": "OK"}}
+    if document is not None:
+        payload["implantation_documentaire"] = document
+    return payload
+
+
+def test_unchanged_restitution_does_not_renew_signatures():
+    from app.services.document_signatures import merge_prepared_restitution, signature_applies
+
+    rows = [{"point": "1", "profondeur_macrotexture_mm": 0.6}]
+    document = _restitution([_point(5, "P1", 1.25, 2.5)], cadrage={"cadre_largeur_mm": 180})
+    payload = _sheet(rows)
+    prepared_again = dict(document)
+    prepared_again["prepared_at"] = "2026-12-06T12:00:00+01:00"
+    prepared_again["created_by"] = "marco@exemple.fr"
+    merged = merge_prepared_restitution(payload, document, prepared_again)
+    assert merged is payload
+    before = content_hashes(payload)
+    assert content_hashes(merged) == before
+    redaction = {"responsibility": "redaction", "email": "red@nge.fr", "hashes": before}
+    assert signature_applies(redaction, content_hashes(merged))
+
+
+def test_added_points_renew_redaction_and_keep_historical_realisation():
+    from app.services.document_signatures import merge_prepared_restitution, signature_applies
+
+    rows = [{"point": "1"}]
+    previous = _restitution([_point(5, "P1", 1, 2)])
+    updated = _restitution([
+        _point(5, "P1", 1, 2),
+        _point(23, "P2", 3, 4),
+    ])
+    payload = _sheet(rows)
+    merged = merge_prepared_restitution(payload, previous, updated)
+    assert merged is not payload
+    before = content_hashes(payload)
+    after = content_hashes(merged)
+    assert invalidated_responsibilities(before, after) == {"redaction", "validation"}
+    historical = {"responsibility": "realisation", "email": "tech@nge.fr", "hashes": before}
+    assert signature_applies(historical, after)
+    redaction = {"responsibility": "redaction", "email": "red@nge.fr", "hashes": before}
+    assert not signature_applies(redaction, after)
+    located = {"responsibility": "realisation", "email": "tech@nge.fr", "hashes": content_hashes(_sheet(rows, previous))}
+    assert not signature_applies(located, after)
+
+
+def test_framing_change_is_documentary_and_keeps_a_located_realisation():
+    from app.services.document_signatures import signature_applies
+
+    rows = [{"point": "1"}]
+    points = [_point(5, "P1", 1, 2)]
+    original = _sheet(rows, _restitution(points, cadrage={"cadre_largeur_mm": 180}))
+    reframed = _sheet(rows, _restitution(points, cadrage={"cadre_largeur_mm": 210}))
+    before = content_hashes(original)
+    after = content_hashes(reframed)
+    assert before["localisation"] == after["localisation"]
+    assert invalidated_responsibilities(before, after) == {"redaction", "validation"}
+    realisation = {"responsibility": "realisation", "email": "tech@nge.fr", "hashes": before}
+    assert signature_applies(realisation, after)
+
+
+def test_business_location_change_renews_a_signature_that_recorded_it():
+    from app.services.document_signatures import signature_applies
+
+    rows = [{"point": "1"}]
+    original = _sheet(rows, _restitution([_point(5, "P1", 1, 2)]))
+    moved = _sheet(rows, _restitution([_point(5, "P1", 9, 2)]))
+    before = content_hashes(original)
+    after = content_hashes(moved)
+    assert before["localisation"] != after["localisation"]
+    assert invalidated_responsibilities(before, after) == {"realisation", "redaction", "validation"}
+    historical = {"responsibility": "realisation", "email": "tech@nge.fr", "hashes": content_hashes(_sheet(rows))}
+    assert signature_applies(historical, after)
+    located = {"responsibility": "realisation", "email": "tech@nge.fr", "hashes": before}
+    assert not signature_applies(located, after)
+
+
+def test_graphic_color_change_does_not_move_the_business_location():
+    rows = [{"point": "1"}]
+    original = _sheet(rows, _restitution([_point(5, "P1", 1, 2, couleur="#003170")]))
+    recolored = _sheet(rows, _restitution([_point(5, "P1", 1, 2, couleur="#aa0000")]))
+    before = content_hashes(original)
+    after = content_hashes(recolored)
+    assert before["localisation"] == after["localisation"]
+    assert before["implantation"] != after["implantation"]
+    assert invalidated_responsibilities(before, after) == {"redaction", "validation"}
+
+
+def test_technical_change_still_renews_every_signature_with_a_restitution():
+    document = _restitution([_point(5, "P1", 1, 2)])
+    original = content_hashes(_sheet([{"point": "1", "valeur": 1}], document))
+    changed = content_hashes(_sheet([{"point": "1", "valeur": 2}], document))
+    assert invalidated_responsibilities(original, changed) == {"realisation", "redaction", "validation"}
+
+
+def test_consultation_zoom_does_not_change_the_fingerprint():
+    from app.services.document_signatures import canonical_restitution
+
+    points = [_point(5, "P1", 1, 2)]
+    plain = _restitution(points, cadrage={"cadre_largeur_mm": 180}, composition={"facteur_projection": 12})
+    zoomed = _restitution(
+        points,
+        cadrage={"cadre_largeur_mm": 180, "zoom": 4, "zoom_consultation": 2.5},
+        composition={"facteur_projection": 12, "zoom_rapport": 8},
+    )
+    assert canonical_restitution(zoomed) == canonical_restitution(plain)
+    assert content_hashes(_sheet([{"point": "1"}], zoomed)) == content_hashes(_sheet([{"point": "1"}], plain))
+
+
+def test_recorded_signature_stays_applicable_until_the_content_changes():
+    from app.services.document_signature_flow import SIGNATURE_ALREADY_RECORDED
+    from app.services.document_signatures import signature_applies
+
+    payload = _sheet([{"point": "1"}], _restitution([_point(5, "P1", 1, 2)]))
+    hashes = content_hashes(payload)
+    record = {"responsibility": "redaction", "email": "red@nge.fr", "hashes": hashes}
+    assert signature_applies(record, hashes)
+    assert "déjà enregistrée" in SIGNATURE_ALREADY_RECORDED
+
+
+def test_official_revision_keeps_the_signature_of_its_own_snapshot():
+    from app.services.document_signatures import signature_applies
+
+    frozen_payload = _sheet([{"point": "1"}])
+    frozen_hashes = content_hashes(frozen_payload)
+    frozen_signature = {"responsibility": "validation", "email": "val@nge.fr", "hashes": dict(frozen_hashes)}
+    working = _sheet([{"point": "1"}], _restitution([_point(5, "P1", 1, 2), _point(23, "P2", 3, 4)]))
+    assert signature_applies(frozen_signature, frozen_hashes)
+    assert applicable_signatures([frozen_signature], frozen_hashes)["validation"]
+    assert not signature_applies(frozen_signature, content_hashes(working))
+    assert frozen_signature["hashes"] == frozen_hashes
+
+
+def test_obsolete_restitution_refusal_is_distinct_from_the_other_signature_refusals():
+    from app.services.document_signature_flow import PIN_INCORRECT, SIGNATURE_ALREADY_RECORDED
+    from app.services.document_signatures import (
+        RESTITUTION_POINTS_OBSOLETE,
+        RESTITUTION_PUBLICATION_OBSOLETE,
+        missing_prior_signature,
+        restitution_obsolete_detail,
+    )
+    from app.services.essai_lifecycle import ALREADY_VALIDATED
+
+    obsolete = restitution_obsolete_detail(points_differ=True)
+    publication = restitution_obsolete_detail(selection_differs=True)
+    absent = restitution_obsolete_detail(absent=True)
+    assert obsolete == RESTITUTION_POINTS_OBSOLETE
+    assert publication == RESTITUTION_PUBLICATION_OBSOLETE
+    assert absent is None
+    messages = {
+        SIGNATURE_ALREADY_RECORDED,
+        obsolete,
+        PIN_INCORRECT,
+        ALREADY_VALIDATED,
+        missing_prior_signature("validation", {"realisation": [], "redaction": []}, "red@nge.fr"),
+    }
+    assert len(messages) == 5
+    assert "Code PIN" not in obsolete
+    assert "déjà validé" not in obsolete
+    assert "déjà enregistrée" not in obsolete
+
+
+def test_other_sheets_without_a_prepared_restitution_keep_the_legacy_fingerprint():
+    from app.services.document_signatures import signature_applies
+
+    payload = {"points_rows": [{"point": "1"}], "preparation": {"plans": "plan-a"}}
+    first = content_hashes(payload)
+    second = content_hashes({"points_rows": [{"point": "1"}], "preparation": {"plans": "plan-a"}, "zoom_consultation": 6})
+    assert first == second
+    assert first["localisation"] == ""
+    record = {"responsibility": "redaction", "email": "red@nge.fr", "hashes": {key: first[key] for key in ("technical", "documentary", "implantation", "document")}}
+    assert signature_applies(record, first)
+
+
+def test_multiview_order_is_stable_and_orientation_is_documentary():
+    from app.services.document_signatures import canonical_restitution
+
+    first = {"ordre": 1, "orientation": "portrait", "cadrage": {"cadre_largeur_mm": 180}, "legende": {"legende_mode": "reservee"}, "points": [_point(5, "P1", 1, 2)]}
+    second = {"ordre": 2, "orientation": "paysage", "cadrage": {"cadre_largeur_mm": 260}, "legende": {"legende_mode": "calculee"}, "points": [_point(23, "P2", 3, 4)]}
+    forward = canonical_restitution({"publication": {"representation_id": 3, "revision_id": 9}, "vues": [second, first]})
+    reverse = canonical_restitution({"publication": {"representation_id": 3, "revision_id": 9}, "vues": [first, second]})
+    assert forward == reverse
+    turned = canonical_restitution({"publication": {"representation_id": 3, "revision_id": 9}, "vues": [first, {**second, "orientation": "portrait"}]})
+    assert content_hashes(_sheet([{"point": "1"}], forward))["implantation"] != content_hashes(_sheet([{"point": "1"}], turned))["implantation"]
+    assert content_hashes(_sheet([{"point": "1"}], forward))["localisation"] == content_hashes(_sheet([{"point": "1"}], turned))["localisation"]
+
+
+def test_a_sheet_save_keeps_a_prepared_restitution_it_does_not_send():
+    from app.services.document_signatures import retain_prepared_restitution
+
+    document = _restitution([_point(5, "P1", 1, 2)])
+    previous = _sheet([{"point": "1"}], document)
+    incoming = {"points_rows": [{"point": "1"}], "meta": {"conclusion_courte": "OK"}}
+    kept = retain_prepared_restitution(previous, incoming)
+    assert kept["implantation_documentaire"] == document
+    replaced = retain_prepared_restitution(previous, {**incoming, "implantation_documentaire": None})
+    assert replaced["implantation_documentaire"] is None

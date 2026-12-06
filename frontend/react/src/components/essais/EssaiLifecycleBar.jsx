@@ -142,12 +142,12 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
         </span>
         {enableDocumentSignatures && !locked ? (
           <>
-            <button type="button" disabled={busy} onClick={() => { if (dirty) { setError('Enregistrez les modifications avant de signer.'); return } setPendingAct('realisation') }} className="rounded-lg border border-border bg-white px-3 py-1.5 text-[12px] font-medium text-nge" title={signedRealisation ? `Déjà signé : ${signedRealisation}` : 'Chaque opérateur signe pour lui-même'}>Terminer et signer</button>
+            <button type="button" disabled={busy} onClick={() => { if (dirty) { setError('Enregistrez les modifications avant de signer.'); return } setError(''); setPendingAct('realisation') }} className="rounded-lg border border-border bg-white px-3 py-1.5 text-[12px] font-medium text-nge" title={signedRealisation ? `Déjà signé : ${signedRealisation}` : 'Chaque opérateur signe pour lui-même'}>Terminer et signer</button>
             <select value={redacteur} onChange={(event) => { void designate(event.target.value) }} className="rounded-lg border border-border bg-white px-2 py-1 text-[12px]">
               <option value="">Rédacteur</option>
               {signers.map((person) => <option key={person.email} value={person.email}>{person.display_name || person.email}</option>)}
             </select>
-            <button type="button" disabled={busy || !redacteur} onClick={() => { if (dirty) { setError('Enregistrez les modifications avant de signer.'); return } setPendingAct('redaction') }} className="rounded-lg border border-border bg-white px-3 py-1.5 text-[12px] font-medium text-nge">Signer la rédaction</button>
+            <button type="button" disabled={busy || !redacteur} onClick={() => { if (dirty) { setError('Enregistrez les modifications avant de signer.'); return } setError(''); setPendingAct('redaction') }} className="rounded-lg border border-border bg-white px-3 py-1.5 text-[12px] font-medium text-nge">Signer la rédaction</button>
           </>
         ) : null}
         {submitButton}
@@ -162,6 +162,7 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
             : 'Je confirme la rédaction du rapport finalisé.'}
           image={visa?.signature_image_data || ''}
           busy={busy}
+          error={error}
           onCancel={() => setPendingAct('')}
           onConfirm={confirmSignature}
         />

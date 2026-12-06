@@ -52,6 +52,10 @@ from app.services.signature_pin import (
 
 _SECURITY = SecurityRepository()
 
+PIN_NOT_CONFIGURED = "Définissez d'abord votre code PIN de signature."
+PIN_INCORRECT = "Code PIN incorrect."
+SIGNATURE_ALREADY_RECORDED = "Cette signature est déjà enregistrée pour le contenu actuel."
+
 
 def _clean(value: Any) -> str:
     return "" if value is None else str(value).strip()
@@ -151,7 +155,7 @@ def verify_signature_pin(email: str, pin: str, *, preview_actor: str = "") -> No
     digest = _row_value(record, "signature_pin_hash")
     salt = _row_value(record, "signature_pin_salt")
     if not digest or not salt:
-        raise HTTPException(status_code=409, detail="Définissez d'abord votre code PIN de signature.")
+        raise HTTPException(status_code=409, detail=PIN_NOT_CONFIGURED)
     if lock_is_active(_row_value(record, "signature_pin_locked_until")):
         raise HTTPException(status_code=429, detail="Trop de tentatives. Réessayez plus tard.")
     if pin_matches(pin, salt, digest):
@@ -168,7 +172,7 @@ def verify_signature_pin(email: str, pin: str, *, preview_actor: str = "") -> No
         _SECURITY.register_signature_pin_failure(email, failures, locked)
     if locked:
         raise HTTPException(status_code=429, detail="Trop de tentatives. Réessayez plus tard.")
-    raise HTTPException(status_code=403, detail="Code PIN incorrect.")
+    raise HTTPException(status_code=403, detail=PIN_INCORRECT)
 
 
 def configure_signature_pin(
@@ -274,7 +278,7 @@ def sign_document(
         raise HTTPException(status_code=409, detail=blocked)
     existing = applicable.get(responsibility) or []
     if any(_clean(item.get("email")).lower() == _clean(actor_email).lower() for item in existing):
-        raise HTTPException(status_code=409, detail="Cette signature est déjà enregistrée pour le contenu actuel.")
+        raise HTTPException(status_code=409, detail=SIGNATURE_ALREADY_RECORDED)
     profile = _profile_signature(actor_email, actor_label)
     signed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     signature = {

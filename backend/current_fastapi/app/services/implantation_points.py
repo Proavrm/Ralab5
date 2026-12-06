@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 from app.services.feuille_rapport_validation_service import is_feuille_rapport_locked
-from app.services.point_metier import business_point_label
+from app.services.point_metier import business_point_label, identity_token
 from app.core.domain_connection import DatabaseIntegrityError
 from app.services.implantation_ddl_graphic import POSITIONS, SYMBOLS
 from app.services.implantation_store import (
@@ -267,6 +267,55 @@ def associate_point(point_id: int, payload: dict, actor: str) -> dict:
     return _atomic(work)
 
 
+def _record_prepared_document(conn, feuille: dict, document: dict, points: list, existing, previous_records: list) -> None:
+    """Enregistre le contenu préparé dans l'empreinte commune, seulement s'il change."""
+    from app.services.document_signatures import canonical_restitution, merge_prepared_restitution, restitution_from_records
+
+    payload = feuille.get("payload") if isinstance(feuille.get("payload"), dict) else {}
+    stored = canonical_restitution(payload.get("implantation_documentaire"))
+    if stored is not None and len(stored["vues"]) > 1:
+        return
+    view = stored["vues"][0] if stored else {}
+    representation_id = int(document["id"])
+    revision_id = int(document["revision_id"])
+    same_publication = (
+        stored is not None
+        and stored["publication"]["representation_id"] == representation_id
+        and stored["publication"]["revision_id"] == revision_id
+    )
+    orientation = view.get("orientation", "") if same_publication else ""
+    cadrage = view.get("cadrage") if same_publication else {}
+    legende = view.get("legende") if same_publication else {}
+    composition = view.get("composition") if same_publication else {}
+    prepared = restitution_from_records(
+        representation_id=representation_id,
+        revision_id=revision_id,
+        records=points,
+        orientation=orientation,
+        cadrage=cadrage,
+        legende=legende,
+        composition=composition,
+    )
+    previous = None
+    if existing is not None:
+        previous = restitution_from_records(
+            representation_id=existing["representation_id"],
+            revision_id=existing["revision_id"],
+            records=previous_records,
+            orientation=orientation,
+            cadrage=cadrage,
+            legende=legende,
+            composition=composition,
+        )
+    merged = merge_prepared_restitution(payload, previous, prepared)
+    if merged is payload:
+        return
+    conn.execute(
+        "UPDATE feuilles_terrain SET resultats_json = ? WHERE id = ?",
+        (json.dumps(merged, ensure_ascii=False), int(feuille["id"])),
+    )
+
+
 def prepare_restitution(feuille_id: int, revision_id: int, actor: str) -> dict:
     with _session() as conn:
         preview = _feuille(conn, feuille_id)
@@ -309,9 +358,26 @@ def prepare_restitution(feuille_id: int, revision_id: int, actor: str) -> dict:
                 raise ImplantationError(422, _exclusion_message(exclus))
             raise ImplantationError(422, "Aucun sondage n'est positionné sur ce plan.")
         existing = conn.execute(
-            "SELECT id FROM implantation.restitution WHERE feuille_id = ?",
+            "SELECT id, revision_id, representation_id FROM implantation.restitution WHERE feuille_id = ?",
             (feuille["id"],),
         ).fetchone()
+        previous_records = []
+        if existing is not None:
+            previous_records = [
+                dict(row) for row in conn.execute(
+                    """
+                    SELECT point_id, identification, symbole, couleur, etat, x, y,
+                           remplissage, couleur_contour, couleur_remplissage, couleur_texte,
+                           taille, epaisseur, rotation, libelle_visible, taille_texte, position_libelle,
+                           decalage_libelle, rotation_texte, taille_rapport, epaisseur_rapport,
+                           taille_texte_rapport, decalage_libelle_rapport
+                    FROM implantation.restitution_point
+                    WHERE restitution_id = ?
+                    ORDER BY id
+                    """,
+                    (int(existing["id"]),),
+                ).fetchall()
+            ]
         if existing is None:
             restitution_id = conn.execute(
                 """
@@ -358,12 +424,33 @@ def prepare_restitution(feuille_id: int, revision_id: int, actor: str) -> dict:
                     point["decalage_libelle_rapport"],
                 ),
             )
+        _record_prepared_document(
+            conn,
+            feuille,
+            document,
+            points,
+            existing,
+            previous_records,
+        )
         return int(feuille["id"]), exclus
 
     saved_id, exclus = _atomic(work)
     document = read_restitution(saved_id)
     document["exclus"] = exclus
     return document
+
+
+def read_restitution_if_ready(feuille_id: int) -> dict | None:
+    with _session() as conn:
+        if not _table_ready(conn, "implantation", "restitution"):
+            return None
+        head = conn.execute(
+            "SELECT id FROM implantation.restitution WHERE feuille_id = ?",
+            (int(feuille_id),),
+        ).fetchone()
+    if head is None:
+        return None
+    return read_restitution(feuille_id)
 
 
 def read_restitution(feuille_id: int) -> dict:
@@ -869,6 +956,94 @@ def _sondages(payload: dict, intervention_reference: str = "") -> list[dict]:
             "previsionnel": bool(row.get("previsionnel")),
         })
     return result
+
+
+def restitution_obsolete_message(feuille_id: int) -> str | None:
+    """Refuse de figer une restitution qui ne décrit plus l'état courant.
+
+    Une consultation ne passe pas ici. L'absence de restitution n'est pas
+    une restitution obsolète. Le document retenu contient les calques et
+    les chemins graphiques de la publication, relus au moment du contrôle.
+    """
+    with _session() as conn:
+        if not _table_ready(conn, "implantation", "restitution"):
+            return None
+        head = conn.execute(
+            """
+            SELECT id, revision_id, representation_id
+            FROM implantation.restitution
+            WHERE feuille_id = ?
+            """,
+            (int(feuille_id),),
+        ).fetchone()
+        if head is None:
+            return None
+        try:
+            feuille = _feuille(conn, feuille_id)
+        except ImplantationError:
+            return None
+        selection = _sheet_selection(feuille["payload"])
+        if (
+            selection is None
+            or int(selection["revision_id"]) != int(head["revision_id"])
+            or int(selection["representation_id"]) != int(head["representation_id"])
+        ):
+            from app.services.document_signatures import restitution_obsolete_detail
+
+            return restitution_obsolete_detail(selection_differs=True)
+        live = [
+            point for point in _affaire_points(conn, feuille["affaire_id"])
+            if point["feuille_id"] == feuille["id"]
+            and point["objet_kind"] == "pmt_ligne"
+            and point["revision_id"] == int(selection["revision_id"])
+        ]
+        stored = conn.execute(
+            """
+            SELECT point_id, identification, symbole, couleur, etat, x, y
+            FROM implantation.restitution_point
+            WHERE restitution_id = ?
+            ORDER BY id
+            """,
+            (int(head["id"]),),
+        ).fetchall()
+        live_signature = {
+            _point_signature(point["id"], point["x"], point["y"], point["symbole"], point["couleur"], point["etat"], point["identification"])
+            for point in live
+        }
+        stored_signature = {
+            _point_signature(row["point_id"], row["x"], row["y"], row["symbole"], row["couleur"], row["etat"], row["identification"])
+            for row in stored
+        }
+        try:
+            document = _read(conn, 0, revision_id=int(head["revision_id"]))
+            publication_closed = False
+        except ImplantationError:
+            document = {}
+            publication_closed = True
+        missing = [
+            str(layer.get("nom") or layer.get("source_path") or "fond")
+            for layer in document.get("layers") or []
+            if layer.get("source_path") and layer.get("source_unavailable")
+        ]
+        from app.services.document_signatures import restitution_obsolete_detail
+
+        return restitution_obsolete_detail(
+            points_differ=live_signature != stored_signature,
+            publication_closed=publication_closed,
+            missing_layers=missing,
+        )
+
+
+def _point_signature(point_id, x, y, symbole, couleur, etat, identification) -> tuple:
+    return (
+        None if point_id is None else int(point_id),
+        round(float(x), 4),
+        round(float(y), 4),
+        str(symbole or ""),
+        str(couleur or "").lower(),
+        str(etat or ""),
+        identity_token(identification),
+    )
 
 
 def _json_object(raw) -> dict:

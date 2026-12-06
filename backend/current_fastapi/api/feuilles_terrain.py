@@ -25,6 +25,7 @@ from api.auth import get_current_user
 from app.services.feuille_rapport_validation_service import parse_resultats_payload
 from app.services.portance_family import preparation_document
 from app.services.temporal_coherence import coherence_ecarts
+from app.services.document_signatures import retain_prepared_restitution
 from app.services.terrain_preparation import (
     apply_common_preparation_edit,
     apply_pmt_preparation_edit,
@@ -1282,6 +1283,7 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
             edited = retain_pmt_preparation(existing_payload, edited, explicit_edit=True)
         else:
             edited, changes = apply_common_preparation_edit(existing_payload, submitted)
+        edited = retain_prepared_restitution(existing_payload, edited)
         date_changed = any(item.get('champ') in {'date_prevue', 'date_fin_prevue', 'heure_debut', 'heure_fin'} for item in changes)
         ecarts = []
         if date_changed:
@@ -1382,6 +1384,7 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                     merged_payload['redacteur'] = existing_payload.get('redacteur')
             if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
                 merged_payload = retain_pmt_preparation(existing_payload, merged_payload)
+            merged_payload = retain_prepared_restitution(existing_payload, merged_payload)
             feuille_values['resultats_json'] = _serialize_json(merged_payload)
         feuille_update = {key: value for key, value in feuille_values.items() if key in feuilles_columns}
         if feuille_update:

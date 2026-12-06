@@ -1011,7 +1011,7 @@ function CorrectionRequestModal({ open, onClose, onSubmit, loading, reportId }) 
     );
 }
 
-function TechnicalValidationModal({ open, onClose, onConfirm, loading, reportId, comment = "", signerName = "" }) {
+function TechnicalValidationModal({ open, onClose, onConfirm, loading, reportId, comment = "", signerName = "", error = "" }) {
     const reportRef = String(reportId || "").trim();
     const [pin, setPin] = useState("");
     const [image, setImage] = useState("");
@@ -1059,6 +1059,11 @@ function TechnicalValidationModal({ open, onClose, onConfirm, loading, reportId,
                 {String(comment || "").trim() ? (
                     <p className="vrp-correction-target-copy" style={{ whiteSpace: "pre-wrap" }}>
                         {comment}
+                    </p>
+                ) : null}
+                {error ? (
+                    <p role="alert" className="rounded border border-[#e7b4b4] bg-[#fff5f5] px-3 py-2 text-[13px] text-[#a32d2d]">
+                        {error}
                     </p>
                 ) : null}
                 <div className="vrp-correction-modal-actions">
@@ -2181,7 +2186,10 @@ export default function ValiderRapportsPage() {
                             onAction={handleAction}
                             onOpenCorrectionModal={() => setCorrectionModalOpen(true)}
                             onOpenIssueModal={() => setIssueModalOpen(true)}
-                            onOpenValidationConfirm={() => setValidationConfirmOpen(true)}
+                            onOpenValidationConfirm={() => {
+                                setErrorMessage("");
+                                setValidationConfirmOpen(true);
+                            }}
                             onOpenEssaiFeuille={() => openEssaiFeuille(selectedReport)}
                             actionLoading={actionLoading}
                             revisions={revisionPack.revisions}
@@ -2217,6 +2225,7 @@ export default function ValiderRapportsPage() {
                 reportId={selectedReport?.id || ""}
                 comment={comment}
                 signerName={formatSessionUserLabel(sessionUser)}
+                error={errorMessage}
             />
 
             <IssueReportModal

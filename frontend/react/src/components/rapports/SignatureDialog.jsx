@@ -20,6 +20,7 @@ export default function SignatureDialog({
   declaration = '',
   image = '',
   busy = false,
+  error = '',
   onCancel,
   onConfirm,
 }) {
@@ -60,6 +61,11 @@ export default function SignatureDialog({
           />
         </label>
         <SignaturePinForm email={sessionEmail()} />
+        {error ? (
+          <p role="alert" className="rounded border border-[#e7b4b4] bg-[#fff5f5] px-3 py-2 text-[13px] text-[#a32d2d]">
+            {error}
+          </p>
+        ) : null}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={close} disabled={busy}>Annuler</Button>
           <Button type="button" onClick={confirm} disabled={busy || !pin.trim()}>{busy ? 'Signature…' : 'Confirmer et signer'}</Button>
