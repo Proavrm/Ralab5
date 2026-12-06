@@ -7,6 +7,8 @@ alwaysApply: true
 
 Sur le poste Windows, un seul serveur partagé écoute sur le port 8010, en mode proxy. Le site public est `https://ralab5-test.ralaboratory.com`. Le tunnel Cloudflare existant ne se modifie pas.
 
+Le dossier commun RaLab5-Beta reste sur `beta/0.1.0-postgresql`. Aucune session ne crée puis n'extrait une branche temporaire dans ce dossier sans autorisation explicite. Un développement qui a besoin d'une branche indépendante utilise un worktree séparé, après coordination. Les publications officielles intègrent l'ensemble des développements validés sur la branche officielle.
+
 Le terminal officiel s'appelle « RaLab5 Beta Officiel ». Il est détaché des tâches et des terminaux Cursor. La fin d'une tâche d'agent ne doit jamais l'arrêter. Consulter les logs dans cette fenêtre.
 
 Depuis la racine du dépôt :
