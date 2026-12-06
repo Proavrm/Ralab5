@@ -631,18 +631,6 @@ def _insert_result(connection, version_id: int, revision_id: int, parameter_id: 
     kind = value.get("type_donnee") or "numerique"
     if kind == "serie":
         kind = "numerique"
-    has_number = value.get("valeur") is not None
-    has_bounds = value.get("valeur_min") is not None or value.get("valeur_max") is not None
-    has_text = value.get("valeur_texte") not in (None, "")
-    has_bool = value.get("valeur_bool") is not None
-    if presence == "connue" and kind == "numerique" and not has_number:
-        presence = "inconnue"
-    elif presence == "connue" and kind == "intervalle" and not has_bounds:
-        presence = "inconnue"
-    elif presence == "connue" and kind in {"texte", "classification"} and not has_text:
-        presence = "inconnue"
-    elif presence == "connue" and kind == "booleen" and not has_bool:
-        presence = "inconnue"
     operator = value.get("operateur")
     if presence != "connue":
         operator = None
@@ -1607,7 +1595,7 @@ def product_sheet(connection, product_id: int) -> dict:
         """
         SELECT r.id, r.parametre_libelle_fige, r.nature_valeur, r.presence, r.statut,
                r.valeur_numerique, r.valeur_texte, r.unite_symbole_fige, r.methode_figee, r.norme_figee,
-               r.operateur
+               r.operateur, r.type_donnee, r.valeur_min, r.valeur_max
         FROM referentiel.resultat r
         WHERE r.version_id = %s AND r.serie_id IS NULL
         ORDER BY r.id
@@ -1638,6 +1626,9 @@ def product_sheet(connection, product_id: int) -> dict:
             "methode": item[8],
             "norme": item[9],
             "operateur": item[10],
+            "type_donnee": item[11],
+            "valeur_min": _stored_scalar(item[12]) if item[12] is not None else None,
+            "valeur_max": _stored_scalar(item[13]) if item[13] is not None else None,
             "conditions": conditions,
         })
     known = {(item["libelle"], item["valeur"]) for item in results}
@@ -1671,7 +1662,8 @@ def product_sheet(connection, product_id: int) -> dict:
         for point in _execute(
             connection,
             """
-            SELECT id, parametre_libelle_fige, presence, valeur_numerique, valeur_texte, unite_symbole_fige
+            SELECT id, parametre_libelle_fige, presence, valeur_numerique, valeur_texte, unite_symbole_fige,
+                   type_donnee, valeur_min, valeur_max, operateur
             FROM referentiel.resultat
             WHERE serie_id = %s
             ORDER BY id
@@ -1697,6 +1689,10 @@ def product_sheet(connection, product_id: int) -> dict:
                 "presence": point[2],
                 "valeur": _stored_scalar(point[3]) if point[3] is not None else point[4],
                 "unite": point[5],
+                "type_donnee": point[6],
+                "valeur_min": _stored_scalar(point[7]) if point[7] is not None else None,
+                "valeur_max": _stored_scalar(point[8]) if point[8] is not None else None,
+                "operateur": point[9],
                 "coordonnees": coordinates,
             })
         series.append({

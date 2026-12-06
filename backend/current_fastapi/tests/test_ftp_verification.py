@@ -11,7 +11,15 @@ from psycopg.errors import UniqueViolation
 from app.services.ftp_document_depot import FtpDocumentError
 from app.services.ftp_extraction import store
 from app.services.ftp_catalogue_store import add_parameter
-from app.services.ftp_verification import _insert_result, open_verification, publication_problems, publish, save_draft
+from app.services.ftp_catalogue import PROPOSITION
+from app.services.ftp_verification import (
+    _insert_result,
+    open_verification,
+    product_sheet,
+    publication_problems,
+    publish,
+    save_draft,
+)
 from tests.test_ftp_extraction import _deposit, _payload, _value
 from tests.test_referentiel_ftp import _alembic, _drop, _native, _recreate
 
@@ -466,6 +474,29 @@ def test_la_correction_publiee_conserve_le_document_et_une_seule_fiche(database_
         assert "7,5 % VIDES" not in labels
         assert all(item.get("famille_serie") != "pcg" for item in sheet["series"])
 
+
+def _interval_row(label, code, method, standard, location, low, high):
+    return {
+        "resolution": "connu",
+        "parametre_code": code,
+        "original": {
+            "libelle": label,
+            "nature": "exigence",
+            "methode": method,
+            "norme": standard,
+            "emplacement": location,
+            "valeur": None,
+            "valeur_min": low,
+            "valeur_max": high,
+            "unite_originale": "%",
+            "conditions": [],
+            "presence": "connue",
+            "type_donnee": "intervalle",
+            "operateur": "intervalle",
+        },
+    }
+
+
 def _technical_row(label, code, nature, method, standard, location, value):
     return {
         "resolution": "connu",
@@ -574,15 +605,103 @@ def test_la_publication_isolee_accepte_les_contextes_techniques(database_url, ro
             _technical_row("Vides", "teneur_vides", "mesure", "Annexe D 4PB-BR", "EN 12697-24", "ESSAI DE FATIGUE", 6.1),
             _technical_row("MVR", "masse_volumique_reelle_enrobe", "mesure", "Par calcul", "NF EN 12697-5", "NF EN 12697-5", 2.471),
             _technical_row("MVR", "masse_volumique_reelle_enrobe", "mesure", "Par volumetrique", "NF EN 12697-5", "NF EN 12697-5", 2.475),
-            _technical_row("Vides", "teneur_vides", "exigence", "Annexe C IT-CY", "NF EN 12697-26", "Module de rigidité", None),
-            _technical_row("Vides", "teneur_vides", "exigence", "Annexe D 4PB-BR", "EN 12697-24", "ESSAI DE FATIGUE", None),
+            _interval_row("Vides", "teneur_vides", "Annexe C IT-CY", "NF EN 12697-26", "Module de rigidité", 5, 8),
+            _interval_row("Vides", "teneur_vides", "Annexe D 4PB-BR", "EN 12697-24", "ESSAI DE FATIGUE", 5, 8),
         ]
         assert publication_problems(contenu) == []
         save_draft(connection, revision_id, saved["extraction_id"], "marco@nge.fr", contenu)
         published = publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
         assert published["publie"] is True
         stored = connection.execute(
-            "SELECT count(*) FROM referentiel.resultat WHERE version_id = %s",
+            """
+            SELECT nature_valeur, type_donnee, presence, operateur,
+                   valeur_numerique, valeur_min, valeur_max, unite_symbole_fige
+            FROM referentiel.resultat
+            WHERE version_id = %s AND nature_valeur = 'exigence'
+            ORDER BY methode_figee
+            """,
             (published["version_id"],),
-        ).fetchone()[0]
-        assert stored == 8
+        ).fetchall()
+        assert len(stored) == 2
+        for row in stored:
+            assert row[0] == "exigence"
+            assert row[1] == "intervalle"
+            assert row[2] == "connue"
+            assert row[3] == "intervalle"
+            assert row[4] is None
+            assert float(row[5]) == 5
+            assert float(row[6]) == 8
+            assert row[7] == "%"
+        sheet = product_sheet(connection, published["produit_id"])
+        restituted = [item for item in sheet["resultats"] if item.get("type_donnee") == "intervalle"]
+        assert len(restituted) == 2
+        for item in restituted:
+            assert item["nature"] == "exigence"
+            assert item["presence"] == "connue"
+            assert item["operateur"] == "intervalle"
+            assert item["valeur"] is None
+            assert item["valeur_min"] == 5
+            assert item["valeur_max"] == 8
+
+def test_la_publication_conserve_l_intervalle_pour_chaque_famille(database_url, root):
+    """Un intervalle connu reste un intervalle, quelle que soit la famille."""
+    for family in PROPOSITION:
+        category = family["categories"][0]["code"]
+        revision = _deposit(database_url, root)
+        revision_id = revision["revision"]["id"]
+        with psycopg.connect(_native(database_url)) as connection:
+            saved = store(connection, revision_id, _minimal(revision), "marco@nge.fr")
+            connection.commit()
+            if connection.execute(
+                "SELECT 1 FROM referentiel.parametre WHERE code = %s",
+                ("teneur_vides",),
+            ).fetchone() is None:
+                add_parameter(connection, {
+                    "code": "teneur_vides",
+                    "libelle": "Teneur en vides",
+                    "type_donnee": "numerique",
+                    "familles": ["bitumineux"],
+                })
+            opened = open_verification(connection, revision_id, saved["extraction_id"])
+            contenu = opened["contenu"]
+            contenu["famille"] = {
+                "extrait": category,
+                "famille_code": family["code"],
+                "categorie_code": category,
+                "statut": "valide",
+                "propositions": [],
+            }
+            contenu["produit"] = {
+                "action": "creer",
+                "produit_id": None,
+                "nom": f"Intervalle {family['code']}",
+                "origine_recyclee": False,
+            }
+            contenu["acteurs"] = []
+            contenu["resultats"] = [
+                _interval_row("Vides", "teneur_vides", "Méthode documentée", "Norme documentée", family["code"], 5, 8),
+            ]
+            assert publication_problems(contenu) == []
+            save_draft(connection, revision_id, saved["extraction_id"], "marco@nge.fr", contenu)
+            published = publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+            row = connection.execute(
+                """
+                SELECT type_donnee, presence, operateur, valeur_numerique, valeur_min, valeur_max
+                FROM referentiel.resultat
+                WHERE version_id = %s AND nature_valeur = 'exigence'
+                """,
+                (published["version_id"],),
+            ).fetchone()
+            assert row[0] == "intervalle", family["code"]
+            assert row[1] == "connue", family["code"]
+            assert row[2] == "intervalle", family["code"]
+            assert row[3] is None
+            assert float(row[4]) == 5
+            assert float(row[5]) == 8
+            sheet = product_sheet(connection, published["produit_id"])
+            found = [item for item in sheet["resultats"] if item.get("type_donnee") == "intervalle"]
+            assert len(found) == 1, family["code"]
+            assert found[0]["presence"] == "connue"
+            assert found[0]["valeur"] is None
+            assert found[0]["valeur_min"] == 5
+            assert found[0]["valeur_max"] == 8

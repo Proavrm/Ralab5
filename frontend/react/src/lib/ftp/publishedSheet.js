@@ -16,6 +16,17 @@ function actorRecords(list) {
   return (list || []).map((item) => (typeof item === 'string' ? { id: null, nom: item } : item)).filter((item) => item?.nom)
 }
 
+function intervalLabel(item) {
+  if (item?.type_donnee !== 'intervalle') return null
+  if (item.valeur_min == null && item.valeur_max == null) return null
+  return `${item.valeur_min ?? '—'} – ${item.valeur_max ?? '—'}`
+}
+
+function restitutedValue(item) {
+  if (item.presence === 'absente' || item.presence === 'inconnue') return null
+  return intervalLabel(item) ?? item.valeur
+}
+
 function sheetPoint(point) {
   return {
     id: point.id,
@@ -24,7 +35,10 @@ function sheetPoint(point) {
     valeur: point.valeur,
     original: {
       presence: point.presence || 'connue',
+      type_donnee: point.type_donnee || '',
       valeur: point.valeur,
+      valeur_min: point.valeur_min ?? null,
+      valeur_max: point.valeur_max ?? null,
       coordonnees: point.coordonnees || {},
     },
   }
@@ -40,7 +54,7 @@ export function toSheetModel(payload) {
       for (const point of item.points || []) {
         composition.push({
           label: [point.libelle, point.coordonnees?.origine].filter(Boolean).join(' · ') || item.libelle,
-          value: point.valeur == null ? 'Absent' : `${point.valeur} ${point.unite || ''}`.trim(),
+          value: intervalLabel(point) || (point.valeur == null ? 'Absent' : `${point.valeur} ${point.unite || ''}`.trim()),
         })
       }
       continue
@@ -93,8 +107,8 @@ export function toSheetModel(payload) {
     id: item.id,
     nature: performanceGroup({ original: { libelle: item.libelle, methode: item.methode, norme: item.norme } }) ? 'performance' : 'caracteristique',
     label: item.libelle,
-    value: item.presence === 'absente' || item.presence === 'inconnue' ? null : item.valeur,
-    originalValue: item.valeur,
+    value: restitutedValue(item),
+    originalValue: restitutedValue(item),
     originalUnit: item.unite || '',
     conditions: formatConditions(item.conditions),
     method: [item.methode, item.norme].filter(Boolean).join(' · '),

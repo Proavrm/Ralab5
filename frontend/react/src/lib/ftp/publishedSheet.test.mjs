@@ -61,3 +61,41 @@ test('la fiche publiée reprend les mesures, les conditions et la courbe sans do
   assert.equal(content.formulation.composition[0].label, '0/2c Rhyolite')
   assert.equal(model.product.documents[0].nom_original, 'Hydrovia.pdf')
 })
+
+test('une exigence intervalle connue est restituee par ses bornes', () => {
+  const model = toSheetModel({
+    id: 8,
+    nom: 'Intervalle',
+    famille_code: 'granulats',
+    famille_libelle: 'Granulats',
+    categorie_code: 'sables',
+    categorie_libelle: 'Sables',
+    fabricants: [],
+    fournisseurs: [],
+    sites: [],
+    emetteurs: [],
+    formulations: [],
+    version: { id: 1, numero: 1, statut: 'publiee' },
+    resultats: [{
+      id: 1,
+      libelle: 'Vides',
+      nature: 'exigence',
+      presence: 'connue',
+      type_donnee: 'intervalle',
+      operateur: 'intervalle',
+      valeur: null,
+      valeur_min: 5,
+      valeur_max: 8,
+      unite: '%',
+      methode: 'Annexe C IT-CY',
+      norme: 'NF EN 12697-26',
+      conditions: [],
+    }],
+    series: [],
+    documents: [],
+    versions: [],
+    historique: [],
+  })
+  assert.equal(model.values[0].value, '5 – 8')
+  assert.equal(model.values[0].originalValue, '5 – 8')
+})
