@@ -917,6 +917,10 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
     if situation.get("type") == "revision" and confirmation == "revision":
         product_choice["action"] = "rattacher"
         product_choice["produit_id"] = situation["produit_id"]
+    linked_product = _reference_product(connection, int(revision_id))
+    if linked_product is not None:
+        product_choice["action"] = "rattacher"
+        product_choice["produit_id"] = linked_product
     elif product_choice.get("action") != "rattacher":
         product_choice["action"] = "creer"
     try:
@@ -1330,15 +1334,28 @@ def _availability(connection, version_id: int) -> str:
 
 
 def _production_context(connection, product_id: int) -> dict:
+    type_name = "''"
+    type_join = ""
+    if _column_ready(connection, "reference_production", "type_produit_id"):
+        type_name = "COALESCE(tp.libelle, '')"
+        type_join = "LEFT JOIN referentiel.type_produit tp ON tp.id = r.type_produit_id"
     row = _execute(
         connection,
-        """
-        SELECT r.id, r.code, r.catalogue_id, s.nom,
+        f"""
+        SELECT r.id, r.code, r.catalogue_id, s.id, s.nom,
                CASE
                    WHEN o.id IS NULL THEN ''
                    WHEN btrim(COALESCE(o.sigle, '')) <> '' THEN o.sigle
                    ELSE o.nom
-               END
+               END,
+               o.id,
+               COALESCE(r.appellation_francaise, ''),
+               COALESCE(r.appellation_europeenne, ''),
+               COALESCE(r.designation_commerciale, ''),
+               COALESCE(r.famille, ''),
+               COALESCE(r.categorie, ''),
+               {type_name},
+               COALESCE(c.titre, '')
         FROM referentiel.reference_production r
         LEFT JOIN referentiel.site s ON s.id = r.site_id
         LEFT JOIN LATERAL (
@@ -1350,6 +1367,7 @@ def _production_context(connection, product_id: int) -> dict:
         ) site_org ON true
         LEFT JOIN referentiel.catalogue_production c ON c.id = r.catalogue_id
         LEFT JOIN referentiel.organisation o ON o.id = COALESCE(c.organisation_id, site_org.organisation_id)
+        {type_join}
         WHERE r.produit_id = %s
         ORDER BY r.code, r.id
         LIMIT 1
@@ -1362,9 +1380,35 @@ def _production_context(connection, product_id: int) -> dict:
         "reference_id": int(row[0]),
         "code": row[1] or "",
         "catalogue_id": None if row[2] is None else int(row[2]),
-        "site": row[3] or "",
-        "organisation": row[4] or "",
+        "site_id": None if row[3] is None else int(row[3]),
+        "site": row[4] or "",
+        "organisation": row[5] or "",
+        "organisation_id": None if row[6] is None else int(row[6]),
+        "appellation_francaise": row[7] or "",
+        "appellation_europeenne": row[8] or "",
+        "designation_commerciale": row[9] or "",
+        "famille": row[10] or "",
+        "categorie": row[11] or "",
+        "type": row[12] or "",
+        "catalogue": row[13] or "",
     }
+
+
+def _reference_product(connection, revision_id: int) -> int | None:
+    """Produit déjà créé pour la référence déposée. La publication le complète."""
+    found = _one(
+        connection,
+        """
+        SELECT r.produit_id
+        FROM referentiel.document_lien lien
+        JOIN referentiel.reference_production r ON r.id = lien.reference_id
+        WHERE lien.revision_id = %s AND r.produit_id IS NOT NULL
+        ORDER BY r.id
+        LIMIT 1
+        """,
+        (int(revision_id),),
+    )
+    return None if found is None else int(found)
 
 
 def _column_ready(connection, table: str, column: str) -> bool:
@@ -2233,6 +2277,12 @@ def list_products(connection) -> list[dict]:
         from app.services.ftp_annuaire import _product_organisations
         fabricants = _product_organisations(connection, product_id, "fabricant")
         fournisseurs = _product_organisations(connection, product_id, "fournisseur")
+        context = _production_context(connection, product_id)
+        documentary = _documentary_number(
+            identification.get("numero_document") or identification.get("numero_ftp"),
+            row[11],
+            row[8],
+        )
         products.append({
             "id": product_id,
             "nom": row[1],
@@ -2246,9 +2296,12 @@ def list_products(connection) -> list[dict]:
             "version_statut": row[9],
             "numero_ftp": int(row[11]),
             "identifiant": identifiant,
-            "reference": identification.get("reference") or "",
+            "reference": identification.get("reference") or context.get("code") or "",
+            "code": context.get("code") or identification.get("reference") or "",
+            "organisation": context.get("organisation") or "",
+            "numero_document": documentary,
             "formulation": " · ".join(formulations),
-            "centrale": " · ".join(item["nom"] for item in sites),
+            "centrale": " · ".join(item["nom"] for item in sites) or context.get("site") or "",
             "fournisseur": " · ".join(item["libelle"] for item in fournisseurs),
             "fabricants": fabricants,
             "fournisseurs": fournisseurs,

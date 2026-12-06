@@ -356,7 +356,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         contenu,
       })
       const published = await ftpDocumentApi.publishCorrection(productId, reason)
-      setMessage(`Correction publiée. Version interne ${String(published.numero).padStart(2, '0')}. Le document original et son numéro de FTP sont inchangés.`)
+      setMessage('Correction publiée. Le document original et son numéro de FTP sont inchangés.')
       onPublished?.({ produitId: published.produit_id, attach: false, correction: true })
     } catch (reasonError) {
       setError(reasonError?.message || 'La correction n’a pas été publiée.')
@@ -621,8 +621,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </table>
           {catalogueContext ? (
             <div className="mt-2 text-sm">
-              {catalogueContext.organisation ? <p>Organisation exploitante · {catalogueContext.organisation} · Catalogue de production</p> : null}
-              {catalogueContext.site ? <p>Site de production · {catalogueContext.site} · Catalogue de production</p> : null}
+              {catalogueContext.organisation ? <p>Organisation · {catalogueContext.organisation}</p> : null}
+              {catalogueContext.site ? <p>Site de production · {catalogueContext.site}</p> : null}
               {catalogueContext.code ? <p>Code de production · {catalogueContext.code} · Catalogue de production</p> : null}
             </div>
           ) : null}

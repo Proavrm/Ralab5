@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { joinFilled, productDesignation } from '@/lib/ftp/designation'
 import { ftpDocumentApi } from '@/services/api'
 import { useAuth } from '@/hooks/useAuth'
 import {
@@ -77,15 +78,15 @@ function Tile({ icon, title, desc, meta, onClick }) {
 function EntryRow({ entry, selected, onClick }) {
   return (
     <button type="button" className={`row${selected ? ' selected' : ''}`} onClick={onClick}>
-      <strong>{entry.code || '—'}</strong>
+      <strong>{entry.code || 'Code non renseigné'}</strong>
       <span>
-        <b>{entry.nom}</b>
+        <b>{productDesignation(entry) || 'Désignation non renseignée'}</b>
         <small>
-          {[entry.designation_documentaire, entry.categorie, entry.libelle_source || entry.type_libelle].filter(Boolean).join(' · ') || entry.famille || 'Référence'}
+          {joinFilled([entry.designation_documentaire, entry.categorie, entry.libelle_source || entry.type_libelle, entry.famille]) || 'Référence'}
           {entry.statut === 'revision' ? ' · Nouvelle révision en cours' : ''}
         </small>
       </span>
-      <span className="site">{entry.organisation || '—'}<small>{entry.site || ''}</small></span>
+      <span className="site">{entry.organisation || 'Organisation non renseignée'}<small>{entry.site || ''}</small></span>
       <Status entry={entry} />
       <span className="end"><Icon name="arrow" /></span>
     </button>
@@ -575,20 +576,21 @@ export default function FtpBibliotheque({
                     {selected ? (
                       <aside className="preview">
                         <span className="symbol"><Icon name="file" /></span>
-                        <h3>{selected.nom}</h3>
+                        <h3>{productDesignation(selected) || 'Désignation non renseignée'}</h3>
                         <Status entry={selected} />
                         {selected.statut === 'revision' ? <p className="muted">Nouvelle révision en cours. La FTP en vigueur reste utilisable.</p> : null}
                         <p className="muted">{selected.note}</p>
                         {[
                           ['Code de production', selected.code || 'Non renseigné'],
-                          ['Site', selected.site || 'Non renseigné'],
+                          ['Désignation', productDesignation(selected) || 'Non renseignée'],
+                          ['Site de production', selected.site || 'Non renseigné'],
                           ['Organisation', selected.organisation || 'Non renseignée'],
                           ['Catalogue', selected.catalogue || 'Non renseigné'],
                           ['Date documentaire', formatDate(selected.date)],
                         ].map(([label, value]) => (
                           <div className="kv" key={label}><span>{label}</span><b>{value}</b></div>
                         ))}
-                        {selected.numero ? <div className="kv"><span>N° FTP</span><b>{selected.numero}</b></div> : null}
+                        {selected.numero && !/^FTP\d+\.\d+$/i.test(selected.numero) ? <div className="kv"><span>N° FTP</span><b>{selected.numero}</b></div> : null}
                         <button
                           type="button"
                           className="btn primary"
@@ -619,7 +621,7 @@ export default function FtpBibliotheque({
           {mode === 'referentiel' && showHome ? (
             <button type="button" className="btn" disabled={!canCreate} onClick={() => onDeposit?.(null)}>Déposer une FTP</button>
           ) : null}
-          <span className="push">{selected ? `${selected.code || 'FTP'} · ${selected.nom}` : 'Sélectionnez un parcours'}</span>
+          <span className="push">{selected ? joinFilled([selected.code, productDesignation(selected)]) || 'FTP' : 'Sélectionnez un parcours'}</span>
           {mode === 'selecteur' ? (
             <button type="button" className="btn primary" disabled={!confirmAllowed(selected)} onClick={() => {
               if (!confirmAllowed(selected)) return

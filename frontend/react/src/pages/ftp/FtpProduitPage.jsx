@@ -6,6 +6,8 @@ import { FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/component
 import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
 import ReferenceDossier from '@/components/ftp/ReferenceDossier'
 import { useFtpAccess } from '@/lib/ftp/access'
+import { depositPath } from '@/lib/ftp/catalogueDeposit'
+import { joinFilled, productDesignation } from '@/lib/ftp/designation'
 import { ftpDocumentApi } from '@/services/api'
 
 const VERSION_LABEL = {
@@ -160,14 +162,13 @@ export default function FtpProduitPage() {
   }
 
   const suspended = payload.disponibilite === 'suspendue'
-  const version = payload.version || {}
 
   return (
     <FichePageShell>
       <FicheTopbar
         eyebrow={`${payload.famille_libelle || payload.famille_code || 'FTP'} · ${payload.categorie_libelle || payload.categorie_code || ''}`}
-        title={payload.nom}
-        subtitle={payload.contexte?.code ? `${payload.contexte.code} · ${payload.contexte.organisation || ''} · ${payload.contexte.site || ''}` : 'Fiche technique'}
+        title={productDesignation({ ...(payload.contexte || {}), nom: payload.nom })}
+        subtitle={joinFilled([payload.contexte?.code, payload.contexte?.organisation, payload.contexte?.site]) || 'Fiche technique'}
         backLabel="Référentiel FTP"
         onBack={back}
       >
@@ -177,14 +178,44 @@ export default function FtpProduitPage() {
         {error ? <p className="text-sm text-red-700">{error}</p> : null}
         {notice ? <p className="text-sm">{notice}</p> : null}
         {payload.base ? (
-          <SectionCard title="FTP de base">
-            <p className="text-sm">Aucun numéro documentaire n’est attribué. Les caractéristiques non documentées restent vides. Cette FTP n’est pas publiée et n’est pas utilisable dans les modules de calcul.</p>
+          <SectionCard title="Identification">
+            <dl className="grid gap-2 text-sm sm:grid-cols-2">
+              <div><dt className="text-xs text-text-muted">Code de production</dt><dd>{payload.contexte?.code || 'Non renseigné'}</dd></div>
+              <div><dt className="text-xs text-text-muted">Désignation</dt><dd>{productDesignation({ ...(payload.contexte || {}), nom: payload.nom }) || 'Non renseignée'}</dd></div>
+              {payload.contexte?.appellation_europeenne && payload.contexte.appellation_europeenne !== payload.contexte.appellation_francaise ? (
+                <div><dt className="text-xs text-text-muted">Désignation européenne</dt><dd>{payload.contexte.appellation_europeenne}</dd></div>
+              ) : null}
+              <div><dt className="text-xs text-text-muted">Organisation</dt><dd>{payload.contexte?.organisation || 'Non renseignée'}</dd></div>
+              <div><dt className="text-xs text-text-muted">Site de production</dt><dd>{payload.contexte?.site || 'Non renseigné'}</dd></div>
+              <div><dt className="text-xs text-text-muted">Famille</dt><dd>{payload.contexte?.famille || payload.famille_libelle || 'Non renseignée'}</dd></div>
+              <div><dt className="text-xs text-text-muted">Catégorie</dt><dd>{payload.contexte?.categorie || payload.categorie_libelle || 'Non renseignée'}</dd></div>
+              <div><dt className="text-xs text-text-muted">Type</dt><dd>{payload.contexte?.type || 'Non renseigné'}</dd></div>
+            </dl>
+            <p className="mt-3 text-sm">Document FTP original à recevoir</p>
+            <p className="mt-1 text-xs text-text-muted">Les caractéristiques non renseignées restent vides. Cette FTP n’est pas publiée.</p>
+            {payload.contexte?.reference_id && payload.contexte?.catalogue_id ? (
+              <Button className="mt-3" size="sm" variant="primary" onClick={() => navigate(depositPath({
+                catalogue: payload.contexte.catalogue_id,
+                catalogueTitre: payload.contexte.catalogue,
+                site: payload.contexte.site_id,
+                siteNom: payload.contexte.site,
+                organisation: payload.contexte.organisation_id,
+                organisationNom: payload.contexte.organisation,
+                reference: payload.contexte.reference_id,
+                code: payload.contexte.code,
+                famille: payload.contexte.famille || payload.famille_libelle,
+                categorie: payload.contexte.categorie || payload.categorie_libelle,
+                produit: payload.id,
+                action: 'deposer',
+                retour: `/ftp/produits/${payload.id}`,
+              }))}>Ajouter un document</Button>
+            ) : null}
             {payload.contexte?.reference_id ? <div className="mt-3"><ReferenceDossier referenceId={payload.contexte.reference_id} report={setError} /></div> : null}
           </SectionCard>
         ) : null}
         {payload.base ? null : (
         <SectionCard title="Opérations sur la FTP publiée">
-          <p className="mb-2 text-sm">Numéro FTP du document : {payload.numero_document || 'Non indiqué dans le document'}. Version interne : {version.identifiant || version.numero || '—'} · {VERSION_LABEL[version.statut] || version.statut}.</p>
+          <p className="mb-2 text-sm">Numéro FTP du document : {payload.numero_document || 'Non indiqué dans le document'}.</p>
           <div className="grid gap-2 md:grid-cols-3">
             {ACTIONS.map(([title, text]) => (
               <p key={title} className="text-sm"><span className="font-medium">{title}.</span> {text}</p>
@@ -192,7 +223,26 @@ export default function FtpProduitPage() {
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" variant="primary" disabled={!access.canUpdate || busy || mode === 'correction'} onClick={startCorrection}>Corriger la fiche</Button>
-            <Button size="sm" disabled={!access.canCreate || busy} onClick={() => setDialog('revision')}>Ajouter une révision</Button>
+            <Button size="sm" disabled={!access.canCreate || busy} onClick={() => {
+              const contexte = payload.contexte || {}
+              if (!contexte.catalogue_id || !contexte.reference_id) {
+                setDialog('revision')
+                return
+              }
+              navigate(depositPath({
+                catalogue: contexte.catalogue_id,
+                catalogueTitre: contexte.catalogue,
+                site: contexte.site_id,
+                siteNom: contexte.site,
+                organisation: contexte.organisation_id,
+                organisationNom: contexte.organisation,
+                reference: contexte.reference_id,
+                code: contexte.code,
+                produit: payload.id,
+                action: 'deposer',
+                retour: `/ftp/produits/${payload.id}`,
+              }))
+            }}>Ajouter un document</Button>
             <Button size="sm" disabled={!access.canValidate || busy} onClick={() => { setMotif(''); setDialog(suspended ? 'retablissement' : 'suspension') }}>{suspended ? 'Rétablir la FTP' : 'Suspendre la FTP'}</Button>
             <Button size="sm" disabled={!access.canValidate || busy} onClick={() => { setMotif(''); setDialog('retrait') }}>Retirer la FTP</Button>
           </div>
@@ -209,7 +259,21 @@ export default function FtpProduitPage() {
             </p>
             {dialog === 'revision' ? (
               <div className="flex gap-2">
-                <Button size="sm" variant="primary" onClick={() => navigate('/ftp?vue=documents')}>Ouvrir les documents</Button>
+                <Button size="sm" variant="primary" onClick={() => {
+                  const contexte = payload.contexte || {}
+                  navigate(contexte.catalogue_id && contexte.reference_id ? depositPath({
+                    catalogue: contexte.catalogue_id,
+                    site: contexte.site_id,
+                    siteNom: contexte.site,
+                    organisation: contexte.organisation_id,
+                    organisationNom: contexte.organisation,
+                    reference: contexte.reference_id,
+                    code: contexte.code,
+                    produit: payload.id,
+                    action: 'deposer',
+                    retour: `/ftp/produits/${payload.id}`,
+                  }) : '/ftp?vue=documents')
+                }}>Déposer le document</Button>
                 <Button size="sm" onClick={() => setDialog('')}>Fermer</Button>
               </div>
             ) : (
@@ -235,11 +299,11 @@ export default function FtpProduitPage() {
             onReturn={() => { setMode('consultation'); load() }}
             onPublished={() => { setMode('consultation'); setNotice('Correction publiée. Une seule FTP reste en vigueur.'); load() }}
           />
-        ) : <p className="text-sm text-text-muted">Le document original de cette fiche est introuvable.</p>}
+        ) : payload.base ? null : <p className="text-sm text-text-muted">Le document original de cette fiche est introuvable.</p>}
         <SectionCard title="Historique">
           <p className="text-sm font-medium">Versions internes de la représentation numérique</p>
           {(payload.versions || []).map((item) => (
-            <p key={item.id} className="mt-1 text-sm text-text-muted">{item.identifiant || `Version ${item.numero}`} · {VERSION_LABEL[item.statut] || item.statut} · {item.date_publication || '—'}</p>
+            <p key={item.id} className="mt-1 text-sm text-text-muted">{joinFilled([item.numero ? `Version ${item.numero}` : '', VERSION_LABEL[item.statut] || item.statut, item.date_publication])}</p>
           ))}
           <p className="mt-3 text-sm font-medium">Révision documentaire du producteur et événements</p>
           {(payload.documents || []).map((item) => (

@@ -52,6 +52,7 @@ export function readDepositContext(searchParams) {
     organisation: text(searchParams.get('organisationNom')),
     referenceId,
     code: text(searchParams.get('code')),
+    produitId: text(searchParams.get('produit')),
     famille: text(searchParams.get('famille')),
     categorie: text(searchParams.get('categorie')),
     action: text(searchParams.get('action')) || 'deposer',
@@ -225,11 +226,6 @@ export function catalogueSuggestions(contenu, context, families = []) {
   if (!(complement.sites || []).length && context.site) {
     complement.sites = [fromCatalogue(context.site, 'catalogue')]
     if (context.siteId) complement.sites[0].entite_id = Number(context.siteId)
-    changed = true
-  }
-  if (!(complement.fabricants || []).length && context.organisation) {
-    complement.fabricants = [fromCatalogue(context.organisation, 'catalogue')]
-    if (context.organisationId) complement.fabricants[0].entite_id = Number(context.organisationId)
     changed = true
   }
   const suggestion = {}

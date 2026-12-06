@@ -44,7 +44,7 @@ export default function FtpContexteNeutrePage() {
         <SectionCard title="Retour du sélecteur">
           {selection ? (
             <div className="text-sm">
-              <p>{selection.identifiant ? `${selection.identifiant} · ` : ''}{selection.designation} · produit {selection.product_id} · version {selection.technical_version_id} · formulation {selection.formulation_id || 'aucune'} · document {selection.document_revision_id || 'aucun'} · {selection.status}</p>
+              <p>{selection.designation} · {selection.status}</p>
               <p className="text-text-muted">Valeurs capturées à la sélection : {(selection.captured_values || []).map((item) => `${item.parameterCode || item.label || 'valeur'} ${item.value ?? 'absent'} ${item.unit || item.normalizedUnit || ''}`).join(' · ') || 'aucune'}</p>
             </div>
           ) : (

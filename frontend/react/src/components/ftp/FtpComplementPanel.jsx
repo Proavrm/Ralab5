@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { SectionCard } from '@/components/layout/FicheLayout'
+import { distinctFormulation } from '@/lib/ftp/designation'
 import { PROVENANCE_LABEL, missingPrompts, siteSuggestion, stamp } from '@/lib/ftp/complement'
 import { siteChoiceLabel } from '@/lib/ftp/siteChoices'
 import { ftpDocumentApi } from '@/services/api'
@@ -44,9 +45,6 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
       entite_id: reference.id,
       source: catalogue.titre,
     }))
-    if (reference.appellation_francaise && !complement.formulation) {
-      setValue('formulation', stamp(author, 'catalogue', { valeur: reference.appellation_francaise, source: catalogue.titre }))
-    }
   }
 
   const body = (
@@ -56,7 +54,7 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
       <KnownLines title="Fournisseurs" items={complement.fournisseurs} />
       <KnownLines title="Sites" items={complement.sites} />
       <KnownLines title="Laboratoires identifiés dans la FTP" items={complement.laboratoires} />
-      <KnownValue label="Formulation" entry={complement.formulation} />
+      {distinctFormulation(complement.formulation?.valeur, complement.code_production?.valeur, complement.reference_catalogue?.valeur, contenu?.produit?.nom) ? <KnownValue label="Formulation" entry={complement.formulation} /> : null}
       <KnownValue label="Désignation commerciale" entry={complement.designation_commerciale} />
       <KnownValue label="Code de production" entry={complement.code_production} />
       <KnownValue label="Référence de catalogue" entry={complement.reference_catalogue} />

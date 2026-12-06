@@ -19,6 +19,8 @@ LIEN_NATURES = {
     "declaration_performances", "plan_controle", "liste_fournisseurs",
     "catalogue_production", "technique", "autre",
     "etude_formulation", "rapport_essai",
+    "rapport_pcg", "rapport_sensibilite_eau", "rapport_ornierage",
+    "rapport_module", "rapport_fatigue",
 }
 
 DEFAULT_EXIGENCES = (
@@ -30,6 +32,32 @@ DEFAULT_EXIGENCES = (
     ("certificat_aqp", "Certificat"),
     ("autre", "Autre document technique"),
 )
+
+ENROBE_RAPPORTS = (
+    ("rapport_pcg", "Rapport PCG"),
+    ("rapport_sensibilite_eau", "Rapport de sensibilité à l'eau"),
+    ("rapport_ornierage", "Rapport d'orniérage"),
+    ("rapport_module", "Rapport de module"),
+    ("rapport_fatigue", "Rapport de fatigue"),
+)
+
+
+def is_enrobe(family, category) -> bool:
+    text = f"{family or ''} {category or ''}".casefold()
+    return "enrob" in text or "bitum" in text
+
+
+def exigences_for_material(family, category, base=None) -> list[tuple[str, str]]:
+    """Les enrobés distinguent les rapports attendus. Une croix de catalogue n'est pas une réception."""
+    rows = [(item[0], item[1]) for item in (base or DEFAULT_EXIGENCES)]
+    if not is_enrobe(family, category):
+        return rows
+    kept = [item for item in rows if item[0] != "rapport_essai"]
+    present = {item[0] for item in kept}
+    for nature, label in ENROBE_RAPPORTS:
+        if nature not in present:
+            kept.append((nature, label))
+    return kept
 
 SITUATIONS = {
     "catalogue_a_importer": {
@@ -209,9 +237,68 @@ def _reference_target(connection, reference_id: int) -> dict:
     return {"id": int(row[0]), "catalogue_id": None if row[1] is None else int(row[1]), "produit_id": None if row[2] is None else int(row[2])}
 
 
+def _material_labels(connection, reference_id: int | None) -> tuple[str, str]:
+    if reference_id is None:
+        return "", ""
+    row = connection.execute(
+        """
+        SELECT COALESCE(famille, ''), COALESCE(categorie, '')
+        FROM referentiel.reference_production
+        WHERE id = %s
+        """,
+        (int(reference_id),),
+    ).fetchone()
+    if row is None:
+        return "", ""
+    return row[0] or "", row[1] or ""
+
+
+def _as_expected(family: str, category: str, rows) -> list[dict]:
+    return [
+        {"nature": nature, "libelle": libelle}
+        for nature, libelle in exigences_for_material(family, category, rows)
+    ]
+
+
+def align_trial_reports(connection, reference_id: int) -> None:
+    """Remplace le rapport générique encore à vérifier par les rapports d'enrobé distincts."""
+    if not _table(connection, "suivi_documentaire"):
+        return
+    family, category = _material_labels(connection, reference_id)
+    if not is_enrobe(family, category):
+        return
+    connection.execute(
+        """
+        DELETE FROM referentiel.suivi_documentaire
+        WHERE reference_id = %s
+          AND nature = 'rapport_essai'
+          AND etat = 'a_verifier'
+          AND revision_id IS NULL
+        """,
+        (int(reference_id),),
+    )
+    for nature, label in exigences_for_material(family, category):
+        connection.execute(
+            """
+            INSERT INTO referentiel.suivi_documentaire
+                (reference_id, produit_id, formulation_id, nature, libelle, etat)
+            SELECT %s, NULL, NULL, %s, %s, 'a_verifier'
+            WHERE NOT EXISTS (
+                SELECT 1 FROM referentiel.suivi_documentaire
+                WHERE reference_id IS NOT DISTINCT FROM %s
+                  AND produit_id IS NULL
+                  AND formulation_id IS NULL
+                  AND nature = %s
+            )
+            """,
+            (int(reference_id), nature, label, int(reference_id), nature),
+        )
+
+
 def _expected(connection, reference: dict | None, produit_id: int | None) -> list[dict]:
+    family, category = _material_labels(connection, None if reference is None else reference.get("id"))
     if not _table(connection, "exigence_documentaire"):
-        return [{"nature": nature, "libelle": libelle} for nature, libelle in DEFAULT_EXIGENCES]
+        return _as_expected(family, category, DEFAULT_EXIGENCES)
     family_id = category_id = type_id = None
     if reference is not None and _column(connection, "reference_production", "famille_id"):
         ids = connection.execute(
@@ -237,8 +324,8 @@ def _expected(connection, reference: dict | None, produit_id: int | None) -> lis
         (family_id, category_id, type_id),
     ).fetchall()
     if not rows:
-        return [{"nature": nature, "libelle": libelle} for nature, libelle in DEFAULT_EXIGENCES]
-    return [{"nature": item[0], "libelle": item[1]} for item in rows]
+        return _as_expected(family, category, DEFAULT_EXIGENCES)
+    return _as_expected(family, category, rows)
 
 
 def _liens(connection, reference_id: int | None, produit_id: int | None) -> list[dict]:
@@ -402,6 +489,8 @@ def _compose(connection, reference: dict | None, produit_id: int | None) -> dict
 
 def reference_dossier(connection, reference_id: int) -> dict:
     reference = _reference_target(connection, reference_id)
+    align_trial_reports(connection, reference_id)
+    connection.commit()
     dossier = _compose(connection, reference, None)
     dossier["produit_id"] = reference["produit_id"]
     dossier["catalogue_id"] = reference["catalogue_id"]

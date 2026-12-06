@@ -110,7 +110,16 @@ def test_la_validation_cree_une_ftp_de_base_sans_doublon_ni_publication(database
             "SELECT count(*) FROM referentiel.suivi_documentaire WHERE reference_id = %s",
             (reference["id"],),
         ).fetchone()[0]
-        assert suivis == 7
+        assert suivis == 11
+        natures = {
+            item[0]
+            for item in connection.execute(
+                "SELECT nature FROM referentiel.suivi_documentaire WHERE reference_id = %s",
+                (reference["id"],),
+            ).fetchall()
+        }
+        assert "rapport_essai" not in natures
+        assert {"rapport_pcg", "rapport_sensibilite_eau", "rapport_ornierage", "rapport_module", "rapport_fatigue"} <= natures
         sheet = product_sheet(connection, product_id)
         assert sheet["base"] is True
         assert sheet["publiee"] is False
@@ -164,3 +173,77 @@ def test_un_code_sur_un_autre_site_reste_ambigu(database_url):
         }, "marco@nge.fr")
         assert chosen["references"][0]["produit_id"] != first["references"][0]["produit_id"]
         assert chosen["references"][0]["version_id"] is None
+
+
+def test_la_publication_complete_la_ftp_existante(database_url, tmp_path):
+    from app.services.ftp_extraction import store
+    from app.services.ftp_verification import publish, save_draft
+    from tests.test_ftp_extraction import _deposit, _payload
+
+    with psycopg.connect(_native(database_url)) as connection:
+        organisation_id, site_id, _other = _prepare(connection)
+        saved = begin_catalogue_import(connection, {
+            "titre": "Catalogue à compléter",
+            "organisation_id": organisation_id,
+            "sites": [site_id],
+            "references": [_reference("100", site_id)],
+        }, "marco@nge.fr")
+        reference = saved["references"][0]
+        product_id = reference["produit_id"]
+        products = connection.execute("SELECT count(*) FROM referentiel.produit").fetchone()[0]
+    revision = _deposit(database_url, tmp_path)
+    revision_id = revision["revision"]["id"]
+    with psycopg.connect(_native(database_url)) as connection:
+        connection.execute(
+            """
+            INSERT INTO referentiel.document_lien
+                (revision_id, catalogue_id, reference_id, site_id, organisation_id, nature)
+            VALUES (%s, %s, %s, %s, %s, 'technique')
+            """,
+            (revision_id, saved["id"], reference["id"], site_id, organisation_id),
+        )
+        connection.commit()
+        stored = store(connection, revision_id, _payload(
+            revision,
+            produits=[{
+                "temp_id": "P1",
+                "designation": "BB 0/10 Maigre Reprofilage - 10% AE",
+                "reference": "100",
+                "famille_code": "bitumineux",
+                "categorie": "enrobes",
+                "fabricant": None,
+                "fournisseur": None,
+                "sites": [],
+                "domaines_emploi": [],
+                "formulations": [],
+            }],
+            resultats=[],
+            series=[],
+            laboratoires_essais=[],
+            auteurs=[],
+            organisations_emettrices=[],
+            contradictions=[],
+            avertissements=[],
+        ), "marco@nge.fr")
+        extraction_id = stored["extraction_id"] if isinstance(stored, dict) and stored.get("extraction_id") else connection.execute(
+            "SELECT id FROM referentiel.extraction WHERE revision_id = %s ORDER BY id DESC LIMIT 1",
+            (revision_id,),
+        ).fetchone()[0]
+        save_draft(connection, revision_id, int(extraction_id), "marco@nge.fr", {
+            "famille": {"famille_code": "bitumineux", "categorie_code": "enrobes", "statut": "valide"},
+            "produit": {"nom": "BB 0/10 Maigre Reprofilage - 10% AE", "action": "creer"},
+            "identification": {"designation": "BB 0/10 Maigre Reprofilage - 10% AE", "reference": "100"},
+            "resultats": [],
+            "series": [],
+            "acteurs": [],
+            "formulations": [],
+        })
+        published = publish(connection, revision_id, int(extraction_id), "marco@nge.fr")
+        assert published["produit_id"] == product_id
+        assert connection.execute("SELECT count(*) FROM referentiel.produit").fetchone()[0] == products
+        linked = connection.execute(
+            "SELECT produit_id, version_id FROM referentiel.reference_production WHERE id = %s",
+            (reference["id"],),
+        ).fetchone()
+        assert linked[0] == product_id
+        assert linked[1] == published["version_id"]

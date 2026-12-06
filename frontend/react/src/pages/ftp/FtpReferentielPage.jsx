@@ -11,6 +11,7 @@ import CatalogueImportPanel from '@/components/ftp/CatalogueImportPanel'
 import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
 import { useFtpAccess } from '@/lib/ftp/access'
 import { contextFromDocument, depositPath, readDepositContext } from '@/lib/ftp/catalogueDeposit'
+import { distinctFormulation, joinFilled } from '@/lib/ftp/designation'
 import FtpBibliotheque from '@/components/ftp/FtpBibliotheque'
 import { matchesOrganisation, organisationLabel } from '@/lib/ftp/organisationLabel'
 import { compatibleSite, siteChoiceLabel, siteSearch, sitesForOrganisation } from '@/lib/ftp/siteChoices'
@@ -634,27 +635,27 @@ export default function FtpReferentielPage() {
                   <Table
                     rows={visibleProducts.map((item) => ({
                       ...item,
-                      identifiant: item.identifiant || '—',
-                      reference: item.reference || '—',
-                      formulation: item.formulation || '—',
-                      centrale: item.centrale || '—',
-                      fournisseur: item.fournisseur || '—',
+                      code: item.code || item.reference || '',
+                      formulation: distinctFormulation(item.formulation, item.code, item.reference, item.nom),
+                      centrale: item.centrale || '',
+                      organisation: item.organisation || '',
+                      numero_document: item.numero_document || '',
                     }))}
                     emptyText="Aucun produit publié dans PostgreSQL."
                     onRowClick={(row) => navigate(`/ftp/produits/${row.id}`)}
                     columns={[
-                      { key: 'identifiant', label: 'Repère interne' },
                       { key: 'nom', label: 'Désignation' },
-                      { key: 'reference', label: 'Référence fabricant' },
+                      { key: 'code', label: 'Code de production' },
+                      { key: 'organisation', label: 'Organisation' },
+                      { key: 'centrale', label: 'Site de production' },
+                      { key: 'numero_document', label: 'N° FTP' },
                       { key: 'formulation', label: 'Formulation' },
-                      { key: 'centrale', label: 'Centrale' },
-                      { key: 'fournisseur', label: 'Fournisseur' },
                     ]}
                   />
                 </div>
                 {query.trim() || fabricantId || fournisseurId || siteId ? found.map((item) => (
                   <button key={`catalogue-${item.reference_id}`} type="button" className="block text-left text-sm text-nge" onClick={() => item.produit_id && navigate(`/ftp/produits/${item.produit_id}`)}>
-                    {`${item.identifiant ? `${item.identifiant} · ` : ''}${item.code} · formule cataloguée${item.utilisable ? '' : ' · sans FTP utilisable'}${item.site ? ` · ${item.site}` : ''}`}
+                    {joinFilled([item.code, item.appellation_francaise, item.site, item.utilisable ? '' : 'sans FTP utilisable'])}
                   </button>
                 )) : null}
               </>

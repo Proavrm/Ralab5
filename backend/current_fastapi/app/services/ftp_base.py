@@ -9,7 +9,7 @@ from __future__ import annotations
 from app.services.ftp_annuaire import _ensure_role, _execute, _one
 from app.services.ftp_catalogue import fold_label
 from app.services.ftp_document_depot import FtpDocumentError
-from app.services.ftp_dossier import DEFAULT_EXIGENCES
+from app.services.ftp_dossier import DEFAULT_EXIGENCES, exigences_for_material
 
 _FAMILY_CODES = {
     "bitumineux": "bitumineux",
@@ -242,8 +242,16 @@ def _init_suivi(connection, reference_id: int) -> None:
             (int(reference_id),),
         ).fetchall()
         exigences = [(item[0], item[1]) for item in stored]
+    labels = _execute(
+        connection,
+        "SELECT COALESCE(famille, ''), COALESCE(categorie, '') FROM referentiel.reference_production WHERE id = %s",
+        (int(reference_id),),
+    ).fetchone()
+    family = labels[0] if labels else ""
+    category = labels[1] if labels else ""
     if not exigences:
         exigences = list(DEFAULT_EXIGENCES)
+    exigences = exigences_for_material(family, category, exigences)
     for nature, label in exigences:
         _execute(
             connection,
