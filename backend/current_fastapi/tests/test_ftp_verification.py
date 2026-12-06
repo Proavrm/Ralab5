@@ -465,3 +465,51 @@ def test_la_correction_publiee_conserve_le_document_et_une_seule_fiche(database_
         labels = [item["libelle"] for item in sheet["resultats"]]
         assert "7,5 % VIDES" not in labels
         assert all(item.get("famille_serie") != "pcg" for item in sheet["series"])
+
+def _technical_row(label, code, nature, method, standard, location, value):
+    return {
+        "resolution": "connu",
+        "parametre_code": code,
+        "original": {
+            "libelle": label,
+            "nature": nature,
+            "methode": method,
+            "norme": standard,
+            "emplacement": location,
+            "valeur": value,
+            "conditions": [],
+            "presence": "connue",
+            "type_donnee": "numerique",
+            "operateur": "egal",
+        },
+    }
+
+
+def test_le_contexte_technique_distingue_les_faux_doublons():
+    contenu = {
+        "famille": {"statut": "valide", "famille_code": "bitumineux", "categorie_code": "enrobes"},
+        "produit": {"action": "creer", "nom": "Contrôle de contexte", "origine_recyclee": False},
+        "resultats": [
+            _technical_row("INDICE VIDES", "teneur_vides", "mesure", "Méthode B", "EN 12697-12", "Sensibilité à l'Eau", 8.6),
+            _technical_row("Vides", "teneur_vides", "mesure", "Annexe C IT-CY", "NF EN 12697-26", "Module de rigidité", 6.5),
+            _technical_row("% de vides des éprouvettes", "teneur_vides", "mesure", "", "EN 12697-22", "ESSAI D'ORNIERAGE", 6.4),
+            _technical_row("Vides", "teneur_vides", "mesure", "Annexe D 4PB-BR", "EN 12697-24", "ESSAI DE FATIGUE", 6.1),
+            _technical_row("MVR", "masse_volumique_reelle_enrobe", "mesure", "Par calcul", "NF EN 12697-5", "NF EN 12697-5", 2.471),
+            _technical_row("MVR", "masse_volumique_reelle_enrobe", "mesure", "Par volumetrique", "NF EN 12697-5", "NF EN 12697-5", 2.475),
+            _technical_row("Vides", "teneur_vides", "exigence", "Annexe C IT-CY", "NF EN 12697-26", "Module de rigidité", None),
+            _technical_row("Vides", "teneur_vides", "exigence", "Annexe D 4PB-BR", "EN 12697-24", "ESSAI DE FATIGUE", None),
+        ],
+    }
+    collisions = [item for item in publication_problems(contenu) if "teneur_vides" in item or "masse_volumique_reelle_enrobe" in item]
+    assert collisions == []
+    contradicted = json.loads(json.dumps(contenu))
+    contradicted["resultats"].append(
+        _technical_row("INDICE VIDES", "teneur_vides", "mesure", "Méthode B", "EN 12697-12", "Sensibilité à l'Eau", 9.1)
+    )
+    assert any("se contredisent" in item and "INDICE VIDES" in item for item in publication_problems(contradicted))
+    duplicated = json.loads(json.dumps(contenu))
+    duplicated["resultats"].append(
+        _technical_row("INDICE VIDES", "teneur_vides", "mesure", "Méthode B", "EN 12697-12", "Sensibilité à l'Eau", 8.6)
+    )
+    assert any("même résultat" in item and "INDICE VIDES" in item for item in publication_problems(duplicated))
+

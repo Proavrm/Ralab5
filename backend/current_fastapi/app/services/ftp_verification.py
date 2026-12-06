@@ -478,12 +478,32 @@ def _parameter_id(connection, item: dict, auteur: str) -> int | None:
     return int(found)
 
 
+def _plain(value) -> str:
+    return " ".join(str(value or "").strip().casefold().split())
+
+
+def _measured_signature(value: dict) -> str:
+    return json.dumps(
+        {
+            "operateur": value.get("operateur") or "",
+            "valeur": value.get("valeur"),
+            "valeur_texte": value.get("valeur_texte"),
+            "valeur_min": value.get("valeur_min"),
+            "valeur_max": value.get("valeur_max"),
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    )
+
+
 def _context(value: dict) -> str:
     """Empreinte identique à la contrainte d'unicité de referentiel.resultat.
 
-    Une mesure sans coordonnée est distinguée par ses conditions. Un point de
-    série est distingué par ses coordonnées et, à coordonnées égales, par son
-    libellé : deux grandeurs peuvent partager le même axe.
+    Le paramètre et la nature ne suffisent pas. La méthode, la norme,
+    l'emplacement dans le document, la page et les conditions distinguent
+    deux résultats. Un point de série est en plus distingué par ses
+    coordonnées et, à coordonnées égales, par son libellé.
     """
     identity = {}
     conditions = value.get("conditions") or []
@@ -495,14 +515,21 @@ def _context(value: dict) -> str:
         label = str(value.get("libelle") or "").strip()
         if label:
             identity["libelle"] = label
+    for key in ("methode", "norme", "emplacement"):
+        text = _plain(value.get(key))
+        if text:
+            identity[key] = text
+    page = value.get("page")
+    if page not in (None, ""):
+        identity["page"] = page
     if not identity:
         return ""
-    raw = json.dumps(identity, ensure_ascii=False, sort_keys=True)
+    raw = json.dumps(identity, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _collision_messages(items: list[dict]) -> list[str]:
-    grouped: dict[tuple, list[str]] = {}
+    grouped: dict[tuple, list[tuple[str, str]]] = {}
     for item in items:
         resolution = item.get("resolution") or "attente"
         if _outside_catalogue(item) or resolution in {"attente", "documentaire"}:
@@ -516,16 +543,22 @@ def _collision_messages(items: list[dict]) -> list[str]:
             continue
         value = _merged(item)
         key = (code, value.get("nature") or "information", _context(value))
-        grouped.setdefault(key, []).append(_item_label(item))
+        grouped.setdefault(key, []).append((_item_label(item), _measured_signature(value)))
     messages = []
-    for (code, _nature, _fingerprint), labels in grouped.items():
-        if len(labels) < 2:
+    for (code, _nature, _fingerprint), entries in grouped.items():
+        if len(entries) < 2:
             continue
-        shown = " et ".join(f"« {label} »" for label in labels)
-        messages.append(
-            f"{shown} sont associées au paramètre {code} avec la même nature et le même contexte. "
-            "Ajoutez une condition qui les distingue."
-        )
+        shown = " et ".join(f"« {label} »" for label, _signature in entries)
+        if len({signature for _label, signature in entries}) > 1:
+            messages.append(
+                f"{shown} se contredisent pour le paramètre {code} : même méthode, même norme, "
+                "même emplacement et mêmes conditions, mais des valeurs différentes."
+            )
+        else:
+            messages.append(
+                f"{shown} sont le même résultat pour le paramètre {code} : même méthode, même norme, "
+                "même emplacement et mêmes conditions."
+            )
     return messages
 
 
