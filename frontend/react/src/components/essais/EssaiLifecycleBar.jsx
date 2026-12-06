@@ -1,7 +1,19 @@
 import { useEffect, useState } from 'react'
 import { isFeuilleRapportLocked } from '@/lib/essaiValidation'
+import { formatAuditInstant } from '@/lib/auditTime'
 import { authApi, rapportsValidationApi } from '@/services/api'
 import SignatureDialog from '@/components/rapports/SignatureDialog'
+
+function trialStatusLabel(lifecycle, validation, locked) {
+  const operational = String(lifecycle?.operational_status || '').trim()
+  const documentary = String(lifecycle?.lifecycle_status || validation?.status || '').trim()
+  const parts = []
+  if (operational) parts.push(`Essai ${operational}`)
+  if (documentary && documentary !== operational) parts.push(documentary)
+  if (!parts.length) parts.push(documentary || 'Brouillon')
+  if (locked) parts.push('verrouillé')
+  return parts.join(' — ')
+}
 
 function sessionUser() {
   try {
@@ -16,7 +28,7 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
   const status = String(lifecycle?.lifecycle_status || validation?.status || 'Brouillon').trim() || 'Brouillon'
   const revision = Number(lifecycle?.working_revision || 0) || 1
   const validatedBy = String(lifecycle?.validated_by || '').trim()
-  const validatedAt = String(lifecycle?.validated_at || '').trim()
+  const validatedAt = formatAuditInstant(lifecycle?.validated_at)
   const href = reportId
     ? `/rapports/validation?report=${encodeURIComponent(String(reportId))}`
     : '/rapports/validation'
@@ -111,7 +123,7 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
     }
   }
 
-  const stateLabel = locked ? 'Essai verrouillé' : status === 'Correction demandée' ? 'Correction en cours' : 'Essai en préparation'
+  const stateLabel = trialStatusLabel(lifecycle, validation, locked)
   const submitButton = canSubmit && reportId ? (
     <button
       type="button"
@@ -133,7 +145,6 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[12px] font-semibold text-text" title={locked ? 'Consultation et impression disponibles. Toute modification exige un déverrouillage justifié.' : undefined}>
           {stateLabel}
-          <span className="ml-2 font-normal text-text-muted">— {status}</span>
         </span>
         <span className="text-[11px] text-text-muted">
           Révision de travail {revision}
@@ -178,7 +189,6 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
         <div>
           <p className="font-semibold">
             {stateLabel}
-            <span className="ml-2 font-normal text-text-muted">— {status}</span>
           </p>
           <p className="mt-1 text-[12px] text-text-muted">
             Révision de travail {revision}

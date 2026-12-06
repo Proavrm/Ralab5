@@ -29,7 +29,7 @@ function useStickyHeaderHeight() {
   return ref
 }
 
-export function FeuilleHeaderIdentity({ identity, tone = 'default' }) {
+export function FeuilleHeaderIdentity({ identity, tone = 'default', centered = false }) {
   if (!identity) return null
   const refs = [
     identity.affaireRst ? `Affaire RST ${identity.affaireRst}` : '',
@@ -40,14 +40,14 @@ export function FeuilleHeaderIdentity({ identity, tone = 'default' }) {
   if (!identity.chantier && refs.length === 0) return null
   const inverse = tone === 'inverse'
   return (
-    <div className="min-w-0 flex-1 self-center overflow-hidden leading-tight">
+    <div className={centered ? 'min-w-0 max-w-full overflow-hidden leading-tight text-center' : 'min-w-0 flex-1 self-center overflow-hidden leading-tight'}>
       {identity.chantier ? (
-        <div className={inverse ? 'truncate text-[12px] font-semibold text-white' : 'truncate text-[12px] font-semibold text-[#243044]'}>
+        <div className={inverse ? 'truncate text-[13px] font-semibold text-white' : 'truncate text-[13px] font-semibold text-[#243044]'}>
           {identity.chantier}
         </div>
       ) : null}
       {refs.length ? (
-        <div className={inverse ? 'truncate text-[10px] text-white/75' : 'truncate text-[10px] text-[#8a95a8]'}>
+        <div className={inverse ? 'truncate text-[11px] text-white/75' : 'truncate text-[11px] text-[#8a95a8]'}>
           {refs.join(' · ')}
         </div>
       ) : null}
@@ -189,8 +189,10 @@ export function SectionCard({ title, subtitle, chip, actions, children, technica
   )
 }
 
-export function FicheTopbar({ backLabel, onBack, eyebrow, title, subtitle, identity, children }) {
+export function FicheTopbar({ backLabel, onBack, eyebrow, title, subtitle, identity, centered = false, children }) {
   const ref = useStickyHeaderHeight()
+  const sheetEyebrow = centered && /^feuille essai$/i.test(String(eyebrow || '').trim()) ? "Feuille d'essai" : eyebrow
+  const heading = centered ? [title, subtitle].filter(Boolean).join(' · ') : title
   return (
     <div
       ref={ref}
@@ -208,12 +210,13 @@ export function FicheTopbar({ backLabel, onBack, eyebrow, title, subtitle, ident
             {backLabel}
           </button>
         ) : null}
-        <div className={identity ? 'min-w-0 shrink leading-tight' : 'flex-1 min-w-[220px] leading-tight'}>
-          <div className="text-[#8a95a8] text-[9px] font-bold tracking-[.12em] uppercase truncate">{eyebrow}</div>
-          <div className="text-[13px] font-black truncate">{title}</div>
-          {subtitle ? <div className="text-[11px] font-bold text-[#69758a] truncate">{subtitle}</div> : null}
+        <div className={centered ? 'flex min-w-0 flex-1 flex-col items-center px-2 text-center leading-tight' : (identity ? 'min-w-0 shrink leading-tight' : 'flex-1 min-w-[220px] leading-tight')}>
+          <div className={centered ? 'text-[#8a95a8] text-[10px] font-bold tracking-[.14em] uppercase' : 'text-[#8a95a8] text-[9px] font-bold tracking-[.12em] uppercase truncate'}>{sheetEyebrow}</div>
+          <div className={centered ? 'text-[15px] font-black' : 'text-[13px] font-black truncate'}>{heading}</div>
+          {!centered && subtitle ? <div className="text-[11px] font-bold text-[#69758a] truncate">{subtitle}</div> : null}
+          {centered ? <FeuilleHeaderIdentity identity={identity} centered /> : null}
         </div>
-        <FeuilleHeaderIdentity identity={identity} />
+        {centered ? null : <FeuilleHeaderIdentity identity={identity} />}
         {children}
       </div>
     </div>
@@ -364,6 +367,7 @@ export function WorksheetTopbar({ backLabel = '← Retour', onBack, eyebrow, tit
       title={title}
       subtitle={subtitle}
       identity={identity}
+      centered
     >
       {children}
     </FicheTopbar>

@@ -12,6 +12,7 @@ import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
 import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
+import { meanCriterionDetail } from '@/lib/pmt/criterionPresentation'
 import { businessReturnPath, buildPathWithReturnTo } from '@/lib/detailNavigation'
 import { buildImplantationAtelierPath } from '@/lib/implantation/atelierNavigation'
 import { pmtImplantationContext, prepareImplantationRestitution } from '@/services/implantationApi'
@@ -221,6 +222,18 @@ function proposedHint(meta, key) {
   return heritage.includes(key) ? 'Proposé par la préparation' : ''
 }
 
+function frenchDate(value) {
+  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : ''
+}
+
+function dateEssaiHint(meta, stored, planned) {
+  const proposed = proposedHint(meta, 'date_essai')
+  if (proposed) return proposed
+  if (!stored && planned) return `Date prévisionnelle ${frenchDate(planned)}. Elle n'est pas la date d'essai.`
+  return ''
+}
+
 export default function ModelePMTPage() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -284,6 +297,7 @@ export default function ModelePMTPage() {
   function applyLoadedPmtEssai(data) {
     setPmtValidationMeta({
       statut: String(data?.lifecycle_status || data?.statut || ''),
+      operational_status: String(data?.statut || ''),
       lifecycle_status: String(data?.lifecycle_status || data?.rapport_status || data?.statut || ''),
       validation_comment: String(data?.validation_comment || ''),
       validationComment: String(data?.validation_comment || ''),
@@ -604,6 +618,7 @@ export default function ModelePMTPage() {
   const constatTargets = pmtConstatTargets(draft)
   const dateEssaiStockee = String(draft?.meta?.date_essai || '')
   const dateDebutPrevue = String(draft?.preparation?.date_prevue || '').match(/\d{4}-\d{2}-\d{2}/)?.[0] || ''
+  const dateEssaiAffichee = dateEssaiStockee
   const evaluation = evaluationContext({ dateEssai: dateEssaiStockee, datePrevue: dateDebutPrevue })
   const equipmentInterventionId = Number(searchParams.get('intervention_id') || draft?.meta?.intervention_id || draft?.intervention_id) || null
   const equipmentDemandeId = Number(draft?.meta?.demande_id) || null
@@ -645,7 +660,7 @@ export default function ModelePMTPage() {
     return [...groups.values()]
   }, [implantationContextQuery.data])
   const competenceNotes = competenceLines(competence, operatorIdentityRows)
-  const dateEssaiAffichee = dateEssaiStockee || dateDebutPrevue
+  const dateEssaiHintText = dateEssaiHint(draft?.meta, dateEssaiStockee, dateDebutPrevue)
   const sectionAffiche = String(draft?.meta?.section_controlee || draft?.meta?.emplacement || plan?.identification || '')
   const formuleAffiche = String(draft?.meta?.numero_formule || plan?.reference_formulation || '')
   const produitAffiche = String(draft?.meta?.produit_controle || plan?.nature_revetement || plan?.type_enrobe || '')
@@ -721,7 +736,7 @@ export default function ModelePMTPage() {
                 <span className="text-[12px] text-text-muted">Norme</span>
                 <span className="text-sm text-text">{String(draft?.meta?.norme || '').trim() || 'NF EN 13036-1'}</span>
               </div>
-              <FieldBox plain label="Date essai" hint={proposedHint(draft?.meta, 'date_essai')}>
+              <FieldBox plain label="Date essai" hint={dateEssaiHintText}>
                 <Input
                   type={/^\d{4}-\d{2}-\d{2}$/.test(dateEssaiAffichee) || !dateEssaiAffichee ? 'date' : 'text'}
                   value={dateEssaiAffichee}
@@ -1206,7 +1221,7 @@ export default function ModelePMTPage() {
             </div>
             <div className="mt-3 space-y-1 text-xs text-slate-700">
                 <div>Individuel · {criterionDetail(liveSummary?.criteres?.individuel, liveSummary?.evaluation?.individuel)}</div>
-                <div>Moyenne · {criterionDetail(liveSummary?.criteres?.moyenne, liveSummary?.evaluation?.moyenne)}</div>
+                <div>Moyenne · {meanCriterionDetail(liveSummary?.criteres?.moyenne, liveSummary?.evaluation?.moyenne, liveSummary?.profondeur_macrotexture_generale_mm)}</div>
                 <div>Proportion · {criterionDetail(liveSummary?.criteres?.statistique, liveSummary?.evaluation?.statistique)}{liveSummary?.criteres?.statistique?.actif && liveSummary?.criteres?.statistique?.proportion_min_pct ? ` · minimum ${liveSummary.criteres.statistique.proportion_min_pct} %` : ''}</div>
                 {liveSummary?.criteres?.nombre_min_mesures ? (
                   <div>Nombre minimal contractuel · {criterionDetail(liveSummary.criteres.nombre_min_mesures, liveSummary.evaluation?.nombre_min_mesures)}</div>
