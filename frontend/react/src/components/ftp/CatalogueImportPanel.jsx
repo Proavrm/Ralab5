@@ -60,7 +60,7 @@ export default function CatalogueImportPanel({
   const [newSite, setNewSite] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [sourcesOpen, setSourcesOpen] = useState(true)
+  const [sourcesOpen, setSourcesOpen] = useState(false)
   const [verifyOpen, setVerifyOpen] = useState(false)
   const pdf = file && /\.pdf$/i.test(file.name)
   const excel = file && /\.(xlsx|xlsm)$/i.test(file.name)
@@ -220,19 +220,33 @@ export default function CatalogueImportPanel({
     setNotice(ok ? 'Prompt copié. RaLab5 ne transmet pas le document.' : 'Copie impossible. Affichez le prompt et sélectionnez-le.')
   }
 
-  async function controlJson() {
+  async function controlJson(source) {
+    const payload = typeof source === 'string' ? source : raw
     setBusy(true)
     report('')
     try {
-      const prepared = prepareFtpCopilotPaste(raw)
+      const prepared = prepareFtpCopilotPaste(payload)
+      if (typeof source === 'string') setRaw(payload)
       applyPreview(catalogue
         ? await ftpDocumentApi.controlCatalogueImport(catalogue.id, prepared.data)
         : await ftpDocumentApi.controlCatalogueFile(prepared.data))
+      setVerifyOpen(true)
       setSourcesOpen(false)
     } catch (reason) {
       report(reason?.message || 'Le JSON est inutilisable. Le brouillon déjà affiché est conservé.')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function loadJsonFile(event) {
+    const chosen = event.target.files?.[0]
+    event.target.value = ''
+    if (!chosen) return
+    try {
+      await controlJson(await chosen.text())
+    } catch (reason) {
+      report(reason?.message || 'Le fichier JSON n’a pas pu être lu.')
     }
   }
 
@@ -287,8 +301,9 @@ export default function CatalogueImportPanel({
       })
       setKnownSites((current) => [...current.filter((item) => item.id !== created.id), created])
       setPrincipalSite(String(created.id))
+      setRows((current) => (current || []).map((row) => ({ ...row, site_id: row.site_id || String(created.id) })))
       setNewSite('')
-      setNotice('Site de production créé. Il n’est pas encore appliqué aux références.')
+      setNotice('Site de production créé et proposé pour les références sans site.')
     } catch (reason) {
       report(reason?.message || 'Le site n’a pas été créé.')
     } finally {
@@ -303,7 +318,7 @@ export default function CatalogueImportPanel({
     try {
       const references = rows.map((item) => ({
         ...item,
-        site_id: item.site_id || siteContexte?.id || null,
+        site_id: item.site_id || siteContexte?.id || principalSite || null,
       }))
       const resolutions = links
         .filter((item) => item.situation === 'ambigue')
@@ -372,7 +387,7 @@ export default function CatalogueImportPanel({
   return (
     <section className="rounded border border-border bg-surface p-3">
       <h2 className="text-sm font-medium">Importer un catalogue</h2>
-      <p className="mt-1 text-xs text-text-muted">Le fichier original est conservé. Les cases vides restent vides. Aucune FTP n’est créée. Un document déjà déposé peut être repris sans doublon.</p>
+      <p className="mt-1 text-xs text-text-muted">Le fichier original est conservé. Les cases vides restent vides. La validation crée ou rattache une FTP de base, sans la publier. Un document déjà déposé peut être repris sans doublon.</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Select aria-label="Source du catalogue" value={sourceMode} onChange={(event) => { setSourceMode(event.target.value); setFile(null); setRows(null); setVerifyOpen(false); setPrompt(''); setRaw('') }}>
           <option value="fichier">Nouveau fichier PDF ou Excel</option>
@@ -397,19 +412,20 @@ export default function CatalogueImportPanel({
       </div>
       {notice ? <p className="mt-2 text-sm text-text-muted">{notice}</p> : null}
       {warnings.length ? <ul className="mt-2 list-disc pl-5 text-sm text-text-muted">{warnings.map((item) => <li key={item}>{item}</li>)}</ul> : null}
-      {(prompt || raw) && !verifyOpen ? (
+      {!verifyOpen ? (
         <div className="mt-3 flex flex-col gap-2">
-          <div className="flex gap-2">
-            <Button size="sm" type="button" onClick={copyPrompt}>Copier le prompt</Button>
-            <Button size="sm" type="button" onClick={() => setSourcesOpen((open) => !open)}>{sourcesOpen ? 'Masquer le prompt et le JSON' : 'Afficher le prompt et le JSON'}</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {prompt ? <Button size="sm" type="button" onClick={copyPrompt}>Copier le prompt</Button> : null}
+            <Button size="sm" type="button" onClick={() => setSourcesOpen((open) => !open)}>{sourcesOpen ? 'Masquer le JSON' : 'Coller le JSON'}</Button>
+            <input aria-label="Fichier JSON du catalogue" type="file" accept=".json,application/json" onChange={loadJsonFile} />
           </div>
           {sourcesOpen ? (
             <>
-              <textarea aria-label="Prompt du catalogue" className="min-h-24 rounded border border-border p-2 text-xs" readOnly value={prompt} />
+              {prompt ? <textarea aria-label="Prompt du catalogue" className="min-h-24 rounded border border-border p-2 text-xs" readOnly value={prompt} /> : null}
               <textarea aria-label="JSON renvoyé par Copilot" className="min-h-28 rounded border border-border p-2 text-xs" value={raw} onChange={(event) => setRaw(event.target.value)} placeholder="Collez ici le JSON produit manuellement dans Copilot" />
+              <Button size="sm" type="button" disabled={!raw.trim() || busy} onClick={() => controlJson()}>Contrôler le JSON</Button>
             </>
           ) : null}
-          <Button size="sm" type="button" disabled={!raw.trim() || busy} onClick={controlJson}>Contrôler le JSON</Button>
         </div>
       ) : null}
       {rows && !verifyOpen ? (
@@ -419,20 +435,20 @@ export default function CatalogueImportPanel({
       ) : null}
       {verifyOpen && rows ? createPortal(
         <div className="fixed inset-2 z-[80] flex flex-col rounded-lg border border-border bg-surface shadow-xl" role="dialog" aria-label="Vérification du catalogue">
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-            <h2 className="text-sm font-medium">Vérifier les {rows.length} références</h2>
-            <div className="flex gap-2">
-              {(prompt || raw) ? <Button size="sm" type="button" onClick={() => setSourcesOpen((open) => !open)}>{sourcesOpen ? 'Masquer le prompt et le JSON' : 'Afficher le prompt et le JSON'}</Button> : null}
-              <Button size="sm" type="button" onClick={() => setVerifyOpen(false)}>Réduire</Button>
-            </div>
-          </div>
           <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
-            {sourcesOpen && (prompt || raw) ? (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-medium">Références · {rows.length}</h2>
+              <Button size="sm" type="button" onClick={() => setSourcesOpen((open) => !open)}>{sourcesOpen ? 'Masquer le JSON' : 'JSON'}</Button>
+            </div>
+            {sourcesOpen ? (
               <div className="mb-3 flex flex-col gap-2">
-                <Button size="sm" type="button" onClick={copyPrompt}>Copier le prompt</Button>
-                <textarea aria-label="Prompt du catalogue" className="min-h-24 rounded border border-border p-2 text-xs" readOnly value={prompt} />
+                {prompt ? <Button size="sm" type="button" onClick={copyPrompt}>Copier le prompt</Button> : null}
+                {prompt ? <textarea aria-label="Prompt du catalogue" className="min-h-24 rounded border border-border p-2 text-xs" readOnly value={prompt} /> : null}
                 <textarea aria-label="JSON renvoyé par Copilot" className="min-h-28 rounded border border-border p-2 text-xs" value={raw} onChange={(event) => setRaw(event.target.value)} placeholder="Collez ici le JSON produit manuellement dans Copilot" />
-                <Button size="sm" type="button" disabled={!raw.trim() || busy} onClick={controlJson}>Contrôler le JSON</Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input aria-label="Fichier JSON du catalogue" type="file" accept=".json,application/json" onChange={loadJsonFile} />
+                  <Button size="sm" type="button" disabled={!raw.trim() || busy} onClick={() => controlJson()}>Contrôler le JSON</Button>
+                </div>
               </div>
             ) : null}
             <VerificationIdentity
@@ -483,38 +499,31 @@ export default function CatalogueImportPanel({
                 })}
               </div>
             ) : null}
-            <table
-              className="border-separate border-spacing-0 text-sm"
-              style={{ tableLayout: 'fixed', width: `${columns.reduce((sum, column) => sum + column.rem, siteContexte ? 0 : 16)}rem` }}
-            >
-              <colgroup>
-                {columns.map((column) => <col key={column.key} style={{ width: `${column.rem}rem` }} />)}
-                {siteContexte ? null : <col style={{ width: '16rem' }} />}
-              </colgroup>
+            <table className="w-max min-w-full border-collapse text-sm">
               <thead>
                 <tr>
                   {columns.map((column) => (
-                    <th key={column.key} className="sticky top-0 z-10 border-b border-border bg-surface px-1 py-1 text-left text-xs font-medium">{column.label}</th>
+                    <th key={column.key} className="sticky top-0 z-10 whitespace-nowrap border border-border bg-surface px-2 py-1 text-left text-xs font-medium">{column.label}</th>
                   ))}
-                  {siteContexte ? null : <th className="sticky top-0 z-10 border-b border-border bg-surface px-1 py-1 text-left text-xs font-medium">Site</th>}
+                  {siteContexte ? null : <th className="sticky top-0 z-10 whitespace-nowrap border border-border bg-surface px-2 py-1 text-left text-xs font-medium">Site de production</th>}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((row, index) => (
                   <tr key={`${index}-${row.code}`}>
                     {columns.map((column) => (
-                      <td key={column.key} className="border-b border-border px-1 py-1 align-middle">
+                      <td key={column.key} className="border border-border p-0 align-middle">
                         <Input
                           aria-label={`${column.label} ${index + 1}`}
-                          className="min-w-0"
+                          className="w-full min-w-[8rem] rounded-none border-0"
                           value={row[column.key] ?? ''}
                           onChange={(event) => editRow(index, column.key, event.target.value)}
                         />
                       </td>
                     ))}
                     {siteContexte ? null : (
-                      <td className="border-b border-border px-1 py-1 align-middle">
-                        <Select aria-label={`Site ${index + 1}`} className="w-full min-w-0" value={row.site_id || ''} onChange={(event) => editRow(index, 'site_id', event.target.value)}>
+                      <td className="border border-border p-0 align-middle">
+                        <Select aria-label={`Site ${index + 1}`} className="w-full min-w-[12rem] rounded-none border-0" value={row.site_id || ''} onChange={(event) => editRow(index, 'site_id', event.target.value)}>
                           <option value="">Sans site</option>
                           {optionsWithValue(listedSites, organisationSites, row.site_id).map((site) => <option key={site.id} value={site.id}>{siteChoiceLabel(site)}</option>)}
                         </Select>
@@ -563,20 +572,20 @@ function VerificationIdentity({
 }) {
   const proposals = identity?.propositions_organisation || []
   return (
-    <div className="mb-3 grid gap-2">
-      <p className="text-xs text-text-muted">Les informations trouvées dans le document sont reprises. Les codes de production restent complets. Rien n’est enregistré tant que l’importation n’est pas validée.</p>
-      {creating ? (
-        <>
-          <Input aria-label="Titre du catalogue" value={gaps.titre} placeholder="Titre absent, le nom du fichier sera conservé" onChange={(event) => setGaps({ ...gaps, titre: event.target.value })} />
-          <Input aria-label="Indice du catalogue" value={gaps.indice} placeholder="Indice" onChange={(event) => setGaps({ ...gaps, indice: event.target.value })} />
-          <Input aria-label="Date d'édition" type="date" value={gaps.date_edition || ''} onChange={(event) => setGaps({ ...gaps, date_edition: event.target.value })} />
-        </>
-      ) : (
-        <>
-          {identity?.indice || gaps.indice ? <Input aria-label="Indice du catalogue" value={gaps.indice} onChange={(event) => setGaps({ ...gaps, indice: event.target.value })} /> : null}
-          {identity?.date_edition || gaps.date_edition ? <Input aria-label="Date d'édition" type="date" value={gaps.date_edition || ''} onChange={(event) => setGaps({ ...gaps, date_edition: event.target.value })} /> : null}
-        </>
-      )}
+    <div className="mb-3 grid gap-2 md:grid-cols-2">
+      <p className="text-xs text-text-muted md:col-span-2">Les informations trouvées dans le document sont reprises. Les codes de production restent complets. Rien n’est enregistré tant que l’importation n’est pas validée.</p>
+      <label className="grid gap-1 text-xs">
+        <span>Titre</span>
+        <Input aria-label="Titre du catalogue" value={gaps.titre} placeholder={creating ? 'Titre absent, le nom du fichier sera conservé' : (identity?.titre || '')} onChange={(event) => setGaps({ ...gaps, titre: event.target.value })} />
+      </label>
+      <label className="grid gap-1 text-xs">
+        <span>Indice</span>
+        <Input aria-label="Indice du catalogue" value={gaps.indice} onChange={(event) => setGaps({ ...gaps, indice: event.target.value })} />
+      </label>
+      <label className="grid gap-1 text-xs">
+        <span>Date d’édition</span>
+        <Input aria-label="Date d'édition" type="date" value={gaps.date_edition || ''} onChange={(event) => setGaps({ ...gaps, date_edition: event.target.value })} />
+      </label>
       {identity?.emetteur && !gaps.organisation_id ? <p className="text-sm">Émetteur extrait : {identity.emetteur}. Choisissez l’organisation, ou créez-la.</p> : null}
       {identity?.organisation_id && String(gaps.organisation_id) === String(identity.organisation_id) ? <p className="text-sm">Émetteur reconnu : {identity.emetteur}</p> : null}
       {proposals.length && !gaps.organisation_id ? (
@@ -588,12 +597,18 @@ function VerificationIdentity({
           ))}
         </div>
       ) : null}
-      <Select aria-label="Organisation émettrice" value={gaps.organisation_id} onChange={(event) => onOrganisation(event.target.value)}>
-        <option value="">Émetteur non renseigné</option>
-        {organisations.map((item) => <option key={item.id} value={item.id}>{organisationLabel(item)}</option>)}
-      </Select>
-      <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); onCreateOrganisation() }}>
-        <Input aria-label="Nouvelle organisation" value={newOrganisation} placeholder="Créer une organisation" onChange={(event) => setNewOrganisation(event.target.value)} />
+      <label className="grid gap-1 text-xs md:col-span-2">
+        <span>Organisation</span>
+        <Select aria-label="Organisation" value={gaps.organisation_id} onChange={(event) => onOrganisation(event.target.value)}>
+          <option value="">Organisation non renseignée</option>
+          {organisations.map((item) => <option key={item.id} value={item.id}>{organisationLabel(item)}</option>)}
+        </Select>
+      </label>
+      <form className="flex flex-wrap items-end gap-2 md:col-span-2" onSubmit={(event) => { event.preventDefault(); onCreateOrganisation() }}>
+        <label className="grid min-w-[16rem] flex-1 gap-1 text-xs">
+          <span>Nouvelle organisation</span>
+          <Input aria-label="Nouvelle organisation" value={newOrganisation} onChange={(event) => setNewOrganisation(event.target.value)} />
+        </label>
         <Button size="sm" type="submit" disabled={busy || !newOrganisation.trim()}>Créer l’organisation</Button>
       </form>
       {siteContexte ? <p className="text-sm">Site de production : {siteContexte.nom}</p> : (
@@ -601,16 +616,21 @@ function VerificationIdentity({
           {gaps.organisation_id ? null : (
             <Input aria-label="Recherche de site de production" value={siteQuery} placeholder="Rechercher un site ou une organisation" onChange={(event) => setSiteQuery(event.target.value)} />
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            <Select aria-label="Site de production principal" className="w-full max-w-md" value={principalSite} onChange={(event) => setPrincipalSite(event.target.value)}>
-              <option value="">Site de production principal</option>
-              {optionsWithValue(sites, sitesForOrganisation(knownSites, gaps.organisation_id), principalSite).map((site) => <option key={site.id} value={site.id}>{siteChoiceLabel(site)}</option>)}
-            </Select>
+          <div className="flex flex-wrap items-end gap-2 md:col-span-2">
+            <label className="grid min-w-[16rem] flex-1 gap-1 text-xs">
+              <span>Site de production</span>
+              <Select aria-label="Site de production" className="w-full" value={principalSite} onChange={(event) => setPrincipalSite(event.target.value)}>
+                <option value="">Site non renseigné</option>
+                {optionsWithValue(sites, sitesForOrganisation(knownSites, gaps.organisation_id), principalSite).map((site) => <option key={site.id} value={site.id}>{siteChoiceLabel(site)}</option>)}
+              </Select>
+            </label>
             <Button size="sm" type="button" disabled={!principalSite} onClick={onApplySite}>Appliquer à toutes les références</Button>
           </div>
-          <p className="text-xs text-text-muted">Avec une organisation, seuls ses sites sont proposés. Sans organisation, tous les sites restent cherchables, avec leur sigle. Une carrière d’origine des granulats n’est pas la centrale d’enrobés. Le site principal s’applique à toutes les références et chaque ligne reste modifiable. La codification européenne n’est ni un complément ni une désignation commerciale.</p>
-          <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); onCreateSite() }}>
-            <Input aria-label="Nouveau site de production" value={newSite} placeholder="Créer un site de production" onChange={(event) => setNewSite(event.target.value)} />
+          <form className="flex flex-wrap items-end gap-2 md:col-span-2" onSubmit={(event) => { event.preventDefault(); onCreateSite() }}>
+            <label className="grid min-w-[16rem] flex-1 gap-1 text-xs">
+              <span>Nouveau site de production</span>
+              <Input aria-label="Nouveau site de production" value={newSite} onChange={(event) => setNewSite(event.target.value)} />
+            </label>
             <Button size="sm" type="submit" disabled={busy || !newSite.trim()}>Créer le site</Button>
           </form>
         </>
