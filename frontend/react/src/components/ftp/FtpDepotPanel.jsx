@@ -76,34 +76,64 @@ export default function FtpDepotPanel({
     <form className="flex flex-col gap-3 rounded border border-border bg-surface p-3" onSubmit={submit}>
       <h2 className="text-sm font-medium">Dépôt documentaire</h2>
       <p className="text-xs text-text-muted">Le PDF original est conservé. Le traitement dépend de la nature choisie. Aucun numéro de FTP n’est attribué ici.</p>
-      <Select
-        aria-label="Nature du document"
-        value={kind}
-        disabled={locked || busy}
-        onChange={(event) => setKind(event.target.value)}
-      >
-        {DEPOSIT_KINDS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-      </Select>
-      {locked ? <p className="text-xs text-text-muted">Nature imposée par le contexte d’appel.</p> : null}
-      <input
-        type="file"
-        accept="application/pdf,.pdf"
-        aria-label="Fichier PDF"
-        disabled={!access.canCreate || busy}
-        onChange={(event) => setFile(event.target.files?.[0] || null)}
-      />
+      {context?.code || context?.organisation || context?.site ? (
+        <dl className="grid grid-cols-[9rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+          <dt className="text-text-muted">Référence</dt><dd>{context.code || 'Non indiquée'}</dd>
+          <dt className="text-text-muted">Organisation</dt><dd>{context.organisation || 'Non indiquée'}</dd>
+          <dt className="text-text-muted">Site</dt><dd>{context.site || 'Non indiqué'}</dd>
+        </dl>
+      ) : null}
+      <label className="grid gap-1 text-sm">
+        Nature du document
+        <Select
+          aria-label="Nature du document"
+          value={kind}
+          disabled={locked || busy}
+          onChange={(event) => setKind(event.target.value)}
+        >
+          {DEPOSIT_KINDS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </Select>
+      </label>
+      {locked ? <p className="text-xs text-text-muted">Nature imposée parce que cette action dépose la FTP originale.</p> : <p className="text-xs text-text-muted">Choisissez la nature du document associé.</p>}
+      <label className="grid gap-1 text-sm">
+        Fichier PDF
+        <input
+          type="file"
+          accept="application/pdf,.pdf"
+          aria-label="Fichier PDF"
+          disabled={!access.canCreate || busy}
+          onChange={(event) => setFile(event.target.files?.[0] || null)}
+        />
+      </label>
       <div className="grid gap-2 md:grid-cols-2">
-        <Select value={origine} onChange={(event) => setOrigine(event.target.value)} aria-label="Origine">
-          {ORIGINS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </Select>
-        <Select value={confidentialite} onChange={(event) => setConfidentialite(event.target.value)} aria-label="Confidentialité">
-          <option value="interne">Interne</option>
-          <option value="restreint">Restreint</option>
-          <option value="confidentiel">Confidentiel</option>
-        </Select>
-        <Input value={diffusion} onChange={(event) => setDiffusion(event.target.value)} placeholder="Conditions de diffusion, si connues" aria-label="Conditions de diffusion" />
-        <Input value={indice} onChange={(event) => setIndice(event.target.value)} placeholder="Indice de révision, si connu" aria-label="Indice de révision" />
-        <Input type="date" value={dateEmission} onChange={(event) => setDateEmission(event.target.value)} aria-label="Date d'émission" />
+        <label className="grid gap-1 text-sm">
+          Origine du document
+          <Select value={origine} onChange={(event) => setOrigine(event.target.value)} aria-label="Origine du document">
+            {ORIGINS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </Select>
+          <span className="text-xs text-text-muted">Externe : émis par un producteur ou un tiers. Interne NGE : établi par NGE.</span>
+        </label>
+        <label className="grid gap-1 text-sm">
+          Niveau de confidentialité
+          <Select value={confidentialite} onChange={(event) => setConfidentialite(event.target.value)} aria-label="Niveau de confidentialité">
+            <option value="interne">Visible dans l’organisation</option>
+            <option value="restreint">Restreint</option>
+            <option value="confidentiel">Confidentiel</option>
+          </Select>
+          <span className="text-xs text-text-muted">Ce niveau ne décrit pas l’émetteur du document.</span>
+        </label>
+        <label className="grid gap-1 text-sm">
+          Conditions de diffusion
+          <Input value={diffusion} onChange={(event) => setDiffusion(event.target.value)} placeholder="Si elles sont connues" aria-label="Conditions de diffusion" />
+        </label>
+        <label className="grid gap-1 text-sm">
+          Indice de révision documentaire
+          <Input value={indice} onChange={(event) => setIndice(event.target.value)} placeholder="Si l’indice est indiqué sur le document" aria-label="Indice de révision documentaire" />
+        </label>
+        <label className="grid gap-1 text-sm">
+          Date d’émission
+          <Input type="date" value={dateEmission} onChange={(event) => setDateEmission(event.target.value)} aria-label="Date d'émission" />
+        </label>
       </div>
       {targetId.trim() ? <p className="text-xs text-text-muted">Nouvelle révision du document déjà déposé. L’identifiant n’est pas à ressaisir.</p> : null}
       <Button type="submit" variant="primary" disabled={!access.canCreate || !file || busy}>

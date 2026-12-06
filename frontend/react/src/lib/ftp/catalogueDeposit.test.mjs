@@ -182,3 +182,22 @@ test('un document sans code ne contredit pas le catalogue', () => {
   }, context, families)
   assert.deepEqual(issues, [])
 })
+
+test('une FTP de base transmet son type lorsque le document ne le contredit pas', () => {
+  const classified = [{
+    code: 'bitumineux',
+    libelle: 'Matériaux bitumineux',
+    categories: [{ code: 'enrobes', libelle: 'Enrobés', types: [{ code: 'GB', libelle: 'GB', synonymes: [] }, { code: 'BB', libelle: 'BB', synonymes: [] }] }],
+  }]
+  const inherited = catalogueSuggestions({
+    identification: {},
+    famille: { famille_code: 'bitumineux', categorie_code: 'enrobes', statut: 'attente' },
+  }, { famille: 'Matériaux bitumineux', categorie: 'Enrobés', type: 'GB' }, classified)
+  assert.equal(inherited.famille.type_code, 'GB')
+  assert.equal(inherited.famille.statut, 'valide')
+  const divergent = catalogueSuggestions({
+    identification: {},
+    famille: { famille_code: 'bitumineux', categorie_code: 'enrobes', type_code: 'BB', statut: 'valide' },
+  }, { famille: 'Matériaux bitumineux', categorie: 'Enrobés', type: 'GB' }, classified)
+  assert.equal(divergent, null)
+})

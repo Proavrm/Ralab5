@@ -14,10 +14,8 @@ export function depositKind(id) {
 export function kindFromContext(context = {}) {
   if (context.kind) return depositKind(context.kind).id
   if (context.catalogueImport) return 'catalogue'
-  if (context.referenceId || context.reference || context.action === 'deposer' || context.action === 'reprendre') {
-    return 'ftp'
-  }
-  if (context.catalogueId && !context.referenceId) return 'catalogue'
+  if (context.action === 'reprendre') return 'ftp'
+  if (context.catalogueId && !context.referenceId && !context.reference) return 'catalogue'
   return ''
 }
 

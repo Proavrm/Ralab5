@@ -20,9 +20,11 @@ test('complémentaire et autre restent en stockage sans extraction', () => {
   assert.equal(depositFields('autre').usage, 'justificatif')
 })
 
-test('le contexte de référence impose une FTP', () => {
-  assert.equal(kindFromContext({ referenceId: '12', catalogueId: '3' }), 'ftp')
-  assert.equal(kindFromContext({ action: 'deposer', catalogue: '3', reference: '9' }), 'ftp')
+test('ajouter un document laisse choisir la nature', () => {
+  assert.equal(kindFromContext({ referenceId: '12', catalogueId: '3' }), '')
+  assert.equal(kindFromContext({ action: 'deposer', catalogue: '3', reference: '9' }), '')
+  assert.equal(kindFromContext({ kind: 'ftp', referenceId: '12' }), 'ftp')
+  assert.equal(kindFromContext({ action: 'reprendre', referenceId: '12' }), 'ftp')
 })
 
 test('un import de catalogue contextualisé préremplit la nature', () => {

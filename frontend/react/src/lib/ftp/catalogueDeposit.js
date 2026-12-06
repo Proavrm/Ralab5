@@ -55,6 +55,8 @@ export function readDepositContext(searchParams) {
     produitId: text(searchParams.get('produit')),
     famille: text(searchParams.get('famille')),
     categorie: text(searchParams.get('categorie')),
+    type: text(searchParams.get('type')),
+    kind: text(searchParams.get('kind')),
     action: text(searchParams.get('action')) || 'deposer',
     revisionId: text(searchParams.get('revision')),
     retour: text(searchParams.get('retour')) || `/ftp/catalogues/${catalogueId}?reference=${referenceId}`,
@@ -77,6 +79,7 @@ export function contextFromDocument(dossier) {
     code: text(lien.reference_code),
     famille: text(lien.famille),
     categorie: text(lien.categorie),
+    type: text(lien.type),
     action: 'reprendre',
     revisionId: text(dossier?.revision?.id),
     retour: `/ftp/catalogues/${catalogueId}?reference=${referenceId}`,
@@ -234,25 +237,27 @@ export function catalogueSuggestions(contenu, context, families = []) {
   if (!family.famille_code && !family.extrait) {
     const code = familyMatch(families, context.famille)
     if (code) {
-      const knownType = findType(families, code, context.categorie)
+      const knownType = findType(families, code, context.type) || findType(families, code, context.categorie)
+      const category = knownType?.category || categoryMatch(families, code, context.categorie)
       suggestion.famille = {
         ...family,
         famille_code: code,
-        statut: knownType ? 'valide' : 'attente',
-        ...(knownType ? { categorie_code: knownType.category, type_code: knownType.code } : {}),
-      }
-      if (!knownType) {
-        const category = categoryMatch(families, code, context.categorie)
-        if (category) suggestion.famille.categorie_code = category
+        statut: knownType && category ? 'valide' : 'attente',
+        ...(category ? { categorie_code: category } : {}),
+        ...(knownType ? { type_code: knownType.code } : {}),
       }
     }
-  } else if (family.famille_code && !family.type_code && context.categorie) {
-    const knownType = findType(families, family.famille_code, context.categorie)
-    if (knownType && (!family.categorie_code || family.categorie_code === knownType.category)) {
-      suggestion.famille = {
-        ...family,
-        categorie_code: family.categorie_code || knownType.category,
-        type_code: knownType.code,
+  } else if (family.famille_code && !family.type_code && (context.type || context.categorie)) {
+    const contextFamily = familyMatch(families, context.famille)
+    if (!contextFamily || contextFamily === family.famille_code) {
+      const knownType = findType(families, family.famille_code, context.type) || findType(families, family.famille_code, context.categorie)
+      if (knownType && (!family.categorie_code || family.categorie_code === knownType.category)) {
+        suggestion.famille = {
+          ...family,
+          categorie_code: family.categorie_code || knownType.category,
+          type_code: knownType.code,
+          statut: 'valide',
+        }
       }
     }
   }

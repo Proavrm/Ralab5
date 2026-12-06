@@ -5,6 +5,7 @@ import { copyTextToClipboard } from '@/lib/copilotPrompts'
 import { useFtpAccess } from '@/lib/ftp/access'
 import { prepareFtpCopilotPaste } from '@/lib/ftp/copilotPaste'
 import { familyMatch } from '@/lib/ftp/catalogueDeposit'
+import { groupSheet } from '@/lib/ftp/verificationSheet'
 import { describeExtraction, documentaryIdentity } from '@/lib/ftp/documentDeposit'
 import { ftpDocumentApi } from '@/services/api'
 
@@ -296,17 +297,61 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
               <p className="text-xs">Formulations : {item.formulations.map((form) => form.designation).join(', ') || 'aucune'}</p>
             </article>
           ))}
-          {results.map((item, index) => (
-            <p key={`${item.produit_temp_id}-${index}`} className="text-xs">
-              {item.libelle || item.parametre_code} · {item.nature} · {valueText(item)} · {item.resolution}
-              {item.page ? ` · p. ${item.page}` : ''}
-            </p>
-          ))}
-          {series.map((item) => (
-            <p key={item.temp_id} className="text-xs">
-              Série {item.libelle || item.famille_serie} · {item.points.length} point(s) · axes {item.axes.map((axis) => axis.nom).join(', ') || 'aucun'}
-            </p>
-          ))}
+          {(() => {
+            const preview = groupSheet({
+              resultats: results.map((item, index) => ({
+                cle: `apercu-${index}`,
+                resolution: item.resolution || 'connu',
+                parametre_code: item.parametre_code || '',
+                original: item,
+              })),
+              series: series.map((item, index) => ({
+                cle: item.temp_id || `serie-${index}`,
+                original: item,
+                points: item.points || [],
+              })),
+            })
+            const blocks = [
+              ['Identification documentaire', preview.documentary],
+              ['Identification du produit et classification', preview.classification],
+              ['Organisations et provenance', preview.contacts],
+              ['Composition et constituants', preview.constituentRows],
+              ['Caractéristiques du liant', preview.binder],
+              ['Caractéristiques du mélange', preview.mixture],
+              ['Informations non rattachées', preview.unassigned],
+            ]
+            return (
+              <div className="flex flex-col gap-2">
+                {blocks.filter(([, rows]) => rows?.length).map(([title, rows]) => (
+                  <section key={title}>
+                    <p className="text-xs font-medium">{title}</p>
+                    {rows.map((item) => (
+                      <p key={item.cle} className="text-xs">
+                        {item.original?.libelle || item.parametre_code} · {item.original?.nature} · {valueText(item.original || {})}
+                      </p>
+                    ))}
+                  </section>
+                ))}
+                {preview.performances.map((group) => (
+                  <section key={group.id}>
+                    <p className="text-xs font-medium">{group.label}</p>
+                    {group.rows.map((item) => (
+                      <p key={item.cle} className="text-xs">{item.original?.libelle} · {valueText(item.original || {})}</p>
+                    ))}
+                    {group.series.map((item) => (
+                      <p key={item.cle} className="text-xs">Série {item.original?.libelle || item.original?.famille_serie} · {(item.points || []).length} point(s)</p>
+                    ))}
+                  </section>
+                ))}
+                {preview.constituents.map((item) => (
+                  <p key={item.cle} className="text-xs">Composition · {item.original?.libelle || 'Constituants'} · {(item.points || []).length} point(s)</p>
+                ))}
+                {preview.composition.map((item) => (
+                  <p key={item.cle} className="text-xs">Granulométrie · {item.original?.libelle || 'Courbe'} · {(item.points || []).length} point(s)</p>
+                ))}
+              </div>
+            )
+          })()}
           {(interpretation.avertissements || []).map((item) => <p key={item} className="text-xs">{item}</p>)}
           {(interpretation.contradictions || []).map((item) => <p key={item.sujet} className="text-xs">{item.sujet} : {item.detail}</p>)}
           <Button type="button" variant="primary" onClick={save} disabled={!checked || !access.canUpdate || busy}>Enregistrer l’extraction</Button>

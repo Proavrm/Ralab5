@@ -316,6 +316,9 @@ def _snapshot(connection, revision_id: int) -> dict:
         family_code, family_label = None, None
     family_sql = "COALESCE(r.famille, '')" if _has_column(connection, "reference_production", "famille") else "''"
     category_sql = "COALESCE(r.categorie, '')" if _has_column(connection, "reference_production", "categorie") else "''"
+    has_type = _has_column(connection, "reference_production", "type_produit_id")
+    type_sql = "COALESCE(tp.libelle, '')" if has_type else "''"
+    type_join = "LEFT JOIN referentiel.type_produit tp ON tp.id = r.type_produit_id" if has_type else ""
     link_rows = connection.execute(
         f"""
         SELECT l.organisation_id, l.site_id, l.catalogue_id, l.reference_id, l.nature,
@@ -328,7 +331,8 @@ def _snapshot(connection, revision_id: int) -> dict:
                    ELSE o.nom
                END,
                {family_sql},
-               {category_sql}
+               {category_sql},
+               {type_sql}
         FROM referentiel.document_lien l
         LEFT JOIN referentiel.reference_production r ON r.id = l.reference_id
         LEFT JOIN referentiel.site s ON s.id = COALESCE(l.site_id, r.site_id)
@@ -340,6 +344,7 @@ def _snapshot(connection, revision_id: int) -> dict:
             ORDER BY CASE so.role WHEN 'exploitant' THEN 0 ELSE 1 END, so.organisation_id
             LIMIT 1
         ) site_org ON true
+        {type_join}
         LEFT JOIN referentiel.organisation o
             ON o.id = COALESCE(l.organisation_id, c.organisation_id, site_org.organisation_id)
         WHERE l.revision_id = %s
@@ -402,6 +407,7 @@ def _snapshot(connection, revision_id: int) -> dict:
                 "organisation_nom": item[8] or "",
                 "famille": item[9] or "",
                 "categorie": item[10] or "",
+                "type": item[11] or "",
             }
             for item in link_rows
         ],

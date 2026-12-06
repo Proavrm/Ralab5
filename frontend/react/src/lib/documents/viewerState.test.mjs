@@ -3,9 +3,9 @@ import test from 'node:test'
 import { fitScale, initialPaneWidth, pageNumber, rectangleZone, sourceTarget, zoomAround } from './viewerState.js'
 
 test('la largeur initiale suit l ecran et une largeur deja choisie', () => {
-  assert.equal(initialPaneWidth('', 1000), 420)
+  assert.equal(initialPaneWidth('', 1000), 500)
   assert.equal(initialPaneWidth('640', 1400), 640)
-  assert.equal(initialPaneWidth('20', 1400), 588)
+  assert.equal(initialPaneWidth('20', 1400), 700)
 })
 
 test('le zoom reste centre sur la zone visible', () => {

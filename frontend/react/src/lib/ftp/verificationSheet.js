@@ -1,10 +1,12 @@
 const PERFORMANCE_GROUPS = [
-  { id: 'pcg', label: 'PCG', pattern: /pcg|12697-31/ },
+  { id: 'pcg', label: 'PCG', pattern: /pcg|12697 31/ },
   { id: 'duriez', label: 'Duriez', pattern: /duriez|12697 12 b/ },
   { id: 'itsr', label: 'ITSR', pattern: /itsr|12697 12 a/ },
-  { id: 'ornierage', label: "Résistance à l'orniérage", pattern: /ornier|12697-22/ },
-  { id: 'module', label: 'Module de rigidité', pattern: /module de rigidite|12697-26/ },
-  { id: 'fatigue', label: 'Résistance à la fatigue', pattern: /fatigue|12697-24/ },
+  { id: 'sensibilite', label: "Sensibilité à l'eau", pattern: /sensibilite a l eau|12697 12/ },
+  { id: 'ornierage', label: "Résistance à l'orniérage", pattern: /ornier|12697 22/ },
+  { id: 'masses', label: 'Masses volumiques', pattern: /12697 5\b|\bmvr\b/ },
+  { id: 'module', label: 'Module de rigidité', pattern: /module de rigidite|12697 26/ },
+  { id: 'fatigue', label: 'Résistance à la fatigue', pattern: /fatigue|12697 24|\be6\b/ },
 ]
 
 const SERIES_GROUP = {
@@ -28,6 +30,10 @@ export function isDocumentary(label) {
   const text = fold(label)
   return [
     /^date (d )?etude$/,
+    /^date$/,
+    /^nom du fichier source$/,
+    /^fichier source$/,
+    /^etude\b/,
     /^norme produit$/,
     /^niveau$/,
     /^n(umero|o)? dossier$/,
@@ -49,14 +55,21 @@ export function isAbsent(item) {
 
 export function technicalRole(item) {
   const label = fold(item?.original?.libelle || item?.libelle)
-  const method = fold(`${item?.original?.methode || ''} ${item?.original?.norme || ''}`)
+  const method = fold(`${item?.original?.methode || ''} ${item?.original?.norme || ''} ${item?.original?.emplacement || ''}`)
   const nature = item?.original?.nature || item?.nature || ''
   if (/vides/.test(label) && /ornier/.test(`${method} ${label}`) && (nature === 'information' || nature === '')) return 'condition-ornierage'
   if (/etude de formulation de niveau|niveau de formulation/.test(label)) return 'formulation'
+  if (/^(type de produit|classe|granularite|codification europeenne)$/.test(label)) return 'classification'
+  if (/^(tel|telephone|fax)$/.test(label)) return 'contact'
   const value = item?.original?.valeur
   const withoutValue = value === null || value === undefined || value === ''
   if (/^bitume\b/.test(label) && nature === 'information' && withoutValue) return 'liant-grade'
-  if (/^densite\b/.test(label)) return 'liant'
+  if (/penetrab|bille|ramoll/.test(label)) return 'liant'
+  if (/^densite\b/.test(label) && !/1097/.test(method)) return 'liant'
+  if ((/\bmvrg\b/.test(label) || /1097/.test(method)) && !/12697 12|sensibilite a l eau/.test(method)) return 'constituant'
+  if (/teneur en liant|teneur liant|bitume total|apport liant|liant total/.test(label)) return 'constituant'
+  if (/^bitume\b/.test(label)) return 'constituant'
+  if (/module de richesse|\bmodule k\b/.test(label)) return 'melange'
   return ''
 }
 
@@ -68,7 +81,7 @@ export function isConditionRow(item) {
 
 export function performanceGroup(item) {
   const original = item?.original || item || {}
-  const blob = fold(`${original.methode || ''} ${original.norme || ''} ${original.libelle || ''}`)
+  const blob = fold(`${original.methode || ''} ${original.norme || ''} ${original.libelle || ''} ${original.emplacement || ''}`)
   if (/richesse/.test(blob) && !/12697-26|rigidite/.test(blob)) return null
   return PERFORMANCE_GROUPS.find((group) => group.pattern.test(blob)) || null
 }
@@ -186,10 +199,12 @@ export function decisionText(item, suggestion = null) {
   const resolution = item?.resolution || 'attente'
   if (resolution === 'ecarte') return 'Retirée de la fiche'
   if (resolution === 'documentaire' || item?.section === 'condition' || technicalRole(item) === 'condition-ornierage') return "Condition d'essai"
+  if (item?.confirme) return 'Vérifié'
   if (resolution === 'attente') {
     return suggestion?.code && !suggestion.ambiguous ? `Reconnu : ${suggestion.libelle}` : 'Libellé d’origine'
   }
-  return 'Validé'
+  if (resolution === 'connu' || resolution === 'synonyme' || resolution === 'associe' || resolution === 'cree') return 'Reconnu'
+  return 'Reconnu'
 }
 
 export function validateRow(item, parameters = []) {
@@ -549,6 +564,127 @@ export function addActor(contenu, fields) {
   }
 }
 
+export function displayValue(value) {
+  if (typeof value === 'number') return value.toLocaleString('fr-FR')
+  if (value === null || value === undefined || value === '') return ''
+  return String(value)
+}
+
+function specificationText(original = {}) {
+  const value = original.valeur ?? original.valeur_texte
+  const empty = value === null || value === undefined || value === ''
+  const operator = OPERATOR_LABEL[original.operateur] || ''
+  if (empty && !operator) return ''
+  return `${operator} ${displayValue(value)}`.trim()
+}
+
+function axisHeading(name, family) {
+  const text = fold(name)
+  if (family === 'pcg' || text.includes('giration')) return 'Girations'
+  if (family === 'ornierage' || text.includes('cycle')) return 'Cycles'
+  if (text.startsWith('t') && text.includes('c')) return 'Température (°C)'
+  return name || 'Repère'
+}
+
+function measureHeading(label, unit) {
+  const clean = String(unit || '').trim()
+  const shown = String(label || 'Valeur')
+  if (!clean) return shown
+  if (clean === '%') return shown.includes('%') ? shown : `${shown} (%)`
+  if (fold(shown).includes(fold(clean))) return shown
+  return `${shown} (${clean})`
+}
+
+export function seriesTable(series) {
+  const family = series?.original?.famille_serie
+  if (!['pcg', 'ornierage', 'module', 'fatigue'].includes(family)) return null
+  const axis = (series?.original?.axes || [])[0]?.nom
+  if (!axis) return null
+  const rows = new Map()
+  const measures = []
+  let hasSpecification = false
+  let hasDetails = false
+  for (const point of series.points || []) {
+    const original = point?.original || {}
+    const coord = point?.corrige?.coordonnees?.[axis] ?? original.coordonnees?.[axis]
+    if (coord === undefined || coord === null || coord === '') continue
+    const key = String(coord)
+    if (!rows.has(key)) rows.set(key, { key, coord, measures: {}, specification: '', details: '' })
+    const row = rows.get(key)
+    const nature = original.nature || ''
+    if (nature === 'exigence' || nature === 'minimale' || nature === 'maximale' || fold(original.libelle).startsWith('spec')) {
+      const specification = specificationText(original)
+      if (specification) {
+        row.specification = specification
+        hasSpecification = true
+      }
+      continue
+    }
+    const value = point?.corrige?.valeur ?? original.valeur ?? original.valeur_texte
+    if (value === null || value === undefined || value === '') continue
+    const label = measureHeading(original.libelle || 'Valeur', original.unite_originale)
+    if (!measures.includes(label)) measures.push(label)
+    row.measures[label] = displayValue(value)
+    const details = formatConditions(original.conditions)
+    if (details) {
+      row.details = details
+      hasDetails = true
+    }
+  }
+  const ordered = [...rows.values()].filter((row) => Object.keys(row.measures).length)
+  ordered.sort((left, right) => Number(left.coord) - Number(right.coord))
+  if (ordered.length < 2 || !measures.length) return null
+  return {
+    axis: axisHeading(axis, family),
+    measures,
+    specification: hasSpecification,
+    details: hasDetails,
+    rows: ordered,
+  }
+}
+
+export function compositionTable(series) {
+  if (series?.original?.famille_serie !== 'composition') return null
+  const rows = []
+  for (const point of series.points || []) {
+    if (isAbsent(point) && !isRequirement(point)) continue
+    const original = point?.original || {}
+    const name = original.coordonnees?.constituant || original.libelle || ''
+    if (!name || original.valeur === null || original.valeur === undefined || original.valeur === '') continue
+    const origin = (original.conditions || []).find((condition) => /origine|provenance|carriere/.test(fold(condition.libelle)))
+    rows.push({
+      name,
+      value: displayValue(original.valeur),
+      unit: original.unite_originale || '',
+      origin: origin?.valeur || '',
+    })
+  }
+  return rows.length ? rows : null
+}
+
+export function binderGrid(rows) {
+  const columns = []
+  const lines = []
+  for (const item of rows || []) {
+    const original = item?.original || {}
+    const binder = (original.conditions || []).find((condition) => fold(condition.libelle) === 'liant')
+    const column = binder ? String(binder.valeur || '').trim() : ''
+    if (!column) return null
+    if (!columns.includes(column)) columns.push(column)
+    const label = original.libelle || item.cle || 'Caractéristique'
+    let line = lines.find((entry) => entry.label === label)
+    if (!line) {
+      line = { label, unit: original.unite_originale || '', cells: {} }
+      lines.push(line)
+    }
+    const value = original.valeur ?? original.valeur_texte
+    if (value === null || value === undefined || value === '') continue
+    line.cells[column] = displayValue(value)
+  }
+  if (!columns.length || !lines.some((line) => Object.keys(line.cells).length)) return null
+  return { columns, lines }
+}
+
 export function groupSheet(contenu) {
   const groups = new Map(PERFORMANCE_GROUPS.map((group) => [group.id, { ...group, rows: [], conditions: [], applicability: [], series: [] }]))
   const documentary = []
@@ -556,6 +692,10 @@ export function groupSheet(contenu) {
   const formulation = []
   const binder = []
   const binderIdentity = []
+  const classification = []
+  const contacts = []
+  const constituentRows = []
+  const unassigned = []
   for (const item of contenu?.resultats || []) {
     const role = technicalRole(item)
     if (role === 'formulation') {
@@ -568,6 +708,22 @@ export function groupSheet(contenu) {
     }
     if (role === 'liant') {
       binder.push(item)
+      continue
+    }
+    if (role === 'classification') {
+      classification.push(item)
+      continue
+    }
+    if (role === 'contact') {
+      contacts.push(item)
+      continue
+    }
+    if (role === 'constituant') {
+      constituentRows.push(item)
+      continue
+    }
+    if (role === 'melange') {
+      mixture.push(item)
       continue
     }
     if (role === 'condition-ornierage') {
@@ -603,7 +759,7 @@ export function groupSheet(contenu) {
       else bucket.rows.push(item)
       continue
     }
-    mixture.push(item)
+    unassigned.push(item)
   }
   const constituents = []
   const composition = []
@@ -621,7 +777,7 @@ export function groupSheet(contenu) {
     } else autres.push(series)
   }
   const performances = [...groups.values()].filter((group) => group.rows.length || group.conditions.length || group.applicability.length || group.series.length)
-  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions }
+  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions, classification, contacts, constituentRows, unassigned }
 }
 
 export function pendingLabels(contenu) {
@@ -692,18 +848,28 @@ export function granulometryModel(points, axis = 'tamis', chosen = '') {
   return { columns, valued, principalId, uncertain }
 }
 
+function readableTicks(ticks) {
+  const kept = []
+  for (const tick of ticks) {
+    if (!kept.length || tick.px - kept[kept.length - 1].px >= 36) kept.push(tick)
+  }
+  const last = ticks[ticks.length - 1]
+  if (last && kept[kept.length - 1] !== last && last.px - kept[kept.length - 1].px >= 18) kept.push(last)
+  return kept
+}
+
 export function granulometryLayout(points, axis = 'tamis', chosen = '') {
   const model = granulometryModel(points, axis, chosen)
   const known = model.valued.flatMap((column) => column.cells.filter((cell) => cell.y != null).map((cell) => ({ ...cell, id: column.id })))
   if (known.length < 2) return null
   const minX = Math.min(...known.map((item) => item.x))
   const maxX = Math.max(...known.map((item) => item.x))
-  const width = 560
-  const height = 300
-  const left = 46
-  const right = 18
-  const top = 18
-  const bottom = 36
+  const width = 760
+  const height = 420
+  const left = 58
+  const right = 28
+  const top = 24
+  const bottom = 54
   const plotW = width - left - right
   const plotH = height - top - bottom
   const logMin = Math.log10(minX)
@@ -747,7 +913,11 @@ export function granulometryLayout(points, axis = 'tamis', chosen = '') {
         })),
       })),
     },
-    ticksX: ticksX.map((value) => ({ value, px: px(value) })),
+    left,
+    right,
+    top,
+    bottom,
+    ticksX: readableTicks(ticksX.map((value) => ({ value, px: px(value) }))),
     ticksY: [0, 20, 40, 60, 80, 100].map((value) => ({ value, py: py(value) })),
   }
 }

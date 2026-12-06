@@ -45,17 +45,17 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
           </Select>
         ) : null}
       </div>
-      <svg viewBox={`0 0 ${layout.width} ${layout.height}`} className="h-72 w-full" role="img" aria-label="Courbe granulométrique">
+      <svg viewBox={`0 0 ${layout.width} ${layout.height}`} className="h-[min(34rem,62vh)] min-h-[22rem] w-full" role="img" aria-label="Courbe granulométrique">
         {layout.ticksY.map((tick) => (
           <g key={`y-${tick.value}`}>
-            <line x1="46" x2={layout.width - 18} y1={tick.py} y2={tick.py} stroke="#d5dbe4" />
-            <text x="40" y={tick.py + 3} textAnchor="end" fontSize="10" fill="#5c6b7a">{tick.value}</text>
+            <line x1={layout.left || 46} x2={layout.width - (layout.right || 18)} y1={tick.py} y2={tick.py} stroke="#d5dbe4" />
+            <text x={(layout.left || 46) - 6} y={tick.py + 3} textAnchor="end" fontSize="12" fill="#5c6b7a">{tick.value}</text>
           </g>
         ))}
         {layout.ticksX.map((tick) => (
           <g key={`x-${tick.value}`}>
-            <line x1={tick.px} x2={tick.px} y1="18" y2={layout.height - 36} stroke="#e6ebf1" />
-            <text x={tick.px} y={layout.height - 18} textAnchor="middle" fontSize="10" fill="#5c6b7a">{tick.value}</text>
+            <line x1={tick.px} x2={tick.px} y1={layout.top || 18} y2={layout.height - (layout.bottom || 36)} stroke="#e6ebf1" />
+            <text x={tick.px} y={layout.height - 16} textAnchor="middle" fontSize="12" fill="#5c6b7a">{tick.value}</text>
           </g>
         ))}
         {drawn.map((curve, index) => {

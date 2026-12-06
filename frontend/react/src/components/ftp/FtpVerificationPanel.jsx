@@ -17,8 +17,11 @@ import {
   decisionText,
   discardEntry,
   formulationLevel,
+  binderGrid,
+  compositionTable,
   granulometryLayout,
   groupSheet,
+  seriesTable,
   originalValue,
   parameterSuggestion,
   NATURE_CHOICES,
@@ -88,7 +91,7 @@ const SECTIONS = [
   ['fatigue', 'Résistance à la fatigue'],
 ]
 
-export default function FtpVerificationPanel({ dossier, families = [], parameters = [], organisations = [], sites = [], catalogueContext = null, onOpenProduct, onReturn, onPublished, mode = 'verification', seed = null, productId = null }) {
+export default function FtpVerificationPanel({ dossier, families = [], parameters = [], organisations = [], sites = [], catalogueContext = null, onOpenProduct, onReturn, onPublished, mode = 'verification', seed = null, productId = null, sheetKind = '' }) {
   const access = useFtpAccess()
   const { user } = useAuth()
   const author = user?.email || ''
@@ -217,10 +220,10 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
     const keys = new Set(rows.map((item) => item.cle))
     patch((current) => ({
       ...current,
-      resultats: (current.resultats || []).map((item) => (keys.has(item.cle) ? validateRow(item, catalogue) : item)),
+      resultats: (current.resultats || []).map((item) => (keys.has(item.cle) ? { ...validateRow(item, catalogue), confirme: true } : item)),
       series: (current.series || []).map((series) => ({
         ...series,
-        points: (series.points || []).map((point) => (keys.has(point.cle) ? validateSeriesPoint(point, series.original?.famille_serie) : point)),
+        points: (series.points || []).map((point) => (keys.has(point.cle) ? { ...validateSeriesPoint(point, series.original?.famille_serie), confirme: true } : point)),
       })),
     }))
   }
@@ -416,7 +419,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </div>
         ) : null}
         <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-[18px] border border-[#dbe1ea] bg-white/95 px-3 py-2 shadow-[0_6px_22px_rgba(0,49,112,0.06)]">
-          {readOnly ? <p className="text-sm">Consultation. La fiche publiée est en lecture seule.</p> : null}
+          {sheetKind === 'base' ? <p className="text-sm">FTP de base. Les sections se remplissent à mesure que le document est déposé et vérifié.</p> : readOnly ? <p className="text-sm">Consultation. La fiche publiée est en lecture seule.</p> : null}
           {mode === 'correction' ? <Input aria-label="Motif de correction" value={motif} onChange={(event) => setMotif(event.target.value)} placeholder="Motif de la correction documentaire" /> : null}
           {readOnly ? null : <Button size="sm" disabled={!access.canUpdate || busy} onClick={save}>Enregistrer le brouillon</Button>}
           {readOnly ? null : <Button size="sm" disabled={busy} onClick={recalculate}>Recalculer les correspondances</Button>}
@@ -443,9 +446,9 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </Button>
         </div>
         <div>
-          <h2 className="text-base font-medium">{dossier?.revision?.nom_original}</h2>
+          <h2 className="text-base font-medium">{sheetKind === 'base' ? (contenu.produit?.nom || 'FTP de base') : dossier?.revision?.nom_original}</h2>
           <p className="text-xs text-text-muted">
-            {mode === 'consultation' ? 'Consultation de la représentation publiée.' : mode === 'correction' ? 'Correction de la représentation numérique. Le document du producteur ne change pas.' : `Révision ${dossier?.revision?.numero} · extraction ${state?.extraction?.statut}. La publication reste explicite.`}
+            {sheetKind === 'base' ? 'Identification reprise de la FTP de base. Aucune version technique n’est publiée.' : mode === 'consultation' ? 'Consultation de la représentation publiée.' : mode === 'correction' ? 'Correction de la représentation numérique. Le document du producteur ne change pas.' : `Révision ${dossier?.revision?.numero} · extraction ${state?.extraction?.statut}. La publication reste explicite.`}
           </p>
           {catalogueContext ? (
             <p className="text-xs text-text-muted">
@@ -573,6 +576,9 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <dt className="text-text-muted">Statut</dt>
             <dd>{contenu.famille?.statut === 'valide' ? 'Retenue' : 'À valider'}</dd>
           </dl>
+          {(sheet.classification || []).map((item) => (
+            <p key={item.cle} className="mt-1 text-sm">{item.original?.libelle} · {originalValue(item)}</p>
+          ))}
           {readOnly ? null : <div className="mt-2"><RowActions cle="classification" active={rowAction.classification} onToggle={toggleAction} actions={[['modifier', 'Modifier']]} /></div>}
           {!readOnly && rowEditors(rowAction.classification).modifier ? (
             <div className="mt-2 grid gap-2">
@@ -619,6 +625,9 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               })}
             </tbody>
           </table>
+          {(sheet.contacts || []).map((item) => (
+            <p key={item.cle} className="text-sm">{item.original?.libelle} · {originalValue(item)}</p>
+          ))}
           {catalogueContext ? (
             <div className="mt-2 text-sm">
               {catalogueContext.organisation ? <p>Organisation · {catalogueContext.organisation}</p> : null}
@@ -642,9 +651,20 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </SectionCard>
         ) : null}
 
-        {sheet.constituents.length || sheet.fractions?.length || editing === 'constituants' ? (
+        {sheet.constituents.length || sheet.constituentRows?.length || sheet.fractions?.length || editing === 'constituants' ? (
           <SectionCard title="Composition et constituants">
             <SectionEdit hidden={readOnly} id="constituants" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <ResultTable
+              rows={(sheet.constituentRows || []).filter((item) => visibleRow(item, showAbsent))}
+              parameters={catalogue}
+              rowAction={rowAction}
+              editing={editing === 'constituants'}
+              canCreate={access.canUpdate}
+              onToggleAction={toggleAction}
+              onChange={updateCle}
+              onValidate={(row) => validateKeys([row])}
+              onValidateAll={() => validateKeys((sheet.constituentRows || []).filter((item) => visibleRow(item, showAbsent)))}
+            />
             {sheet.constituents.map((series) => (
               <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'constituants'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author, x: fields.libelle }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
             ))}
@@ -678,7 +698,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           <SectionCard title="Caractéristiques du liant">
             <SectionEdit hidden={readOnly} id="liant" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
             {sheet.binderIdentity?.length ? <p className="mb-2 text-sm">Grade : {sheet.binderIdentity.map((item) => item.original?.libelle).join(' · ')}</p> : null}
-            <ResultTable
+            <BinderTable
               rows={sheet.binder.filter((item) => visibleRow(item, showAbsent))}
               parameters={catalogue}
               rowAction={rowAction}
@@ -689,6 +709,23 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               onCreateParameter={createParameter}
               onValidate={(row) => validateKeys([row])}
               onValidateAll={() => validateKeys(sheet.binder.filter((item) => visibleRow(item, showAbsent)))}
+            />
+          </SectionCard>
+        ) : null}
+
+        {(sheet.unassigned || []).length ? (
+          <SectionCard title="Informations non rattachées">
+            <ResultTable
+              rows={sheet.unassigned.filter((item) => visibleRow(item, showAbsent))}
+              parameters={catalogue}
+              rowAction={rowAction}
+              editing={editing === 'non-rattache'}
+              canCreate={access.canUpdate}
+              onToggleAction={toggleAction}
+              onChange={updateCle}
+              onCreateParameter={createParameter}
+              onValidate={(row) => validateKeys([row])}
+              onValidateAll={() => validateKeys(sheet.unassigned.filter((item) => visibleRow(item, showAbsent)))}
             />
           </SectionCard>
         ) : null}
@@ -840,7 +877,7 @@ function RowActions({ cle, active, onToggle, actions = LINE_ACTIONS }) {
 }
 
 function ResultTable({ rows, parameters, rowAction, documentary = false, editing = false, canCreate = false, onToggleAction, onChange, onCreateParameter, onValidate, onValidateAll }) {
-  if (!rows.length) return <p className="text-sm text-text-muted">Aucune valeur à afficher.</p>
+  if (!rows.length) return null
   return (
     <div>
       {editing ? null : null}
@@ -971,10 +1008,85 @@ function Detail({ item }) {
   )
 }
 
+function PivotTable({ table }) {
+  return (
+    <table className="w-full border-collapse text-sm">
+      <thead>
+        <tr className="border-b border-border text-left text-xs text-text-muted">
+          <th className="py-1 pr-2 font-medium">{table.axis}</th>
+          {table.measures.map((label) => <th key={label} className="py-1 pr-2 font-medium">{label}</th>)}
+          {table.details ? <th className="py-1 pr-2 font-medium">Conditions</th> : null}
+          {table.specification ? <th className="py-1 font-medium">Spécification</th> : null}
+        </tr>
+      </thead>
+      <tbody>
+        {table.rows.map((row) => (
+          <tr key={row.key} className="border-b border-border">
+            <td className="py-1 pr-2">{row.coord}</td>
+            {table.measures.map((label) => <td key={label} className="py-1 pr-2">{row.measures[label] || ''}</td>)}
+            {table.details ? <td className="py-1 pr-2">{row.details}</td> : null}
+            {table.specification ? <td className="py-1">{row.specification}</td> : null}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function ConstituentTable({ rows }) {
+  return (
+    <table className="w-full border-collapse text-sm">
+      <thead>
+        <tr className="border-b border-border text-left text-xs text-text-muted">
+          <th className="py-1 pr-2 font-medium">Constituant</th>
+          <th className="py-1 pr-2 font-medium">Dosage</th>
+          <th className="py-1 pr-2 font-medium">Unité</th>
+          <th className="py-1 font-medium">Provenance</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.name} className="border-b border-border">
+            <td className="py-1 pr-2">{row.name}</td>
+            <td className="py-1 pr-2">{row.value}</td>
+            <td className="py-1 pr-2">{row.unit}</td>
+            <td className="py-1">{row.origin}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function BinderTable(props) {
+  const grid = binderGrid(props.rows)
+  if (!grid || props.editing) return <ResultTable {...props} />
+  return (
+    <table className="w-full border-collapse text-sm">
+      <thead>
+        <tr className="border-b border-border text-left text-xs text-text-muted">
+          <th className="py-1 pr-2 font-medium">Caractéristique</th>
+          {grid.columns.map((column) => <th key={column} className="py-1 pr-2 font-medium">{column}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {grid.lines.map((line) => (
+          <tr key={line.label} className="border-b border-border">
+            <td className="py-1 pr-2">{line.label}{line.unit ? ` (${line.unit})` : ''}</td>
+            {grid.columns.map((column) => <td key={column} className="py-1 pr-2">{line.cells[column] || ''}</td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
 function SeriesBlock({ series, showAbsent, editing = false, parameters, rowAction = {}, onToggleAction, granulometry = false, onChange, onValidate, onAddPoint, onRemovePoint, onReclassify, onChoosePrincipal }) {
   const points = (series.points || []).filter((item) => visibleRow(item, showAbsent))
   const axes = series.original?.axes || []
   const chart = granulometry ? granulometryLayout(series.points || [], axes[0]?.nom || 'tamis', series.courbe_principale || '') : null
+  const pivot = chart ? null : seriesTable(series)
+  const constituents = compositionTable(series)
   const seriesEditors = rowEditors(rowAction[series.cle])
   return (
     <div className="mt-3">
@@ -1002,7 +1114,9 @@ function SeriesBlock({ series, showAbsent, editing = false, parameters, rowActio
           onChange={(cle, value) => onChange(cle, (current) => retainValue(current, value))}
         />
       ) : null}
-      {chart && !editing ? null : (
+      {pivot && !editing ? <PivotTable table={pivot} /> : null}
+      {constituents && !editing ? <ConstituentTable rows={constituents} /> : null}
+      {(chart || pivot || constituents) && !editing ? null : (
       <table className="w-full table-fixed border-collapse text-sm">
         <thead>
           <tr className="border-b border-border text-left text-xs text-text-muted">
@@ -1029,7 +1143,7 @@ function SeriesBlock({ series, showAbsent, editing = false, parameters, rowActio
                   <td className="py-1 pr-2">
                     <span>{decisionText(point, suggestion)}</span>
                     {pageNumber(point.original?.page) ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onToggleAction(point.cle, 'source')}>Page {pageNumber(point.original.page)}</button> : null}
-                    {editing ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onValidate([point])}>Valider</button> : null}
+                    {editing ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onValidate([point])}>Vérifier</button> : null}
                   </td>
                   {editing ? (
                     <td className="py-1">

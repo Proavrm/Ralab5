@@ -1,11 +1,13 @@
 export const WIDTH_KEY = 'ralab5.document.viewer.width'
 
 export function initialPaneWidth(stored, viewportWidth = 1280) {
-  const saved = Number(stored)
   const view = Number(viewportWidth) > 0 ? Number(viewportWidth) : 1280
-  const fallback = Math.round(view * 0.42)
-  const value = Number.isFinite(saved) && saved >= 320 ? saved : fallback
-  return Math.min(Math.max(360, Math.round(view * 0.72)), Math.max(320, value))
+  const balanced = Math.max(360, Math.round(view * 0.5))
+  const min = Math.round(view * 0.4)
+  const max = Math.round(view * 0.56)
+  const saved = Number(stored)
+  if (!Number.isFinite(saved) || saved < min || saved > max) return balanced
+  return saved
 }
 
 export function zoomAround(metrics, nextScale) {

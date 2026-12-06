@@ -16,6 +16,9 @@ import {
   technicalRole,
   contextConflicts,
   groupSheet,
+  seriesTable,
+  binderGrid,
+  compositionTable,
   isDocumentary,
   pendingLabels,
   performanceGroup,
@@ -319,8 +322,8 @@ test('060 P classe le niveau, le grade, la densité et la condition d orniérage
   assert.equal(sheet.formulation[0].cle, 'niveau')
   assert.equal(sheet.binderIdentity[0].cle, 'grade')
   assert.equal(sheet.binder[0].cle, 'densite')
-  assert.equal(sheet.mixture.some((item) => item.cle === 'dosage'), true)
-  assert.equal(sheet.mixture.some((item) => item.cle === 'mvrg'), true)
+  assert.equal(sheet.constituentRows.some((item) => item.cle === 'dosage'), true)
+  assert.equal(sheet.constituentRows.some((item) => item.cle === 'mvrg'), true)
   assert.equal(sheet.performances.find((item) => item.id === 'ornierage').conditions[0].cle, 'vides')
   assert.equal(sheet.fractions[0].cle, 'mv')
   assert.equal(technicalRole(sheet.formulation[0]), 'formulation')
@@ -328,7 +331,7 @@ test('060 P classe le niveau, le grade, la densité et la condition d orniérage
   assert.equal(blocksVerification(sheet.binderIdentity[0]), false)
   assert.equal(blocksVerification(sheet.performances[0].conditions[0]), false)
   assert.equal(decisionText({ resolution: 'attente' }, { code: 'masse_volumique', libelle: 'Masse volumique' }), 'Reconnu : Masse volumique')
-  assert.equal(decisionText({ resolution: 'associe' }, { code: 'masse_volumique', libelle: 'Masse volumique' }), 'Validé')
+  assert.equal(decisionText({ resolution: 'associe' }, { code: 'masse_volumique', libelle: 'Masse volumique' }), 'Reconnu')
   const report = sourceReport({
     resultats: [],
     avertissements: ['Unité non cataloguée : t/m³.'],
@@ -342,7 +345,74 @@ test('060 P classe le niveau, le grade, la densité et la condition d orniérage
   assert.equal(removed.resolution, 'ecarte')
   assert.equal(removed.original.valeur, 7.5)
   assert.equal(restoreEntry(removed).resolution, 'attente')
-  const conditioned = correctNature(sheet.mixture.find((item) => item.cle === 'dosage'), 'condition_essai')
+  const conditioned = correctNature(sheet.constituentRows.find((item) => item.cle === 'dosage'), 'condition_essai')
   assert.equal(conditioned.section, 'condition')
   assert.equal(conditioned.original.valeur, 5.8)
+})
+
+test('une reconnaissance automatique n est pas une verification utilisateur', () => {
+  assert.equal(decisionText({ resolution: 'connu', parametre_code: 'penetrabilite' }), 'Reconnu')
+  assert.equal(decisionText({ resolution: 'associe', confirme: true }), 'Vérifié')
+})
+
+test('les resultats se repartissent selon le contexte technique', () => {
+  const row = (libelle, extra = {}) => ({ cle: libelle, original: { libelle, nature: 'mesure', presence: 'connue', valeur: 1, ...extra } })
+  const sheet = groupSheet({
+    resultats: [
+      row('Date', { nature: 'information', valeur: '22-sept-22' }),
+      row('Etude MB IR', { nature: 'information', valeur: '08' }),
+      row('Type de produit', { nature: 'information', valeur: 'GB' }),
+      row('Tél', { nature: 'information', valeur: '01' }),
+      row('MVRG', { norme: 'EN 1097-6', conditions: [{ libelle: 'Constituant', valeur: '0/4' }] }),
+      row('COMPACITE', { norme: 'EN 12697-12', emplacement: "Sensibilité à l'Eau" }),
+      row('MVR', { norme: 'NF EN 12697-5', methode: 'Par calcul' }),
+      row('Pénétrabilite à 25°C', { emplacement: 'BITUME', conditions: [{ libelle: 'Liant', valeur: '50/70' }] }),
+      row('E 15°C - 10Hz', { norme: 'NF EN 12697-26', emplacement: 'Module de rigidité' }),
+      row('Déformation relative', { norme: 'EN 12697-24', emplacement: 'ESSAI DE FATIGUE' }),
+      row('Note libre', { nature: 'information', valeur: 'a conserver' }),
+    ],
+    series: [],
+  })
+  assert.equal(sheet.documentary.some((item) => item.cle === 'Date'), true)
+  assert.equal(sheet.documentary.some((item) => item.cle === 'Etude MB IR'), true)
+  assert.equal(sheet.classification.some((item) => item.cle === 'Type de produit'), true)
+  assert.equal(sheet.contacts.some((item) => item.cle === 'Tél'), true)
+  assert.equal(sheet.constituentRows.some((item) => item.cle === 'MVRG'), true)
+  assert.equal(sheet.performances.find((item) => item.id === 'sensibilite').rows[0].cle, 'COMPACITE')
+  assert.equal(sheet.performances.find((item) => item.id === 'masses').rows[0].cle, 'MVR')
+  assert.equal(sheet.binder[0].cle, 'Pénétrabilite à 25°C')
+  assert.equal(sheet.performances.find((item) => item.id === 'module').rows[0].cle, 'E 15°C - 10Hz')
+  assert.equal(sheet.performances.find((item) => item.id === 'fatigue').rows[0].cle, 'Déformation relative')
+  assert.equal(sheet.unassigned[0].cle, 'Note libre')
+  assert.equal(sheet.mixture.length, 0)
+  const grid = binderGrid(sheet.binder)
+  assert.equal(grid.columns[0], '50/70')
+})
+
+test('pcg et ornierage deviennent une ligne par repere', () => {
+  const point = (family, axis, coord, libelle, valeur, nature = 'mesure', operateur = 'egal') => ({
+    cle: family + coord + libelle,
+    original: { libelle, nature, presence: 'connue', valeur, operateur, unite_originale: '%', coordonnees: { [axis]: coord } },
+  })
+  const pcg = seriesTable({
+    original: { famille_serie: 'pcg', axes: [{ nom: 'N.Girations' }] },
+    points: [
+      point('pcg', 'N.Girations', 1, 'Compacité', 78.2),
+      point('pcg', 'N.Girations', 1, '% Vides', 21.8),
+      point('pcg', 'N.Girations', 1, 'Specific.', null, 'exigence', ''),
+      point('pcg', 'N.Girations', 100, 'Compacité', 93),
+      point('pcg', 'N.Girations', 100, '% Vides', 7),
+      point('pcg', 'N.Girations', 100, 'Specific.', 9, 'exigence', 'inferieur_egal'),
+    ],
+  })
+  assert.equal(pcg.axis, 'Girations')
+  assert.equal(pcg.rows.length, 2)
+  assert.equal(pcg.rows[1].measures['% Vides'], '7')
+  assert.equal(pcg.rows[1].specification.includes('9'), true)
+  assert.equal(pcg.rows[0].specification, '')
+  const composition = compositionTable({
+    original: { famille_serie: 'composition' },
+    points: [{ original: { libelle: '0/4', valeur: 24.8, unite_originale: '%', coordonnees: { constituant: '0/4' }, conditions: [{ libelle: 'Origine', valeur: 'Nievroz' }], presence: 'connue' } }],
+  })
+  assert.equal(composition[0].origin, 'Nievroz')
 })

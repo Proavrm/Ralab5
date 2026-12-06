@@ -533,11 +533,16 @@ export default function FtpReferentielPage() {
         {depositContext && !dossier ? (
           <div className="flex flex-col gap-2">
             <p className="text-sm">
-              {depositContext.action === 'deposer'
-                ? `Dépôt d'une FTP pour ${depositContext.code || 'la référence'}.`
-                : entryMissed
-                  ? 'Ce document n’est plus disponible pour cette référence.'
-                  : 'Ouverture du document.'}
+              {[depositContext.code, depositContext.organisation, depositContext.site].filter(Boolean).join(' · ') || 'Référence en cours'}
+            </p>
+            <p className="text-xs text-text-muted">
+              {depositContext.kind === 'ftp'
+                ? 'Dépôt de la FTP originale. La nature FTP / FTAE est imposée.'
+                : depositContext.action === 'deposer'
+                  ? 'Ajout d’un document associé. La nature se choisit dans le formulaire.'
+                  : entryMissed
+                    ? 'Ce document n’est plus disponible pour cette référence.'
+                    : 'Ouverture du document. La référence, l’organisation et le site restent affichés.'}
             </p>
             {depositContext.retour ? <Button size="sm" type="button" onClick={leaveDossier}>Retour à la référence</Button> : null}
           </div>
@@ -898,7 +903,7 @@ export default function FtpReferentielPage() {
         <FtpDepotPanel
           documentId={revisionTarget}
           context={depositContext}
-          lockedKind={depositKindLock || (depositContext ? 'ftp' : '')}
+          lockedKind={depositKindLock || (depositContext?.kind === 'ftp' || depositContext?.action === 'reprendre' ? 'ftp' : '')}
           onDeposited={afterDeposit}
         />
       </Modal>
