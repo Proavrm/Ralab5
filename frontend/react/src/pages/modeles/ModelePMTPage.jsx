@@ -12,7 +12,9 @@ import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
 import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
-import { businessReturnPath } from '@/lib/detailNavigation'
+import { businessReturnPath, buildPathWithReturnTo } from '@/lib/detailNavigation'
+import { buildImplantationAtelierPath } from '@/lib/implantation/atelierNavigation'
+import { pmtImplantationContext, prepareImplantationRestitution } from '@/services/implantationApi'
 import { persistTerrainFeuille } from '@/lib/terrainFeuilleFromIntervention'
 import { feuillesTerrainApi } from '../../services/api'
 import {
@@ -31,6 +33,8 @@ import {
   pmtCriteriaSignals,
 } from '@/lib/pmt/engine'
 import { normalizePmtRuntimeValues } from '../../lib/pmt/normalize'
+import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
+import { businessPointLabel } from '@/lib/pointMetier'
 import { presentStoredSummary } from '@/lib/storedResults'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
 
@@ -239,6 +243,7 @@ export default function ModelePMTPage() {
   const [reference, setReference] = useState('')
   const [sheetRecord, setSheetRecord] = useState(null)
   const [draft, setDraft] = useState(createDefaultPmtDraft())
+  const [restitutionNotice, setRestitutionNotice] = useState('')
   const [savedSnapshot, setSavedSnapshot] = useState('')
 
   const isModelLocked = Boolean(pmtValidationMeta.lifecycle_locked) || isRecordLocked(pmtValidationMeta, getPmtValidationInfo(pmtValidationMeta))
@@ -624,6 +629,21 @@ export default function ModelePMTPage() {
     enabled: Boolean(equipmentInterventionId || equipmentDemandeId),
     staleTime: 60 * 1000,
   })
+  const feuilleImplantationId = Number(sheetRecord?.id || sheetRecord?.uid || feuilleUid)
+  const implantationContextQuery = useQuery({
+    queryKey: ['implantation-pmt', feuilleImplantationId],
+    queryFn: () => pmtImplantationContext(feuilleImplantationId),
+    enabled: Number.isInteger(feuilleImplantationId) && feuilleImplantationId > 0,
+    retry: false,
+  })
+  const implantationPublications = useMemo(() => {
+    const groups = new Map()
+    ;(implantationContextQuery.data?.publications || []).forEach((item) => {
+      const current = groups.get(item.representation_id)
+      if (!current || Number(item.numero) > Number(current.numero)) groups.set(item.representation_id, item)
+    })
+    return [...groups.values()]
+  }, [implantationContextQuery.data])
   const competenceNotes = competenceLines(competence, operatorIdentityRows)
   const dateEssaiAffichee = dateEssaiStockee || dateDebutPrevue
   const sectionAffiche = String(draft?.meta?.section_controlee || draft?.meta?.emplacement || plan?.identification || '')
@@ -795,11 +815,89 @@ export default function ModelePMTPage() {
               <FieldBox plain label="Épaisseur couche (cm)"><Input value={String(draft?.meta?.epaisseur_couche_cm || '')} onChange={(event) => handleMetaChange('epaisseur_couche_cm', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Date mise en œuvre" hint={proposedHint(draft?.meta, 'date_mise_en_oeuvre')}><Input type={/^\d{4}-\d{2}-\d{2}$/.test(miseEnOeuvreAffiche) || !miseEnOeuvreAffiche ? 'date' : 'text'} value={miseEnOeuvreAffiche} onChange={(event) => handleMetaChange('date_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Atelier mise en œuvre"><Input value={String(draft?.meta?.atelier_mise_en_oeuvre || '')} onChange={(event) => handleMetaChange('atelier_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              {plan?.plan_uid ? (
-                <a className="self-end text-[12px] text-[#1d4e89] underline" href={`/plans-implantation/${plan.plan_uid}?mode=consultation`}>
-                  Plan d'implantation{plan.plan_reference ? ` ${plan.plan_reference}` : ''}
-                </a>
-              ) : null}
+              <FieldBox plain label="Implantation" full>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    value={plan?.representation_id || ''}
+                    onChange={(value) => {
+                      const chosen = implantationPublications.find((item) => String(item.representation_id) === String(value))
+                      setDraft((prev) => {
+                        const surfaces = Array.isArray(prev?.preparation?.surfaces) ? prev.preparation.surfaces : []
+                        if (!surfaces.length) return prev
+                        return normalizePmtRuntimeValues({
+                          ...prev,
+                          preparation: {
+                            ...(prev?.preparation || {}),
+                            surfaces: surfaces.map((surface, index) => (index === 0 ? {
+                              ...surface,
+                              representation_id: chosen ? chosen.representation_id : '',
+                              revision_id: chosen ? chosen.revision_id : '',
+                            } : surface)),
+                          },
+                        })
+                      })
+                    }}
+                    readOnly={isModelLocked}
+                    className="min-w-[16rem] flex-1"
+                  >
+                    <option value="">Sélectionner une représentation publiée</option>
+                    {plan?.representation_id && !implantationPublications.some((item) => String(item.representation_id) === String(plan.representation_id)) ? (
+                      <option value={plan.representation_id}>{plan.libelle || `Représentation ${plan.representation_id}`}</option>
+                    ) : null}
+                    {implantationPublications.map((item) => (
+                      <option key={item.representation_id} value={item.representation_id}>{publicationOptionLabel(item, { suffix: item.nom })}</option>
+                    ))}
+                  </Select>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={isModelLocked || !plan?.representation_id || !plan?.revision_id || !implantationContextQuery.data?.affaire_id}
+                    onClick={() => {
+                      const open = async () => {
+                        if (hasUnsavedChanges) {
+                          const saved = await handleSaveModel()
+                          if (!saved) return
+                        }
+                        navigate(buildPathWithReturnTo(
+                          buildImplantationAtelierPath({
+                            affaireId: implantationContextQuery.data.affaire_id,
+                            representationId: plan.representation_id,
+                            revisionId: plan.revision_id,
+                            feuilleId: feuilleImplantationId,
+                          }),
+                          `${location.pathname}${location.search}`,
+                        ))
+                      }
+                      void open()
+                    }}
+                  >
+                    Ouvrir l’implantation
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={isModelLocked || !plan?.revision_id || !feuilleImplantationId}
+                    onClick={() => {
+                      const prepare = async () => {
+                        setRestitutionNotice('')
+                        try {
+                          await prepareImplantationRestitution(feuilleImplantationId, plan.revision_id)
+                          setRestitutionNotice('Restitution du rapport préparée pour la publication sélectionnée sur la feuille.')
+                        } catch (error) {
+                          setRestitutionNotice(error?.message || 'La restitution n’a pas été préparée.')
+                        }
+                      }
+                      void prepare()
+                    }}
+                  >
+                    Préparer la restitution
+                  </Button>
+                </div>
+                {restitutionNotice ? <p className="mt-1 text-[11px] text-text-muted">{restitutionNotice}</p> : null}
+                {plan?.plan_reference ? (
+                  <p className="mt-1 text-[11px] text-text-muted">Plan historique conservé : {plan.plan_reference}</p>
+                ) : null}
+              </FieldBox>
             </div>
             <div className="mt-4 overflow-x-auto">
               <table className="w-full min-w-[640px] text-sm">
@@ -882,10 +980,25 @@ export default function ModelePMTPage() {
                     const historical = inferPmtAcquisition(row) === PMT_ACQUISITION.HISTORICAL
                     const diameters = Array.isArray(row?.diametres_mm) ? row.diametres_mm : []
                     const calculatedMean = row?.diametre_moyen_calcule_mm || (historical ? row?.diametre_moyen_tache_mm : '')
+                    const storedPoint = String(row?.point || '')
+                    const pointLabel = businessPointLabel({
+                      method: 'PMT',
+                      interventionReference: sheetRecord?.intervention_reference,
+                      point: storedPoint,
+                    })
                     return (
                       <tr key={row?.id || index} className="border-t border-border">
                         <td className="px-2 py-1.5 align-middle">
-                          <Input value={String(row?.point || '')} onChange={(event) => handleRowChange(index, 'point', event.target.value)} readOnly={isModelLocked} className="min-w-[4.5rem]" />
+                          {pointLabel !== storedPoint ? (
+                            <div className="whitespace-nowrap text-[12px] font-semibold text-[#172033]">{pointLabel}</div>
+                          ) : null}
+                          <Input
+                            aria-label={pointLabel !== storedPoint ? `Numéro enregistré de ${pointLabel}` : 'Numéro du point'}
+                            value={storedPoint}
+                            onChange={(event) => handleRowChange(index, 'point', event.target.value)}
+                            readOnly={isModelLocked}
+                            className="min-w-[4.5rem]"
+                          />
                         </td>
                         <td className="px-2 py-1.5 align-middle">
                           <Input value={String(row?.profil || '')} onChange={(event) => handleRowChange(index, 'profil', event.target.value)} readOnly={isModelLocked} />

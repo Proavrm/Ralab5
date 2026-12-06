@@ -1,4 +1,5 @@
 import { formatCoordinate } from '@/lib/implantation/graphicStyle'
+import { shownPointIdentification } from '@/lib/pointMetier'
 import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
 import { symbolById } from '@/lib/implantation/symbolLibrary'
 
@@ -13,13 +14,14 @@ function Line({ label, value }) {
 
 export default function PointConsultation({ point, onOpenOrigin }) {
   if (!point) return null
+  const displayed = shownPointIdentification(point) || 'Sans nom'
   const method = point.objet_kind === 'pmt_ligne'
-    ? `${point.feuille_reference || 'Feuille'} · ${point.identification}`
+    ? `${point.feuille_reference || 'Feuille'} · ${displayed}`
     : ''
   return (
     <section className="px-3 py-2">
       <h3 className="text-[12px] font-semibold text-[#172033]">Consultation</h3>
-      <Line label="Identification" value={point.identification || 'Sans nom'} />
+      <Line label="Identification" value={displayed} />
       <Line label="État" value={point.etat === 'realise' ? 'Réalisé' : 'Prévisionnel'} />
       <Line label="Coordonnées" value={`X ${formatCoordinate(point.x)} · Y ${formatCoordinate(point.y)}`} />
       <Line label="Symbole" value={symbolById(point.symbole).label} />

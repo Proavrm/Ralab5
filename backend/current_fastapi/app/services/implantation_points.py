@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 from app.services.feuille_rapport_validation_service import is_feuille_rapport_locked
+from app.services.point_metier import business_point_label
 from app.core.domain_connection import DatabaseIntegrityError
 from app.services.implantation_ddl_graphic import POSITIONS, SYMBOLS
 from app.services.implantation_store import (
@@ -222,6 +223,7 @@ def pmt_context(feuille_id: int) -> dict:
             "feuille_reference": feuille["reference"],
             "intervention_reference": feuille["intervention_reference"],
             "sondages": feuille["sondages"],
+            "selection": _sheet_selection(feuille["payload"]),
             "metier": {"code": "PMT", "designation": "Point de mesure PMT"},
             "publications": [_published_row(row) for row in rows],
         }
@@ -386,6 +388,7 @@ def read_restitution(feuille_id: int) -> dict:
             """,
             (int(head["id"]),),
         ).fetchall()
+        feuille = _feuille(conn, feuille_id)
         document["calages"] = []
         document["restitution"] = {
             "figee": bool(head["figee"]),
@@ -393,6 +396,11 @@ def read_restitution(feuille_id: int) -> dict:
                 {
                     "id": None if row["point_id"] is None else int(row["point_id"]),
                     "identification": row["identification"],
+                    "identification_metier": business_point_label(
+                        "PMT",
+                        feuille["intervention_reference"],
+                        row["identification"],
+                    ),
                     "symbole": row["symbole"],
                     "couleur": row["couleur"],
                     "etat": row["etat"],
@@ -573,7 +581,7 @@ def _exclusion(point: dict, selected_revision: int) -> dict:
         detail = "dans un autre référentiel"
     return {
         "id": point["id"],
-        "identification": point["identification"],
+        "identification": point.get("identification_metier") or point["identification"],
         "motif": motif,
         "detail": detail,
         "revision_id": point["revision_id"],
@@ -663,6 +671,13 @@ def _load_points(conn, clause: str, params: tuple) -> list[dict]:
             label = _live_label(conn, item["feuille_id"], item["objet_cle"])
             if label:
                 item["identification"] = label
+            item["identification_metier"] = business_point_label(
+                item.get("code_feuille") or "PMT",
+                item.get("intervention_reference") or "",
+                item["identification"],
+            )
+        else:
+            item["identification_metier"] = ""
         result.append(item)
     return result
 
@@ -741,6 +756,70 @@ def _live_label(conn, feuille_id: int, cle: str) -> str:
     return "" if row is None else row["identification"]
 
 
+def _sheet_selection(payload: dict) -> dict | None:
+    preparation = payload.get("preparation") if isinstance(payload.get("preparation"), dict) else {}
+    surfaces = preparation.get("surfaces")
+    if not isinstance(surfaces, list):
+        return None
+    for surface in surfaces:
+        if not isinstance(surface, dict):
+            continue
+        try:
+            representation_id = int(surface.get("representation_id") or 0)
+            revision_id = int(surface.get("revision_id") or 0)
+        except (TypeError, ValueError):
+            continue
+        if representation_id > 0 and revision_id > 0:
+            return {"representation_id": representation_id, "revision_id": revision_id}
+    return None
+
+
+def _table_ready(conn, schema: str, name: str) -> bool:
+    row = conn.execute(
+        """
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = ? AND table_name = ?
+        """,
+        (schema, name),
+    ).fetchone()
+    return row is not None
+
+
+def count_implantation_usage(conn, affaire_id: int | None, feuille_ids: list[int]) -> dict:
+    empty = {"metier": 0, "libres": 0, "par_feuille": {}}
+    if not _table_ready(conn, "implantation", "point"):
+        return empty
+    identifiers = [int(item) for item in feuille_ids if int(item) > 0]
+    par_feuille: dict[int, int] = {}
+    metier = 0
+    if identifiers:
+        placeholders = ", ".join("?" for _ in identifiers)
+        rows = conn.execute(
+            f"""
+            SELECT feuille_id, count(*) AS n
+            FROM implantation.point
+            WHERE objet_kind = 'pmt_ligne' AND feuille_id IN ({placeholders})
+            GROUP BY feuille_id
+            """,
+            tuple(identifiers),
+        ).fetchall()
+        for row in rows:
+            count = int(row["n"])
+            par_feuille[int(row["feuille_id"])] = count
+            metier += count
+    libres = 0
+    if affaire_id:
+        libres = int(conn.execute(
+            """
+            SELECT count(*) AS n
+            FROM implantation.point
+            WHERE affaire_rst_id = ? AND COALESCE(objet_kind, '') = ''
+            """,
+            (int(affaire_id),),
+        ).fetchone()["n"])
+    return {"metier": metier, "libres": libres, "par_feuille": par_feuille}
+
+
 def _feuille(conn, feuille_id: int) -> dict:
     row = conn.execute(
         """
@@ -767,11 +846,11 @@ def _feuille(conn, feuille_id: int) -> dict:
         "intervention_reference": row["intervention_reference"] or "",
         "affaire_id": affaire_id,
         "payload": payload,
-        "sondages": _sondages(payload),
+        "sondages": _sondages(payload, row["intervention_reference"] or ""),
     }
 
 
-def _sondages(payload: dict) -> list[dict]:
+def _sondages(payload: dict, intervention_reference: str = "") -> list[dict]:
     rows = payload.get("points_rows")
     if not isinstance(rows, list):
         return []
@@ -782,9 +861,11 @@ def _sondages(payload: dict) -> list[dict]:
         cle = str(row.get("id") or "").strip()
         if not cle:
             continue
+        identification = str(row.get("point") or cle).strip() or cle
         result.append({
             "cle": cle,
-            "identification": str(row.get("point") or cle).strip() or cle,
+            "identification": identification,
+            "identification_metier": business_point_label("PMT", intervention_reference, identification),
             "previsionnel": bool(row.get("previsionnel")),
         })
     return result

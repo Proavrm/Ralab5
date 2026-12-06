@@ -971,6 +971,21 @@ def get_intervention_linked_chain(uid: int):
         )
         echantillons = _linked_echantillons(conn, uid, prelevements)
         essais = _linked_essais(conn, uid, echantillons)
+        from app.services.implantation_points import count_implantation_usage
+        affaire_id = row["affaire_rst_id"] if "affaire_rst_id" in row.keys() else None
+        if affaire_id is None and row["demande_id"]:
+            demande = conn.execute(
+                "SELECT affaire_rst_id FROM demandes WHERE id = ?",
+                (int(row["demande_id"]),),
+            ).fetchone()
+            affaire_id = None if demande is None else demande["affaire_rst_id"]
+        implantation = count_implantation_usage(
+            conn,
+            None if affaire_id is None else int(affaire_id),
+            [int(item["uid"]) for item in feuilles_terrain if item.get("uid") is not None],
+        )
+        for feuille in feuilles_terrain:
+            feuille["points_implantes"] = int(implantation["par_feuille"].get(int(feuille["uid"]), 0))
         compteurs = intervention_counters(
             feuilles_terrain,
             essais,
@@ -978,6 +993,7 @@ def get_intervention_linked_chain(uid: int):
             couches_terrain,
             prelevements,
             echantillons,
+            implantation,
         )
 
     return {

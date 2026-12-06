@@ -200,9 +200,15 @@ export default function RapportTerrainShell({
   const distributionAllowed = comparisonPrint || consultedReportIsApproved(approvalContext) || embeddedValidation
   const requestedPlan = searchParams.get('plan')
   const suppliedPlan = suppliedPlanOrientation(payload?.implantation_pages || payload?.implantationPages)
+  const [frameOrientation, setFrameOrientation] = useState('')
   const planOrientation = requestedPlan === 'landscape' || requestedPlan === 'portrait'
     ? requestedPlan
-    : (suppliedPlan || 'portrait')
+    : (suppliedPlan || frameOrientation || 'portrait')
+  const frozenImplantation = historicalState.historical
+    ? (historicalState.revision?.payload?.related?.implantation && typeof historicalState.revision.payload.related.implantation === 'object'
+      ? historicalState.revision.payload.related.implantation
+      : { absent: true })
+    : null
   const annexCount = typeof renderAnnex === 'function' ? 1 : 0
   const sheetCount = pages.length + annexCount
   const authorizationsQuery = useQuery({
@@ -298,6 +304,8 @@ export default function RapportTerrainShell({
               validatedAt: formatRevisionDateFr(historicalState.revision?.validated_at),
               unvalidated,
               planOrientation,
+              implantationRestitution: frozenImplantation,
+              onFrameOrientation: setFrameOrientation,
               page: null,
               pageIndex: 0,
               pageCount: 1,
@@ -320,6 +328,8 @@ export default function RapportTerrainShell({
               pageIndex,
               pageCount: sheetCount,
               planOrientation,
+              implantationRestitution: frozenImplantation,
+              onFrameOrientation: setFrameOrientation,
             })
             : children
           return (
@@ -389,6 +399,8 @@ export default function RapportTerrainShell({
               payload,
               signature,
               orientation: planOrientation,
+              implantationRestitution: frozenImplantation,
+              onFrameOrientation: setFrameOrientation,
               revisionNo: historicalState.historical ? historicalState.revisionNo : feuille?.working_revision,
               resultPageCount: pages.length,
               pageNumber: pages.length + 1,

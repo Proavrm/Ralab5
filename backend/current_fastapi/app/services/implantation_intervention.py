@@ -26,20 +26,37 @@ def list_intervention_representations(intervention_id: int) -> dict:
             published = _latest_published(conn, representation_id, affaire_id)
             if published is None and representation_id not in direct:
                 continue
-            users = [
-                {"id": item["id"], "reference": item["reference"], "code": item["code"]}
-                for item in feuilles
-                if representation_id in item["representations"]
-            ]
+            users = []
+            stored_revisions = []
+            for item in feuilles:
+                if representation_id not in item["representations"]:
+                    continue
+                selection = next(
+                    (entry for entry in item["selections"] if entry["representation_id"] == representation_id),
+                    None,
+                )
+                users.append({
+                    "id": item["id"],
+                    "reference": item["reference"],
+                    "code": item["code"],
+                    "revision_id": None if selection is None else selection["revision_id"],
+                })
+                if selection is not None:
+                    stored_revisions.append(selection["revision_id"])
+            if stored_revisions and len(set(stored_revisions)) == 1:
+                chosen = _published_by_id(conn, stored_revisions[0], representation_id, affaire_id)
+            else:
+                chosen = None if stored_revisions else published
+            head = chosen
             rows.append({
                 "representation_id": representation_id,
-                "nom": published["nom"] if published else _nom(conn, representation_id),
-                "revision_id": None if published is None else published["revision_id"],
-                "revision_numero": None if published is None else published["numero"],
-                "publication_nom": "" if published is None else published["publication_nom"],
-                "publication_description": "" if published is None else published["description"],
-                "saved_at": None if published is None else published["saved_at"],
-                "etat": "publiee" if published else "sans révision publiée",
+                "nom": head["nom"] if head else _nom(conn, representation_id),
+                "revision_id": None if head is None else head["revision_id"],
+                "revision_numero": None if head is None else head["numero"],
+                "publication_nom": "" if head is None else head["publication_nom"],
+                "publication_description": "" if head is None else head["description"],
+                "saved_at": None if head is None else head["saved_at"],
+                "etat": "publiee" if head else "sans révision publiée",
                 "liee": representation_id in direct,
                 "feuilles": users,
                 "protegee": _protegee(conn, representation_id),
@@ -179,11 +196,13 @@ def _feuilles(conn, intervention_id: int) -> list[dict]:
     ).fetchall()
     result = []
     for row in rows:
+        payload = _json_object(row["resultats_json"])
         result.append({
             "id": int(row["id"]),
             "reference": row["reference"] or "",
             "code": row["code_feuille"] or "",
-            "representations": _representation_ids(_json_object(row["resultats_json"])),
+            "representations": _representation_ids(payload),
+            "selections": _selections(payload),
         })
     return result
 
@@ -195,6 +214,64 @@ def _cited_by_feuilles(feuilles: list[dict]) -> list[int]:
             if representation_id not in found:
                 found.append(representation_id)
     return found
+
+
+def _published_by_id(conn, revision_id: int, representation_id: int, affaire_id: int) -> dict | None:
+    row = conn.execute(
+        """
+        SELECT representation.nom, revision.id AS revision_id, revision.numero,
+               revision.nom AS publication_nom, revision.description, revision.saved_at
+        FROM implantation.representation
+        JOIN implantation.revision ON revision.representation_id = representation.id
+        WHERE revision.id = ? AND representation.id = ? AND representation.affaire_rst_id = ?
+          AND revision.etat = 'publiee'
+        """,
+        (int(revision_id), int(representation_id), int(affaire_id)),
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "nom": row["nom"],
+        "revision_id": int(row["revision_id"]),
+        "numero": int(row["numero"]),
+        "publication_nom": row["publication_nom"] or "",
+        "description": row["description"] or "",
+        "saved_at": None if row["saved_at"] is None else row["saved_at"].isoformat(),
+    }
+
+
+def _selections(payload: dict) -> list[dict]:
+    found = []
+    seen = set()
+    for item in _surface_items(payload):
+        raw_representation = str(item.get("representation_id") or "").strip()
+        raw_revision = str(item.get("revision_id") or "").strip()
+        if not raw_representation.isdigit() or not raw_revision.isdigit():
+            continue
+        couple = (int(raw_representation), int(raw_revision))
+        if couple in seen or couple[0] <= 0 or couple[1] <= 0:
+            continue
+        seen.add(couple)
+        found.append({"representation_id": couple[0], "revision_id": couple[1]})
+    return found
+
+
+def _surface_items(payload: dict) -> list[dict]:
+    preparation = payload.get("preparation") if isinstance(payload.get("preparation"), dict) else {}
+    holders = []
+    for key in ("surfaces", "zones"):
+        items = preparation.get(key)
+        if isinstance(items, list):
+            holders.extend(item for item in items if isinstance(item, dict))
+    methodes = preparation.get("methodes") if isinstance(preparation.get("methodes"), dict) else {}
+    for method in methodes.values():
+        if not isinstance(method, dict):
+            continue
+        for key in ("surfaces", "zones"):
+            items = method.get(key)
+            if isinstance(items, list):
+                holders.extend(item for item in items if isinstance(item, dict))
+    return holders
 
 
 def _representation_ids(payload: dict) -> list[int]:

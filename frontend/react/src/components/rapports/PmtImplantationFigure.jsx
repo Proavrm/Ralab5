@@ -5,9 +5,28 @@ import { assemblyBounds, noteContentSize } from '@/lib/implantation/assemblyMode
 import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
 import { readImplantationRestitution } from '@/services/implantationApi'
 import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
-import { publishedViewportLayers } from '@/lib/implantation/publishedView'
+import { pointLegend, publishedViewportLayers } from '@/lib/implantation/publishedView'
 
-export default function PmtImplantationFigure({ feuilleId }) {
+export function implantationPlanReference(document) {
+  if (!document || typeof document !== 'object') return ''
+  const publication = String(document.publication_nom || '').trim()
+  const representation = String(document.nom || '').trim()
+  const named = publicationOptionLabel(document)
+  if (publication && named) return `${representation ? `${representation} · ` : ''}${named}`
+  const number = document.revision_numero
+  const hasNumber = number !== undefined && number !== null && number !== ''
+  if (representation && hasNumber) return `${representation} · publication n° ${number}`
+  return representation || named
+}
+
+export default function PmtImplantationFigure({
+  feuilleId,
+  restitution = null,
+  onFrameOrientation = null,
+  onPlanReference = null,
+}) {
+  const frozen = restitution && typeof restitution === 'object'
+  const absent = frozen && restitution.absent === true
   const query = useQuery({
     queryKey: ['implantation-restitution', feuilleId],
     queryFn: async () => {
@@ -18,42 +37,74 @@ export default function PmtImplantationFigure({ feuilleId }) {
         throw error
       }
     },
-    enabled: Boolean(feuilleId),
+    enabled: Boolean(feuilleId) && !frozen,
     retry: false,
   })
+  const document = absent ? null : (frozen ? restitution : query.data)
   const [assembly, setAssembly] = useState(null)
   useEffect(() => {
-    setAssembly(query.data ? assemblyFromDocument(query.data) : null)
-  }, [query.data])
-  const points = query.data?.restitution?.points || []
-  if (!assembly || !points.length) return null
+    setAssembly(document ? assemblyFromDocument(document) : null)
+  }, [document])
+  useEffect(() => {
+    const bounds = assembly ? assemblyBounds(assembly) : null
+    if (!bounds || !onFrameOrientation) return
+    const width = bounds.maxX - bounds.minX
+    const height = bounds.maxY - bounds.minY
+    if (!(width > 0) || !(height > 0)) return
+    onFrameOrientation(width >= height ? 'landscape' : 'portrait')
+  }, [assembly, onFrameOrientation])
+  const planReference = implantationPlanReference(document)
+  useEffect(() => {
+    if (onPlanReference) onPlanReference(planReference)
+  }, [onPlanReference, planReference])
+  const points = (document?.restitution?.points || []).map((point) => ({
+    ...point,
+    libelle_visible: true,
+    identification: point.identification_metier || point.identification,
+  }))
+  if (!assembly || !points.length) {
+    return (
+      <p style={{ margin: '4mm', fontSize: '9pt' }}>
+        {absent
+          ? 'Cette révision ne contient pas de restitution d’implantation figée.'
+          : 'La restitution du plan n’est pas encore préparée.'}
+      </p>
+    )
+  }
   const factor = assembly.calibration?.factor > 0 ? assembly.calibration.factor : null
+  const legend = pointLegend(points)
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '2mm', height: '150mm' }}>
-      <div style={{ fontSize: '8pt' }}>{String(query.data.publication_nom || '').trim() ? publicationOptionLabel(query.data) : `${query.data.nom} · révision publiée n° ${query.data.revision_numero}`}</div>
-      <div style={{ display: 'flex', gap: '4mm', flex: 1, minHeight: 0 }}>
-      <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
-        <GraphicViewport
-          presentation
-          layers={publishedViewportLayers(assembly)}
-          contentBounds={assemblyBounds(assembly)}
-          autoFit
-          tool="select"
-          showNames={false}
-          implantations={points}
-          metricFactor={factor}
-          onLayerContentSize={(id, width, height) => setAssembly((current) => (current ? noteContentSize(current, id, width, height) : current))}
-        />
+    <div className="implantation-figure">
+      <div style={{ fontSize: '8pt', flex: '0 0 auto' }}>
+        {planReference}
+        {factor ? ` · échelle ${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 }).format(factor)} m/px` : ''}
       </div>
-      <aside style={{ width: '42mm', fontSize: '8pt', lineHeight: 1.4 }}>
-        <strong>Légende</strong>
-        {points.map((point) => (
-          <div key={`${point.id}-${point.identification}`} style={{ display: 'flex', alignItems: 'center', gap: '1.5mm', marginTop: '1.5mm' }}>
-            <PointGlyph symbol={point.symbole} color={point.couleur} realized={point.etat === 'realise'} />
-            <span>{point.identification} · {point.etat === 'realise' ? 'réalisé' : 'prévisionnel'}</span>
+      <div style={{ display: 'flex', gap: '3mm', flex: 1, minHeight: 0 }}>
+        <div style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0 }}>
+          <div style={{ position: 'absolute', inset: 0 }}>
+          <GraphicViewport
+            presentation
+            layers={publishedViewportLayers(assembly)}
+            contentBounds={assemblyBounds(assembly)}
+            autoFit
+            labelAllowance={140}
+            tool="select"
+            showNames
+            implantations={points}
+            metricFactor={factor}
+            onLayerContentSize={(id, width, height) => setAssembly((current) => (current ? noteContentSize(current, id, width, height) : current))}
+          />
           </div>
-        ))}
-      </aside>
+        </div>
+        <aside className="implantation-legend">
+          <strong>Légende</strong>
+          {legend.map((row) => (
+            <div key={`${row.symbole}-${row.couleur}-${row.etat}`} style={{ display: 'flex', alignItems: 'center', gap: '1.5mm', marginTop: '1.5mm' }}>
+              <PointGlyph symbol={row.symbole} color={row.couleur} realized={row.etat === 'realise'} />
+              <span>{row.libelle}</span>
+            </div>
+          ))}
+        </aside>
       </div>
     </div>
   )

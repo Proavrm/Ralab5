@@ -215,7 +215,7 @@ export function editorStyleFromPoint(point = {}) {
     labelPosition: point.position_libelle || 'est',
     labelOffset: finiteOr(point.decalage_libelle, 4),
     textRotation: finiteOr(point.rotation_texte, 0),
-    identification: point.identification || '',
+    identification: point.identification_metier || point.identification || '',
     realized: point.etat === 'realise',
     selected: false,
   }

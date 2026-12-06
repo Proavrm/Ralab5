@@ -1,4 +1,5 @@
 import { storedPmtConstats } from '../constatVisuel.js'
+import { businessPointLabel } from '../pointMetier.js'
 
 const ROWS_PER_PAGE = 22
 
@@ -176,11 +177,25 @@ export function pmtPreparationNoticeVisible({ prepared = false, conformity = '',
   return state === '' || state === 'non_evaluee'
 }
 
+export function pmtControlledSurface(payload) {
+  const surfaces = Array.isArray(payload?.preparation?.surfaces) ? payload.preparation.surfaces : []
+  const names = surfaces.map((surface) => (
+    text(surface?.identification) || text(surface?.partie_ouvrage) || text(surface?.libelle) || text(surface?.nom)
+  )).filter(Boolean)
+  if (names.length) return [...new Set(names)].join(', ')
+  const meta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {}
+  return text(meta.section_controlee)
+}
+
 export function presentPmtReport(payload, feuille) {
   const meta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {}
   const resume = payload?.resume && typeof payload.resume === 'object' ? payload.resume : {}
   const rows = pmtMeasurementRows(payload, feuille).filter(rowHasResult).map((row) => ({
-    point: row?.point ?? row?.essayNumber ?? '',
+    point: businessPointLabel({
+      method: 'PMT',
+      interventionReference: text(feuille?.intervention_reference) || text(payload?.intervention_reference) || text(meta.intervention_reference),
+      point: row?.point ?? row?.essayNumber ?? '',
+    }),
     profil: row?.profil ?? row?.profileNumber ?? '',
     positionCodes: Array.isArray(row?.position_codes) ? row.position_codes : [],
     surfaceId: text(row?.surface_id),
@@ -233,6 +248,7 @@ export function presentPmtReport(payload, feuille) {
     complement: text(meta.conclusion_courte),
     comments: text(meta.commentaires),
     reference: text(feuille?.reference),
+    controlledSurface: pmtControlledSurface(payload),
     provisional: text(resume?.conformite) === 'provisoire' || text(resume?.portee) === 'provisoire',
     rows,
     volumeMm3: volumes.headerVolume,

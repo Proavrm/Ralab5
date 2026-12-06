@@ -42,6 +42,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   instruction = '',
   notice = '',
   autoFit = false,
+  labelAllowance = 0,
   implantations = [],
   selectedImplantationId = '',
   onSelectImplantation,
@@ -79,6 +80,8 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   onCompositionWheelRef.current = onCompositionWheel
   onPlanDragRef.current = onPlanDrag
   boundsRef.current = contentBounds
+  const labelAllowanceRef = useRef(labelAllowance)
+  labelAllowanceRef.current = labelAllowance
   assemblyActiveRef.current = assemblyMode && layers.length > 0
 
   const applyView = useCallback((next) => {
@@ -102,26 +105,48 @@ const GraphicViewport = forwardRef(function GraphicViewport({
   const fitBounds = useCallback((bounds) => {
     const container = containerRef.current
     if (!container || !bounds) return
+    let target = bounds
     const contentWidth = bounds.maxX - bounds.minX
     const contentHeight = bounds.maxY - bounds.minY
     if (contentWidth <= 0 || contentHeight <= 0) return
+    const allowance = Number(labelAllowanceRef.current) || 0
+    if (allowance > 0) {
+      const base = fitScale({
+        containerWidth: container.clientWidth,
+        containerHeight: container.clientHeight,
+        contentWidth,
+        contentHeight,
+      })
+      const reserve = Math.min(
+        allowance / (base || 1),
+        Math.max(contentWidth, contentHeight) * 0.18,
+      )
+      target = {
+        minX: bounds.minX - reserve * 0.2,
+        minY: bounds.minY - reserve * 0.2,
+        maxX: bounds.maxX + reserve,
+        maxY: bounds.maxY + reserve * 0.2,
+      }
+    }
+    const fittedWidth = target.maxX - target.minX
+    const fittedHeight = target.maxY - target.minY
     const scale = fitScale({
       containerWidth: container.clientWidth,
       containerHeight: container.clientHeight,
-      contentWidth,
-      contentHeight,
+      contentWidth: fittedWidth,
+      contentHeight: fittedHeight,
     })
     const centered = centerTranslation({
       containerWidth: container.clientWidth,
       containerHeight: container.clientHeight,
-      contentWidth,
-      contentHeight,
+      contentWidth: fittedWidth,
+      contentHeight: fittedHeight,
       scale,
     })
     applyView({
       scale,
-      x: centered.x - bounds.minX * scale,
-      y: centered.y - bounds.minY * scale,
+      x: centered.x - target.minX * scale,
+      y: centered.y - target.minY * scale,
     })
     setReady(true)
   }, [applyView])
@@ -616,7 +641,7 @@ const GraphicViewport = forwardRef(function GraphicViewport({
               key={point.id}
               type="button"
               data-implantation={point.id}
-              title={point.identification || 'Point'}
+              title={point.identification_metier || point.identification || 'Point'}
               className="absolute"
               style={{ left: point.x, top: point.y, zIndex: 2000, transform: `translate(-50%, -50%) scale(${markerScale})` }}
               onPointerDown={(event) => {

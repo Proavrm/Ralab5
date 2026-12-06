@@ -21,6 +21,8 @@ export default function RapportConcept03Pmt({
   unvalidated = false,
   planOrientation = 'portrait',
   feuilleId = null,
+  implantationRestitution = null,
+  onFrameOrientation = null,
 }) {
   const rows = report?.rows || []
   const rootRef = useRef(null)
@@ -91,6 +93,7 @@ export default function RapportConcept03Pmt({
   }, [report, revisionLabel, validatedAt, unvalidated, signature.name, laboratoryName, laboratory?.address])
   const [chunks, setChunks] = useState(() => [{ rows, mode: 'final' }])
   const orientation = planOrientation === 'landscape' ? 'landscape' : 'portrait'
+  const [planReference, setPlanReference] = useState('')
   const suppliedPlans = report?.implantationPages
   const planPages = reportImplantationPages(suppliedPlans).map((page) => ({ ...page, orientation }))
 
@@ -157,8 +160,8 @@ export default function RapportConcept03Pmt({
           revisionLabel={model.revisionLabel}
           affaire={model.affaire}
           chantier={model.chantier}
-          surface={plan.surface || model.surfaceLabel}
-          planReference={plan.planReference || ''}
+          surface={plan.surface || model.surfaceLabel || report?.controlledSurface || ''}
+          planReference={plan.planReference || planReference}
           testDate={model.testDate}
           affaireRst={model.affaireRst}
           demande={model.demande}
@@ -169,7 +172,7 @@ export default function RapportConcept03Pmt({
           validatorName={(model.documentSignatures?.applicable?.validation || [])[0]?.signature_display_name || model.validatorName || ''}
           validatorRole={(model.documentSignatures?.applicable?.validation || [])[0]?.signature_role_title || ''}
         >
-          <PmtImplantationFigure feuilleId={feuilleId} />
+          <PmtImplantationFigure feuilleId={feuilleId} restitution={implantationRestitution} onFrameOrientation={onFrameOrientation} onPlanReference={setPlanReference} />
         </Concept03AnnexPage>
       ))}
     </div>

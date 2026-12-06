@@ -106,7 +106,12 @@ def test_pmt_feuille_is_an_essai_and_measurements_stay_separate():
         "label": "PMT",
         "reference": "2026-SP-PMT0002",
         "resultats_json": json.dumps({
-            "preparation": {"code": "PMT", "nb_points_prevus": "20", "date_prevue": "2026-12-01"},
+            "preparation": {
+                "code": "PMT",
+                "nb_points_prevus": "20",
+                "date_prevue": "2026-12-01",
+                "surfaces": [{"representation_id": 3, "revision_id": 9}],
+            },
             "points_rows": [
                 {"point": "P1", "profondeur_macrotexture_mm": "0.72"},
                 {"point": "P2"},
@@ -116,6 +121,8 @@ def test_pmt_feuille_is_an_essai_and_measurements_stay_separate():
     assert measured["mesures_count"] == 1
     assert measured["prevu_count"] == 20
     assert measured["date_prevue"] == "2026-12-01"
+    assert measured["representation_id"] == 3
+    assert measured["revision_id"] == 9
     portance = present_terrain_feuille({
         "uid": 3,
         "code_feuille": "PL",

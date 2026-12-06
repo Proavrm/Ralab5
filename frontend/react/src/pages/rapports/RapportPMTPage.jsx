@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import RapportTerrainShell, { valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
 import RapportConcept03Pmt from '@/components/rapports/RapportConcept03Pmt'
 import Concept03AnnexPage from '@/components/rapports/Concept03AnnexPage'
@@ -17,6 +18,7 @@ function hasStoredSummary(summary) {
 }
 
 export default function RapportPMTPage() {
+  const [planReference, setPlanReference] = useState('')
   return (
     <RapportTerrainShell
       code="PMT"
@@ -30,8 +32,10 @@ export default function RapportPMTPage() {
       conclusionFromPayload={pmtConclusion}
       modelChoices={reportModelChoices('PMT')}
       splitDocument={({ payload, feuille }) => paginatePmtRows(presentPmtReport(payload, feuille).rows)}
-      renderAnnex={({ payload, feuille, signature, orientation, revisionNo, resultPageCount, pageNumber, pageCount }) => {
+      renderAnnex={({ payload, feuille, signature, orientation, revisionNo, resultPageCount, pageNumber, pageCount, implantationRestitution, onFrameOrientation }) => {
         const annexReport = presentPmtReport(payload, feuille)
+        const annexSurfaces = Array.isArray(payload?.preparation?.surfaces) ? payload.preparation.surfaces : []
+        const annexSurface = annexSurfaces.map((item) => item?.libelle || item?.nom || '').filter(Boolean).join(', ')
         const annexIndice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
           ? String(Number(revisionNo)).padStart(2, '0')
           : ''
@@ -50,16 +54,18 @@ export default function RapportPMTPage() {
             signaturesPage={String(resultPageCount || 1)}
             pageNumber={String(pageNumber)}
             pageCount={String(pageCount)}
+            surface={annexReport.controlledSurface || annexSurface}
+            planReference={planReference}
             planSrc=""
             validatorName={validator.signature_display_name || signature?.name || ''}
             validatorRole={validator.signature_role_title || signature?.functionName || ''}
           >
-            <PmtImplantationFigure feuilleId={feuille?.uid || feuille?.id} />
+            <PmtImplantationFigure feuilleId={feuille?.uid || feuille?.id} restitution={implantationRestitution} onFrameOrientation={onFrameOrientation} onPlanReference={setPlanReference} />
           </Concept03AnnexPage>
         )
       }}
     >
-      {({ payload, feuille, page, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation }) => {
+      {({ payload, feuille, page, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation, implantationRestitution, onFrameOrientation }) => {
         const report = presentPmtReport(payload, feuille)
         if (presentationModel === 'concept03') {
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
@@ -69,6 +75,8 @@ export default function RapportPMTPage() {
             <RapportConcept03Pmt
               report={report}
               feuilleId={feuille?.uid || feuille?.id}
+              implantationRestitution={implantationRestitution}
+              onFrameOrientation={onFrameOrientation}
               signature={signature}
               revisionLabel={indice}
               validatedAt={validatedAt}

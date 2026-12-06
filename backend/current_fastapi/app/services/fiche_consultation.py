@@ -194,6 +194,7 @@ def present_terrain_feuille(data: dict) -> dict:
     else:
         mesures_count = len(rows) if rows is not None else None
         prevu_count = None
+    selection = _surface_selection(payload) if code == "PMT" else None
     presented.update({
         "uid": uid,
         "identity": f"feuille:{uid}",
@@ -205,6 +206,8 @@ def present_terrain_feuille(data: dict) -> dict:
         "chrono": str(data.get("reference") or "").strip(),
         "date_essai": str(data.get("date_feuille") or data.get("date_essai") or "").strip(),
         "prevu_count": prevu_count,
+        "representation_id": None if selection is None else selection["representation_id"],
+        "revision_id": None if selection is None else selection["revision_id"],
         **recorded_fiche_dates(data, payload),
         "technicien": str(data.get("operateur") or data.get("technicien") or "").strip(),
         "mesures_count": mesures_count,
@@ -252,6 +255,24 @@ def present_laboratoire_essai(data: dict) -> dict:
     return presented
 
 
+def _surface_selection(payload: dict) -> dict | None:
+    preparation = payload.get("preparation") if isinstance(payload.get("preparation"), dict) else {}
+    surfaces = preparation.get("surfaces")
+    if not isinstance(surfaces, list):
+        return None
+    for surface in surfaces:
+        if not isinstance(surface, dict):
+            continue
+        try:
+            representation_id = int(surface.get("representation_id") or 0)
+            revision_id = int(surface.get("revision_id") or 0)
+        except (TypeError, ValueError):
+            continue
+        if representation_id > 0 and revision_id > 0:
+            return {"representation_id": representation_id, "revision_id": revision_id}
+    return None
+
+
 def intervention_counters(
     feuilles: list[dict],
     essais: list[dict],
@@ -259,6 +280,7 @@ def intervention_counters(
     couches: list[dict],
     prelevements: list[dict],
     echantillons: list[dict],
+    implantation: dict | None = None,
 ) -> dict:
     essai_count = 0
     coupe_count = 0
@@ -277,12 +299,24 @@ def intervention_counters(
         count = essai.get("mesures_count")
         if isinstance(count, int):
             mesures += count
-    return {
+    prevus = 0
+    for feuille in feuilles:
+        planned = feuille.get("prevu_count")
+        if isinstance(planned, int):
+            prevus += planned
+    implanted = len(points_terrain) if implantation is None else int(implantation.get("metier") or 0)
+    result = {
         "essais": essai_count,
         "coupes": coupe_count,
         "points_mesure": mesures,
-        "points_implantation": len(points_terrain),
+        "points_implantation": implanted,
         "couches": len(couches),
         "prelevements": len(prelevements),
         "echantillons": len(echantillons),
     }
+    if implantation is not None:
+        result["points_mesure_prevus"] = prevus
+        result["points_mesure_renseignes"] = mesures
+        result["points_metier_implantes"] = implanted
+        result["implantations_libres"] = int(implantation.get("libres") or 0)
+    return result

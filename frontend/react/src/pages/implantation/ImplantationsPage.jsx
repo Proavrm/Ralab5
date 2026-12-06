@@ -27,7 +27,8 @@ import { formatCoordinate } from '@/lib/implantation/graphicStyle'
 import PublicationDialog from '@/components/implantation/PublicationDialog'
 import { filterChoices, filterImplantations } from '@/lib/implantation/implantationFilters'
 import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
-import { selectPublished } from '@/lib/implantation/publishedSelection'
+import { shownPointIdentification } from '@/lib/pointMetier'
+import { groupPublications, selectPublished } from '@/lib/implantation/publishedSelection'
 import {
   associatePoint,
   attachPointRevision,
@@ -53,6 +54,10 @@ function spatialListLabel(statut) {
   if (statut === 'premier_calage') return 'premier calage nécessaire'
   if (statut === 'a_verifier') return 'compatibilité à vérifier'
   return 'compatibilité non établie'
+}
+
+function pointName(point) {
+  return shownPointIdentification(point) || 'Sans nom'
 }
 
 function BarButton({ children, pressed = false, disabled = false, title, onClick }) {
@@ -167,24 +172,50 @@ export default function ImplantationsPage() {
     enabled: Boolean(affaireUid),
   })
   const publications = Array.isArray(publicationsQuery.data) ? publicationsQuery.data : []
-  const choice = useMemo(() => selectPublished({
-    publications,
-    representationId: Number(requestedRepresentation) || null,
-    revisionId: Number(requestedRevision) || null,
-  }), [publications, requestedRepresentation, requestedRevision])
-  const selectedGroup = choice.groups.find((group) => group.representationId === choice.representationId) || null
-  const selectedRevision = (selectedGroup?.revisions || []).find((item) => item.revisionId === choice.revisionId) || null
   const pmtQuery = useQuery({
     queryKey: ['implantation-pmt', feuilleId],
     queryFn: () => pmtImplantationContext(feuilleId),
     enabled: Boolean(feuilleId),
   })
+  const sheetSelection = pmtQuery.data?.selection || null
+  const choice = useMemo(() => {
+    if (feuilleId && !requestedRevision && !requestedRepresentation) {
+      const groups = groupPublications(publications)
+      const storedRevision = Number(sheetSelection?.revision_id) || null
+      if (!storedRevision) return { groups, representationId: null, revisionId: null, referentielId: null }
+      const selected = selectPublished({
+        publications,
+        representationId: Number(sheetSelection.representation_id) || null,
+        revisionId: storedRevision,
+      })
+      const kept = selected.groups.some((group) => group.revisions.some((item) => item.revisionId === storedRevision))
+      return kept ? selected : { groups, representationId: null, revisionId: null, referentielId: null }
+    }
+    return selectPublished({
+      publications,
+      representationId: Number(requestedRepresentation) || null,
+      revisionId: Number(requestedRevision) || null,
+    })
+  }, [feuilleId, publications, requestedRepresentation, requestedRevision, sheetSelection])
+  const selectedGroup = choice.groups.find((group) => group.representationId === choice.representationId) || null
+  const selectedRevision = (selectedGroup?.revisions || []).find((item) => item.revisionId === choice.revisionId) || null
   useEffect(() => {
     const affaireId = pmtQuery.data?.affaire_id
     if (affaireId) affaireState.select(affaireId)
   }, [pmtQuery.data?.affaire_id])
   useEffect(() => {
+    if (!feuilleId || requestedRepresentation || requestedRevision) return
+    if (!sheetSelection?.representation_id || !sheetSelection?.revision_id) return
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      next.set('representation', String(sheetSelection.representation_id))
+      next.set('revision', String(sheetSelection.revision_id))
+      return next
+    }, { replace: true })
+  }, [feuilleId, requestedRepresentation, requestedRevision, sheetSelection, setParams])
+  useEffect(() => {
     if (!publicationsQuery.isSuccess) return
+    if (feuilleId && !requestedRevision && !requestedRepresentation) return
     const representation = choice.representationId ? String(choice.representationId) : ''
     const revision = choice.revisionId ? String(choice.revisionId) : ''
     if (representation === requestedRepresentation && revision === requestedRevision) return
@@ -725,7 +756,7 @@ export default function ImplantationsPage() {
       setPointError('Ce point est associé à un sondage.')
       return
     }
-    if (!window.confirm(`Supprimer le point ${point.identification || ''} ?`.trim())) return
+    if (!window.confirm(`Supprimer le point ${pointName(point)} ?`.trim())) return
     const snapshot = { ...point }
     setSaving(true)
     try {
@@ -789,10 +820,11 @@ export default function ImplantationsPage() {
       refuseUnsynced()
       return
     }
-    if (!feuilleId || !choice.revisionId) return
+    const revisionId = Number(feuilleId && sheetSelection?.revision_id ? sheetSelection.revision_id : choice.revisionId) || null
+    if (!feuilleId || !revisionId) return
     setSaving(true)
     try {
-      const saved = await prepareImplantationRestitution(feuilleId, choice.revisionId)
+      const saved = await prepareImplantationRestitution(feuilleId, revisionId)
       const exclus = Array.isArray(saved?.exclus) ? saved.exclus : []
       const excluded = exclus.length
         ? ` Implantations associées exclues : ${exclus.map((item) => `${item.identification || 'Sans nom'} (${item.detail})`).join(', ')}.`
@@ -801,7 +833,10 @@ export default function ImplantationsPage() {
       const label = String(saved?.publication_nom || '').trim()
         ? publicationOptionLabel(saved)
         : `révision publiée n° ${saved.revision_numero}`
-      setPointNotice(`Restitution enregistrée, ${label}.${excluded}`)
+      const followsSheet = sheetSelection?.revision_id && Number(sheetSelection.revision_id) !== Number(choice.revisionId)
+        ? ' La publication affichée dans l’atelier n’a pas remplacé la sélection de la feuille.'
+        : ''
+      setPointNotice(`Restitution enregistrée, ${label}.${excluded}${followsSheet}`)
     } catch (error) {
       setPointNotice('')
       setPointError(error.message || 'La restitution n’a pas été enregistrée.')
@@ -832,7 +867,7 @@ export default function ImplantationsPage() {
       refreshCatalogue()
       void queryClient.invalidateQueries({ queryKey: ['implantation-points'] })
       setPointError('')
-      setPointNotice(`${saved.identification || 'Implantation'} rattachée. Les coordonnées et l’association métier sont inchangées.`)
+      setPointNotice(`${pointName(saved)} rattachée. Les coordonnées et l’association métier sont inchangées.`)
     } catch (error) {
       setPointError(error.message || 'Le rattachement n’a pas été enregistré.')
     } finally {
@@ -1011,7 +1046,7 @@ export default function ImplantationsPage() {
                   <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => selectPoint(point.id)}>
                     <PointGlyph symbol={point.symbole} color={point.couleur} realized={point.etat === 'realise'} selected={active} />
                     <span className="min-w-0">
-                      <span className="block truncate text-[13px] font-semibold text-[#172033]">{point.identification || 'Sans nom'}</span>
+                      <span className="block truncate text-[13px] font-semibold text-[#172033]">{pointName(point)}</span>
                       <span className="block truncate text-[11px] text-text-muted">{point.representation_nom || point.client_key} · {publicationOptionLabel(point) || 'sans révision'}</span>
                     </span>
                   </button>
@@ -1037,7 +1072,7 @@ export default function ImplantationsPage() {
               {unverifiedSpatial.length === 0 ? <p className="py-1 text-[12px] text-text-muted">Aucune.</p> : null}
               {unverifiedSpatial.map((point) => (
                 <button key={point.id} type="button" className="block w-full truncate py-1 text-left text-[12px] text-[#172033]" onClick={() => selectPoint(point.id)}>
-                  {point.identification || 'Sans nom'} · {spatialListLabel(point.spatial_statut)}
+                  {pointName(point)} · {spatialListLabel(point.spatial_statut)}
                 </button>
               ))}
             </section>
@@ -1049,7 +1084,7 @@ export default function ImplantationsPage() {
               {unpositionable.length === 0 ? <p className="py-1 text-[12px] text-text-muted">Aucune.</p> : null}
               {unpositionable.map((point) => (
                 <button key={point.id} type="button" className="block w-full truncate py-1 text-left text-[12px] text-[#172033]" onClick={() => selectPoint(point.id)}>
-                  {point.identification || 'Sans nom'} · référentiel n° {point.referentiel_id}
+                  {pointName(point)} · référentiel n° {point.referentiel_id}
                 </button>
               ))}
             </section>
@@ -1090,7 +1125,7 @@ export default function ImplantationsPage() {
           onMoveImplantation={composition.open ? undefined : (editing ? movePoint : undefined)}
           measures={measure}
           metricFactor={factor}
-          instruction={viewReady && tool === 'point' ? (pendingBusiness ? `Cliquez sur le plan pour implanter ${pendingBusiness.identification}.` : 'Cliquez sur le plan publié pour ajouter une implantation.') : ''}
+          instruction={viewReady && tool === 'point' ? (pendingBusiness ? `Cliquez sur le plan pour implanter ${pointName(pendingBusiness)}.` : 'Cliquez sur le plan publié pour ajouter une implantation.') : ''}
           notice={pointError || (pointNotice.includes('exclues') ? pointNotice : '')}
           label={viewMode === 'general' && !plan ? 'Désignez une révision publiée comme plan général.' : (selected ? 'Aucune représentation publiée pour cette affaire.' : 'Sélectionnez une affaire.')}
         />
@@ -1101,6 +1136,7 @@ export default function ImplantationsPage() {
           {viewMode === 'revision' && feuilleId ? (
             <BusinessPointList
               label={associationLabel}
+              interventionReference={pmtQuery.data?.intervention_reference || ''}
               rows={pmtQuery.data?.sondages || []}
               implantedKeys={implantedKeys}
               pendingKey={pendingBusiness?.cle || ''}
@@ -1113,6 +1149,8 @@ export default function ImplantationsPage() {
                 setTool('point')
                 setPointError('')
               }}
+              onPrepare={prepareRestitution}
+              preparing={saving}
               spatialLocked={!spatialReady}
             />
           ) : null}
@@ -1218,9 +1256,9 @@ function UnattachedSection({ points, publications, saving, onSelect, onAttach })
         const confirming = pending === point.id && option
         return (
           <div key={point.id} className="mt-2 rounded border border-border px-2 py-1.5">
-            <button type="button" className="block max-w-full truncate text-left text-[13px] font-semibold text-[#172033]" onClick={() => onSelect(point.id)}>{point.identification || 'Sans nom'}</button>
+            <button type="button" className="block max-w-full truncate text-left text-[13px] font-semibold text-[#172033]" onClick={() => onSelect(point.id)}>{pointName(point)}</button>
             <p className="text-[11px] text-text-muted">Référentiel n° {point.referentiel_id} · X {formatCoordinate(point.x)} · Y {formatCoordinate(point.y)}</p>
-            <select aria-label={`Révision pour ${point.identification || 'implantation'}`} className="mt-1 w-full rounded border border-border px-1 py-1 text-[12px]" value={selected} onChange={(event) => { setDrafts((current) => ({ ...current, [point.id]: event.target.value })); setPending(null) }}>
+            <select aria-label={`Révision pour ${pointName(point)}`} className="mt-1 w-full rounded border border-border px-1 py-1 text-[12px]" value={selected} onChange={(event) => { setDrafts((current) => ({ ...current, [point.id]: event.target.value })); setPending(null) }}>
               <option value="">Choisir une révision</option>
               {options.map((item) => <option key={item.revision_id} value={item.revision_id}>{publicationOptionLabel(item, { suffix: item.nom })}</option>)}
             </select>
@@ -1235,11 +1273,19 @@ function UnattachedSection({ points, publications, saving, onSelect, onAttach })
   )
 }
 
-function BusinessPointList({ label, rows, implantedKeys, pendingKey, onChoose, spatialLocked = false }) {
+function BusinessPointList({ label, interventionReference = '', rows, implantedKeys, pendingKey, onChoose, onPrepare, preparing = false, spatialLocked = false }) {
   const remaining = rows.filter((row) => !implantedKeys.has(String(row.cle))).length
   return (
     <section className="border-b border-border px-3 py-2">
-      <div className="text-[12px] font-semibold text-[#172033]">{label}</div>
+      <div className="flex items-start justify-between gap-2">
+        <div className="text-[12px] font-semibold text-[#172033]">{label}</div>
+        {onPrepare ? (
+          <button type="button" className="shrink-0 rounded border border-border px-2 py-1 text-[12px] disabled:opacity-50" disabled={preparing || spatialLocked} onClick={onPrepare}>
+            Préparer la restitution
+          </button>
+        ) : null}
+      </div>
+      {interventionReference ? <p className="mt-0.5 text-[11px] text-text-muted">Intervention {interventionReference}</p> : null}
       <p className="mt-0.5 text-[11px] text-text-muted">
         {rows.length === 0 ? 'Aucun point métier sur cette feuille.' : `${rows.length - remaining} implanté${rows.length - remaining > 1 ? 's' : ''} · ${remaining} restant${remaining > 1 ? 's' : ''}`}
       </p>
@@ -1251,7 +1297,7 @@ function BusinessPointList({ label, rows, implantedKeys, pendingKey, onChoose, s
             return (
               <li key={row.cle} className={`mb-1 flex items-center justify-between gap-2 rounded px-2 py-1.5 ${pending ? 'bg-[#e7eef8]' : 'bg-white'}`}>
                 <span className="min-w-0">
-                  <span className="block truncate text-[13px] font-semibold text-[#172033]">{row.identification}</span>
+                  <span className="block truncate text-[13px] font-semibold text-[#172033]">{pointName(row)}</span>
                   <span className="block text-[11px] text-text-muted">{implanted ? 'Déjà implanté' : 'À implanter'}</span>
                 </span>
                 <button

@@ -14,6 +14,7 @@ import {
   pointGraphicPatch,
 } from '@/lib/implantation/graphicStyle'
 import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
+import { shownPointIdentification } from '@/lib/pointMetier'
 import { symbolById } from '@/lib/implantation/symbolLibrary'
 
 const STYLES = demonstrationStyles()
@@ -28,6 +29,7 @@ export default function PointImplantationPanel({
   onChange,
   onDelete,
   sondages = [],
+  associationLabel = 'Sondage existant',
   onAssociate,
   onPrepare,
   error = '',
@@ -78,7 +80,7 @@ export default function PointImplantationPanel({
           {points.map((point) => (
             <li key={point.id}>
               <button type="button" className={`w-full rounded px-2 py-1 text-left ${point.id === selectedId ? 'bg-[#e7eef8]' : 'bg-white'}`} onClick={() => onSelect?.(point.id)}>
-                {point.identification || 'Sans nom'} · {formatCoordinate(point.x)}, {formatCoordinate(point.y)}
+                {shownPointIdentification(point) || 'Sans nom'} · {formatCoordinate(point.x)}, {formatCoordinate(point.y)}
               </button>
             </li>
           ))}
@@ -89,7 +91,12 @@ export default function PointImplantationPanel({
           <Section title="Identification" open={open.identification} onToggle={() => toggle('identification')}>
             <label className="flex flex-col gap-1">
               Identification
-              <input key={`name-${selected.id}-${selected.identification}`} className="rounded border border-border px-2 py-1" defaultValue={selected.identification} onBlur={(event) => onChange?.(selected, { identification: event.target.value })} />
+              {selected.objet_kind === 'pmt_ligne' ? (
+                <p className="rounded border border-border px-2 py-1 font-semibold">{shownPointIdentification(selected) || 'Sans nom'}</p>
+              ) : (
+                <input key={`name-${selected.id}-${selected.identification}`} className="rounded border border-border px-2 py-1" defaultValue={selected.identification} onBlur={(event) => onChange?.(selected, { identification: event.target.value })} />
+              )}
+              {selected.intervention_reference ? <span className="text-[11px] text-text-muted">Intervention {selected.intervention_reference}</span> : null}
             </label>
             <label className="flex flex-col gap-1">
               Implantation
@@ -132,10 +139,10 @@ export default function PointImplantationPanel({
             {onPrepare ? <button type="button" className="rounded border border-border px-2 py-1 disabled:opacity-50" disabled={spatialLocked || saving} onClick={onPrepare}>Préparer la restitution du rapport</button> : null}
             {sondages.length ? (
               <label className="flex flex-col gap-1">
-                Sondage existant
+                {associationLabel}
                 <select className="rounded border border-border bg-white px-2 py-1" defaultValue="" onChange={(event) => { if (event.target.value) onAssociate?.(selected, event.target.value); event.target.value = '' }}>
                   <option value="">Associer…</option>
-                  {sondages.map((row) => <option key={row.cle} value={row.cle}>{row.identification}</option>)}
+                  {sondages.map((row) => <option key={row.cle} value={row.cle}>{shownPointIdentification(row) || row.identification}</option>)}
                 </select>
               </label>
             ) : null}
@@ -143,7 +150,7 @@ export default function PointImplantationPanel({
               type="button"
               className="rounded border border-border px-2 py-1"
               disabled={Boolean(selected.objet_kind)}
-              title={selected.objet_kind ? 'Ce point est associé à un sondage.' : 'Supprimer ce point'}
+              title={selected.objet_kind ? `Ce point est associé à un ${associationLabel.toLowerCase()}.` : 'Supprimer ce point'}
               onClick={() => onDelete?.(selected)}
             >
               Supprimer

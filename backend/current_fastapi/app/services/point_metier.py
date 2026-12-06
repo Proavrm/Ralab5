@@ -1,0 +1,84 @@
+"""Identification des points métier, commune aux méthodologies RaLab5.
+
+Le numéro permanent et le libellé affiché sont deux choses distinctes.
+Le numéro est attribué une fois, à la création du point métier, par le
+compteur `core.numerotation_point_metier`. Le libellé, par exemple
+PMT-INT0027-P01, est calculé à la lecture. Il ne remplace ni l'identifiant
+technique, ni le numéro déjà enregistré.
+
+Les points graphiques libres ne passent pas par ce compteur.
+"""
+from __future__ import annotations
+
+import re
+
+_COMPLETE = re.compile(r"^([A-Za-z]+)-([A-Za-z]+\d+)-P(\d+)$")
+_NUMBER = re.compile(r"^[Pp]?(\d+)$")
+_SHORT_INTERVENTION = re.compile(r"^[A-Za-z]+\d+$")
+
+
+def short_intervention_reference(reference: object) -> str:
+    parts = [part for part in str(reference or "").strip().split("-") if part]
+    for part in reversed(parts):
+        if _SHORT_INTERVENTION.match(part):
+            return part.upper()
+    return ""
+
+
+def permanent_point_number(point: object) -> int | None:
+    raw = str(point if point is not None else "").strip()
+    complete = _COMPLETE.match(raw)
+    if complete:
+        number = int(complete.group(3))
+        return number if number >= 1 else None
+    match = _NUMBER.match(raw)
+    if not match:
+        return None
+    number = int(match.group(1))
+    return number if number >= 1 else None
+
+
+def identity_token(point: object) -> str:
+    """Compare deux libellés sans confondre l'affichage et le numéro."""
+    number = permanent_point_number(point)
+    if number is not None:
+        return f"n:{number}"
+    return f"t:{str(point or '').strip()}"
+
+
+def business_point_label(method: object, intervention_reference: object, point: object) -> str:
+    raw = str(point if point is not None else "").strip()
+    complete = _COMPLETE.match(raw)
+    if complete:
+        number = int(complete.group(3))
+        return f"{complete.group(1).upper()}-{complete.group(2).upper()}-P{number:02d}"
+    number = permanent_point_number(raw)
+    intervention = short_intervention_reference(intervention_reference)
+    code = str(method or "").strip().upper()
+    if code and intervention and number is not None:
+        return f"{code}-{intervention}-P{number:02d}"
+    return raw
+
+
+def allocate_permanent_number(conn, affaire_id: int, method: object) -> int:
+    """Avance le compteur de l'affaire et de la méthodologie.
+
+    L'incrément est atomique. Un numéro rendu n'est pas réattribué :
+    aucune fonction ne fait reculer le compteur.
+    """
+    code = str(method or "").strip().upper()
+    if not code:
+        raise ValueError("La méthodologie du point métier est requise.")
+    row = conn.execute(
+        """
+        INSERT INTO core.numerotation_point_metier (affaire_id, methode, dernier_numero)
+        VALUES (?, ?, 1)
+        ON CONFLICT (affaire_id, methode)
+        DO UPDATE SET
+            dernier_numero = core.numerotation_point_metier.dernier_numero + 1,
+            updated_at = now()
+        RETURNING dernier_numero
+        """,
+        (int(affaire_id), code),
+    ).fetchone()
+    return int(row["dernier_numero"])

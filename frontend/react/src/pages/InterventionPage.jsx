@@ -2939,6 +2939,8 @@ export default function InterventionPage() {
                         campagneReference={campaignInfo?.reference || campaignInfo?.code || ''}
                         returnTo={childReturnTo}
                         readOnly={!editing}
+                        implantation={(Array.isArray(linkedFeuillesTerrain) ? linkedFeuillesTerrain : []).some((item) => String(item?.code_feuille || item?.code || '').trim().toUpperCase() === 'PMT')
+                          && !(Array.isArray(linkedFeuillesTerrain) ? linkedFeuillesTerrain : []).some((item) => ['SC', 'SO', 'DE', 'PL', 'PLD', 'WES'].includes(String(item?.code_feuille || item?.code || '').trim().toUpperCase()))}
                     />
                 ) : null}
 
@@ -3284,10 +3286,16 @@ export default function InterventionPage() {
                                 {interventionCompteurs.coupes} coupe(s)
                             </span>
                             <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
-                                {interventionCompteurs.points_mesure} point(s) de mesure
+                                {interventionCompteurs.points_mesure_renseignes ?? interventionCompteurs.points_mesure} point(s) de mesure renseigné(s)
                             </span>
                             <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
-                                {interventionCompteurs.points_implantation} point(s) d&apos;implantation
+                                {interventionCompteurs.points_mesure_prevus ?? 0} point(s) de mesure prévu(s)
+                            </span>
+                            <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
+                                {interventionCompteurs.points_metier_implantes ?? interventionCompteurs.points_implantation} point(s) métier implanté(s)
+                            </span>
+                            <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
+                                {interventionCompteurs.implantations_libres ?? 0} implantation(s) graphique(s) libre(s)
                             </span>
                             <span className="inline-flex items-center rounded-full border border-border bg-bg px-3 py-1 text-[11px] text-text-muted">
                                 {interventionCompteurs.couches} couche(s)
@@ -3323,7 +3331,8 @@ export default function InterventionPage() {
                                                 <th className="px-2 py-1.5 font-medium">Désignation</th>
                                                 <th className="px-2 py-1.5 font-medium">Dates</th>
                                                 <th className="px-2 py-1.5 font-medium">Prévu</th>
-                                                <th className="px-2 py-1.5 font-medium">Réalisé</th>
+                                                <th className="px-2 py-1.5 font-medium">Renseigné</th>
+                                                <th className="px-2 py-1.5 font-medium">Implanté</th>
                                                 <th className="px-2 py-1.5 font-medium">Statut</th>
                                                 <th className="px-2 py-1.5 font-medium">Technicien</th>
                                                 <th className="px-2 py-1.5 font-medium">Synthèse</th>
@@ -3352,6 +3361,7 @@ export default function InterventionPage() {
                                                         </td>
                                                         <td className="px-2 py-1.5 whitespace-nowrap text-text">{item.prevu_count == null ? '—' : item.prevu_count}</td>
                                                         <td className="px-2 py-1.5 whitespace-nowrap text-text">{item.mesures_count == null ? '—' : item.mesures_count}</td>
+                                                        <td className="px-2 py-1.5 whitespace-nowrap text-text">{item.subject_kind === 'feuille' ? item.implantation_count : '—'}</td>
                                                         <td className="px-2 py-1.5 whitespace-nowrap text-text">{item.statut || '—'}</td>
                                                         <td className="px-2 py-1.5 whitespace-nowrap text-text">{item.technicien || '—'}</td>
                                                         <td className="max-w-[14rem] truncate px-2 py-1.5 text-text-muted" title={synthese}>{synthese}</td>

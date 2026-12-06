@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
+import { ChevronDown } from 'lucide-react'
 import Button from '@/components/ui/Button'
+import { SectionCard } from '@/components/layout/FicheLayout'
 import PlanImagesConsultSection from '@/components/plans/PlanImagesConsultSection'
 import { buildPathWithReturnTo, navigateWithReturnTo } from '@/lib/detailNavigation'
 import { buildImplantationAtelierPath } from '@/lib/implantation/atelierNavigation'
@@ -83,6 +85,7 @@ export default function InterventionPlansPanel({
     campagneReference = '',
     returnTo,
     readOnly = false,
+    implantation = false,
 }) {
     const navigate = useNavigate()
     const queryClient = useQueryClient()
@@ -97,7 +100,7 @@ export default function InterventionPlansPanel({
     const { data: linkedPlans = [], isLoading } = useQuery({
         queryKey: ['plans-implantation', 'intervention', interventionUid],
         queryFn: () => plansImplantationApi.list({ intervention_id: interventionUid }),
-        enabled: hasIntervention,
+        enabled: hasIntervention && !implantation,
     })
 
     const { data: demandePlans = [] } = useQuery({
@@ -110,7 +113,7 @@ export default function InterventionPlansPanel({
     const representationsQuery = useQuery({
         queryKey: ['implantation-intervention-representations', interventionUid],
         queryFn: () => listInterventionRepresentations(interventionUid),
-        enabled: hasIntervention,
+        enabled: hasIntervention && implantation,
         retry: false,
     })
     const publicationsQuery = useQuery({
@@ -239,6 +242,7 @@ export default function InterventionPlansPanel({
 
     return (
         <>
+            {implantation ? null : (
             <PlanImagesConsultSection
                 title="Plans d'implantation"
                 subtitle={isLoading
@@ -256,14 +260,15 @@ export default function InterventionPlansPanel({
                     ? 'Aucun plan image rattaché à cette intervention.'
                     : 'Aucun plan rattaché à cette intervention. Créez un plan ou liez un plan existant de la demande, puis implantez les points dans le canevas.'}
             />
+            )}
 
+            {implantation ? (
             <RepresentationBlock
                 ready={representationsQuery.data?.ready !== false}
                 loading={representationsQuery.isLoading}
                 error={representationsQuery.isError}
                 affaireId={hasAffaire ? affaireId : null}
                 representations={representationsQuery.data?.representations || []}
-                readOnly={readOnly}
                 returnTo={returnTo}
                 navigate={navigate}
                 onChoose={() => setRepresentationModalOpen(true)}
@@ -281,6 +286,7 @@ export default function InterventionPlansPanel({
                 onRemove={(representationId) => dissociateMutation.mutate(representationId)}
                 removing={dissociateMutation.isPending}
             />
+            ) : null}
 
             {representationModalOpen ? (
                 <RepresentationModal
@@ -327,7 +333,6 @@ function RepresentationBlock({
     error,
     affaireId,
     representations,
-    readOnly,
     returnTo,
     navigate,
     onChoose,
@@ -335,64 +340,80 @@ function RepresentationBlock({
     onRemove,
     removing,
 }) {
+    const [open, setOpen] = useState(true)
+    const subtitle = loading
+        ? 'Chargement…'
+        : representations.length
+            ? `${representations.length} représentation${representations.length > 1 ? 's' : ''}`
+            : 'Aucune représentation publiée'
     return (
-        <section className="rounded-[10px] border border-border bg-surface">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-                <div>
-                    <h3 className="text-[13px] font-semibold text-text">Représentations publiées</h3>
-                    <p className="text-[11px] text-text-muted">
-                        {loading ? 'Chargement…' : `${representations.length} représentation${representations.length > 1 ? 's' : ''}`}
-                    </p>
-                </div>
-                {readOnly ? null : (
-                    <div className="flex flex-wrap gap-2">
-                        <Button size="sm" variant="secondary" disabled={!affaireId} onClick={onOpenPlans}>Plans & Calage</Button>
-                        <Button size="sm" variant="primary" disabled={!ready || !affaireId || loading} onClick={onChoose}>Associer</Button>
-                    </div>
-                )}
-            </div>
-            {!ready ? (
-                <p className="border-t border-border px-4 py-3 text-[12px] text-text-muted">La relation n’est pas encore installée. Les plans historiques restent disponibles.</p>
+        <SectionCard
+            title="Plans d'implantation"
+            subtitle={subtitle}
+            actions={(
+                <>
+                    <Button size="sm" variant="secondary" disabled={!affaireId} onClick={onOpenPlans}>Plans & Calage</Button>
+                    <Button size="sm" variant="primary" disabled={!ready || !affaireId || loading} onClick={onChoose}>Associer</Button>
+                    <button
+                        type="button"
+                        onClick={() => setOpen((value) => !value)}
+                        className="inline-flex items-center justify-center rounded-lg border border-[#dbe1ea] bg-white p-1.5 text-[#69758a] transition-colors hover:bg-[#eef3f9] hover:text-[#003170]"
+                        title={open ? 'Masquer les plans' : 'Afficher les plans'}
+                        aria-expanded={open}
+                    >
+                        <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
+                    </button>
+                </>
+            )}
+        >
+            {open ? (
+                <>
+                    {!ready ? (
+                        <p className="text-[13px] text-[#69758a]">La relation n’est pas encore installée. Les plans historiques restent disponibles.</p>
+                    ) : null}
+                    {error ? (
+                        <p className="text-[13px] text-red-700">Les représentations de l’intervention n’ont pas pu être lues.</p>
+                    ) : null}
+                    {ready && !loading && !error && representations.length === 0 ? (
+                        <div className="rounded-[14px] border border-dashed border-[#dbe1ea] bg-[#f8fafc] px-4 py-4 text-[13px] text-[#69758a] leading-6">
+                            Aucune représentation publiée n’est associée à cette intervention ni utilisée par ses feuilles.
+                        </div>
+                    ) : null}
+                    {representations.length > 0 ? (
+                        <ul>
+                            {representations.map((item) => (
+                                <li key={item.representation_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e9f0] py-2.5 last:border-b-0">
+                                    <div className="min-w-0">
+                                        <div className="text-[13px] font-medium text-text">{item.nom || `Représentation ${item.representation_id}`}</div>
+                                        <div className="text-[11px] text-text-muted">
+                                            {item.revision_numero ? publicationOptionLabel(item) : 'Sans révision publiée'}
+                                            {` · ${item.etat === 'publiee' ? 'Publiée' : item.etat}`}
+                                            {item.liee ? '' : ' · utilisée par une feuille'}
+                                            {item.feuilles?.length ? ` · ${item.feuilles.map((feuille) => feuille.reference || feuille.code).filter(Boolean).join(', ')}` : ''}
+                                        </div>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                        <Button
+                                            size="sm"
+                                            variant="primary"
+                                            disabled={!affaireId || !item.revision_id}
+                                            onClick={() => navigate(buildPathWithReturnTo(atelierPath(affaireId, item), returnTo))}
+                                        >
+                                            Ouvrir l’implantation
+                                        </Button>
+                                        {item.liee ? (
+                                            <Button size="sm" variant="secondary" disabled={removing} onClick={() => onRemove(item.representation_id)}>
+                                                Retirer
+                                            </Button>
+                                        ) : null}
+                                    </div>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : null}
+                </>
             ) : null}
-            {error ? (
-                <p className="border-t border-border px-4 py-3 text-[12px] text-red-700">Les représentations de l’intervention n’ont pas pu être lues.</p>
-            ) : null}
-            {ready && !loading && !error && representations.length === 0 ? (
-                <p className="border-t border-border px-4 py-3 text-[12px] text-text-muted">Aucune représentation publiée n’est associée à cette intervention.</p>
-            ) : null}
-            {representations.length > 0 ? (
-                <ul className="border-t border-border">
-                    {representations.map((item) => (
-                        <li key={item.representation_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5 last:border-b-0">
-                            <div className="min-w-0">
-                                <div className="text-[13px] font-medium text-text">{item.nom || `Représentation ${item.representation_id}`}</div>
-                                <div className="text-[11px] text-text-muted">
-                                    {item.revision_numero ? publicationOptionLabel(item) : 'Sans révision publiée'}
-                                    {` · ${item.etat === 'publiee' ? 'Publiée' : item.etat}`}
-                                    {item.liee ? '' : ' · utilisée par une feuille'}
-                                    {item.feuilles?.length ? ` · ${item.feuilles.map((feuille) => feuille.reference || feuille.code).filter(Boolean).join(', ')}` : ''}
-                                </div>
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                                <Button
-                                    size="sm"
-                                    variant="primary"
-                                    disabled={!affaireId || !item.revision_id}
-                                    onClick={() => navigate(buildPathWithReturnTo(atelierPath(affaireId, item), returnTo))}
-                                >
-                                    Ouvrir l’implantation
-                                </Button>
-                                {readOnly || !item.liee ? null : (
-                                    <Button size="sm" variant="secondary" disabled={removing} onClick={() => onRemove(item.representation_id)}>
-                                        Retirer
-                                    </Button>
-                                )}
-                            </div>
-                        </li>
-                    ))}
-                </ul>
-            ) : null}
-        </section>
+        </SectionCard>
     )
 }
 
