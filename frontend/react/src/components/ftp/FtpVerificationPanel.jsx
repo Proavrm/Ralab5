@@ -17,15 +17,21 @@ import {
   decisionText,
   discardEntry,
   formulationLevel,
+  absorbedCharacteristics,
+  activeProblems,
   binderGrid,
   compositionTable,
+  contactTable,
   granulometryLayout,
   groupSheet,
+  organisationRows,
+  recycledAggregate,
+  referenceHeading,
   seriesTable,
+  sharedReference,
   originalValue,
   parameterSuggestion,
   NATURE_CHOICES,
-  pendingLabels,
   performanceHasResult,
   proposalPending,
   reclassify,
@@ -37,6 +43,7 @@ import {
   retainedValue,
   sourceReport,
   validateRow,
+  visibleClassification,
   updateConditions,
   validateSeriesPoint,
   valueNature,
@@ -91,7 +98,7 @@ const SECTIONS = [
   ['fatigue', 'Résistance à la fatigue'],
 ]
 
-export default function FtpVerificationPanel({ dossier, families = [], parameters = [], organisations = [], sites = [], catalogueContext = null, onOpenProduct, onReturn, onPublished, mode = 'verification', seed = null, productId = null, sheetKind = '' }) {
+export default function FtpVerificationPanel({ dossier, families = [], parameters = [], organisations = [], sites = [], catalogueContext = null, onOpenProduct, onReturn, onPublished, mode = 'verification', seed = null, productId = null, sheetKind = '', fillViewport = false }) {
   const access = useFtpAccess()
   const { user } = useAuth()
   const author = user?.email || ''
@@ -197,8 +204,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   }, [categories, contenu?.famille?.categorie_code])
   const enrobe = contenu?.famille?.categorie_code === 'enrobes'
   const sheet = useMemo(() => groupSheet(contenu || {}), [contenu])
-  const pending = useMemo(() => pendingLabels(contenu || {}), [contenu])
   const sources = useMemo(() => sourceReport(contenu || {}, parameters), [contenu, parameters])
+  const active = useMemo(() => activeProblems(contenu || {}), [contenu])
   const productMatches = products.filter((item) => String(item.nom || '').toLowerCase().includes(productQuery.trim().toLowerCase())).slice(0, 6)
 
   function patch(recipe) {
@@ -406,7 +413,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   }
 
   return (
-    <DocumentWorkspace url={manual ? '' : pdfUrl} fileName={dossier?.revision?.nom_original || 'document.pdf'} focus={focus}>
+    <DocumentWorkspace url={manual ? '' : pdfUrl} fileName={dossier?.revision?.nom_original || 'document.pdf'} focus={focus} fill={fillViewport}>
       <div className="flex min-w-0 flex-col gap-3">
         {attachPrompt ? (
           <div role="dialog" aria-modal="true" aria-labelledby="ftp-attach-title" className="rounded-[18px] border border-[#dbe1ea] bg-white px-3 py-3">
@@ -419,13 +426,14 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </div>
         ) : null}
         <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-[18px] border border-[#dbe1ea] bg-white/95 px-3 py-2 shadow-[0_6px_22px_rgba(0,49,112,0.06)]">
+          <p className="w-full truncate text-sm font-medium">{[contenu.produit?.nom || dossier?.revision?.nom_original, catalogueContext?.code, catalogueContext?.organisation, catalogueContext?.site].filter(Boolean).join(' · ')}</p>
           {sheetKind === 'base' ? <p className="text-sm">FTP de base. Les sections se remplissent à mesure que le document est déposé et vérifié.</p> : readOnly ? <p className="text-sm">Consultation. La fiche publiée est en lecture seule.</p> : null}
           {mode === 'correction' ? <Input aria-label="Motif de correction" value={motif} onChange={(event) => setMotif(event.target.value)} placeholder="Motif de la correction documentaire" /> : null}
           {readOnly ? null : <Button size="sm" disabled={!access.canUpdate || busy} onClick={save}>Enregistrer le brouillon</Button>}
           {readOnly ? null : <Button size="sm" disabled={busy} onClick={recalculate}>Recalculer les correspondances</Button>}
           {readOnly ? null : (
             <Button size="sm" onClick={() => setShowPending((value) => !value)}>
-              Problèmes documentaires ({pending.length})
+              Problèmes documentaires ({active.length})
             </Button>
           )}
           {readOnly ? null : mode === 'correction' ? (
@@ -471,7 +479,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         {message ? <p className="text-sm">{message}</p> : null}
         {showPending ? (
           <SectionCard title="Informations restant à vérifier">
-            {pending.length ? pending.map((label, index) => <p key={`${label}-${index}`} className="text-sm">{label}</p>) : <p className="text-sm text-text-muted">Aucune information en attente.</p>}
+            {active.length ? active.map((label, index) => <p key={`${label}-${index}`} className="text-sm">{label}</p>) : <p className="text-sm text-text-muted">Aucun problème actif.</p>}
           </SectionCard>
         ) : null}
 
@@ -498,8 +506,17 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <dd className="truncate">{contenu.produit?.nom || '—'}</dd>
             <dt className="text-text-muted">Référence</dt>
             <dd className="truncate">{document.reference || contenu.identification?.reference || '—'}</dd>
+            {catalogueContext?.code ? (
+              <>
+                <dt className="text-text-muted">Code</dt>
+                <dd className="truncate">{catalogueContext.code}</dd>
+              </>
+            ) : null}
             <dt className="text-text-muted">{enrobe ? "Agrégats d'enrobés" : 'Origine'}</dt>
-            <dd>{enrobe ? recyclingLabel(contenu.produit) : originLabel(contenu.produit)}</dd>
+            <dd>
+              {enrobe ? recycledAggregate(contenu, catalogueContext).label : originLabel(contenu.produit)}
+              {enrobe && recycledAggregate(contenu, catalogueContext).provenance ? <span className="mt-0.5 block text-xs text-text-muted">{recycledAggregate(contenu, catalogueContext).provenance}</span> : null}
+            </dd>
           </dl>
           <p className="mt-2 text-xs text-text-muted">Le produit, la formulation et le document sont reliés à partir de cette identification. Aucune décision technique n’est demandée.</p>
           {contenu._situation?.type === 'identique' ? (
@@ -576,7 +593,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <dt className="text-text-muted">Statut</dt>
             <dd>{contenu.famille?.statut === 'valide' ? 'Retenue' : 'À valider'}</dd>
           </dl>
-          {(sheet.classification || []).map((item) => (
+          {visibleClassification(sheet.classification, productTypes.find((item) => item.code === contenu.famille?.type_code)?.libelle, contenu.famille?.type_code).map((item) => (
             <p key={item.cle} className="mt-1 text-sm">{item.original?.libelle} · {originalValue(item)}</p>
           ))}
           {readOnly ? null : <div className="mt-2"><RowActions cle="classification" active={rowAction.classification} onToggle={toggleAction} actions={[['modifier', 'Modifier']]} /></div>}
@@ -612,36 +629,37 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               </tr>
             </thead>
             <tbody>
-              {(contenu.acteurs || []).map((actor, index) => {
-                if (!actor.nom) return null
-                const cle = actor.cle || `acteur-${index}`
-                return (
-                  <tr key={cle} className="border-b border-border align-middle">
-                    <td className="truncate py-1 pr-2">{ROLE_LABEL[actor.role] || actor.role}</td>
-                    <td className="truncate py-1 pr-2">{actor.nom}</td>
-                    <td className="truncate py-1">Document</td>
-                  </tr>
-                )
-              })}
+              {organisationRows(contenu, catalogueContext).map((row) => (
+                <tr key={`${row.role}-${row.name}`} className="border-b border-border align-middle">
+                  <td className="truncate py-1 pr-2">{row.coded ? (ROLE_LABEL[row.role] || row.role) : row.role}</td>
+                  <td className="truncate py-1 pr-2">{row.name}</td>
+                  <td className="truncate py-1">{row.provenance}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
-          {(sheet.contacts || []).map((item) => (
-            <p key={item.cle} className="text-sm">{item.original?.libelle} · {originalValue(item)}</p>
-          ))}
-          {catalogueContext ? (
-            <div className="mt-2 text-sm">
-              {catalogueContext.organisation ? <p>Organisation · {catalogueContext.organisation}</p> : null}
-              {catalogueContext.site ? <p>Site de production · {catalogueContext.site}</p> : null}
-              {catalogueContext.code ? <p>Code de production · {catalogueContext.code} · Catalogue de production</p> : null}
-            </div>
+          {contactTable(sheet.contacts) ? (
+            <table className="mt-3 w-full max-w-md text-sm">
+              <thead>
+                <tr className="border-b border-border text-left text-xs text-text-muted">
+                  <th className="py-1 pr-2 font-medium">Téléphone</th>
+                  <th className="py-1 font-medium">Fax</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="py-1 pr-2">{contactTable(sheet.contacts).telephone}</td>
+                  <td className="py-1">{contactTable(sheet.contacts).fax}</td>
+                </tr>
+              </tbody>
+            </table>
           ) : null}
-          <FtpComplementPanel embedded readOnly={readOnly} contenu={contenu} patch={patch} author={author} organisations={organisations} sites={sites} />
+          <FtpComplementPanel embedded quiet readOnly={readOnly} contenu={contenu} patch={patch} author={author} organisations={organisations} sites={sites} />
         </SectionCard>
 
         {formulation || sheet.formulation?.length || sheet.binderIdentity?.length ? (
           <SectionCard title="Formulation">
             {formulation ? <p className="text-sm">{formulation.designation}</p> : null}
-            {formulation?.laboratoire_formulateur ? <p className="text-sm text-text-muted">Laboratoire formulateur : {formulation.laboratoire_formulateur}</p> : null}
             {sheet.formulation?.length || contenu.niveau_formulation?.valeur === 0 || contenu.niveau_formulation?.valeur ? (
               <p className="text-sm">Niveau de formulation : {contenu.niveau_formulation?.valeur === 0 || contenu.niveau_formulation?.valeur ? contenu.niveau_formulation.valeur : sheet.formulation.map((item) => {
                 const level = formulationLevel(item)
@@ -654,8 +672,16 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         {sheet.constituents.length || sheet.constituentRows?.length || sheet.fractions?.length || editing === 'constituants' ? (
           <SectionCard title="Composition et constituants">
             <SectionEdit hidden={readOnly} id="constituants" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            {sheet.constituents.map((series) => (
+              <SeriesBlock key={series.cle} series={series} characteristics={sheet.constituentRows} showAbsent={showAbsent} editing={editing === 'constituants'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author, x: fields.libelle }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
+            ))}
+            {(sheet.fractions || []).length ? <p className="mt-3 text-xs text-text-muted">Caractéristiques des fractions. Une fraction citée seulement ici n’est pas un constituant de la formule.</p> : null}
+            {(sheet.fractions || []).map((series) => (
+              <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'constituants'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} />
+            ))}
+            {(sheet.constituentRows || []).some((item) => visibleRow(item, showAbsent) && !absorbedCharacteristics(sheet.constituents, sheet.constituentRows).has(item.cle)) ? <p className="mt-3 text-xs text-text-muted">Teneurs en liant, distinctes du dosage des constituants.</p> : null}
             <ResultTable
-              rows={(sheet.constituentRows || []).filter((item) => visibleRow(item, showAbsent))}
+              rows={(sheet.constituentRows || []).filter((item) => visibleRow(item, showAbsent) && !absorbedCharacteristics(sheet.constituents, sheet.constituentRows).has(item.cle))}
               parameters={catalogue}
               rowAction={rowAction}
               editing={editing === 'constituants'}
@@ -663,15 +689,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               onToggleAction={toggleAction}
               onChange={updateCle}
               onValidate={(row) => validateKeys([row])}
-              onValidateAll={() => validateKeys((sheet.constituentRows || []).filter((item) => visibleRow(item, showAbsent)))}
+              onValidateAll={() => validateKeys((sheet.constituentRows || []).filter((item) => visibleRow(item, showAbsent) && !absorbedCharacteristics(sheet.constituents, sheet.constituentRows).has(item.cle)))}
             />
-            {sheet.constituents.map((series) => (
-              <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'constituants'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author, x: fields.libelle }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
-            ))}
-            {(sheet.fractions || []).length ? <p className="mt-3 text-xs text-text-muted">Caractéristiques des fractions. Une fraction citée seulement ici n’est pas un constituant de la formule.</p> : null}
-            {(sheet.fractions || []).map((series) => (
-              <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'constituants'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} />
-            ))}
             {editing === 'constituants' ? <QuickAdd title="Reprendre une information présente dans le document" onSubmit={(fields) => patch((current) => addConstituent(current, { ...fields, author }))} /> : null}
           </SectionCard>
         ) : null}
@@ -755,8 +774,10 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             {group.conditions?.length && performanceHasResult(group, showAbsent) ? (
               <p className="mb-2 text-xs text-text-muted">Condition d’essai : {group.conditions.map((item) => item.original?.libelle).filter(Boolean).join(', ')}</p>
             ) : null}
+            {referenceHeading(group.rows) ? <p className="mb-2 text-xs text-text-muted">{referenceHeading(group.rows)}</p> : null}
             <ResultTable
               rows={group.rows.filter((item) => visibleRow(item, showAbsent))}
+              showMethod={sharedReference(group.rows).methods.length > 1}
               parameters={catalogue}
               rowAction={rowAction}
               editing={editing === group.id}
@@ -794,14 +815,15 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         ) : null}
 
         <SectionCard title="Problèmes documentaires">
-          <p className="text-sm">{sources.bloquants.length ? sources.bloquants.join(' · ') : 'Aucun problème documentaire. Une correspondance de dictionnaire non résolue n’empêche pas la publication.'}</p>
+          <p className="text-xs font-medium text-[#003170]">Problèmes actifs</p>
+          {active.length ? active.map((item) => <p key={item} className="text-sm">{item}</p>) : <p className="text-sm text-text-muted">Aucun problème documentaire. Une correspondance de dictionnaire non résolue n’empêche pas la publication.</p>}
           <p className="mt-2 text-xs font-medium text-[#003170]">Contradictions dans le document</p>
           {sources.contradictions.length ? sources.contradictions.map((item) => <p key={item.sujet} className="text-sm">{item.sujet} — {item.detail}</p>) : <p className="text-sm text-text-muted">Aucune contradiction.</p>}
-          <p className="mt-2 text-xs font-medium text-[#003170]">Valeurs absentes du document</p>
-          <p className="text-sm text-text-muted">{sources.absentes.length ? `${sources.absentes.length} valeur(s) absente(s) ou inconnue(s). Elles ne bloquent pas la publication.` : 'Aucune valeur absente.'}</p>
-          <p className="mt-2 text-xs font-medium text-[#003170]">Avertissements historiques</p>
-          <p className="text-sm text-text-muted">{sources.historiquesConserves} avertissement(s) conservé(s), dont {sources.historiquesRetires} ne sont plus actifs.</p>
-          {sources.historiques.map((item) => <p key={item.message} className="text-sm text-text-muted">{item.message}{item.count > 1 ? ` · ${item.count} occurrences` : ''}</p>)}
+          <p className="mt-2 text-xs font-medium text-[#003170]">Avertissements non bloquants</p>
+          <p className="text-sm text-text-muted">{sources.absentes.length ? `${sources.absentes.length} valeur(s) absente(s) ou inconnue(s).` : 'Aucune valeur absente.'}</p>
+          {sources.historiques.length ? sources.historiques.map((item) => <p key={item.message} className="text-sm text-text-muted">{item.message}{item.count > 1 ? ` · ${item.count} occurrences` : ''}</p>) : <p className="text-sm text-text-muted">Aucun avertissement technique en attente.</p>}
+          <p className="mt-2 text-xs font-medium text-[#003170]">Avertissements historiques résolus</p>
+          <p className="text-sm text-text-muted">{sources.historiquesRetires ? `${sources.historiquesRetires} avertissement(s) résolu(s) restent dans l’historique et ne bloquent plus la publication.` : 'Aucun avertissement historique résolu.'}</p>
         </SectionCard>
       </div>
     </DocumentWorkspace>
@@ -876,7 +898,11 @@ function RowActions({ cle, active, onToggle, actions = LINE_ACTIONS }) {
   )
 }
 
-function ResultTable({ rows, parameters, rowAction, documentary = false, editing = false, canCreate = false, onToggleAction, onChange, onCreateParameter, onValidate, onValidateAll }) {
+function unitText(value) {
+  return String(value || '').replace(/m3/g, 'm³').replace(/m2/g, 'm²')
+}
+
+function ResultTable({ rows, parameters, rowAction, documentary = false, editing = false, canCreate = false, showMethod = false, onToggleAction, onChange, onCreateParameter, onValidate, onValidateAll }) {
   if (!rows.length) return null
   return (
     <div>
@@ -885,6 +911,7 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
         <thead>
           <tr className="border-b border-border text-left text-xs text-text-muted">
             <th className="w-[24%] py-1 pr-2 font-medium">Paramètre</th>
+            {showMethod ? <th className="w-[16%] py-1 pr-2 font-medium">Méthode</th> : null}
             <th className="w-[16%] py-1 pr-2 font-medium">Nature</th>
             <th className="w-[14%] py-1 pr-2 font-medium">Valeur</th>
             <th className="w-[10%] py-1 pr-2 font-medium">Unité</th>
@@ -909,9 +936,10 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
                     {item.section === 'condition' ? <span className="mt-0.5 block truncate text-xs text-text-muted">Condition d'essai</span> : null}
                     {!documentary && suggestion.code ? <span className="mt-0.5 block truncate text-xs text-text-muted">{suggestion.libelle}</span> : null}
                   </td>
+                  {showMethod ? <td className="truncate py-1 pr-2">{item.original?.methode || ''}</td> : null}
                   <td className="truncate py-1 pr-2 text-xs">{[nature.natureLabel, nature.operatorLabel].filter(Boolean).join(' ') || '—'}</td>
                   <td className="truncate py-1 pr-2">{retainedValue(item)}</td>
-                  <td className="truncate py-1 pr-2">{item.original?.unite_originale || '—'}</td>
+                  <td className="truncate py-1 pr-2">{item.original?.unite_originale ? unitText(item.original.unite_originale) : '—'}</td>
                   <td className="py-1 pr-2">
                     <span>{decisionText(item, suggestion)}</span>
                     {pageNumber(item.original?.page) ? <button type="button" className="ml-2 text-xs text-nge" onClick={() => onToggleAction(item.cle, 'source')}>Page {pageNumber(item.original.page)}</button> : null}
@@ -927,7 +955,7 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
                 </tr>
                 {editing && open ? (
                   <tr className="border-b border-border">
-                    <td colSpan={6} className="bg-[#f7f9fc] px-2 py-2">
+                    <td colSpan={showMethod ? 7 : 6} className="bg-[#f7f9fc] px-2 py-2">
                       {editors.modifier ? (
                         <div className="grid gap-2 md:grid-cols-2">
                           <Input aria-label={`Valeur retenue ${item.original?.libelle || item.cle}`} value={item.corrige?.valeur ?? ''} placeholder={retainedValue(item)} onChange={(event) => onChange(item.cle, (current) => retainValue(current, event.target.value))} />
@@ -1034,14 +1062,22 @@ function PivotTable({ table }) {
 }
 
 function ConstituentTable({ rows }) {
+  const percent = rows.every((row) => !row.unit || row.unit === '%')
+  const extras = []
+  for (const row of rows) {
+    for (const key of Object.keys(row.features || {})) {
+      if (!extras.includes(key)) extras.push(key)
+    }
+  }
   return (
     <table className="w-full border-collapse text-sm">
       <thead>
         <tr className="border-b border-border text-left text-xs text-text-muted">
           <th className="py-1 pr-2 font-medium">Constituant</th>
-          <th className="py-1 pr-2 font-medium">Dosage</th>
-          <th className="py-1 pr-2 font-medium">Unité</th>
-          <th className="py-1 font-medium">Provenance</th>
+          <th className="py-1 pr-2 font-medium">{percent ? 'Dosage (%)' : 'Dosage'}</th>
+          {percent ? null : <th className="py-1 pr-2 font-medium">Unité</th>}
+          <th className="py-1 pr-2 font-medium">Provenance</th>
+          {extras.map((key) => <th key={key} className="py-1 font-medium">{key}</th>)}
         </tr>
       </thead>
       <tbody>
@@ -1049,8 +1085,9 @@ function ConstituentTable({ rows }) {
           <tr key={row.name} className="border-b border-border">
             <td className="py-1 pr-2">{row.name}</td>
             <td className="py-1 pr-2">{row.value}</td>
-            <td className="py-1 pr-2">{row.unit}</td>
-            <td className="py-1">{row.origin}</td>
+            {percent ? null : <td className="py-1 pr-2">{row.unit}</td>}
+            <td className="py-1 pr-2">{row.origin}</td>
+            {extras.map((key) => <td key={key} className="py-1">{row.features?.[key] || ''}</td>)}
           </tr>
         ))}
       </tbody>
@@ -1081,12 +1118,13 @@ function BinderTable(props) {
   )
 }
 
-function SeriesBlock({ series, showAbsent, editing = false, parameters, rowAction = {}, onToggleAction, granulometry = false, onChange, onValidate, onAddPoint, onRemovePoint, onReclassify, onChoosePrincipal }) {
+function SeriesBlock({ series, characteristics = [], showAbsent, editing = false, parameters, rowAction = {}, onToggleAction, granulometry = false, onChange, onValidate, onAddPoint, onRemovePoint, onReclassify, onChoosePrincipal }) {
   const points = (series.points || []).filter((item) => visibleRow(item, showAbsent))
   const axes = series.original?.axes || []
   const chart = granulometry ? granulometryLayout(series.points || [], axes[0]?.nom || 'tamis', series.courbe_principale || '') : null
   const pivot = chart ? null : seriesTable(series)
-  const constituents = compositionTable(series)
+  const constituents = compositionTable(series, characteristics)
+  const heading = referenceHeading([series.original, ...(series.points || [])])
   const seriesEditors = rowEditors(rowAction[series.cle])
   return (
     <div className="mt-3">
@@ -1094,6 +1132,7 @@ function SeriesBlock({ series, showAbsent, editing = false, parameters, rowActio
         <p className="text-sm font-medium">{series.original?.libelle || series.original?.famille_serie}</p>
         {editing ? <p className="text-xs text-text-muted">Correction des valeurs extraites</p> : null}
       </div>
+      {heading ? <p className="mb-1 text-xs text-text-muted">{heading}</p> : null}
       {seriesEditors.reclasser ? (
         <Select className="mb-2" aria-label={`Famille ${series.original?.libelle || series.cle}`} value={series.original?.famille_serie || 'autre'} onChange={(event) => onReclassify?.(series.cle, event.target.value)}>
           <option value="granulometrie">Granulométrie</option>

@@ -31,7 +31,7 @@ const MODES = [
   ['document', 'Document'],
 ]
 
-export default function DocumentWorkspace({ url = '', fileName = 'document.pdf', focus = null, children }) {
+export default function DocumentWorkspace({ url = '', fileName = 'document.pdf', focus = null, fill = false, children }) {
   const [mode, setMode] = useState('split')
   const [width, setWidth] = useState(() => initialPaneWidth(
     globalThis.localStorage?.getItem(WIDTH_KEY),
@@ -66,7 +66,7 @@ export default function DocumentWorkspace({ url = '', fileName = 'document.pdf',
   }, [width])
 
   return (
-    <div className="flex h-[calc(100dvh-4.5rem)] min-h-[36rem] min-w-0 flex-col overflow-hidden">
+    <div className={fill ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : 'flex h-[calc(100dvh-4.5rem)] min-h-[36rem] min-w-0 flex-col overflow-hidden'}>
       {url ? (
         <div className="mb-2 flex flex-wrap items-center gap-2">
           {MODES.map(([id, label]) => (

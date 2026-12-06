@@ -9,7 +9,7 @@ import { ftpDocumentApi } from '@/services/api'
 
 const LIST_KEYS = new Set(['fabricants', 'fournisseurs', 'sites', 'laboratoires'])
 
-export default function FtpComplementPanel({ contenu, patch, author, organisations = [], sites = [], embedded = false, readOnly = false }) {
+export default function FtpComplementPanel({ contenu, patch, author, organisations = [], sites = [], embedded = false, readOnly = false, quiet = false }) {
   const complement = contenu?.identification_complementaire || {}
   const family = contenu?.famille?.famille_code || ''
   const prompts = missingPrompts(family, complement).filter((prompt) => !knownAlready(complement, prompt.key))
@@ -49,15 +49,15 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
 
   const body = (
     <>
-      <p className="mb-2 text-xs text-text-muted">Les informations déjà connues ne sont pas redemandées. Le laboratoire vient de la FTP et n’est pas déduit de la centrale. L’exploitant n’est pas déclaré fabricant ou fournisseur sans indication du document.</p>
+      {quiet ? null : <p className="mb-2 text-xs text-text-muted">Les informations déjà connues ne sont pas redemandées. Le laboratoire vient de la FTP et n’est pas déduit de la centrale. L’exploitant n’est pas déclaré fabricant ou fournisseur sans indication du document.</p>}
       <KnownLines title="Fabricants extraits ou retenus" items={complement.fabricants} />
       <KnownLines title="Fournisseurs" items={complement.fournisseurs} />
       <KnownLines title="Sites" items={complement.sites} />
       <KnownLines title="Laboratoires identifiés dans la FTP" items={complement.laboratoires} />
-      {distinctFormulation(complement.formulation?.valeur, complement.code_production?.valeur, complement.reference_catalogue?.valeur, contenu?.produit?.nom) ? <KnownValue label="Formulation" entry={complement.formulation} /> : null}
-      <KnownValue label="Désignation commerciale" entry={complement.designation_commerciale} />
-      <KnownValue label="Code de production" entry={complement.code_production} />
-      <KnownValue label="Référence de catalogue" entry={complement.reference_catalogue} />
+      {quiet || !distinctFormulation(complement.formulation?.valeur, complement.code_production?.valeur, complement.reference_catalogue?.valeur, contenu?.produit?.nom) ? null : <KnownValue label="Formulation" entry={complement.formulation} />}
+      {quiet ? null : <KnownValue label="Désignation commerciale" entry={complement.designation_commerciale} />}
+      {quiet ? null : <KnownValue label="Code de production" entry={complement.code_production} />}
+      {quiet ? null : <KnownValue label="Référence de catalogue" entry={complement.reference_catalogue} />}
       {readOnly || !tools ? null : prompts.map((prompt) => (
         <Prompt
           key={prompt.key}

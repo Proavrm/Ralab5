@@ -500,10 +500,11 @@ def _measured_signature(value: dict) -> str:
 def _context(value: dict) -> str:
     """Empreinte identique à la contrainte d'unicité de referentiel.resultat.
 
-    Le paramètre et la nature ne suffisent pas. La méthode, la norme,
-    l'emplacement dans le document, la page et les conditions distinguent
-    deux résultats. Un point de série est en plus distingué par ses
-    coordonnées et, à coordonnées égales, par son libellé.
+    Le paramètre et la nature ne suffisent pas. La méthode, la norme et
+    les conditions distinguent deux résultats. La page et l'emplacement
+    documentaire situent la valeur, mais ne suffisent pas à eux seuls à
+    établir une différence technique. Un point de série est en plus
+    distingué par ses coordonnées et, à coordonnées égales, par son libellé.
     """
     identity = {}
     conditions = value.get("conditions") or []
@@ -515,13 +516,10 @@ def _context(value: dict) -> str:
         label = str(value.get("libelle") or "").strip()
         if label:
             identity["libelle"] = label
-    for key in ("methode", "norme", "emplacement"):
+    for key in ("methode", "norme"):
         text = _plain(value.get(key))
         if text:
             identity[key] = text
-    page = value.get("page")
-    if page not in (None, ""):
-        identity["page"] = page
     if not identity:
         return ""
     raw = json.dumps(identity, ensure_ascii=False, sort_keys=True, default=str)
@@ -551,13 +549,13 @@ def _collision_messages(items: list[dict]) -> list[str]:
         shown = " et ".join(f"« {label} »" for label, _signature in entries)
         if len({signature for _label, signature in entries}) > 1:
             messages.append(
-                f"{shown} se contredisent pour le paramètre {code} : même méthode, même norme, "
-                "même emplacement et mêmes conditions, mais des valeurs différentes."
+                f"{shown} se contredisent pour le paramètre {code} : même méthode, même norme "
+                "et mêmes conditions, mais des valeurs différentes."
             )
         else:
             messages.append(
-                f"{shown} sont le même résultat pour le paramètre {code} : même méthode, même norme, "
-                "même emplacement et mêmes conditions."
+                f"{shown} sont le même résultat pour le paramètre {code} : même méthode, même norme "
+                "et mêmes conditions."
             )
     return messages
 
@@ -633,6 +631,18 @@ def _insert_result(connection, version_id: int, revision_id: int, parameter_id: 
     kind = value.get("type_donnee") or "numerique"
     if kind == "serie":
         kind = "numerique"
+    has_number = value.get("valeur") is not None
+    has_bounds = value.get("valeur_min") is not None or value.get("valeur_max") is not None
+    has_text = value.get("valeur_texte") not in (None, "")
+    has_bool = value.get("valeur_bool") is not None
+    if presence == "connue" and kind == "numerique" and not has_number:
+        presence = "inconnue"
+    elif presence == "connue" and kind == "intervalle" and not has_bounds:
+        presence = "inconnue"
+    elif presence == "connue" and kind in {"texte", "classification"} and not has_text:
+        presence = "inconnue"
+    elif presence == "connue" and kind == "booleen" and not has_bool:
+        presence = "inconnue"
     operator = value.get("operateur")
     if presence != "connue":
         operator = None
@@ -1219,7 +1229,7 @@ def treatment_statut(connection, revision_id: int, extraction_statut: str) -> st
     return "interpretee"
 
 
-def _plain(value):
+def _stored_scalar(value):
     if isinstance(value, Decimal):
         return float(value)
     return value
@@ -1372,6 +1382,9 @@ def _production_context(connection, product_id: int) -> dict:
     if _column_ready(connection, "reference_production", "type_produit_id"):
         type_name = "COALESCE(tp.libelle, '')"
         type_join = "LEFT JOIN referentiel.type_produit tp ON tp.id = r.type_produit_id"
+    rate_name = "NULL"
+    if _column_ready(connection, "reference_production", "taux_recyclage"):
+        rate_name = "r.taux_recyclage"
     row = _execute(
         connection,
         f"""
@@ -1388,7 +1401,8 @@ def _production_context(connection, product_id: int) -> dict:
                COALESCE(r.famille, ''),
                COALESCE(r.categorie, ''),
                {type_name},
-               COALESCE(c.titre, '')
+               COALESCE(c.titre, ''),
+               {rate_name}
         FROM referentiel.reference_production r
         LEFT JOIN referentiel.site s ON s.id = r.site_id
         LEFT JOIN LATERAL (
@@ -1424,6 +1438,7 @@ def _production_context(connection, product_id: int) -> dict:
         "categorie": row[11] or "",
         "type": row[12] or "",
         "catalogue": row[13] or "",
+        "taux_recyclage": None if row[14] is None else float(row[14]),
     }
 
 
@@ -1618,7 +1633,7 @@ def product_sheet(connection, product_id: int) -> dict:
             "nature": item[2],
             "presence": item[3],
             "statut": item[4],
-            "valeur": _plain(item[5]) if item[5] is not None else item[6],
+            "valeur": _stored_scalar(item[5]) if item[5] is not None else item[6],
             "unite": item[7],
             "methode": item[8],
             "norme": item[9],
@@ -1675,12 +1690,12 @@ def product_sheet(connection, product_id: int) -> dict:
                 """,
                 (int(point[0]),),
             ).fetchall():
-                coordinates[coordinate[0]] = _plain(coordinate[1]) if coordinate[1] is not None else coordinate[2]
+                coordinates[coordinate[0]] = _stored_scalar(coordinate[1]) if coordinate[1] is not None else coordinate[2]
             points.append({
                 "id": int(point[0]),
                 "libelle": point[1],
                 "presence": point[2],
-                "valeur": _plain(point[3]) if point[3] is not None else point[4],
+                "valeur": _stored_scalar(point[3]) if point[3] is not None else point[4],
                 "unite": point[5],
                 "coordonnees": coordinates,
             })

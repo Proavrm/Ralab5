@@ -512,4 +512,77 @@ def test_le_contexte_technique_distingue_les_faux_doublons():
         _technical_row("INDICE VIDES", "teneur_vides", "mesure", "Méthode B", "EN 12697-12", "Sensibilité à l'Eau", 8.6)
     )
     assert any("même résultat" in item and "INDICE VIDES" in item for item in publication_problems(duplicated))
+    same = json.loads(json.dumps(contenu["resultats"][0]))
+    other = json.loads(json.dumps(same))
+    same["original"]["page"] = 1
+    same["original"]["emplacement"] = "Haut de page"
+    other["original"]["page"] = 2
+    other["original"]["emplacement"] = "Bas de page"
+    other["original"]["libelle"] = "Indice vides"
+    paged = json.loads(json.dumps(contenu))
+    paged["resultats"] = [same, other]
+    assert any("même résultat" in item for item in publication_problems(paged))
+    other["original"]["valeur"] = 9.4
+    changed = json.loads(json.dumps(paged))
+    changed["resultats"] = [same, other]
+    assert any("se contredisent" in item for item in publication_problems(changed))
 
+
+
+def test_la_publication_isolee_accepte_les_contextes_techniques(database_url, root):
+    """Le parcours réel de publication, sur une base temporaire, pas sur F160."""
+    revision = _deposit(database_url, root)
+    revision_id = revision["revision"]["id"]
+    with psycopg.connect(_native(database_url)) as connection:
+        saved = store(connection, revision_id, _minimal(revision), "marco@nge.fr")
+        connection.commit()
+        for code, libelle in (
+            ("teneur_vides", "Teneur en vides"),
+            ("masse_volumique_reelle_enrobe", "Masse volumique réelle de l'enrobé"),
+        ):
+            found = connection.execute(
+                "SELECT 1 FROM referentiel.parametre WHERE code = %s",
+                (code,),
+            ).fetchone()
+            if found is None:
+                add_parameter(connection, {
+                    "code": code,
+                    "libelle": libelle,
+                    "type_donnee": "numerique",
+                    "familles": ["bitumineux"],
+                })
+        opened = open_verification(connection, revision_id, saved["extraction_id"])
+        contenu = opened["contenu"]
+        contenu["famille"] = {
+            "extrait": "enrobes",
+            "famille_code": "bitumineux",
+            "categorie_code": "enrobes",
+            "statut": "valide",
+            "propositions": [],
+        }
+        contenu["produit"] = {
+            "action": "creer",
+            "produit_id": None,
+            "nom": "Contrôle publication de contextes distincts",
+            "origine_recyclee": False,
+        }
+        contenu["acteurs"] = []
+        contenu["resultats"] = [
+            _technical_row("INDICE VIDES", "teneur_vides", "mesure", "Méthode B", "EN 12697-12", "Sensibilité à l'Eau", 8.6),
+            _technical_row("Vides", "teneur_vides", "mesure", "Annexe C IT-CY", "NF EN 12697-26", "Module de rigidité", 6.5),
+            _technical_row("% de vides des éprouvettes", "teneur_vides", "mesure", "", "EN 12697-22", "ESSAI D'ORNIERAGE", 6.4),
+            _technical_row("Vides", "teneur_vides", "mesure", "Annexe D 4PB-BR", "EN 12697-24", "ESSAI DE FATIGUE", 6.1),
+            _technical_row("MVR", "masse_volumique_reelle_enrobe", "mesure", "Par calcul", "NF EN 12697-5", "NF EN 12697-5", 2.471),
+            _technical_row("MVR", "masse_volumique_reelle_enrobe", "mesure", "Par volumetrique", "NF EN 12697-5", "NF EN 12697-5", 2.475),
+            _technical_row("Vides", "teneur_vides", "exigence", "Annexe C IT-CY", "NF EN 12697-26", "Module de rigidité", None),
+            _technical_row("Vides", "teneur_vides", "exigence", "Annexe D 4PB-BR", "EN 12697-24", "ESSAI DE FATIGUE", None),
+        ]
+        assert publication_problems(contenu) == []
+        save_draft(connection, revision_id, saved["extraction_id"], "marco@nge.fr", contenu)
+        published = publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+        assert published["publie"] is True
+        stored = connection.execute(
+            "SELECT count(*) FROM referentiel.resultat WHERE version_id = %s",
+            (published["version_id"],),
+        ).fetchone()[0]
+        assert stored == 8

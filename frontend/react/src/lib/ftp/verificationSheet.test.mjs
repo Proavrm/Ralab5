@@ -19,7 +19,12 @@ import {
   seriesTable,
   binderGrid,
   compositionTable,
+  contactTable,
   isDocumentary,
+  organisationRows,
+  recycledAggregate,
+  visibleClassification,
+  activeProblems,
   pendingLabels,
   performanceGroup,
   reclassify,
@@ -415,4 +420,84 @@ test('pcg et ornierage deviennent une ligne par repere', () => {
     points: [{ original: { libelle: '0/4', valeur: 24.8, unite_originale: '%', coordonnees: { constituant: '0/4' }, conditions: [{ libelle: 'Origine', valeur: 'Nievroz' }], presence: 'connue' } }],
   })
   assert.equal(composition[0].origin, 'Nievroz')
+})
+
+test('la methode et la norme distinguent les faux doublons, pas la page', () => {
+  const row = (label, code, nature, method, standard, value, extra = {}) => ({
+    resolution: 'connu',
+    parametre_code: code,
+    original: { libelle: label, nature, methode: method, norme: standard, valeur: value, presence: 'connue', conditions: [], page: 1, emplacement: 'page', ...extra },
+  })
+  const contenu = {
+    resultats: [
+      row('INDICE VIDES', 'teneur_vides', 'mesure', 'Méthode B', 'EN 12697-12', 8.6, { emplacement: "Sensibilité à l'eau" }),
+      row('Vides', 'teneur_vides', 'mesure', 'Annexe C IT-CY', 'NF EN 12697-26', 6.5),
+      row('% de vides', 'teneur_vides', 'mesure', '', 'EN 12697-22', 6.4),
+      row('Vides fatigue', 'teneur_vides', 'mesure', 'Annexe D 4PB-BR', 'EN 12697-24', 6.1),
+      row('MVR', 'masse_volumique_reelle_enrobe', 'mesure', 'Par calcul', 'NF EN 12697-5', 2.471),
+      row('MVR', 'masse_volumique_reelle_enrobe', 'mesure', 'Par volumetrique', 'NF EN 12697-5', 2.475),
+      row('Vides exigence module', 'teneur_vides', 'exigence', 'Annexe C IT-CY', 'NF EN 12697-26', null),
+      row('Vides exigence fatigue', 'teneur_vides', 'exigence', 'Annexe D 4PB-BR', 'EN 12697-24', null),
+    ],
+    series: [],
+    famille: { statut: 'valide' },
+  }
+  assert.equal(contextConflicts(contenu).length, 0)
+  assert.equal(activeProblems(contenu).length, 0)
+  const repeated = {
+    resultats: [
+      row('INDICE VIDES', 'teneur_vides', 'mesure', 'Méthode B', 'EN 12697-12', 8.6, { page: 1, emplacement: 'Haut' }),
+      row('Indice vides', 'teneur_vides', 'mesure', 'Méthode B', 'EN 12697-12', 8.6, { page: 2, emplacement: 'Bas' }),
+    ],
+    series: [],
+  }
+  assert.equal(contextConflicts(repeated).length, 1)
+  assert.match(contextConflicts(repeated)[0], /même résultat/)
+  const contradicted = {
+    resultats: [
+      row('INDICE VIDES', 'teneur_vides', 'mesure', 'Méthode B', 'EN 12697-12', 8.6, { page: 1 }),
+      row('INDICE VIDES', 'teneur_vides', 'mesure', 'Méthode B', 'EN 12697-12', 9.1, { page: 2 }),
+    ],
+    series: [],
+  }
+  assert.match(contextConflicts(contradicted)[0], /se contredisent/)
+})
+
+test('les agregats, la classification et la composition utilisent les donnees presentes', () => {
+  const contenu = {
+    produit: { nom: 'GB 0/14 Classe 4 - 30% AE' },
+    formulations: [{ laboratoire_formulateur: 'EPSILON', designation: 'FORMULE 160' }],
+    series: [{
+      original: { famille_serie: 'composition' },
+      points: [
+        { original: { libelle: 'AE', valeur: 30, coordonnees: { constituant: 'AE' }, conditions: [], presence: 'connue' } },
+        { original: { libelle: '0/4', valeur: 24.8, coordonnees: { constituant: '0/4' }, conditions: [{ libelle: 'Origine', valeur: 'Nievroz' }], presence: 'connue' } },
+      ],
+    }],
+    resultats: [
+      { cle: 'type', original: { libelle: 'Type de produit', valeur_texte: 'GB', nature: 'information', presence: 'connue' } },
+      { cle: 'tel', original: { libelle: 'Tél', valeur_texte: '04 78 31 38 94', nature: 'information', presence: 'connue' } },
+      { cle: 'fax', original: { libelle: 'Fax', valeur_texte: '04 78 31 38 85', nature: 'information', presence: 'connue' } },
+      { cle: 'mvrg', original: { libelle: 'MVRG', valeur: 2.636, norme: 'EN 1097-6', conditions: [{ libelle: 'Constituant', valeur: '0/4' }], presence: 'connue', nature: 'mesure' } },
+    ],
+    avertissements: ['Paramètre non catalogué : Type de produit.', 'Paramètre non catalogué : Tél.'],
+    famille: { statut: 'valide' },
+  }
+  const aggregate = recycledAggregate(contenu, null)
+  assert.equal(aggregate.label, '30 %')
+  assert.equal(aggregate.provenance, 'Composition extraite')
+  assert.equal(recycledAggregate({ produit: {} }, null).label, 'Non indiquée')
+  assert.equal(visibleClassification(contenu.resultats, 'GB', 'GB').some((item) => item.cle === 'type'), false)
+  const rows = organisationRows(contenu, { organisation: 'P2R', site: 'Pusignan' })
+  assert.deepEqual(rows.map((item) => item.name), ['P2R', 'Pusignan', 'EPSILON'])
+  assert.equal(rows[2].provenance, 'FTP originale')
+  const contacts = contactTable(groupSheet(contenu).contacts)
+  assert.equal(contacts.telephone, '04 78 31 38 94')
+  assert.equal(contacts.fax, '04 78 31 38 85')
+  const composition = compositionTable(contenu.series[0], contenu.resultats.filter((item) => item.cle === 'mvrg'))
+  assert.equal(composition.find((item) => item.name === '0/4').features.MVRG, '2,636')
+  assert.equal(composition.find((item) => item.name === 'AE').features.MVRG, undefined)
+  const report = sourceReport(contenu, [])
+  assert.equal(report.historiques.length, 0)
+  assert.equal(report.historiquesRetires, 2)
 })

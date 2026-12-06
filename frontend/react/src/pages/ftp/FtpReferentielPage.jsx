@@ -508,7 +508,7 @@ export default function FtpReferentielPage() {
   }
 
   return (
-    <FichePageShell>
+    <FichePageShell className={dossier && verifying ? 'overflow-hidden' : ''}>
       {showLibrary ? (
         <FtpBibliotheque
           mode="referentiel"
@@ -528,7 +528,7 @@ export default function FtpReferentielPage() {
         {!dossier ? <Button size="sm" onClick={() => { setFocusedView(null); setView('bibliotheque'); navigate('/ftp') }}>Bibliothèque</Button> : null}
         {view === 'documents' ? <Button size="sm" disabled={!access.canCreate} onClick={() => { setRevisionTarget(''); setDepositKindLock(''); setDepositOpen(true) }}>Déposer un document</Button> : null}
       </FicheTopbar>
-      <FicheMain>
+      <FicheMain className={dossier && verifying ? 'min-h-0 flex-1 overflow-hidden py-2' : ''}>
         {loadError ? <p className="text-sm text-red-700">{loadError}</p> : null}
         {depositContext && !dossier ? (
           <div className="flex flex-col gap-2">
@@ -551,6 +551,7 @@ export default function FtpReferentielPage() {
           verifying
             ? (
               <FtpVerificationPanel
+                fillViewport
                 dossier={dossier}
                 families={families}
                 parameters={parameters}

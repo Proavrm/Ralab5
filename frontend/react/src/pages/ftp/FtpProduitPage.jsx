@@ -106,6 +106,7 @@ export default function FtpProduitPage() {
       famille: context.famille || payload.famille_libelle || '',
       categorie: context.categorie || payload.categorie_libelle || '',
       type: context.type || '',
+      taux_recyclage: context.taux_recyclage ?? null,
       catalogueId: context.catalogue_id ? String(context.catalogue_id) : '',
       referenceId: context.reference_id ? String(context.reference_id) : '',
     }

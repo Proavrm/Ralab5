@@ -422,6 +422,10 @@ function canonical(value) {
   return JSON.stringify(value)
 }
 
+function plainIdentity(value) {
+  return String(value || '').trim().toLocaleLowerCase('fr').replace(/\s+/g, ' ')
+}
+
 function contextKey(value) {
   const identity = {}
   if ((value?.conditions || []).length) identity.conditions = value.conditions
@@ -431,8 +435,22 @@ function contextKey(value) {
     const label = String(value?.libelle || '').trim()
     if (label) identity.libelle = label
   }
+  for (const key of ['methode', 'norme']) {
+    const text = plainIdentity(value?.[key])
+    if (text) identity[key] = text
+  }
   if (!Object.keys(identity).length) return ''
   return canonical(identity)
+}
+
+function measuredSignature(value) {
+  return canonical({
+    operateur: value?.operateur || '',
+    valeur: value?.valeur ?? null,
+    valeur_texte: value?.valeur_texte ?? null,
+    valeur_min: value?.valeur_min ?? null,
+    valeur_max: value?.valeur_max ?? null,
+  })
 }
 
 function collisionMessages(items) {
@@ -446,14 +464,19 @@ function collisionMessages(items) {
     if (!code) continue
     const value = { ...(item.original || {}), ...(item.corrige || {}) }
     const key = `${code}\n${value.nature || 'information'}\n${contextKey(value)}`
-    grouped.set(key, [...(grouped.get(key) || []), item.original?.libelle || item.cle || 'Information'])
+    const entry = { label: item.original?.libelle || item.cle || 'Information', signature: measuredSignature(value) }
+    grouped.set(key, [...(grouped.get(key) || []), entry])
   }
   const messages = []
-  for (const [key, labels] of grouped) {
-    if (labels.length < 2) continue
+  for (const [key, entries] of grouped) {
+    if (entries.length < 2) continue
     const code = key.split('\n')[0]
-    const shown = labels.map((label) => `« ${label} »`).join(' et ')
-    messages.push(`${shown} sont associées au paramètre ${code} avec la même nature et le même contexte. Ajoutez une condition qui les distingue.`)
+    const shown = entries.map((entry) => `« ${entry.label} »`).join(' et ')
+    if (new Set(entries.map((entry) => entry.signature)).size > 1) {
+      messages.push(`${shown} se contredisent pour le paramètre ${code} : même méthode, même norme et mêmes conditions, mais des valeurs différentes.`)
+    } else {
+      messages.push(`${shown} sont le même résultat pour le paramètre ${code} : même méthode, même norme et mêmes conditions.`)
+    }
   }
   return messages
 }
@@ -643,7 +666,14 @@ export function seriesTable(series) {
   }
 }
 
-export function compositionTable(series) {
+function featureHeading(label) {
+  const text = fold(label)
+  if (!text) return ''
+  if (text === 'mvrg' || text.includes('masse volumique')) return 'MVRG'
+  return String(label || '').trim()
+}
+
+export function compositionTable(series, characteristics = []) {
   if (series?.original?.famille_serie !== 'composition') return null
   const rows = []
   for (const point of series.points || []) {
@@ -657,9 +687,164 @@ export function compositionTable(series) {
       value: displayValue(original.valeur),
       unit: original.unite_originale || '',
       origin: origin?.valeur || '',
+      features: {},
+      matched: [],
     })
   }
+  for (const item of characteristics || []) {
+    const original = item?.original || {}
+    const named = (original.conditions || []).find((condition) => fold(condition.libelle) === 'constituant' && String(condition.valeur || '').trim())
+    if (!named) continue
+    const row = rows.find((entry) => fold(entry.name) === fold(named.valeur))
+    if (!row) continue
+    const heading = featureHeading(original.libelle)
+    const shown = displayValue(original.valeur ?? original.valeur_texte)
+    if (!heading || shown === '') continue
+    row.features[heading] = shown
+    if (item.cle) row.matched.push(item.cle)
+  }
   return rows.length ? rows : null
+}
+
+export function absorbedCharacteristics(seriesList, rows) {
+  const keys = new Set()
+  for (const series of seriesList || []) {
+    const table = compositionTable(series, rows)
+    for (const row of table || []) {
+      for (const cle of row.matched || []) keys.add(cle)
+    }
+  }
+  return keys
+}
+
+function explicitRate(value) {
+  if (value === null || value === undefined) return null
+  const text = String(value).trim()
+  return text ? text : null
+}
+
+function percentText(value) {
+  const text = explicitRate(value)
+  if (text === null) return ''
+  if (text.includes('%')) return text
+  const numeric = Number(text.replace(',', '.'))
+  return `${displayValue(Number.isFinite(numeric) ? numeric : text)} %`
+}
+
+function aggregateConstituent(contenu) {
+  for (const series of contenu?.series || []) {
+    if (series?.original?.famille_serie !== 'composition') continue
+    for (const point of series.points || []) {
+      const original = point?.original || {}
+      const name = original.coordonnees?.constituant || original.libelle || ''
+      const key = fold(name)
+      const aggregate = key === 'ae' || key.includes('fraisat') || (key.includes('agregat') && key.includes('enrobe'))
+      if (!aggregate) continue
+      if (original.valeur === null || original.valeur === undefined || original.valeur === '') continue
+      return { rate: original.valeur, unit: original.unite_originale || '' }
+    }
+  }
+  return null
+}
+
+function designationRate(name) {
+  const text = String(name || '')
+  const folded = fold(text)
+  if (!/\bae\b|\bfraisat\b|agregat/.test(folded)) return null
+  const match = text.match(/(\d+(?:[.,]\d+)?)\s*%/)
+  if (!match) return null
+  return `${match[1].replace('.', ',')} %`
+}
+
+export function recycledAggregate(contenu, context = null) {
+  const product = contenu?.produit || {}
+  if (product.agregats_enrobes_presence === 'absente') {
+    return { label: 'Absents, indiqué par la source', provenance: 'Fiche' }
+  }
+  const stated = explicitRate(product.taux_agregats_enrobes)
+  if (stated) return { label: percentText(stated), provenance: 'Fiche' }
+  const composed = aggregateConstituent(contenu)
+  if (composed) {
+    const unit = String(composed.unit || '').trim()
+    const label = !unit || unit === '%' ? percentText(composed.rate) : `${displayValue(composed.rate)} ${unit}`
+    return { label, provenance: 'Composition extraite' }
+  }
+  const catalogue = context?.tauxRecyclage ?? context?.taux_recyclage
+  if (explicitRate(catalogue)) return { label: percentText(catalogue), provenance: 'Catalogue de production' }
+  const named = designationRate(product.nom)
+  if (named) return { label: named, provenance: 'Désignation' }
+  if (product.agregats_enrobes_presence === 'presente') return { label: 'Présents, taux non indiqué', provenance: 'Fiche' }
+  return { label: 'Non indiquée', provenance: '' }
+}
+
+export function visibleClassification(rows, typeLabel = '', typeCode = '') {
+  const type = fold(typeLabel)
+  const code = fold(typeCode)
+  return (rows || []).filter((item) => {
+    const label = fold(item?.original?.libelle)
+    if (label !== 'type' && label !== 'type de produit') return true
+    const value = fold(originalValue(item))
+    if (!value || (!type && !code)) return true
+    return value !== type && value !== code
+  })
+}
+
+export function organisationRows(contenu, context = null) {
+  const rows = []
+  if (context?.organisation) rows.push({ role: 'Organisation', name: context.organisation, provenance: 'Catalogue de production' })
+  if (context?.site) rows.push({ role: 'Site de production', name: context.site, provenance: 'Catalogue de production' })
+  const laboratory = (contenu?.formulations || []).map((item) => item?.laboratoire_formulateur).find((item) => String(item || '').trim())
+  if (laboratory) rows.push({ role: 'Laboratoire formulateur', name: laboratory, provenance: 'FTP originale' })
+  for (const actor of contenu?.acteurs || []) {
+    if (!String(actor?.nom || '').trim() || actor.action === 'ecarter') continue
+    rows.push({ role: actor.role || 'Acteur', name: actor.nom, provenance: 'FTP originale', coded: true })
+  }
+  return rows
+}
+
+export function contactTable(rows) {
+  const found = { telephone: '', fax: '' }
+  for (const item of rows || []) {
+    const label = fold(item?.original?.libelle)
+    const value = originalValue(item)
+    if (!value) continue
+    if (label === 'tel' || label === 'telephone') found.telephone = value
+    if (label === 'fax') found.fax = value
+  }
+  if (!found.telephone && !found.fax) return null
+  return found
+}
+
+export function sharedReference(items) {
+  const methods = []
+  const norms = []
+  let missingMethod = false
+  let missingNorm = false
+  let seen = 0
+  for (const item of items || []) {
+    if (!item) continue
+    seen += 1
+    const original = item.original || item
+    const method = String(original.methode || '').trim()
+    const norm = String(original.norme || '').trim()
+    if (method) {
+      if (!methods.includes(method)) methods.push(method)
+    } else missingMethod = true
+    if (norm) {
+      if (!norms.includes(norm)) norms.push(norm)
+    } else missingNorm = true
+  }
+  return {
+    method: seen && methods.length === 1 && !missingMethod ? methods[0] : '',
+    methods,
+    norm: seen && norms.length === 1 && !missingNorm ? norms[0] : '',
+    norms,
+  }
+}
+
+export function referenceHeading(items) {
+  const reference = sharedReference(items)
+  return [reference.norm, reference.method].filter(Boolean).join(' · ')
 }
 
 export function binderGrid(rows) {
@@ -967,6 +1152,8 @@ export function sourceReport(contenu, parameters = []) {
       isDocumentary(subject.label)
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && (item.resolution || 'attente') !== 'attente')
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && parameterSuggestion(item, parameters).code)
+      || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && ['classification', 'contact', 'formulation', 'liant-grade'].includes(technicalRole(item)))
+      || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && item.section === 'documentaire')
       || !(contenu?.resultats || []).some((item) => item.original?.libelle === subject.label)
     )
     const unit = subject?.kind === 'unite' && unitRecognized(subject.label)
@@ -994,4 +1181,9 @@ export function sourceReport(contenu, parameters = []) {
     historiquesRetires: retired,
     bloquants: blocking,
   }
+}
+
+export function activeProblems(contenu) {
+  const report = sourceReport(contenu)
+  return [...report.bloquants, ...contextConflicts(contenu)]
 }
