@@ -2,7 +2,7 @@ import { useState } from 'react'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { SectionCard } from '@/components/layout/FicheLayout'
-import { distinctFormulation } from '@/lib/ftp/designation'
+import { distinctFormulation, documentaryNumber, joinFilled } from '@/lib/ftp/designation'
 import { PROVENANCE_LABEL, missingPrompts, siteSuggestion, stamp } from '@/lib/ftp/complement'
 import { siteChoiceLabel } from '@/lib/ftp/siteChoices'
 import { ftpDocumentApi } from '@/services/api'
@@ -83,7 +83,7 @@ export default function FtpComplementPanel({ contenu, patch, author, organisatio
               <p className="text-sm">{catalogue.titre}{catalogue.disponible ? '' : ' · non confirmé comme disponible'}</p>
               {(catalogue.references || []).map((reference) => (
                 <button key={reference.id} type="button" className="block text-left text-sm text-nge" onClick={() => chooseReference(catalogue, reference)}>
-                  {reference.code} · {reference.appellation_francaise || 'sans appellation'}{reference.identifiant ? ` · ${reference.identifiant}` : reference.version_id ? ' · FTP publiée' : ' · formule cataloguée'}
+                  {joinFilled([reference.code, reference.appellation_francaise || 'sans appellation', documentaryNumber(reference.identifiant), reference.version_id ? '' : 'formule cataloguée'])}
                 </button>
               ))}
             </div>

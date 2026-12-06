@@ -1,3 +1,4 @@
+import { documentaryNumber } from './designation.js'
 import { granulometryLayout, performanceGroup } from './verificationSheet.js'
 
 export function formatConditions(conditions) {
@@ -75,7 +76,7 @@ export function toSheetModel(payload) {
     documents: payload.documents || [],
     versions: (payload.versions || []).map((item) => ({
       id: item.id,
-      label: item.identifiant || `Révision ${item.numero}`,
+      label: documentaryNumber(item.identifiant) || (item.numero ? `Révision ${item.numero}` : 'Révision'),
       status: item.statut,
       validFrom: item.date_publication || '',
     })),
@@ -86,7 +87,7 @@ export function toSheetModel(payload) {
     })),
     domaineEmploi: payload.domaine || '',
     status: payload.version?.statut || payload.statut,
-    versionLabel: payload.identifiant || '',
+    versionLabel: documentaryNumber(payload.identifiant),
   }
   const values = (payload.resultats || []).map((item) => ({
     id: item.id,

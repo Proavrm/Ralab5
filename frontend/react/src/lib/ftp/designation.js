@@ -4,6 +4,12 @@ function text(value) {
   return String(value ?? '').trim()
 }
 
+export function documentaryNumber(value) {
+  const shown = filled(value)
+  if (!shown || /^FTP\d+\.\d+$/i.test(shown)) return ''
+  return shown
+}
+
 export function filled(value) {
   const shown = text(value)
   if (!shown || shown === '-' || shown === '—' || shown === '–') return ''

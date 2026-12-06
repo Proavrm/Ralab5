@@ -13,6 +13,7 @@ import {
   openFtpDocuments,
 } from '@/lib/ftp/catalogueDeposit'
 import { referenceColumns } from '@/lib/ftp/catalogueColumns'
+import { documentaryNumber, joinFilled } from '@/lib/ftp/designation'
 import { compatibleSite, siteChoiceLabel, sitesForOrganisation } from '@/lib/ftp/siteChoices'
 import { ftpDocumentApi } from '@/services/api'
 
@@ -91,7 +92,7 @@ export default function CatalogueReferences({ item, commit, report, navigate, ed
   }), [category, ftpPresence, gamme, query, references])
   const columns = referenceColumns(visible).map((column) => {
     if (column.key === 'code') return { ...column, render: (value) => <span className="whitespace-nowrap">{value}</span> }
-    if (column.key === 'identifiant') return { ...column, render: (value) => value || '—' }
+    if (column.key === 'identifiant') return { ...column, render: (value) => documentaryNumber(value) || '' }
     if (column.key === 'etat') return { ...column, render: (_value, row) => DOCUMENTARY_LABELS[documentaryState(row)] || 'Sans document' }
     return column
   })
@@ -279,7 +280,7 @@ function ReferenceDetail({
             <div><dt className="text-xs text-text-muted">Libellé documentaire</dt><dd>{reference.libelle_documentaire}</dd></div>
           ) : null}
           {siteLabel ? <div><dt className="text-xs text-text-muted">Site</dt><dd>{siteLabel}</dd></div> : null}
-          <div><dt className="text-xs text-text-muted">N° FTP du producteur</dt><dd>{reference.identifiant || 'Non indiqué'}</dd></div>
+          <div><dt className="text-xs text-text-muted">N° FTP du producteur</dt><dd>{documentaryNumber(reference.identifiant) || 'Non indiqué'}</dd></div>
         </dl>
       )}
       <div className="flex flex-wrap gap-2">
@@ -292,7 +293,7 @@ function ReferenceDetail({
           }}>
             <Select aria-label="FTP existante à rattacher" value={productId} onChange={(event) => setProductId(event.target.value)}>
               <option value="">FTP publiée</option>
-              {products.map((product) => <option key={product.id} value={product.id}>{product.identifiant ? `${product.identifiant} · ${product.nom}` : product.nom}</option>)}
+              {products.map((product) => <option key={product.id} value={product.id}>{joinFilled([documentaryNumber(product.numero_document || product.identifiant), product.nom]) || product.nom}</option>)}
             </Select>
             <Button size="sm" type="submit" disabled={!productId}>Associer la FTP existante</Button>
           </form>
