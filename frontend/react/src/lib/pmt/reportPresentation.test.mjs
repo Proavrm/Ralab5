@@ -129,3 +129,14 @@ test('visual findings stay with the controlled surface and out of the conclusion
   assert.equal(conclusion.conformityLabel, 'Conforme')
   assert.equal(conclusion.comments.includes('Fermée'), false)
 })
+
+test('a historical fabrication code stays stored, and a frozen designation is kept', () => {
+  const historical = presentPmtReport({ meta: { lieu_fabrication: 'CENTRALE_SP' } }, { historical: true })
+  assert.equal(historical.general.manufacturingLocation, 'CENTRALE_SP')
+  const frozen = presentPmtReport({
+    meta: { lieu_fabrication: 'CENTRALE_SP', lieu_fabrication_designation: 'Centrale historique' },
+  }, { historical: true })
+  assert.equal(frozen.general.manufacturingLocation, 'Centrale historique')
+  const dated = presentPmtReport({ meta: { date_essai: '' }, preparation: { date_prevue: '2026-12-01' } }, { date_feuille: '2026-12-01' })
+  assert.equal(dated.general.testDate, '')
+})

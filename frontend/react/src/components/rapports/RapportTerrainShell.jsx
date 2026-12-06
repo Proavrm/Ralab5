@@ -20,6 +20,7 @@ import RapportHistoricalUnavailable from '@/components/rapports/RapportHistorica
 import {
   buildValidationReportId,
   formatRevisionDateFr,
+  consultFrozenRevision,
   hydrateFeuilleFromRevision,
   isMissingHistoricalRevision,
   isUnvalidatedStatus,
@@ -205,9 +206,7 @@ export default function RapportTerrainShell({
     ? requestedPlan
     : (suppliedPlan || frameOrientation || 'portrait')
   const frozenImplantation = historicalState.historical
-    ? (historicalState.revision?.payload?.related?.implantation && typeof historicalState.revision.payload.related.implantation === 'object'
-      ? historicalState.revision.payload.related.implantation
-      : { absent: true })
+    ? consultFrozenRevision(historicalState.revision).restitution
     : null
   const annexCount = typeof renderAnnex === 'function' ? 1 : 0
   const sheetCount = pages.length + annexCount

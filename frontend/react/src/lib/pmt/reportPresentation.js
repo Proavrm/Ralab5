@@ -8,6 +8,12 @@ function text(value) {
   return String(value).trim()
 }
 
+function fabricationDesignation(meta) {
+  const frozen = text(meta?.lieu_fabrication_designation)
+  if (frozen) return frozen
+  return text(meta?.lieu_fabrication)
+}
+
 export function formatStoredNumber(value) {
   const raw = text(value).replace(/\s/g, '').replace(',', '.')
   if (!raw) return ''
@@ -225,7 +231,7 @@ export function presentPmtReport(payload, feuille) {
       controlledProduct: text(meta.produit_controle),
       formulaNumber: text(meta.numero_formule),
       layerThickness: text(meta.epaisseur_couche_cm),
-      manufacturingLocation: text(meta.lieu_fabrication),
+      manufacturingLocation: fabricationDesignation(meta),
       controlledSection: text(meta.section_controlee),
       weatherConditions: text(meta.conditions_meteo),
       implementationWorkshop: text(meta.atelier_mise_en_oeuvre),

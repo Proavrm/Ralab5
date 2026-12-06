@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { rapportsValidationApi } from '@/services/api'
 import { FALLBACK_BY_CODE, buildLaboratoryHeaderLine } from '@/lib/rapportLabHeader'
+import { unwrapRevisionSnapshot } from './revisionConsultation.js'
+
+export { consultFrozenRevision, unwrapRevisionSnapshot } from './revisionConsultation.js'
 
 export function parseRevisionNo(searchParams) {
   const raw = String(searchParams?.get?.('revision') || searchParams?.get?.('revision_no') || '').trim()
@@ -34,36 +37,6 @@ export function buildValidationReportId({ kind, code, subjectId } = {}) {
     return `${type || 'SC'}:${id}`
   }
   return `ESSAI:${id}`
-}
-
-export function unwrapRevisionSnapshot(revision) {
-  const payload = revision?.payload && typeof revision.payload === 'object' && !Array.isArray(revision.payload)
-    ? revision.payload
-    : {}
-  if (payload.subject_row || payload.related || payload.captured_at) {
-    return payload
-  }
-  const view = revision?.report_view && typeof revision.report_view === 'object' ? revision.report_view : null
-  if (view) {
-    return {
-      subject_row: view.subject_row || {},
-      payload: view.resultats || {},
-      related: view.related || {},
-      photos: view.photos || [],
-      context: view.context || revision.context || {},
-      equipment_snapshots: revision.equipment_snapshots || [],
-      norme_snapshot: revision.norme_snapshot || {},
-    }
-  }
-  return {
-    subject_row: {},
-    payload,
-    related: {},
-    photos: [],
-    context: revision?.context || {},
-    equipment_snapshots: revision?.equipment_snapshots || [],
-    norme_snapshot: revision?.norme_snapshot || {},
-  }
 }
 
 function withUid(row) {

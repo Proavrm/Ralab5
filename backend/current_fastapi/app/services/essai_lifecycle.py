@@ -86,6 +86,13 @@ def _clean(value: Any) -> str:
 
 
 def _now() -> str:
+    """Instant UTC, stocké en texte sans fuseau.
+
+    Dette technique : created_at des événements, validated_at des révisions
+    et validated_at de la feuille sont des textes. L'affichage les relit
+    comme UTC. Ne pas réécrire l'historique existant et ne pas appliquer
+    cette lecture aux dates métier sans heure.
+    """
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -639,6 +646,34 @@ def _frozen_implantation(feuille_id: int) -> dict | None:
     return read_restitution_if_ready(feuille_id)
 
 
+_FABRICATION_DESIGNATIONS = {
+    "CENTRALE_SP": "Centrale Saint-Priest",
+    "CENTRALE_PTC": "Centrale Pont-du-Château",
+}
+
+
+def _snapshot_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Fige la désignation au moment de la révision, sans relire le référentiel plus tard.
+
+    Une révision qui ne contient que le code conserve ce code. La désignation
+    n'est ajoutée que dans la copie du snapshot, jamais sur la ligne vivante.
+    """
+    if not isinstance(payload, dict):
+        return payload
+    meta = payload.get("meta")
+    if not isinstance(meta, dict):
+        return payload
+    frozen = _clean(meta.get("lieu_fabrication_designation"))
+    label = frozen or _FABRICATION_DESIGNATIONS.get(_clean(meta.get("lieu_fabrication")), "")
+    if not label or frozen:
+        return payload
+    cloned = dict(payload)
+    cloned_meta = dict(meta)
+    cloned_meta["lieu_fabrication_designation"] = label
+    cloned["meta"] = cloned_meta
+    return cloned
+
+
 def build_snapshot(conn: Any, kind: str, row: dict[str, Any]) -> dict[str, Any]:
     payload = _payload_from_row(kind, row)
     context = _load_context(conn, kind, row)
@@ -654,7 +689,7 @@ def build_snapshot(conn: Any, kind: str, row: dict[str, Any]) -> dict[str, Any]:
     return {
         "subject_kind": kind,
         "subject_row": live,
-        "payload": payload,
+        "payload": _snapshot_payload(payload),
         "related": related,
         "photos": _photo_references(kind, int(row["id"])),
         "captured_at": _now(),
@@ -919,6 +954,10 @@ def resolved_presentation_model(requested: object, payload: dict | None) -> str:
     return normalize_presentation_model(requested) or normalize_presentation_model(source.get("presentation_model"))
 
 
+# PMT09 — anomalie à traiter dans les contrôles de préparation à la validation.
+# La feuille 2026-SP-PMT0004 a été validée techniquement alors que meta.date_essai
+# était vide. La date prévisionnelle et la date de feuille ne doivent pas être
+# déduites comme date réelle. Ce contrôle n'est pas ajouté dans PMT08.
 def validate_subject(
     conn: Any,
     kind: str,

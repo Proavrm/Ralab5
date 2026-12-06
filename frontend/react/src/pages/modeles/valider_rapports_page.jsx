@@ -12,6 +12,7 @@ import { isTechnicallyApprovedStatus } from "@/lib/rapportOfficialActions";
 import { reportModelLabel } from "@/lib/reportModels";
 import { readablePerson } from "@/lib/readablePerson";
 import { REPORT_VIEW_MESSAGE } from "@/lib/reportViewBridge";
+import { formatAuditInstant } from "@/lib/auditTime";
 
 const VALIDATION_PREVIEW_IFRAME_ID = "vrp-report-preview-frame";
 
@@ -1475,12 +1476,16 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                                     <button
                                         type="button"
                                         className={classNames("vrp-revision-open", selectedRevision === item.revision_no && "vrp-revision-open-active")}
-                                        onClick={() => openRevision(item)}
+                                        onClick={() => {
+                                            const target = appendRevisionParam(buildReportTarget(report), item.revision_no);
+                                            if (target) window.open(target, "_blank", "noopener");
+                                            void openRevision(item);
+                                        }}
                                     >
                                         <strong>v{item.revision_no}</strong>
                                         <span> {item.lifecycle_status}</span>
                                         <div className="vrp-small-muted">
-                                            {item.validated_at || "—"} · {item.validated_by_label || item.validated_by_email || "—"}
+                                            {formatAuditInstant(item.validated_at) || "—"} · {item.validated_by_label || item.validated_by_email || "—"}
                                         </div>
                                         <div className="vrp-small-muted">Ouvrir / imprimer cette version</div>
                                     </button>
@@ -1502,13 +1507,29 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                                             ? " · PDF archivé."
                                             : " · Impression navigateur, sans archive PDF."}
                                     </p>
-                                    <pre className="vrp-revision-json">
-                                        {JSON.stringify({
-                                            norme: revisionDetail.norme_snapshot || revisionDetail.norme_code,
-                                            equipements: revisionDetail.equipment_snapshots,
-                                            resultats: revisionDetail.payload?.payload || revisionDetail.payload,
-                                        }, null, 2)}
-                                    </pre>
+                                    <p className="vrp-small-muted">
+                                        Le rapport affiché utilise les résultats, les informations, les signatures, la restitution et les paramètres figés de cette révision.
+                                    </p>
+                                    <button
+                                        type="button"
+                                        className="vrp-secondary-action"
+                                        onClick={() => {
+                                            const target = appendRevisionParam(buildReportTarget(report), revisionDetail.revision_no);
+                                            if (target) window.open(target, "_blank", "noopener");
+                                        }}
+                                    >
+                                        Ouvrir / imprimer cette version
+                                    </button>
+                                    <details className="vrp-small-muted">
+                                        <summary>Diagnostic technique</summary>
+                                        <pre className="vrp-revision-json">
+                                            {JSON.stringify({
+                                                norme: revisionDetail.norme_snapshot || revisionDetail.norme_code,
+                                                equipements: revisionDetail.equipment_snapshots,
+                                                resultats: revisionDetail.payload?.payload || revisionDetail.payload,
+                                            }, null, 2)}
+                                        </pre>
+                                    </details>
                                     {(() => {
                                         const compareTo = Number(
                                             revisionDiff?.comparedTo
@@ -1540,7 +1561,7 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                                 <li key={item.id}>
                                     <strong>{item.event_type}</strong>
                                     <div className="vrp-small-muted">
-                                        {item.created_at} · {item.actor_label || item.actor_email}
+                                        {formatAuditInstant(item.created_at)} · {item.actor_label || item.actor_email}
                                         {item.reason ? ` — ${item.reason}` : ""}
                                     </div>
                                 </li>
