@@ -1,8 +1,22 @@
-# IMP12 — Lot B1 — Schéma atelier avant installation
+# IMP12 — Lot B1 — Schéma atelier et installation
 
-7 décembre 2026, 21h39, Europe/Paris.
+7 décembre 2026, 21h39, Europe/Paris. Le contrôle de schéma ci-dessous a précédé l'installation.
 
-La migration `0037_atelier_plans_b1` reste en attente de validation. Elle n'est pas appliquée sur `ralab5_beta`. Le lot B2 n'est pas commencé. Le VPS et le port 8010 n'ont pas été touchés. Cette correction change l'organisation PostgreSQL du module V18.7. Le fonctionnement et l'interface déjà recettés restent ceux de la V18.7.
+## Installation du 7 décembre 2026, 22h02, Europe/Paris
+
+La migration a été appliquée sur `ralab5_beta` par `scripts\ralab5_officiel.ps1 -Action Migrate -Revision 0037_atelier_plans_b1`. Alembic a exécuté seulement `0029_impl_spatial -> 0037_atelier_plans_b1`. `0028_core_point_metier` n'est pas appliquée. Le lot B2 n'est pas commencé. Le VPS n'a pas été modifié. La recette fonctionnelle manuelle reste à faire : le lot n'est pas déclaré validé.
+
+Sauvegarde hors dépôt, avant la migration :
+
+`%LOCALAPPDATA%\RaLab5-atelier-b1-2026-12-07-2200\ralab5_beta-avant-0037.dump`
+
+- 3 633 178 octets.
+- SHA-256 `bcf81fee60f7aec9c0e7f36e2139add810d2d8766126c035301f59795ba7c528`.
+- Restauration vérifiée dans `ralab5_beta_tmp_atelier_b1_avant` : révisions `0029_impl_spatial`, `0035_ftp_catalogue_informations` et `0036_pin_security`, mêmes comptes et mêmes contraintes du schéma `implantation`. Cette base a été supprimée. `ralab5_beta` n'a pas été écrasée par la restauration.
+
+Révisions après installation : `0035_ftp_catalogue_informations`, `0036_pin_security`, `0037_atelier_plans_b1`. Les huit tables `atelier` sont présentes, avec 43 contraintes et 23 index. Les comptes `implantation` sont inchangés : point 36, restitution 1, restitution_point 11, plan_general 1, calque 35, referentiel 5, representation 7, revision 14, groupe 5, calage 15, repere 14. `implantation.calque` conserve `revision_id`.
+
+Commit du lot : `e26003c3fd185d00c429ab12a21eeb9ef7e933a4`. Le serveur officiel a été reconstruit puis redémarré. `GET /api/status` au démarrage de 22h02, Europe/Paris : commit `e26003c3fd18`, empreinte frontend `10f83f9233212372`, empreinte backend `999cc212f454fc67`. L'indicateur de modifications locales reste vrai à cause de fichiers hors lot, non commités. L'atelier servi est `https://ralab5-test.ralaboratory.com/atelier/plans`. L'ancien menu Plans & Calage et le PMT restent dans l'interface.
 
 ## Séparation du schéma
 
@@ -37,7 +51,7 @@ La vue de travail a pour clé le plan et l'utilisateur. Deux utilisateurs conser
 
 Le SQL est recopié dans `backend/current_fastapi/alembic/versions/0037_atelier_plans_b1.py`. La révision n'importe pas le service. Son parent reste `0029_impl_spatial`. `downgrade` lève `RuntimeError`.
 
-Lecture de `alembic_version` sur `ralab5_beta`, le 7 décembre 2026 à 21h39, Europe/Paris. La base officielle porte toujours trois têtes, et `atelier.calque` y est absent :
+Lecture de `alembic_version` sur `ralab5_beta`, le 7 décembre 2026 à 21h39, Europe/Paris, avant l'installation. La base officielle portait trois têtes, et `atelier.calque` y était absent :
 
 | Révision appliquée | Parent dans les fichiers |
 | --- | --- |
