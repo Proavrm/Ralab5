@@ -330,6 +330,8 @@ export const authApi = {
   clearPresence: (actorToken) => request('DELETE', '/auth/presence', null, presenceHeaders(actorToken)),
   signaturePin: () => api.get('/auth/signature-pin'),
   saveSignaturePin: (body) => api.post('/auth/signature-pin', body),
+  requestPinEmailCode: () => api.post('/auth/signature-pin/email-code', {}),
+  confirmPinEmailCode: (code) => api.post('/auth/signature-pin/email-code/confirm', { code }),
   operatorDirectory: () => api.get('/auth/annuaire-operateurs'),
 }
 
@@ -1123,6 +1125,14 @@ export const adminApi = {
     toggleActive: (email, active) => api.patch(`/admin/users/${encodeURIComponent(email)}/active`, { is_active: active }),
     authorizations: (email) => api.get(`/admin/users/${encodeURIComponent(email)}/authorizations`),
     updateAuthorizations: (email, grants) => api.put(`/admin/users/${encodeURIComponent(email)}/authorizations`, { grants }),
+    pinSecurity: (email) => api.get(`/admin/users/${encodeURIComponent(email)}/pin-security`),
+    authorizePinReset: (email, reason) => api.post(`/admin/users/${encodeURIComponent(email)}/pin-reset`, { reason }),
+    revokePinReset: (email, reason) => api.post(`/admin/users/${encodeURIComponent(email)}/pin-reset/revoke`, { reason }),
+    revokeSessions: (email) => api.post(`/admin/users/${encodeURIComponent(email)}/sessions/revoke`, {}),
+  },
+  pinSecurity: {
+    settings: () => api.get('/admin/pin-security/settings'),
+    updateSettings: (recoveryMode) => api.put('/admin/pin-security/settings', { recovery_mode: recoveryMode }),
   },
   authorizations: {
     access: () => api.get('/admin/authorizations/access'),

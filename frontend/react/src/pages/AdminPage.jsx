@@ -10,6 +10,7 @@ import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import Modal from '@/components/ui/Modal'
 import UserProfileModal from '@/components/admin/UserProfileModal'
+import PinSecurityModal, { PinRecoveryModeControl } from '@/components/admin/PinSecurityModal'
 import UserAuthorizationsModal from '@/components/admin/UserAuthorizationsModal'
 import LaboratoireGeoModal from '@/components/admin/LaboratoireGeoModal'
 import OrgAdminPanel from '@/components/admin/OrgAdminPanel'
@@ -175,6 +176,7 @@ export default function AdminPage() {
   const [userModalOpen, setUserModalOpen] = useState(false)
   const [profileUserEmail, setProfileUserEmail] = useState('')
   const [authorizationEmail, setAuthorizationEmail] = useState('')
+  const [pinSecurityEmail, setPinSecurityEmail] = useState('')
   const [selectedLab, setSelectedLab] = useState(null)
   const [userSearch, setUserSearch] = useState('')
   const [userSort, setUserSort] = useState({ key: 'name', direction: 'asc' })
@@ -374,6 +376,7 @@ export default function AdminPage() {
               onChange={(event) => setUserSearch(event.target.value)}
               placeholder="Rechercher un nom, un email, un rôle, un poste ou un service"
             />
+            {canEditAuthorizations ? <PinRecoveryModeControl /> : null}
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full border-collapse text-sm">
@@ -433,7 +436,10 @@ export default function AdminPage() {
                   <td className="px-4 py-3">
                     <div className="flex gap-1.5">
                       {canEditAuthorizations ? (
-                        <Button size="sm" onClick={() => setAuthorizationEmail(u.email)} title="Autorisations">Droits</Button>
+                        <>
+                          <Button size="sm" onClick={() => setAuthorizationEmail(u.email)} title="Autorisations">Droits</Button>
+                          <Button size="sm" onClick={() => setPinSecurityEmail(u.email)} title="Sécurité du PIN">PIN</Button>
+                        </>
                       ) : null}
                       <Button size="sm" onClick={() => openEdit(u)}>✏️</Button>
                       <Button size="sm"
@@ -630,6 +636,12 @@ export default function AdminPage() {
         open={Boolean(authorizationEmail)}
         email={authorizationEmail}
         onClose={() => setAuthorizationEmail('')}
+      />
+
+      <PinSecurityModal
+        open={Boolean(pinSecurityEmail)}
+        email={pinSecurityEmail}
+        onClose={() => setPinSecurityEmail('')}
       />
 
       <LaboratoireGeoModal

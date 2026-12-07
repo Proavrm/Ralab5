@@ -52,6 +52,7 @@ const PrelevementPage = lazy(() => import('@/pages/PrelevementPage'))
 const PrelevementLabelsPage = lazy(() => import('@/pages/PrelevementLabelsPage'))
 const ToolsPage = lazy(() => import('@/pages/ToolsPage'))
 const AdminPage = lazy(() => import('@/pages/AdminPage'))
+const CompteSignaturePage = lazy(() => import('@/pages/CompteSignaturePage'))
 const EssaiDetailPage = lazy(() => import('@/pages/EssaiDetailPage'))
 const EchantillonPage = lazy(() => import('@/pages/EchantillonPage'))
 const PlansCalagePage = lazy(() => import('@/pages/implantation/PlansCalagePage'))
@@ -357,6 +358,7 @@ export default function App() {
                 <Route path="tools" element={<P><ToolsPage /></P>} />
                 <Route path="rapports/validation" element={<P><ValiderRapportsPage /></P>} />
                 <Route path="admin" element={<P><AdminPage /></P>} />
+                <Route path="compte/signature" element={<P><CompteSignaturePage /></P>} />
                 <Route path="mockups/laboratoires-admin" element={<P><LaboratoiresAdminMockupPage /></P>} />
                 <Route path="mockups/devis" element={<P><DevisMockupPage /></P>} />
                 <Route path="preparations/:uid" element={<P><PreparationPage /></P>} />

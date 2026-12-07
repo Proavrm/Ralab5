@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Modal from '@/components/ui/Modal'
 import Button from '@/components/ui/Button'
 import SignaturePinForm from '@/components/admin/SignaturePinForm'
+import { authApi } from '@/services/api'
 import { readProgrammingReturn } from '@/lib/sessionPreview'
 
 function sessionEmail() {
@@ -25,6 +26,16 @@ export default function SignatureDialog({
   onConfirm,
 }) {
   const [pin, setPin] = useState('')
+  const [pinState, setPinState] = useState(null)
+
+  useEffect(() => {
+    if (!open) return undefined
+    let cancelled = false
+    authApi.signaturePin()
+      .then((response) => { if (!cancelled) setPinState(response || null) })
+      .catch(() => { if (!cancelled) setPinState(null) })
+    return () => { cancelled = true }
+  }, [open])
 
   function close() {
     if (busy) return
@@ -60,7 +71,10 @@ export default function SignatureDialog({
             className="mt-1 w-full rounded border border-border px-2 py-1"
           />
         </label>
-        <SignaturePinForm email={sessionEmail()} />
+        {pinState && !pinState.configured ? <p className="text-text-muted">Aucun PIN n’est défini. Créez-le dans votre fiche avant de signer.</p> : null}
+        {pinState?.locked ? <p className="text-danger">PIN temporairement bloqué.</p> : null}
+        {pinState?.reset_pending ? <p>Une réinitialisation est en attente. Définissez d’abord votre nouveau PIN.</p> : null}
+        <SignaturePinForm email={sessionEmail()} compact />
         {error ? (
           <p role="alert" className="rounded border border-[#e7b4b4] bg-[#fff5f5] px-3 py-2 text-[13px] text-[#a32d2d]">
             {error}

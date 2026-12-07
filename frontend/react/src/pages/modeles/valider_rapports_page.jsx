@@ -1056,7 +1056,7 @@ function TechnicalValidationModal({ open, onClose, onConfirm, loading, reportId,
                     } catch {
                         return "";
                     }
-                })()} />
+                })()} compact />
                 {String(comment || "").trim() ? (
                     <p className="vrp-correction-target-copy" style={{ whiteSpace: "pre-wrap" }}>
                         {comment}

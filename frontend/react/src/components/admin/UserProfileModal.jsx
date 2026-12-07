@@ -1150,11 +1150,11 @@ export default function UserProfileModal({ open, onClose, user, onEmailChange, e
                 </FieldGroup>
               </div>
 
-              <SignaturePinForm email={email} />
               <div className="mt-4 rounded-2xl border border-[#d9ddd7] bg-[#fafaf8] p-3 text-xs text-text-muted">
                 <p className="font-semibold text-text">Visa graphique</p>
                 <p className="mt-1">L’image, le nom, la fonction et les décalages sont copiés au moment de la signature. Une modification ultérieure de cette fiche ne change pas une signature déjà enregistrée. Ce visa n’est pas une signature électronique qualifiée.</p>
               </div>
+              <SignaturePinForm email={email} />
 
               <div className="mt-5 flex items-center justify-end gap-2">
                 {saveProfileMutation.error ? <p className="mr-auto text-xs text-danger">{saveProfileMutation.error.message}</p> : null}
