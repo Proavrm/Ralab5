@@ -216,7 +216,7 @@ export default function FtpReferentielPage() {
         fournisseur: fournisseurId,
         site: siteId,
       }).then((result) => {
-        if (!cancelled) setFound((result.resultats || []).filter((item) => item.kind === 'reference_catalogue'))
+        if (!cancelled) setFound((result.resultats || []).filter((item) => item?.kind === 'reference_catalogue'))
       }).catch(() => { if (!cancelled) setFound([]) })
     }, 250)
     return () => { cancelled = true; clearTimeout(handle) }

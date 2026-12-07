@@ -12,11 +12,21 @@ export function depositKind(id) {
 }
 
 export function kindFromContext(context = {}) {
-  if (context.kind) return depositKind(context.kind).id
-  if (context.catalogueImport) return 'catalogue'
-  if (context.action === 'reprendre') return 'ftp'
-  if (context.catalogueId && !context.referenceId && !context.reference) return 'catalogue'
+  const source = context || {}
+  if (source.kind) return depositKind(source.kind).id
+  if (source.catalogueImport) return 'catalogue'
+  if (source.action === 'reprendre') return 'ftp'
+  if (source.catalogueId && !source.referenceId && !source.reference) return 'catalogue'
   return ''
+}
+
+export function depositOpening(options = {}) {
+  const { context = null, lockedKind = '', defaultKind = '' } = options || {}
+  const fromContext = kindFromContext(context)
+  return {
+    kind: lockedKind || fromContext || defaultKind || 'ftp',
+    locked: Boolean(lockedKind || fromContext),
+  }
 }
 
 export function depositFields(kindId, fields = {}) {

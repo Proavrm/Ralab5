@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { depositFields, depositKind, kindFromContext, routeAfterDeposit } from './documentNature.js'
+import { depositFields, depositKind, depositOpening, kindFromContext, routeAfterDeposit } from './documentNature.js'
 
 test('le dépôt FTP ouvre le parcours d’extraction', () => {
   assert.equal(routeAfterDeposit('ftp'), 'ftp')
@@ -31,4 +31,36 @@ test('un import de catalogue contextualisé préremplit la nature', () => {
   assert.equal(kindFromContext({ catalogueImport: true }), 'catalogue')
   assert.equal(kindFromContext({ catalogueId: '7' }), 'catalogue')
   assert.equal(kindFromContext({}), '')
+})
+
+test('un contexte absent ne bloque pas l ouverture du dépôt', () => {
+  assert.equal(kindFromContext(null), '')
+  assert.equal(kindFromContext(undefined), '')
+  const opened = depositOpening({ context: null, lockedKind: '' })
+  assert.equal(opened.kind, 'ftp')
+  assert.equal(opened.locked, false)
+})
+
+test('les quatre dépôts s ouvrent sans exiger une entité préalable', () => {
+  const independent = depositOpening({ context: null, lockedKind: '' })
+  const fromProduct = depositOpening({
+    context: { catalogueId: '2', referenceId: '15', produitId: '4', action: 'deposer', code: '160' },
+    lockedKind: '',
+  })
+  const fromReference = depositOpening({
+    context: { catalogueId: '2', referenceId: '15', action: 'deposer', code: '160' },
+    lockedKind: '',
+  })
+  const originalFtp = depositOpening({
+    context: { catalogueId: '2', referenceId: '15', kind: 'ftp', action: 'deposer' },
+    lockedKind: 'ftp',
+  })
+  const revision = depositOpening({ context: null, lockedKind: '', defaultKind: '' })
+  for (const opened of [independent, fromProduct, fromReference, revision]) {
+    assert.equal(opened.locked, false)
+    assert.equal(opened.kind, 'ftp')
+  }
+  assert.equal(originalFtp.kind, 'ftp')
+  assert.equal(originalFtp.locked, true)
+  assert.equal(depositOpening({ context: null, lockedKind: 'ftp' }).locked, true)
 })

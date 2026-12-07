@@ -3,7 +3,7 @@ import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { useFtpAccess } from '@/lib/ftp/access'
 import { describeDeposit, revisionLabel } from '@/lib/ftp/documentDeposit'
-import { DEPOSIT_KINDS, depositFields, depositKind, kindFromContext } from '@/lib/ftp/documentNature'
+import { DEPOSIT_KINDS, depositFields, depositKind, depositOpening } from '@/lib/ftp/documentNature'
 import { ftpDocumentApi } from '@/services/api'
 
 const ORIGINS = [
@@ -21,8 +21,9 @@ export default function FtpDepotPanel({
   onDeposited,
 }) {
   const access = useFtpAccess()
-  const contextual = lockedKind || kindFromContext(context) || defaultKind || 'ftp'
-  const locked = Boolean(lockedKind || kindFromContext(context))
+  const opening = depositOpening({ context, lockedKind, defaultKind })
+  const contextual = opening.kind
+  const locked = opening.locked
   const [file, setFile] = useState(null)
   const [targetId, setTargetId] = useState(documentId)
   const [kind, setKind] = useState(contextual)
