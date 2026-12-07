@@ -58,6 +58,7 @@ const EchantillonPage = lazy(() => import('@/pages/EchantillonPage'))
 const PlansCalagePage = lazy(() => import('@/pages/implantation/PlansCalagePage'))
 const ImplantationsPage = lazy(() => import('@/pages/implantation/ImplantationsPage'))
 const OutilsImplantationPage = lazy(() => import('@/pages/implantation/OutilsImplantationPage'))
+const AtelierPlansPage = lazy(() => import('@/modules/atelier/AtelierPlansPage'))
 const PlanImplantationPage = lazy(() => import('@/pages/PlanImplantationPage'))
 const PlanImplantationCanvasPage = lazy(() => import('@/pages/PlanImplantationCanvasPage'))
 const PlanImagesViewPage = lazy(() => import('@/pages/PlanImagesViewPage'))
@@ -275,6 +276,7 @@ export default function App() {
                 <Route path="implantation/plans" element={<P><PlansCalagePage /></P>} />
                 <Route path="implantation/registre" element={<P><ImplantationsPage /></P>} />
                 <Route path="implantation/outils" element={<P><OutilsImplantationPage /></P>} />
+                <Route path="atelier/plans" element={<P><AtelierPlansPage /></P>} />
                 <Route path="plans-implantation/:uid" element={<P><PlanImplantationPage /></P>} />
                 <Route path="plans-implantation/:uid/canvas" element={<P><PlanImplantationCanvasPage /></P>} />
                 <Route path="nivellements/:uid" element={<P><NivellementPage /></P>} />

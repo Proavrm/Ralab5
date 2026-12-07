@@ -1404,3 +1404,34 @@ export const ftpDocumentApi = {
   deleteUnpublishedDraft: (revisionId) => api.delete(`/referentiel-ftp/revisions/${revisionId}/brouillon`),
   publishVerification: (revisionId, extractionId) => api.post(`/referentiel-ftp/revisions/${revisionId}/verification/publier`, { extraction_id: extractionId }),
 }
+
+export const atelierPlansApi = {
+  list: () => api.get('/atelier/espaces'),
+  create: (nom) => api.post('/atelier/espaces', { nom }),
+  open: (id) => api.get(`/atelier/espaces/${id}`),
+  saveAs: (id, nom) => api.post(`/atelier/espaces/${id}/enregistrer-sous`, { nom }),
+  createPlan: (id, nom) => api.post(`/atelier/espaces/${id}/plans`, { nom }),
+  importImage: (id, file, nom, largeur, hauteur, media) => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('nom', nom)
+    form.append('largeur', String(largeur))
+    form.append('hauteur', String(hauteur))
+    form.append('media', media)
+    return api.postForm(`/atelier/espaces/${id}/sources`, form)
+  },
+  addLayer: (planId, sourceId, nom) => api.post(`/atelier/plans/${planId}/calques`, { source_id: sourceId, nom }),
+  renameSource: (id, nom) => api.post(`/atelier/sources/${id}/renommer`, { nom }),
+  renameLayer: (id, nom) => api.post(`/atelier/calques/${id}/renommer`, { nom }),
+  crop: (id, crop) => api.post(`/atelier/calques/${id}/recadrage`, { crop }),
+  transform: (id, key, value) => api.post(`/atelier/calques/${id}/transformation`, { key, value }),
+  calage: (planId, body) => api.post(`/atelier/plans/${planId}/calage`, body),
+  restore: (planId, body) => api.post(`/atelier/plans/${planId}/restaurer`, body),
+  fix: (planId) => api.post(`/atelier/plans/${planId}/fixer`, {}),
+  publish: (planId, description) => api.post(`/atelier/plans/${planId}/publier`, { description }),
+  recover: (planId, confirm) => api.post(`/atelier/plans/${planId}/recuperer`, { confirm }),
+  view: (planId, vue) => api.put(`/atelier/plans/${planId}/vue`, vue),
+  importProject: (document, renames) => api.post('/atelier/importer', { document, renames }),
+  imageUrl: (id) => fetchAuthorizedBlobUrl(`/api/atelier/sources/${id}/fichier`),
+  history: () => api.get('/atelier/historique'),
+}

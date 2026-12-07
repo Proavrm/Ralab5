@@ -1,0 +1,243 @@
+"""API du module Plans & Calage V18.7."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict
+
+from api.auth import get_current_user
+from app.services.atelier_plans import (
+    AtelierError,
+    affichage,
+    ajouter_calque,
+    chemin_source,
+    comptages_historiques,
+    creer_libre,
+    creer_plan,
+    enregistrer_sous,
+    enregistrer_vue,
+    fixer,
+    importer_projet,
+    importer_source,
+    lire,
+    liste,
+    presentation_reference,
+    publier,
+    recadrer,
+    recuperer_general,
+    restaurer_brouillon,
+    definir_utilisateur,
+    reinitialiser_utilisateur,
+    renommer_calque,
+    renommer_source,
+    transformer,
+    valider_calage,
+)
+
+router = APIRouter()
+
+
+class NomBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    nom: str
+
+
+class CalqueBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    source_id: int
+    nom: str
+
+
+class CropBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    crop: dict | None = None
+
+
+class TransformBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    key: str
+    value: float
+
+
+class AffichageBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    visible: bool | None = None
+    opacity: float | None = None
+
+
+class RestoreBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    referentiel_fixe: bool = False
+    layers: list[dict]
+    calages: list[dict] = []
+
+
+class CalageBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    mobile_id: int
+    reference_id: int | None = None
+    pairs: list[dict]
+
+
+class PublishBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    description: str = ""
+
+
+class RecoverBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    confirm: bool = False
+
+
+class ViewBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    zoom: float
+    cx: float
+    cy: float
+    rotation: float
+
+
+class ReferenceBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    visible: bool
+    opacite: float
+
+
+class ImportBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    document: dict
+    renames: dict = {}
+
+
+def _actor(user: dict) -> str:
+    return str(user.get("sub") or "session")
+
+
+def _call(work, user):
+    jeton = definir_utilisateur(_actor(user))
+    try:
+        return work()
+    except AtelierError as exc:
+        raise HTTPException(status_code=exc.status, detail={"message": exc.message, "code": exc.code}) from exc
+    finally:
+        reinitialiser_utilisateur(jeton)
+
+
+@router.get("/espaces")
+def espaces(_user: dict = Depends(get_current_user)):
+    return _call(liste, _user)
+
+
+@router.post("/espaces")
+def nouvel_espace(body: NomBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: creer_libre(body.nom, _actor(user)), user)
+
+
+@router.get("/espaces/{espace_id}")
+def ouvrir(espace_id: int, _user: dict = Depends(get_current_user)):
+    return _call(lambda: lire(espace_id), _user)
+
+
+@router.post("/espaces/{espace_id}/enregistrer-sous")
+def copie(espace_id: int, body: NomBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: enregistrer_sous(espace_id, body.nom, _actor(user)), user)
+
+
+@router.post("/espaces/{espace_id}/sources")
+async def source(
+    espace_id: int,
+    nom: str = Form(...),
+    largeur: int = Form(...),
+    hauteur: int = Form(...),
+    media: str = Form(...),
+    file: UploadFile = File(...),
+    _user: dict = Depends(get_current_user),
+):
+    data = await file.read()
+    return _call(lambda: importer_source(espace_id, nom, data, media, largeur, hauteur), _user)
+
+
+@router.post("/espaces/{espace_id}/plans")
+def plan(espace_id: int, body: NomBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: creer_plan(espace_id, body.nom, _actor(user)), user)
+
+
+@router.post("/plans/{plan_id}/calques")
+def calque(plan_id: int, body: CalqueBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: ajouter_calque(plan_id, body.source_id, body.nom), _user)
+
+
+@router.post("/sources/{source_id}/renommer")
+def source_nom(source_id: int, body: NomBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: renommer_source(source_id, body.nom), _user)
+
+
+@router.post("/calques/{calque_id}/renommer")
+def calque_nom(calque_id: int, body: NomBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: renommer_calque(calque_id, body.nom), _user)
+
+
+@router.post("/calques/{calque_id}/recadrage")
+def crop(calque_id: int, body: CropBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: recadrer(calque_id, body.crop), _user)
+
+
+@router.post("/calques/{calque_id}/affichage")
+def display(calque_id: int, body: AffichageBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: affichage(calque_id, body.visible, body.opacity), _user)
+
+
+@router.post("/calques/{calque_id}/transformation")
+def transform(calque_id: int, body: TransformBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: transformer(calque_id, body.key, body.value), _user)
+
+
+@router.post("/plans/{plan_id}/restaurer")
+def restore(plan_id: int, body: RestoreBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: restaurer_brouillon(plan_id, body.referentiel_fixe, body.layers, body.calages), _user)
+
+
+@router.post("/plans/{plan_id}/calage")
+def calage(plan_id: int, body: CalageBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: valider_calage(plan_id, body.mobile_id, body.reference_id, body.pairs, _actor(user)), user)
+
+
+@router.post("/plans/{plan_id}/fixer")
+def fix(plan_id: int, user: dict = Depends(get_current_user)):
+    return _call(lambda: fixer(plan_id, _actor(user)), user)
+
+
+@router.post("/plans/{plan_id}/publier")
+def publish(plan_id: int, body: PublishBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: publier(plan_id, body.description, _actor(user)), user)
+
+
+@router.post("/plans/{plan_id}/recuperer")
+def recover(plan_id: int, body: RecoverBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: recuperer_general(plan_id, body.confirm), _user)
+
+
+@router.put("/plans/{plan_id}/vue")
+def view(plan_id: int, body: ViewBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: enregistrer_vue(plan_id, body.zoom, body.cx, body.cy, body.rotation), _user)
+
+
+@router.put("/plans/{plan_id}/reference")
+def reference(plan_id: int, body: ReferenceBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: presentation_reference(plan_id, body.visible, body.opacite), _user)
+
+
+@router.post("/importer")
+def project(body: ImportBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: importer_projet(body.document, body.renames, _actor(user)), user)
+
+
+@router.get("/sources/{source_id}/fichier")
+def fichier(source_id: int, _user: dict = Depends(get_current_user)):
+    path = _call(lambda: chemin_source(source_id), _user)
+    return FileResponse(path)
+
+
+@router.get("/historique")
+def historique(_user: dict = Depends(get_current_user)):
+    return _call(comptages_historiques, _user)

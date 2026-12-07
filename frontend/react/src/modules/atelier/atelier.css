@@ -1,0 +1,78 @@
+.atelier {
+  --blue: #003170;
+  --gold: #ffcc00;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  height: calc(100vh - 64px);
+  background: #e8edf3;
+  color: #142033;
+  font-size: 13px;
+}
+.atelier header, .atelier .bar, .atelier footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: white;
+  border-bottom: 1px solid #d5deea;
+}
+.atelier header h1 { margin: 0; font-size: 16px; color: var(--blue); }
+.atelier .switch button.active { background: var(--blue); color: white; }
+.atelier .work {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr) 300px;
+  min-height: 0;
+}
+.atelier aside, .atelier .side { background: white; overflow: auto; padding: 10px; }
+.atelier .stage { position: relative; min-width: 0; background: #d7e0ea; }
+.atelier .stage svg.plan { width: 100%; height: 100%; display: block; background: #f4f7fb; touch-action: none; }
+.atelier .split { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; background: #d5deea; }
+.atelier .split-pane { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; background: white; border: 1px solid #c5d0de; }
+.atelier .split-pane.mobile { background: #fff8e6; }
+.atelier .split-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #003170; font-weight: 700; }
+.atelier .split svg { width: 100%; height: 100%; display: block; background: white; touch-action: none; }
+.atelier button, .atelier select, .atelier input {
+  font: inherit;
+}
+.atelier button {
+  border: 1px solid #c5d0de;
+  background: white;
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.atelier button.active, .atelier button.primary { background: var(--blue); color: white; border-color: var(--blue); }
+.atelier button.icononly {
+  width: 30px;
+  height: 30px;
+  padding: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--blue);
+}
+.atelier svg.icon {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.atelier .stage.space-pan,
+.atelier .stage.space-pan * { cursor: grab; }
+.atelier button:disabled { opacity: 0.45; cursor: default; }
+.atelier .tree button { display: block; width: 100%; text-align: left; margin-top: 4px; }
+.atelier .tree .layer { margin-left: 12px; }
+.atelier label { display: grid; gap: 2px; margin: 6px 0; }
+.atelier .modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 20, 50, 0.35);
+  display: grid;
+  place-items: center;
+}
+.atelier .sheet { background: white; padding: 16px; width: min(460px, 92vw); border-radius: 8px; }
+.atelier .warn { color: #8a4b00; }
+.atelier footer { border-top: 1px solid #d5deea; border-bottom: 0; }

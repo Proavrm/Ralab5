@@ -44,6 +44,7 @@ from api.avis_technique import router as avis_technique_router
 from api.plans_implantation import router as plans_implantation_router
 from api.implantation import router as implantation_router
 from api.implantation_raccord import router as implantation_raccord_router
+from api.atelier import router as atelier_router
 from api.nivellements import router as nivellements_router
 from api.feuilles_terrain import router as feuilles_terrain_router
 from api.consultation import router as consultation_router
@@ -179,6 +180,7 @@ app.include_router(essais_router, prefix="/api/essais", tags=["Essais"], depende
 app.include_router(plans_implantation_router, prefix="/api/plans-implantation", tags=["Plans implantation"], dependencies=_LABO)
 app.include_router(implantation_router, prefix="/api/implantation", tags=["Implantation"], dependencies=_LABO)
 app.include_router(implantation_raccord_router, prefix="/api/implantation", tags=["Implantation"], dependencies=_LABO)
+app.include_router(atelier_router, prefix="/api/atelier", tags=["Atelier"], dependencies=_LABO)
 app.include_router(nivellements_router, prefix="/api/nivellements", tags=["Nivellements"], dependencies=_LABO)
 app.include_router(feuilles_terrain_router, prefix="/api/feuilles-terrain", tags=["Feuilles terrain"], dependencies=_LABO)
 app.include_router(consultation_router, prefix="/api/consultation", tags=["Consultation"], dependencies=_LABO)
