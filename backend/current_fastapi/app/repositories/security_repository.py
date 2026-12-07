@@ -953,7 +953,8 @@ class SecurityRepository:
 
     def read_signature_pin(self, email: str) -> sqlite3.Row | None:
         query = """
-            SELECT signature_pin_hash, signature_pin_salt, signature_pin_failed_count, signature_pin_locked_until
+            SELECT signature_pin_hash, signature_pin_salt, signature_pin_failed_count,
+                   signature_pin_locked_until, signature_pin_set_at
             FROM user_profile_details
             WHERE lower(user_email) = lower(?)
             LIMIT 1
@@ -989,4 +990,76 @@ class SecurityRepository:
         """
         with self._connect() as connection:
             connection.execute(query, (int(failures), locked_until, email.strip().lower()))
+            connection.commit()
+
+    def pin_security_schema_ready(self) -> bool:
+        query = """
+            SELECT COUNT(*)
+            FROM information_schema.tables
+            WHERE table_schema = 'security'
+              AND table_name IN ('pin_reset_authorizations', 'pin_activation_codes')
+        """
+        try:
+            with self._connect() as connection:
+                row = connection.execute(query).fetchone()
+                return row is not None and int(row[0]) == 2
+        except Exception:
+            return False
+
+    def session_generation_ready(self) -> bool:
+        query = """
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_schema = 'security' AND table_name = 'users' AND column_name = 'session_generation'
+            LIMIT 1
+        """
+        try:
+            with self._connect() as connection:
+                return connection.execute(query).fetchone() is not None
+        except Exception:
+            return False
+
+    def read_session_generation(self, email: str) -> int | None:
+        if not self.session_generation_ready():
+            return None
+        query = """
+            SELECT session_generation
+            FROM users
+            WHERE lower(email) = lower(?)
+            LIMIT 1
+        """
+        with self._connect() as connection:
+            row = connection.execute(query, (email.strip().lower(),)).fetchone()
+        if row is None:
+            return None
+        return int(row["session_generation"] or 0)
+
+    def bump_session_generation(self, email: str) -> int | None:
+        if not self.session_generation_ready():
+            return None
+        query = """
+            UPDATE users
+            SET session_generation = COALESCE(session_generation, 0) + 1
+            WHERE lower(email) = lower(?)
+            RETURNING session_generation
+        """
+        with self._connect() as connection:
+            row = connection.execute(query, (email.strip().lower(),)).fetchone()
+            connection.commit()
+        if row is None:
+            return None
+        return int(row["session_generation"])
+
+    def clear_signature_pin(self, email: str) -> None:
+        query = """
+            UPDATE user_profile_details
+            SET signature_pin_hash = NULL,
+                signature_pin_salt = NULL,
+                signature_pin_failed_count = 0,
+                signature_pin_locked_until = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE lower(user_email) = lower(?)
+        """
+        with self._connect() as connection:
+            connection.execute(query, (email.strip().lower(),))
             connection.commit()

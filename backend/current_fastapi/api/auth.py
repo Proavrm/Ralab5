@@ -232,6 +232,9 @@ def _create_token(email: str, role_code: str, permissions: list[str], preview_ac
         "iat":         datetime.now(timezone.utc),
         "exp":         datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRE_HOURS),
     }
+    generation = _sec_repo.read_session_generation(email)
+    if generation is not None:
+        payload["session_generation"] = int(generation)
     actor = str(preview_actor or "").strip().lower()
     if actor and actor != str(email or "").strip().lower():
         payload["preview_actor"] = actor
@@ -255,13 +258,54 @@ def _decode_token(token: str) -> dict:
     raise HTTPException(status_code=401, detail="Token inválido.")
 
 
+ACCESS_FRESH_SECONDS = 15 * 60
+
+
+def access_identity_proof(request: Request) -> dict:
+    """Décrit le JWT Cloudflare Access. Son horodatage n'est pas une nouvelle authentification personnelle.
+
+    Access renouvelle le jeton applicatif à partir de la session globale, sans redemander
+    les identifiants. Cette fonction ne doit donc pas autoriser une création ou une
+    réinitialisation de PIN.
+    """
+    mode, _proxy_identity = _resolve_request_auth_context(request)
+    if mode != AUTH_MODE_PROXY:
+        return {"mode": mode, "available": False, "fresh": False, "email": ""}
+    header_token = request.headers.get(CLOUDFLARE_ACCESS_JWT_HEADER, "").strip()
+    token = header_token or request.cookies.get(CLOUDFLARE_ACCESS_COOKIE, "").strip()
+    claims = _decode_verified_access_token(token) if token else None
+    if not claims:
+        return {"mode": mode, "available": True, "fresh": False, "email": ""}
+    issued = datetime.fromtimestamp(int(claims["iat"]), tz=timezone.utc)
+    age = (datetime.now(timezone.utc) - issued).total_seconds()
+    return {
+        "mode": mode,
+        "available": True,
+        "fresh": age <= ACCESS_FRESH_SECONDS,
+        "email": str(claims.get("email") or "").strip().lower(),
+    }
+
+
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
 ) -> dict:
     """Dependency — valida JWT e devolve payload."""
     if credentials is None:
         raise HTTPException(status_code=401, detail="Token obrigatório.")
-    return _decode_token(credentials.credentials)
+    payload = _decode_token(credentials.credentials)
+    email = str(payload.get("sub") or "").strip().lower()
+    user = _sec_repo.get_user_by_email(email) if email else None
+    if user is None or int(user["is_active"]) != 1:
+        raise HTTPException(status_code=401, detail="Compte inactif.")
+    generation = _sec_repo.read_session_generation(email)
+    if generation is not None:
+        claimed = payload.get("session_generation")
+        if claimed is None:
+            if int(generation) > 0:
+                raise HTTPException(status_code=401, detail="Session révoquée. Reconnectez-vous.")
+        elif int(claimed) != int(generation):
+            raise HTTPException(status_code=401, detail="Session révoquée. Reconnectez-vous.")
+    return payload
 
 
 _LEGACY_PERMISSION_MODULES = {
@@ -1026,6 +1070,7 @@ class SignaturePinBody(BaseModel):
     pin_confirmation: str
     current_pin: str | None = None
     reset: bool = False
+    activation_code: str | None = None
 
 
 @router.get("/signature-pin")
@@ -1052,7 +1097,28 @@ def write_signature_pin(body: SignaturePinBody, request: Request, current=Depend
         preview_actor=str(current.get("preview_actor") or ""),
         auth_mode=auth_mode,
         proxy_identity=proxy_identity,
+        activation_code=body.activation_code or "",
     )
+
+
+class RecoveryCodeBody(BaseModel):
+    code: str
+
+
+@router.post("/signature-pin/email-code")
+def request_signature_pin_email_code(current=Depends(get_current_user)):
+    from app.services.pin_security import request_email_code
+
+    email = str(current.get("sub") or "").strip().lower()
+    return request_email_code(email)
+
+
+@router.post("/signature-pin/email-code/confirm")
+def confirm_signature_pin_email_code(body: RecoveryCodeBody, current=Depends(get_current_user)):
+    from app.services.pin_security import confirm_email_code
+
+    email = str(current.get("sub") or "").strip().lower()
+    return confirm_email_code(email, body.code)
 
 
 @router.get("/annuaire-operateurs", summary="Annuaire des opérateurs du périmètre")

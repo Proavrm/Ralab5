@@ -16,7 +16,6 @@ from app.services.document_signatures import (
     missing_prior_signature,
     official_operator_emails,
     public_signature,
-    reset_matches_proxy_identity,
     signer_in_scope,
 )
 from app.services.preview_signature_store import (
@@ -170,6 +169,9 @@ def verify_signature_pin(email: str, pin: str, *, preview_actor: str = "") -> No
         register_preview_pin_failure(preview_actor, email, failures, locked)
     else:
         _SECURITY.register_signature_pin_failure(email, failures, locked)
+        from app.services.pin_security import note_pin_failure
+
+        note_pin_failure(email, locked is not None)
     if locked:
         raise HTTPException(status_code=429, detail="Trop de tentatives. Réessayez plus tard.")
     raise HTTPException(status_code=403, detail=PIN_INCORRECT)
@@ -186,25 +188,57 @@ def configure_signature_pin(
     preview_actor: str = "",
     auth_mode: str = "",
     proxy_identity: str = "",
+    activation_code: str = "",
 ) -> dict:
     if _clean(identity_email).lower() != _clean(email).lower():
         raise HTTPException(status_code=403, detail="La confirmation d'identité ne correspond pas à la session.")
-    if not pin_is_acceptable(pin) or normalize_pin(pin) != normalize_pin(confirmation):
-        raise HTTPException(status_code=400, detail="Le PIN doit être confirmé et contenir 4 à 8 chiffres.")
+    from app.services.pin_security import (
+        assert_write_allowed,
+        authorization_block_reason,
+        consume_reset,
+        decide_pin_write,
+        note_pin_defined,
+        public_pin_security,
+    )
+
     preview = _preview_pin(preview_actor, email)
-    if reset and not preview and not reset_matches_proxy_identity(auth_mode=auth_mode, proxy_identity=proxy_identity, email=email):
-        raise HTTPException(status_code=403, detail="La réinitialisation exige que l'identité du proxy soit celle du compte.")
+    account = _clean(email).lower()
+    security = {} if preview else public_pin_security(account)
+    pending = bool(security.get("reset_pending"))
     existing = read_preview_pin(preview_actor, email) if preview else _SECURITY.read_signature_pin(email)
     has_pin = bool(_row_value(existing, "signature_pin_hash"))
-    if has_pin and not reset:
+    if not preview and not has_pin and not pending and security.get("schema_ready"):
+        from app.services.pin_security import _store
+
+        latest = _store().latest_authorization(account)
+        if latest is not None and authorization_block_reason(latest) not in {"", "missing"}:
+            raise HTTPException(status_code=409, detail="L'autorisation de réinitialisation n'est plus utilisable.")
+    current_ok = True
+    if has_pin and not pending and not reset:
         verify_signature_pin(email, current_pin, preview_actor=preview_actor)
-    if has_pin and reset and lock_is_active(_row_value(existing, "signature_pin_locked_until")):
-        raise HTTPException(status_code=429, detail="Trop de tentatives. Réessayez plus tard.")
+    elif has_pin and not pending and reset:
+        current_ok = False
+    new_ok = pin_is_acceptable(pin) and normalize_pin(pin) == normalize_pin(confirmation)
+    action = decide_pin_write(
+        has_pin=has_pin and not pending,
+        pending=pending and not preview,
+        reset_flag=bool(reset),
+        auth_mode="" if preview else auth_mode,
+        identity_fresh=False,
+        current_ok=current_ok,
+        new_ok=new_ok,
+        opening_allowed=preview,
+    )
+    assert_write_allowed(action)
     salt, digest = hash_pin(pin)
+    set_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     if preview:
         store_preview_pin(preview_actor, email, salt, digest)
+    elif action == "consume_authorization":
+        consume_reset(account, salt, digest, set_at, "" if preview else activation_code, pin)
     else:
-        _SECURITY.store_signature_pin(email, salt, digest, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+        _SECURITY.store_signature_pin(account, salt, digest, set_at)
+        note_pin_defined(account, action == "create")
     return {"ok": True, "configured": True, "preview": preview}
 
 
@@ -212,9 +246,17 @@ def pin_status(email: str, *, preview_actor: str = "") -> dict:
     preview = _preview_pin(preview_actor, email)
     record = read_preview_pin(preview_actor, email) if preview else _SECURITY.read_signature_pin(email)
     profile = _profile_signature(email, "")
+    from app.services.pin_security import public_pin_security
+
+    security = {} if preview else public_pin_security(_clean(email).lower())
+    locked = lock_is_active(_row_value(record, "signature_pin_locked_until"))
     return {
         "configured": bool(_row_value(record, "signature_pin_hash")),
+        "set_at": "" if preview else _row_value(record, "signature_pin_set_at"),
+        "locked": locked,
+        "locked_until": _row_value(record, "signature_pin_locked_until") if locked else "",
         "preview": preview,
+        **security,
         "signature_display_name": profile["signature_display_name"],
         "signature_role_title": profile["signature_role_title"],
         "signature_image_data": profile["signature_image_data"],
@@ -254,6 +296,9 @@ def sign_document(
 ) -> dict:
     if responsibility not in RESPONSIBILITIES:
         raise HTTPException(status_code=400, detail="Responsabilité de signature inconnue.")
+    account = _SECURITY.get_user_by_email(_clean(actor_email).lower())
+    if account is None or int(account["is_active"]) != 1:
+        raise HTTPException(status_code=401, detail="Compte inactif. Aucune nouvelle signature officielle n'est possible.")
     row = load_subject(conn, kind, subject_id, for_update=True)
     lab = document_lab_code(conn, kind, row)
     if not signer_in_scope(scope_code, service_code, lab, full_control=full_control):

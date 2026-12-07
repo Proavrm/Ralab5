@@ -427,6 +427,70 @@ def reset_authorization_matrix(current=AdminUser):
     return matrix_payload(None)
 
 
+class PinResetSchema(BaseModel):
+    reason: str
+
+
+class RecoveryModeSchema(BaseModel):
+    recovery_mode: str
+
+
+@router.get("/pin-security/settings", summary="Mode de récupération du PIN")
+def read_pin_security_settings(current=AdminUser):
+    from app.services.pin_security import require_grantor, security_history
+
+    actor = str(current.get("sub") or "").strip().lower()
+    require_grantor(actor)
+    return security_history(actor, actor)
+
+
+@router.put("/pin-security/settings", summary="Changer le mode de récupération du PIN")
+def write_pin_security_settings(body: RecoveryModeSchema, current=AdminUser):
+    from app.services.pin_security import change_recovery_mode
+
+    return change_recovery_mode(str(current.get("sub") or ""), body.recovery_mode)
+
+
+@router.get("/users/{email}/pin-security", summary="État du PIN sans aucun secret")
+def read_user_pin_security(email: str, current=AdminUser):
+    from app.services.document_signature_flow import pin_status
+    from app.services.pin_security import require_grantor, security_history
+
+    actor = str(current.get("sub") or "").strip().lower()
+    require_grantor(actor)
+    status = pin_status(email.strip().lower())
+    status.pop("signature_image_data", None)
+    history = security_history(actor, email)
+    return {**status, "events": history["events"]}
+
+
+@router.post("/users/{email}/pin-reset", summary="Autoriser une réinitialisation unique du PIN")
+def authorize_user_pin_reset(email: str, body: PinResetSchema, current=AdminUser):
+    from app.services.pin_security import authorize_reset
+
+    return authorize_reset(str(current.get("sub") or ""), email, body.reason)
+
+
+@router.post("/users/{email}/pin-reset/revoke", summary="Révoquer l'autorisation de réinitialisation")
+def revoke_user_pin_reset(email: str, body: PinResetSchema, current=AdminUser):
+    from app.services.pin_security import revoke_reset
+
+    return revoke_reset(str(current.get("sub") or ""), email, body.reason)
+
+
+@router.post("/users/{email}/sessions/revoke", summary="Révoquer les sessions actives")
+def revoke_user_sessions(email: str, current=AdminUser):
+    from app.repositories.pin_security_repository import PinSecurityRepository
+    from app.services.pin_security import require_grantor
+
+    actor = str(current.get("sub") or "").strip().lower()
+    require_grantor(actor)
+    subject = email.strip().lower()
+    generation = _repo.bump_session_generation(subject)
+    PinSecurityRepository().record_event("sessions_revoked", actor, subject, "revoque", "")
+    return {"ok": True, "session_generation": generation}
+
+
 @router.get("/users/{email}/authorizations", summary="Autorisations effectives d'un utilisateur")
 def get_user_authorizations(email: str, current=AdminUser):
     _require_authorization_grantor(current)
@@ -570,7 +634,16 @@ def toggle_user_active(email: str, body: ActivePatchSchema, current=AdminUser):
         raise HTTPException(404, f"Utilizador '{email}' não encontrado.")
 
     _repo.set_user_active(email, body.is_active)
-    updated = _repo.get_user_by_email(email.strip().lower())
+    subject = email.strip().lower()
+    actor = str(current.get("sub") or "").strip().lower()
+    if not body.is_active:
+        _repo.bump_session_generation(subject)
+        from app.repositories.pin_security_repository import PinSecurityRepository
+
+        journal = PinSecurityRepository()
+        journal.record_event("account_deactivated", actor, subject, "desactive", "")
+        journal.record_event("sessions_revoked", actor, subject, "revoque", "Désactivation du compte.")
+    updated = _repo.get_user_by_email(subject)
     return _build_user_out(updated)
 
 
