@@ -1,3 +1,5 @@
+import { documentaryState } from './catalogueDeposit.js'
+
 const OPTIONAL = [
   ['appellation_europeenne', 'Désignation européenne'],
   ['appellation_francaise', 'Désignation du produit'],
@@ -43,6 +45,21 @@ export function referenceColumns(references = []) {
 }
 
 export function catalogueCounters(references = []) {
-  const received = references.filter((row) => row.version_id).length
-  return { total: references.length, avecFtp: received, sansFtp: references.length - received }
+  const counts = { publiee: 0, sans: 0, depose: 0, verification: 0, cours: 0 }
+  for (const row of references) {
+    const state = documentaryState(row)
+    if (state === 'publiee') counts.publiee += 1
+    else if (state === 'sans') counts.sans += 1
+    else if (state === 'depose') counts.depose += 1
+    else if (state === 'verification') counts.verification += 1
+    else counts.cours += 1
+  }
+  return {
+    total: references.length,
+    avecFtp: counts.publiee,
+    sansFtp: counts.sans,
+    recues: counts.depose,
+    verification: counts.verification,
+    enCours: counts.cours,
+  }
 }

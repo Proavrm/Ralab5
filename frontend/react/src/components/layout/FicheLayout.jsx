@@ -5,7 +5,8 @@
  *   nge #003170 | nge-dark #00224f | nge-deep #002C77 | nge-yellow #ffcc00
  *   border #dbe1ea | text #172033 | text-muted #69758a
  */
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { cn, formatDate } from '@/lib/utils'
 import LabName from '@/components/laboratoire/LabName'
 
@@ -168,23 +169,47 @@ export function MetricCard({ label, value, detail }) {
   )
 }
 
-export function SectionCard({ title, subtitle, chip, actions, children, technical }) {
+export function SectionCard({
+  title,
+  subtitle,
+  chip,
+  actions,
+  children,
+  technical,
+  collapsible = false,
+  defaultOpen = true,
+  summary = null,
+  bodyClassName = '',
+}) {
+  const [open, setOpen] = useState(Boolean(defaultOpen))
+  const shown = !collapsible || open
+  const titleClass = `font-black uppercase tracking-[.12em] ${technical ? 'text-[11px] text-[#536079]' : 'text-[13px] text-[#003170]'}`
+  const heading = (
+    <>
+      <div className={titleClass}>{title}</div>
+      {summary ? <div className="mt-0.5 text-[11px] font-semibold normal-case tracking-normal text-[#69758a]">{summary}</div> : subtitle ? <div className="mt-0.5 text-[11px] text-[#69758a]">{subtitle}</div> : null}
+    </>
+  )
   return (
-    <section className={`section-card overflow-hidden rounded-[18px] border bg-white ${technical ? 'opacity-[.82] border-dashed border-[#dbe1ea] shadow-none' : 'border-[#dbe1ea] shadow-[0_6px_22px_rgba(0,49,112,0.06)]'}`}>
+    <section className={`section-card overflow-hidden rounded-[18px] border bg-white ${collapsible ? 'shrink-0' : ''} ${technical ? 'opacity-[.82] border-dashed border-[#dbe1ea] shadow-none' : 'border-[#dbe1ea] shadow-[0_6px_22px_rgba(0,49,112,0.06)]'}`}>
       <div
-        className={`section-card-head flex justify-between items-center gap-3 border-b border-[#e5e9f0] px-5 py-2.5 ${technical ? 'min-h-[40px] bg-[#f7f8fb]' : 'min-h-[44px]'}`}
+        className={`section-card-head flex justify-between items-center gap-3 px-5 py-2.5 ${shown ? 'border-b border-[#e5e9f0]' : ''} ${technical ? 'min-h-[40px] bg-[#f7f8fb]' : 'min-h-[44px]'}`}
         style={!technical ? { background: 'linear-gradient(90deg, #f8fafc 0%, #f8fafc 78%, #fff6cf 100%)' } : undefined}
       >
-        <div>
-          <div className={`font-black uppercase tracking-[.12em] ${technical ? 'text-[11px] text-[#536079]' : 'text-[13px] text-[#003170]'}`}>{title}</div>
-          {subtitle ? <div className="mt-0.5 text-[11px] text-[#69758a]">{subtitle}</div> : null}
-        </div>
+        {collapsible ? (
+          <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+            {open ? <ChevronDown size={16} className="shrink-0 text-[#003170]" aria-hidden="true" /> : <ChevronRight size={16} className="shrink-0 text-[#003170]" aria-hidden="true" />}
+            <span className="min-w-0">{heading}</span>
+          </button>
+        ) : (
+          <div>{heading}</div>
+        )}
         <div className="flex items-center gap-2 flex-wrap justify-end">
           {chip}
           {actions}
         </div>
       </div>
-      <div className={`section-card-body ${technical ? 'p-3.5' : 'p-5'}`}>{children}</div>
+      {shown ? <div className={`section-card-body ${technical ? 'p-3.5' : 'p-5'} ${bodyClassName}`}>{children}</div> : null}
     </section>
   )
 }

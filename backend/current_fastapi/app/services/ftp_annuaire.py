@@ -649,7 +649,7 @@ def site_catalogues(connection, site_id: int) -> list[dict]:
             "organisation": organisation_label(row[6], row[7], row[8]),
             "sigle": row[7] or "",
             "raison_sociale": row[8] or "",
-            "references": _references(connection, int(row[0]), int(site_id)),
+            "references": _attach_reference_documents(connection, _references(connection, int(row[0]), int(site_id))),
         })
     return catalogues
 
@@ -706,7 +706,7 @@ def _references(connection, catalogue_id: int, site_id: int | None = None) -> li
             "site_nom": item[19] or "",
             "produit_nom": item[20] or "",
             "identifiant": _documentary_number(item[25], item[21], item[22]),
-            "etat": "FTP reçue" if item[12] else "FTP à demander",
+            "etat": reference_etat({"version_id": item[12], "documents": []}),
             "libelle_documentaire": item[23] or "",
             "informations": _stored_informations(item[24]),
         }
@@ -811,6 +811,18 @@ def catalogue_sheet(connection, catalogue_id: int) -> dict:
     }
 
 
+def reference_etat(reference: dict) -> str:
+    """État documentaire d'une référence. Une FTP publiée exige une version technique."""
+    documents = [doc for doc in reference.get("documents") or [] if doc.get("usage") != "justificatif"]
+    open_docs = [doc for doc in documents if doc.get("statut") in {"recue", "interpretee"}]
+    published = bool(reference.get("version_id"))
+    if len(open_docs) > 1 or (len(open_docs) == 1 and published):
+        return "En cours de traitement"
+    if len(open_docs) == 1:
+        return "En vérification" if open_docs[0].get("statut") == "interpretee" else "FTP reçue"
+    return "FTP publiée" if published else "FTP à demander"
+
+
 def _attach_reference_documents(connection, references: list[dict]) -> list[dict]:
     """Relie chaque référence aux FTP déjà déposées, avec leur statut de traitement existant."""
     for item in references:
@@ -852,6 +864,7 @@ def _attach_reference_documents(connection, references: list[dict]) -> list[dict
         })
     for item in references:
         item["documents"] = grouped.get(int(item["id"]), [])
+        item["etat"] = reference_etat(item)
     return references
 
 

@@ -303,10 +303,23 @@ export default function FtpReferentielPage() {
     }
   }
 
-  async function finishCatalogue({ produitId, attach, rattache }) {
-    if (!catalogueContext) return
-    if (!attach) {
-      if (!rattache) return
+  async function finishCatalogue({ produitId, attach, rattache, correction }) {
+    if (correction) return
+    if (catalogueContext && attach) {
+      try {
+        await ftpDocumentApi.attachReferenceFtp(
+          Number(catalogueContext.catalogueId),
+          Number(catalogueContext.referenceId),
+          produitId,
+        )
+      } catch (reason) {
+        const message = reason?.message || ''
+        if (!message.includes('déjà une FTP')) {
+          setLoadError(message || 'La fiche est publiée, mais le rattachement a été refusé.')
+          return
+        }
+      }
+    } else if (catalogueContext && rattache && !attach) {
       try {
         await ftpDocumentApi.detachReferenceFtp(
           Number(catalogueContext.catalogueId),
@@ -314,23 +327,12 @@ export default function FtpReferentielPage() {
         )
       } catch (reason) {
         setLoadError(reason?.message || 'La fiche est publiée, mais le retrait du rattachement a été refusé.')
-      }
-      return
-    }
-    try {
-      await ftpDocumentApi.attachReferenceFtp(
-        Number(catalogueContext.catalogueId),
-        Number(catalogueContext.referenceId),
-        produitId,
-      )
-    } catch (reason) {
-      const message = reason?.message || ''
-      if (!message.includes('déjà une FTP')) {
-        setLoadError(message || 'La fiche est publiée, mais le rattachement a été refusé.')
         return
       }
     }
-    navigate(catalogueContext.retour)
+    if (!produitId) return
+    const retour = catalogueContext?.retour || ''
+    navigate(`/ftp/produits/${produitId}${retour ? `?retour=${encodeURIComponent(retour)}` : ''}`)
   }
 
   function openTreatment(item) {

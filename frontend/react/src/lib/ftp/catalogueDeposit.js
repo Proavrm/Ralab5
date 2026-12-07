@@ -127,7 +127,7 @@ export function openFtpDocuments(reference) {
 }
 
 export function referencePublished(reference) {
-  return Boolean(reference?.version_id || reference?.produit_id || text(reference?.identifiant))
+  return Boolean(reference?.version_id)
 }
 
 export function documentaryState(reference) {
@@ -139,12 +139,12 @@ export function documentaryState(reference) {
 }
 
 export const DOCUMENTARY_LABELS = {
-  sans: 'Sans document',
-  depose: 'Document déposé',
-  verification: 'Vérification en cours',
+  sans: 'FTP à demander',
+  depose: 'FTP reçue',
+  verification: 'En vérification',
   publiee: 'FTP publiée',
-  revision: 'Révision en cours',
-  plusieurs: 'Plusieurs documents',
+  revision: 'En cours de traitement',
+  plusieurs: 'En cours de traitement',
 }
 
 export const DOCUMENT_STATUS_LABELS = {

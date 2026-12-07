@@ -4,6 +4,7 @@ from __future__ import annotations
 import psycopg
 import pytest
 
+from app.services.ftp_annuaire import reference_etat
 from app.services.ftp_catalogue_import import begin_catalogue_import, commit_catalogue_import
 from app.services.ftp_document_depot import FtpDocumentError
 from app.services.ftp_verification import product_sheet
@@ -247,3 +248,14 @@ def test_la_publication_complete_la_ftp_existante(database_url, tmp_path):
         ).fetchone()
         assert linked[0] == product_id
         assert linked[1] == published["version_id"]
+
+
+def test_un_produit_de_base_n_est_pas_une_ftp_publiee():
+    assert reference_etat({"produit_id": 3, "version_id": None, "identifiant": "FTP001.01", "documents": []}) == "FTP à demander"
+    assert reference_etat({"version_id": 4, "documents": [{"usage": "ftp", "statut": "traitee"}]}) == "FTP publiée"
+    assert reference_etat({"documents": [{"usage": "ftp", "statut": "recue"}]}) == "FTP reçue"
+    assert reference_etat({"documents": [{"usage": "ftp", "statut": "interpretee"}]}) == "En vérification"
+    assert reference_etat({
+        "version_id": 4,
+        "documents": [{"usage": "ftp", "statut": "traitee"}, {"usage": "ftp", "statut": "recue"}],
+    }) == "En cours de traitement"

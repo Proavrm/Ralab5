@@ -1,18 +1,13 @@
 import { useEffect, useState } from 'react'
 import Button from '@/components/ui/Button'
 import { Select } from '@/components/ui/Input'
+import Table from '@/components/ui/Table'
+import { dossierSummary, frenchDate, SUIVI_ETATS, suiviLabel } from '@/lib/ftp/sheetChrome'
 import { ftpDocumentApi } from '@/services/api'
 
-const ETATS = [
-  ['a_verifier', 'À vérifier'],
-  ['a_demander', 'À demander'],
-  ['demande', 'Demandé'],
-  ['recu', 'Reçu'],
-  ['non_disponible', 'Non disponible'],
-  ['non_applicable', 'Non applicable'],
-]
+const ETATS = SUIVI_ETATS
 
-export default function ReferenceDossier({ referenceId, report }) {
+export default function ReferenceDossier({ referenceId, report, onSummary }) {
   const [dossier, setDossier] = useState(null)
   const [nature, setNature] = useState('rapport_essai')
   const [etat, setEtat] = useState('a_demander')
@@ -27,6 +22,11 @@ export default function ReferenceDossier({ referenceId, report }) {
       .catch((reason) => { if (!cancelled) report(reason?.message || 'Le dossier documentaire n’est pas disponible.') })
     return () => { cancelled = true }
   }, [referenceId, report])
+
+  useEffect(() => {
+    if (!dossier) return
+    onSummary?.(dossierSummary(dossier.lignes || []))
+  }, [dossier, onSummary])
 
   async function save(event) {
     event.preventDefault()
@@ -67,19 +67,24 @@ export default function ReferenceDossier({ referenceId, report }) {
     <div className="flex flex-col gap-2">
       <p className="text-xs text-text-muted">Dossier documentaire. L’absence d’un document n’empêche pas l’enregistrement. Ce suivi n’est pas une validation technique.</p>
       {lines.length === 0 ? <p className="text-sm">Aucune exigence documentaire.</p> : (
-        <ul className="flex flex-col gap-1 text-sm">
-          {lines.map((line) => (
-            <li key={`${line.nature}-${line.libelle}`}>
-              {line.libelle} · {ETATS.find(([id]) => id === line.etat)?.[1] || line.etat}
-              {line.nom_original ? ` · ${line.nom_original}` : ''}
-            </li>
-          ))}
-        </ul>
+        <Table
+          rows={lines.map((line) => ({
+            ...line,
+            etatLabel: suiviLabel(line.etat),
+            fichier: line.nom_original || '',
+          }))}
+          columns={[
+            { key: 'libelle', label: 'Document' },
+            { key: 'etatLabel', label: 'État' },
+            { key: 'fichier', label: 'Fichier' },
+          ]}
+          emptyText="Aucune exigence documentaire."
+        />
       )}
       {(dossier?.historique || []).length ? (
         <ul className="flex flex-col gap-1 text-xs text-text-muted">
           {dossier.historique.map((item, index) => (
-            <li key={`${item.survenu_le}-${index}`}>{item.type} · {item.detail || 'sans détail'} · {item.auteur}</li>
+            <li key={`${item.survenu_le}-${index}`} title={[item.survenu_le, item.type].filter(Boolean).join(' · ')}>{frenchDate(item.survenu_le)} · {item.type} · {item.detail || 'sans détail'} · {item.auteur}</li>
           ))}
         </ul>
       ) : null}

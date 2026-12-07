@@ -345,6 +345,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         return
       }
       setMessage('La fiche a été publiée.')
+      await onPublished?.({ produitId: published.produit_id, attach: false, rattache: false })
     } catch (reason) {
       setError(reason?.message || 'La publication a été refusée.')
     } finally {

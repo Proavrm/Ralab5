@@ -24,5 +24,23 @@ test('un catalogue d enrobes montre ses caracteristiques et le numero FTP presen
   ]
   const keys = referenceColumns(enrobes).map((column) => column.key)
   assert.deepEqual(keys, ['code', 'appellation_francaise', 'designation_commerciale', 'groupe', 'granularite', 'classe', 'liant', 'taux_recyclage', 'niveau_etude', 'etat', 'identifiant'])
-  assert.deepEqual(catalogueCounters(enrobes), { total: 2, avecFtp: 1, sansFtp: 1 })
+  assert.deepEqual(catalogueCounters(enrobes), { total: 2, avecFtp: 1, sansFtp: 1, recues: 0, verification: 0, enCours: 0 })
+})
+
+test('les compteurs suivent l etat reel et non le produit de base', () => {
+  const rows = [
+    { produit_id: 8, identifiant: 'FTP001.01' },
+    { produit_id: 9, version_id: 2, identifiant: 'FTP002.01' },
+    { documents: [{ usage: 'ftp', statut: 'recue' }] },
+    { documents: [{ usage: 'ftp', statut: 'interpretee' }] },
+    { version_id: 3, documents: [{ usage: 'ftp', statut: 'recue' }] },
+  ]
+  assert.deepEqual(catalogueCounters(rows), {
+    total: 5,
+    avecFtp: 1,
+    sansFtp: 1,
+    recues: 1,
+    verification: 1,
+    enCours: 1,
+  })
 })

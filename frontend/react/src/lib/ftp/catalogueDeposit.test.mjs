@@ -6,6 +6,7 @@ import {
   contradictionMessage,
   depositPath,
   documentaryAction,
+  DOCUMENTARY_LABELS,
   documentaryState,
   familyMatch,
   contextFromDocument,
@@ -123,13 +124,20 @@ test('060 P déjà déposé ne se présente pas comme un nouveau dépôt', () =>
 
 test('les états distinguent la vérification, la publication et la révision', () => {
   const verification = { documents: [{ usage: 'ftp', statut: 'interpretee' }] }
-  const published = { produit_id: 3, identifiant: 'FTP001.01', documents: [{ usage: 'ftp', statut: 'traitee' }] }
-  const revision = { produit_id: 3, identifiant: 'FTP001.01', documents: [{ usage: 'ftp', statut: 'traitee' }, { usage: 'ftp', statut: 'recue', revision_id: 4 }] }
+  const published = { version_id: 9, produit_id: 3, identifiant: 'FTP001.01', documents: [{ usage: 'ftp', statut: 'traitee' }] }
+  const base = { produit_id: 3, identifiant: 'FTP001.01', documents: [{ usage: 'ftp', statut: 'traitee' }] }
+  const revision = { version_id: 9, produit_id: 3, identifiant: 'FTP001.01', documents: [{ usage: 'ftp', statut: 'traitee' }, { usage: 'ftp', statut: 'recue', revision_id: 4 }] }
   const several = { documents: [{ usage: 'ftp', statut: 'recue' }, { usage: 'ftp', statut: 'interpretee' }] }
   assert.equal(documentaryState(verification), 'verification')
   assert.equal(documentaryAction(verification), 'Reprendre la vérification')
   assert.equal(documentaryState(published), 'publiee')
   assert.equal(documentaryAction(published), 'Consulter la FTP')
+  assert.equal(documentaryState(base), 'sans')
+  assert.equal(DOCUMENTARY_LABELS[documentaryState(base)], 'FTP à demander')
+  assert.equal(DOCUMENTARY_LABELS.publiee, 'FTP publiée')
+  assert.equal(DOCUMENTARY_LABELS.depose, 'FTP reçue')
+  assert.equal(DOCUMENTARY_LABELS.verification, 'En vérification')
+  assert.equal(DOCUMENTARY_LABELS.revision, 'En cours de traitement')
   assert.equal(documentaryState(revision), 'revision')
   assert.equal(documentaryAction(revision), 'Reprendre la révision')
   assert.equal(documentaryState(several), 'plusieurs')

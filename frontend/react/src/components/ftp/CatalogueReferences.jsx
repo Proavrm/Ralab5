@@ -79,10 +79,9 @@ export default function CatalogueReferences({ item, commit, report, navigate, ed
     if (gamme && String(reference.groupe || '') !== gamme) return false
     if (category && String(reference.categorie || '') !== category) return false
     const state = documentaryState(reference)
-    const published = Boolean(reference.version_id || reference.produit_id || reference.identifiant)
     if (ftpPresence === 'sans' && state !== 'sans') return false
     if (ftpPresence === 'cours' && (state === 'sans' || state === 'publiee')) return false
-    if (ftpPresence === 'publiee' && !published) return false
+    if (ftpPresence === 'publiee' && state !== 'publiee') return false
     const needle = query.trim().toLowerCase()
     if (!needle) return true
     return [reference.code, reference.appellation_francaise, reference.appellation_europeenne, reference.designation_commerciale, reference.groupe, reference.categorie, reference.site_nom, reference.identifiant, DOCUMENTARY_LABELS[state], ...(reference.documents || []).map((item) => item.nom_original)]
@@ -93,7 +92,7 @@ export default function CatalogueReferences({ item, commit, report, navigate, ed
   const columns = referenceColumns(visible).map((column) => {
     if (column.key === 'code') return { ...column, render: (value) => <span className="whitespace-nowrap">{value}</span> }
     if (column.key === 'identifiant') return { ...column, render: (value) => documentaryNumber(value) || '' }
-    if (column.key === 'etat') return { ...column, render: (_value, row) => DOCUMENTARY_LABELS[documentaryState(row)] || 'Sans document' }
+    if (column.key === 'etat') return { ...column, render: (_value, row) => DOCUMENTARY_LABELS[documentaryState(row)] || 'FTP à demander' }
     return column
   })
 
@@ -188,7 +187,7 @@ export default function CatalogueReferences({ item, commit, report, navigate, ed
         </Select>
         <Select aria-label="Filtrer par FTP" value={ftpPresence} onChange={(event) => setFtpPresence(event.target.value)}>
           <option value="">État documentaire</option>
-          <option value="sans">Sans document</option>
+          <option value="sans">FTP à demander</option>
           <option value="cours">En cours de traitement</option>
           <option value="publiee">Avec FTP publiée</option>
         </Select>

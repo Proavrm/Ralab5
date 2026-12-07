@@ -8,6 +8,7 @@ import ReferenceDossier from '@/components/ftp/ReferenceDossier'
 import { useFtpAccess } from '@/lib/ftp/access'
 import { depositPath } from '@/lib/ftp/catalogueDeposit'
 import { joinFilled, productDesignation } from '@/lib/ftp/designation'
+import { currentVersionSummary, frenchDate } from '@/lib/ftp/sheetChrome'
 import { ftpDocumentApi } from '@/services/api'
 
 const VERSION_LABEL = {
@@ -55,6 +56,7 @@ export default function FtpProduitPage() {
   const [mode, setMode] = useState('consultation')
   const [dialog, setDialog] = useState('')
   const [motif, setMotif] = useState('')
+  const [documentSummary, setDocumentSummary] = useState('')
 
   async function load() {
     const loaded = await ftpDocumentApi.product(id)
@@ -81,6 +83,10 @@ export default function FtpProduitPage() {
       if (!cancelled) setError(reason?.message || 'La fiche est indisponible.')
     })
     return () => { cancelled = true }
+  }, [id])
+
+  useEffect(() => {
+    setDocumentSummary('')
   }, [id])
 
   const dossier = useMemo(() => {
@@ -166,9 +172,11 @@ export default function FtpProduitPage() {
   }
 
   const suspended = payload.disponibilite === 'suspendue'
+  const fill = Boolean(dossier) && !payload.base
+  const cardBody = fill ? 'max-h-[36vh] overflow-y-auto' : ''
 
   return (
-    <FichePageShell>
+    <FichePageShell className={fill ? 'overflow-hidden' : ''}>
       <FicheTopbar
         eyebrow={`${payload.famille_libelle || payload.famille_code || 'FTP'} · ${payload.categorie_libelle || payload.categorie_code || ''}`}
         title={productDesignation({ ...(payload.contexte || {}), nom: payload.nom })}
@@ -178,11 +186,11 @@ export default function FtpProduitPage() {
       >
         <span className="rounded-full bg-bg px-2 py-1 text-xs text-text">{payload.base ? 'FTP de base' : suspended ? 'FTP suspendue' : 'FTP en vigueur'}</span>
       </FicheTopbar>
-      <FicheMain>
+      <FicheMain className={fill ? 'min-h-0 flex-1 overflow-hidden py-2' : ''}>
         {error ? <p className="text-sm text-red-700">{error}</p> : null}
         {notice ? <p className="text-sm">{notice}</p> : null}
         {payload.base ? null : (
-        <SectionCard title="Opérations sur la FTP publiée">
+        <SectionCard title="Opérations sur la FTP publiée" collapsible defaultOpen={false} bodyClassName={cardBody}>
           <p className="mb-2 text-sm">Numéro FTP du document : {payload.numero_document || 'Non indiqué dans le document'}.</p>
           <div className="grid gap-2 md:grid-cols-3">
             {ACTIONS.map(([title, text]) => (
@@ -280,21 +288,30 @@ export default function FtpProduitPage() {
             catalogueContext={catalogueContext}
           />
         ) : dossier ? (
-          <FtpVerificationPanel
-            mode={mode}
-            seed={payload.representation}
-            productId={payload.id}
-            dossier={dossier}
-            families={families}
-            parameters={parameters}
-            organisations={organisations}
-            sites={sites}
-            catalogueContext={catalogueContext}
-            onReturn={() => { setMode('consultation'); load() }}
-            onPublished={() => { setMode('consultation'); setNotice('Correction publiée. Une seule FTP reste en vigueur.'); load() }}
-          />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <FtpVerificationPanel
+              mode={mode}
+              fillViewport
+              seed={payload.representation}
+              productId={payload.id}
+              dossier={dossier}
+              families={families}
+              parameters={parameters}
+              organisations={organisations}
+              sites={sites}
+              catalogueContext={catalogueContext}
+              onReturn={() => { setMode('consultation'); load() }}
+              onPublished={() => { setMode('consultation'); setNotice('Correction publiée. Une seule FTP reste en vigueur.'); load() }}
+            />
+          </div>
         ) : <p className="text-sm text-text-muted">Le document original de cette fiche est introuvable.</p>}
-        <SectionCard title="Documents associés">
+        <SectionCard
+          title="Documents associés"
+          collapsible
+          defaultOpen={false}
+          summary={payload.contexte?.reference_id ? documentSummary : (payload.base ? 'Document FTP original à recevoir' : '')}
+          bodyClassName={cardBody}
+        >
           {payload.base ? <p className="text-sm">Document FTP original à recevoir.</p> : null}
           {!payload.base && !dossier ? <p className="text-sm text-text-muted">Le document original de cette fiche est introuvable.</p> : null}
           {payload.contexte?.reference_id && payload.contexte?.catalogue_id ? (
@@ -336,19 +353,19 @@ export default function FtpProduitPage() {
               ) : null}
             </div>
           ) : null}
-          {payload.contexte?.reference_id ? <div className="mt-3"><ReferenceDossier referenceId={payload.contexte.reference_id} report={setError} /></div> : null}
+          {payload.contexte?.reference_id ? <div className="mt-3"><ReferenceDossier referenceId={payload.contexte.reference_id} report={setError} onSummary={setDocumentSummary} /></div> : null}
         </SectionCard>
-        <SectionCard title="Historique">
+        <SectionCard title="Historique" collapsible defaultOpen={false} summary={currentVersionSummary(payload.versions)} bodyClassName={cardBody}>
           <p className="text-sm font-medium">Versions internes de la représentation numérique</p>
           {(payload.versions || []).map((item) => (
-            <p key={item.id} className="mt-1 text-sm text-text-muted">{joinFilled([item.numero ? `Version ${item.numero}` : '', VERSION_LABEL[item.statut] || item.statut, item.date_publication])}</p>
+            <p key={item.id} className="mt-1 text-sm text-text-muted">{joinFilled([item.numero ? `Version ${item.numero}` : '', VERSION_LABEL[item.statut] || item.statut, frenchDate(item.date_publication)])}</p>
           ))}
           <p className="mt-3 text-sm font-medium">Révision documentaire du producteur et événements</p>
           {(payload.documents || []).map((item) => (
             <p key={item.id} className="mt-1 text-sm">{item.nom_original}{item.indice_texte ? ` · indice ${item.indice_texte}` : ''} · révision documentaire {item.numero}</p>
           ))}
           {(payload.historique || []).map((item, index) => (
-            <p key={`${item.type}-${index}`} className="mt-1 text-sm text-text-muted">{item.survenu_le} · {EVENT_LABEL[item.type] || item.type}{item.detail ? ` · ${item.detail}` : ''}{item.auteur ? ` · ${item.auteur}` : ''}</p>
+            <p key={`${item.type}-${index}`} className="mt-1 text-sm text-text-muted" title={[item.survenu_le, item.type].filter(Boolean).join(' · ')}>{frenchDate(item.survenu_le)} · {EVENT_LABEL[item.type] || item.type}{item.detail ? ` · ${item.detail}` : ''}{item.auteur ? ` · ${item.auteur}` : ''}</p>
           ))}
         </SectionCard>
       </FicheMain>

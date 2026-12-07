@@ -580,7 +580,10 @@ function CatalogueBody({ item, reload, report = () => {} }) {
               {item.date_edition ? <div><dt className="text-xs text-text-muted">Date d’édition</dt><dd>{item.date_edition}</dd></div> : null}
               {item.indice ? <div><dt className="text-xs text-text-muted">Indice</dt><dd>{item.indice}</dd></div> : null}
               <div><dt className="text-xs text-text-muted">Références</dt><dd>{counters.total}</dd></div>
-              <div><dt className="text-xs text-text-muted">FTP reçues</dt><dd>{counters.avecFtp}</dd></div>
+              <div><dt className="text-xs text-text-muted">FTP publiées</dt><dd>{counters.avecFtp}</dd></div>
+              <div><dt className="text-xs text-text-muted">FTP reçues</dt><dd>{counters.recues}</dd></div>
+              <div><dt className="text-xs text-text-muted">En vérification</dt><dd>{counters.verification}</dd></div>
+              <div><dt className="text-xs text-text-muted">En cours de traitement</dt><dd>{counters.enCours}</dd></div>
               <div><dt className="text-xs text-text-muted">FTP à demander</dt><dd>{counters.sansFtp}</dd></div>
             </dl>
             {item.disponible ? null : <p className="mt-2 text-xs text-text-muted">La disponibilité actuelle n’est pas déduite du catalogue.</p>}
