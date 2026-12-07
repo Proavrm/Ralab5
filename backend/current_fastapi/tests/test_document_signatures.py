@@ -1,5 +1,9 @@
 """Règles pures du PIN et des signatures, sans base et sans secret en clair."""
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -26,6 +30,9 @@ def test_pin_is_hashed_and_not_recoverable():
     assert not pin_matches("9999", salt, digest)
     assert not pin_is_acceptable("12")
     assert not pin_is_acceptable("abcd")
+    assert not pin_is_acceptable("1234")
+    assert not pin_is_acceptable("123456")
+    assert pin_is_acceptable("864209")
 
 
 def test_technical_change_renews_every_signature():
@@ -131,66 +138,165 @@ def test_preview_pin_stays_outside_the_real_account():
     clear_preview_pins()
 
 
-def test_signature_flow_on_an_isolated_sheet(monkeypatch):
-    from api.auth import authorizations_for_user
-    from app.services.document_signatures import signer_in_scope
-    from tests.test_essai_lifecycle import _context, _postgres
-    from tests.test_postgres_operational import _http, _pg, _url
-    from tests.test_postgres_phase7c import _login_headers, _post
+SIGNATURE_DB = "ralab5_beta_tmp_pin_http"
+HOLDER = "zz-pmt09-titulaire@nge.fr"
+GRANTOR = "marcovrm@gmail.com"
 
-    _postgres(monkeypatch)
-    email = _pg(
-        """
-        SELECT email FROM security.users
-        WHERE is_active = 1 AND employment_level_code = 'referent_scientifique_technique'
-        ORDER BY email LIMIT 1
-        """
-    )[0]
-    service = _pg("SELECT service_code FROM security.users WHERE email = %s", (email,))[0]
-    resolved = authorizations_for_user({"sub": email})
+
+def _prepare_signature_database() -> None:
+    """Copie jetable du socle de test, puis 0036 seulement. Jamais ralab5_beta."""
+    from tests.postgres_isolation import _admin, disposable_sqlalchemy_url
+
+    if not SIGNATURE_DB.startswith("ralab5_beta_tmp_"):
+        raise RuntimeError(SIGNATURE_DB)
+    with _admin("postgres") as connection:
+        connection.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
+            (SIGNATURE_DB,),
+        )
+        connection.execute(f'DROP DATABASE IF EXISTS "{SIGNATURE_DB}"')
+    url = disposable_sqlalchemy_url(SIGNATURE_DB)
+    if url.rsplit("/", 1)[-1].split("?")[0] != SIGNATURE_DB:
+        raise RuntimeError("La migration de test ne vise pas la base jetable.")
+    env = os.environ.copy()
+    env["RALAB_DATABASE_URL"] = url
+    completed = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "0036_pin_security"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(completed.stderr[-500:])
+
+
+def test_signature_flow_on_an_isolated_sheet(monkeypatch):
+    from tests.postgres_isolation import activate_disposable_postgres
+    from tests.test_essai_lifecycle import _context
+    from tests.test_postgres_operational import _http, _pg, _url
+    from tests.test_postgres_phase7c import _post
+
+    os.environ["RALAB_TEST_HTTP_PORT"] = "8099"
+    assert os.environ["RALAB_TEST_HTTP_PORT"] != "8010"
+    _prepare_signature_database()
+    activate_disposable_postgres(monkeypatch, auth=True, database=SIGNATURE_DB)
+    assert _pg("SELECT current_database()")[0] == SIGNATURE_DB
     with psycopg.connect(_url()) as connection:
+        versions = [row[0] for row in connection.execute("SELECT version_num FROM public.alembic_version ORDER BY 1")]
         labs = [row[0] for row in connection.execute("SELECT code FROM core.laboratoires ORDER BY code")]
+        already = connection.execute("SELECT 1 FROM security.users WHERE lower(email) = lower(%s)", (HOLDER,)).fetchone()
+    assert "0036_pin_security" in versions
+    assert "0028_core_point_metier" not in versions
+    assert already is None
     role_code = _pg("SELECT role_code FROM security.roles ORDER BY role_code LIMIT 1")[0]
-    lab = next((
-        code for code in labs
-        if signer_in_scope(resolved.get("scope_code") or "", service, code, full_control=bool(resolved.get("full_control")))
-    ), "")
-    assert lab, "aucun laboratoire du périmètre du référent de test"
-    headers = _login_headers()
-    status, pin_body, raw = _http(
+    lab = next((code for code in labs if signer_in_scope("own_region", code, code)), "")
+    assert lab, "aucun laboratoire utilisable pour l'identité fictive"
+    with psycopg.connect(_url()) as connection:
+        connection.execute(
+            """
+            INSERT INTO security.users (email, display_name, role_code, service_code, is_active, employment_level_code)
+            VALUES (%s, 'Titulaire fictif PMT09', %s, %s, 1, 'referent_scientifique_technique')
+            """,
+            (HOLDER, role_code, lab),
+        )
+        connection.commit()
+    email = HOLDER
+    status, login, raw = _http(
+        "POST", "/api/auth/login",
+        body=json.dumps({"identifier": email}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
+    headers = {"authorization": f"Bearer {login['token']}"}
+    status, grantor_login, raw = _http(
+        "POST", "/api/auth/login",
+        body=json.dumps({"identifier": GRANTOR}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
+    grantor_headers = {"authorization": f"Bearer {grantor_login['token']}"}
+    grantor_pin_before = _pg(
+        "SELECT signature_pin_hash FROM security.user_profile_details WHERE lower(user_email) = lower(%s)",
+        (GRANTOR,),
+    )
+    status, _self, raw = _http(
+        "POST", f"/api/admin/users/{GRANTOR}/pin-reset", headers=grantor_headers,
+        body=json.dumps({"reason": "Ne doit pas s'autoriser lui-même."}).encode(),
+        content_type="application/json",
+    )
+    assert status == 403, raw[:300]
+    assert _pg(
+        "SELECT signature_pin_hash FROM security.user_profile_details WHERE lower(user_email) = lower(%s)",
+        (GRANTOR,),
+    ) == grantor_pin_before
+
+    def define_pin(target, auth, pin):
+        status, refused, raw = _http(
+            "POST", "/api/auth/signature-pin", headers=auth,
+            body=json.dumps({"identity_email": target, "pin": pin, "pin_confirmation": pin}).encode(),
+            content_type="application/json",
+        )
+        assert status in {403, 409}, raw[:300]
+        status, granted, raw = _http(
+            "POST", f"/api/admin/users/{target}/pin-reset", headers=grantor_headers,
+            body=json.dumps({"reason": "Vérification d'identité fictive."}).encode(),
+            content_type="application/json",
+        )
+        assert status == 200, raw[:300]
+        assert granted["activation_code"].isalpha()
+        status, saved, raw = _http(
+            "POST", "/api/auth/signature-pin", headers=auth,
+            body=json.dumps({
+                "identity_email": target,
+                "pin": pin,
+                "pin_confirmation": pin,
+                "activation_code": granted["activation_code"],
+            }).encode(),
+            content_type="application/json",
+        )
+        assert status == 200, raw[:300]
+        return saved
+
+    define_pin(email, headers, "864209")
+    status, _changed, raw = _http(
+        "POST", "/api/auth/signature-pin", headers=headers,
+        body=json.dumps({
+            "identity_email": email, "pin": "975310", "pin_confirmation": "975310", "current_pin": "864209",
+        }).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
+    status, reset_grant, raw = _http(
+        "POST", f"/api/admin/users/{email}/pin-reset", headers=grantor_headers,
+        body=json.dumps({"reason": "Réinitialisation après vérification fictive."}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200 and reset_grant["purpose"] == "reset", raw[:300]
+    status, _restored, raw = _http(
         "POST", "/api/auth/signature-pin", headers=headers,
         body=json.dumps({
             "identity_email": email,
-            "pin": "2468",
-            "pin_confirmation": "2468",
+            "pin": "864209",
+            "pin_confirmation": "864209",
+            "activation_code": reset_grant["activation_code"],
+        }).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
+    status, refused_reset, raw = _http(
+        "POST", "/api/auth/signature-pin", headers=headers,
+        body=json.dumps({
+            "identity_email": email,
+            "pin": "135702",
+            "pin_confirmation": "135702",
             "reset": True,
         }).encode(),
         content_type="application/json",
     )
-    assert status == 200, raw[:300]
-    assert "2468" not in json.dumps(pin_body)
-    status, changed, raw = _http(
-        "POST", "/api/auth/signature-pin", headers=headers,
-        body=json.dumps({
-            "identity_email": email,
-            "pin": "1357",
-            "pin_confirmation": "1357",
-            "current_pin": "2468",
-        }).encode(),
-        content_type="application/json",
-    )
-    assert status == 200, raw[:300]
-    status, _reset, raw = _http(
-        "POST", "/api/auth/signature-pin", headers=headers,
-        body=json.dumps({
-            "identity_email": email,
-            "pin": "2468",
-            "pin_confirmation": "2468",
-            "reset": True,
-        }).encode(),
-        content_type="application/json",
-    )
-    assert status == 200, raw[:300]
+    assert status == 403, raw[:300]
+    assert "864209" not in json.dumps(refused_reset)
     with psycopg.connect(_url()) as connection:
         connection.execute(
             """
@@ -227,7 +333,7 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
             content_type="application/json",
         )
 
-    status, _without_operator, raw = sign("2468")
+    status, _without_operator, raw = sign("864209")
     assert status == 403, raw[:300]
     assert "Seul un opérateur réel identifié peut signer sa propre participation." in raw.decode()
     status, _recorded, raw = _http(
@@ -252,10 +358,10 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     assert status == 403, raw[:300]
     status, _other, raw = sign("2468", identity="autre@nge.fr")
     assert status == 403, raw[:300]
-    status, signed, raw = sign("2468")
+    status, signed, raw = sign("864209")
     assert status == 200, raw[:500]
     assert signed["signature"]["signature_display_name"] == "Nom figé"
-    status, _again, raw = sign("2468")
+    status, _again, raw = sign("864209")
     assert status == 409, raw[:300]
     with psycopg.connect(_url()) as connection:
         connection.execute(
@@ -301,7 +407,7 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     assert not measured["payload"]["document_signatures"]["applicable"]["realisation"]
     status, history, raw = _http("GET", f"/api/rapports/validation/{report}/revisions", headers=headers)
     assert any(item.get("event_type") == "signature_realisation" for item in history["events"]), raw[:300]
-    status, signed_again, raw = sign("2468")
+    status, signed_again, raw = sign("864209")
     assert status == 200, raw[:400]
     colleague = f"zz-operateur-{feuille['uid']}@nge.fr"
     with psycopg.connect(_url()) as connection:
@@ -321,13 +427,8 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     )
     assert status == 200, raw[:300]
     colleague_headers = {"authorization": f"Bearer {colleague_login['token']}"}
-    status, _colleague_pin, raw = _http(
-        "POST", "/api/auth/signature-pin", headers=colleague_headers,
-        body=json.dumps({"identity_email": colleague, "pin": "8642", "pin_confirmation": "8642", "reset": True}).encode(),
-        content_type="application/json",
-    )
-    assert status == 200, raw[:300]
-    status, _colleague_signed, raw = sign("8642", "realisation", colleague, colleague_headers)
+    define_pin(colleague, colleague_headers, "482916")
+    status, _colleague_signed, raw = sign("482916", "realisation", colleague, colleague_headers)
     assert status == 200, raw[:400]
     status, both, raw = _http("GET", f"/api/feuilles-terrain/{feuille['uid']}", headers=headers)
     assert len(both["payload"]["document_signatures"]["applicable"]["realisation"]) == 2, raw[:400]
@@ -337,9 +438,9 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
         content_type="application/json",
     )
     assert status == 200, raw[:300]
-    status, redacted, raw = sign("2468", "redaction")
+    status, redacted, raw = sign("864209", "redaction")
     assert status == 200, raw[:400]
-    status, validated, raw = sign("2468", "validation")
+    status, validated, raw = sign("864209", "validation")
     assert status == 200, raw[:500]
     assert validated.get("status") == "Validé technique"
     status, revision, raw = _http(
@@ -377,13 +478,8 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     )
     assert status == 200, raw[:300]
     outside_headers = {"authorization": f"Bearer {login['token']}"}
-    status, _pin, raw = _http(
-        "POST", "/api/auth/signature-pin", headers=outside_headers,
-        body=json.dumps({"identity_email": outsider, "pin": "9753", "pin_confirmation": "9753"}).encode(),
-        content_type="application/json",
-    )
-    assert status == 200, raw[:300]
-    status, _refused, raw = sign("9753", "realisation", outsider, outside_headers)
+    define_pin(outsider, outside_headers, "975310")
+    status, _refused, raw = sign("975310", "realisation", outsider, outside_headers)
     assert status == 403, raw[:300]
     for _attempt in range(5):
         _http(
@@ -396,11 +492,135 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     status, locked, raw = _http(
         "POST", "/api/auth/signature-pin", headers=outside_headers,
         body=json.dumps({
-            "identity_email": outsider, "pin": "2222", "pin_confirmation": "2222", "current_pin": "9753",
+            "identity_email": outsider, "pin": "246801", "pin_confirmation": "246801", "current_pin": "975310",
         }).encode(),
         content_type="application/json",
     )
     assert status == 429, raw[:300]
+    expire_user = "zz-pmt09-expire@nge.fr"
+    with psycopg.connect(_url()) as connection:
+        connection.execute(
+            """
+            INSERT INTO security.users (email, display_name, role_code, service_code, is_active, employment_level_code)
+            VALUES (%s, 'Expiration fictive', %s, %s, 1, 'technicien_laboratoire')
+            """,
+            (expire_user, role_code, lab),
+        )
+        connection.commit()
+    status, expire_login, raw = _http(
+        "POST", "/api/auth/login",
+        body=json.dumps({"identifier": expire_user}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
+    expire_headers = {"authorization": f"Bearer {expire_login['token']}"}
+    status, expire_grant, raw = _http(
+        "POST", f"/api/admin/users/{expire_user}/pin-reset", headers=grantor_headers,
+        body=json.dumps({"reason": "Contrôle d'expiration du code."}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
+    with psycopg.connect(_url()) as connection:
+        connection.execute(
+            """
+            UPDATE security.pin_activation_codes
+            SET expires_at = '2000-01-01 00:00:00'
+            WHERE authorization_id IN (
+                SELECT id FROM security.pin_reset_authorizations
+                WHERE lower(user_email) = lower(%s) AND consumed_at IS NULL AND revoked_at IS NULL
+            )
+            """,
+            (expire_user,),
+        )
+        connection.commit()
+    status, _expired_code, raw = _http(
+        "POST", "/api/auth/signature-pin", headers=expire_headers,
+        body=json.dumps({
+            "identity_email": expire_user, "pin": "864209", "pin_confirmation": "864209",
+            "activation_code": expire_grant["activation_code"],
+        }).encode(),
+        content_type="application/json",
+    )
+    assert status == 403, raw[:300]
+    status, _still_closed, raw = _http(
+        "POST", "/api/auth/signature-pin", headers=expire_headers,
+        body=json.dumps({"identity_email": expire_user, "pin": "864209", "pin_confirmation": "864209"}).encode(),
+        content_type="application/json",
+    )
+    assert status == 403, raw[:300]
+    status, _duplicate, raw = _http(
+        "POST", f"/api/admin/users/{expire_user}/pin-reset", headers=grantor_headers,
+        body=json.dumps({"reason": "Le code a expiré, l'autorisation tient encore."}).encode(),
+        content_type="application/json",
+    )
+    assert status == 409, raw[:300]
+    status, _revoked, raw = _http(
+        "POST", f"/api/admin/users/{expire_user}/pin-reset/revoke", headers=grantor_headers,
+        body=json.dumps({"reason": "Code expiré, nouvelle vérification."}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
+    status, _after_revoke, raw = _http(
+        "POST", "/api/auth/signature-pin", headers=expire_headers,
+        body=json.dumps({"identity_email": expire_user, "pin": "864209", "pin_confirmation": "864209"}).encode(),
+        content_type="application/json",
+    )
+    assert status == 409, raw[:300]
+    define_pin(expire_user, expire_headers, "246801")
+    status, me, raw = _http("GET", "/api/auth/me", headers=expire_headers)
+    assert status == 200, raw[:200]
+    status, _off, raw = _http(
+        "PATCH", f"/api/admin/users/{expire_user}/active", headers=grantor_headers,
+        body=json.dumps({"is_active": False}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
+    status, _inactive, raw = _http("GET", "/api/auth/me", headers=expire_headers)
+    assert status == 401, raw[:300]
+    status, colleague_again, raw = _http(
+        "POST", "/api/auth/login",
+        body=json.dumps({"identifier": colleague}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
+    colleague_token = {"authorization": f"Bearer {colleague_again['token']}"}
+    status, _revoke_sessions, raw = _http(
+        "POST", f"/api/admin/users/{colleague}/sessions/revoke", headers=grantor_headers,
+    )
+    assert status == 200, raw[:300]
+    status, _old_session, raw = _http("GET", "/api/auth/me", headers=colleague_token)
+    assert status == 401, raw[:300]
+    status, colleague_new, raw = _http(
+        "POST", "/api/auth/login",
+        body=json.dumps({"identifier": colleague}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
+    assert colleague_new["token"] != colleague_again["token"]
+    real_hash = _pg(
+        "SELECT signature_pin_hash FROM security.user_profile_details WHERE lower(user_email) = lower(%s)",
+        (email,),
+    )[0]
+    status, preview_login, raw = _http(
+        "POST", "/api/auth/preview-session", headers=grantor_headers,
+        body=json.dumps({"email": email}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
+    preview_headers = {"authorization": f"Bearer {preview_login['token']}"}
+    status, preview_pin, raw = _http(
+        "POST", "/api/auth/signature-pin", headers=preview_headers,
+        body=json.dumps({"identity_email": email, "pin": "135702", "pin_confirmation": "135702"}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200 and preview_pin.get("preview") is True, raw[:300]
+    assert _pg(
+        "SELECT signature_pin_hash FROM security.user_profile_details WHERE lower(user_email) = lower(%s)",
+        (email,),
+    )[0] == real_hash
+    status, history, raw = _http("GET", f"/api/rapports/validation/{report}/revisions", headers=headers)
+    assert any(item.get("event_type") == "signature_realisation" for item in history["events"])
+    assert any(item.get("event_type") == "signature_validation" for item in history["events"])
     with psycopg.connect(_url()) as connection:
         with pytest.raises(psycopg.Error):
             connection.execute("UPDATE core.essai_events SET actor_label = 'modifié' WHERE subject_id = %s", (int(feuille["uid"]),))

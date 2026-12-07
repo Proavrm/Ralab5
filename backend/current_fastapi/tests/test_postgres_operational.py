@@ -158,7 +158,7 @@ def _cleanup_markers() -> None:
         connection.commit()
 
 
-def _http(method: str, path: str, *, headers=None, body=b"", query=None, content_type=None):
+def _http(method: str, path: str, *, headers=None, body=b"", query=None, content_type=None, server_port=None):
     from api_main import app
 
     merged = dict(headers or {})
@@ -195,7 +195,7 @@ def _http(method: str, path: str, *, headers=None, body=b"", query=None, content
             "query_string": urlencode(query or {}).encode(),
             "headers": [(key.lower().encode(), value.encode()) for key, value in merged.items()],
             "client": ("127.0.0.1", 50000),
-            "server": ("127.0.0.1", 8010),
+            "server": ("127.0.0.1", int(server_port if server_port is not None else os.environ.get("RALAB_TEST_HTTP_PORT", "8010"))),
         }, receive, send)
         return payload["status"], b"".join(payload["body"])
 
