@@ -727,8 +727,9 @@ function percentText(value) {
   const text = explicitRate(value)
   if (text === null) return ''
   if (text.includes('%')) return text
-  const numeric = Number(text.replace(',', '.'))
-  return `${displayValue(Number.isFinite(numeric) ? numeric : text)} %`
+  const numeric = Number(text.replace(',', '.').replace(/\s/g, ''))
+  if (!Number.isFinite(numeric)) return text
+  return `${displayValue(numeric)} %`
 }
 
 function aggregateConstituent(contenu) {

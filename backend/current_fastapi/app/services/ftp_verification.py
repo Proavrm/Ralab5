@@ -1364,6 +1364,14 @@ def _availability(connection, version_id: int) -> str:
     return value or "disponible"
 
 
+def _documented_rate(value):
+    """Le taux du catalogue est un texte. Une chaine vide n'est pas un zero."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
 def _production_context(connection, product_id: int) -> dict:
     type_name = "''"
     type_join = ""
@@ -1426,7 +1434,7 @@ def _production_context(connection, product_id: int) -> dict:
         "categorie": row[11] or "",
         "type": row[12] or "",
         "catalogue": row[13] or "",
-        "taux_recyclage": None if row[14] is None else float(row[14]),
+        "taux_recyclage": _documented_rate(row[14]),
     }
 
 

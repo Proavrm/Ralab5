@@ -501,3 +501,14 @@ test('les agregats, la classification et la composition utilisent les donnees pr
   assert.equal(report.historiques.length, 0)
   assert.equal(report.historiquesRetires, 2)
 })
+
+test('un code de recyclage reste tel quel et un taux absent n est pas zero', async () => {
+  const { recycledAggregate } = await import('./verificationSheet.js')
+  const absent = recycledAggregate({ produit: {} }, { taux_recyclage: '' })
+  assert.equal(absent.label, 'Non indiquée')
+  const coded = recycledAggregate({ produit: {} }, { taux_recyclage: 'R10' })
+  assert.equal(coded.label, 'R10')
+  const stated = recycledAggregate({ produit: {} }, { taux_recyclage: '30%' })
+  assert.equal(stated.label, '30%')
+})
+

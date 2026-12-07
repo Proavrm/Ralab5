@@ -705,3 +705,15 @@ def test_la_publication_conserve_l_intervalle_pour_chaque_famille(database_url, 
             assert found[0]["valeur"] is None
             assert found[0]["valeur_min"] == 5
             assert found[0]["valeur_max"] == 8
+
+
+def test_le_taux_catalogue_reste_un_texte():
+    from app.services.ftp_verification import _documented_rate
+
+    assert _documented_rate(None) is None
+    assert _documented_rate("") is None
+    assert _documented_rate("   ") is None
+    assert _documented_rate("30%") == "30%"
+    assert _documented_rate("R10") == "R10"
+    assert _documented_rate(0) == "0"
+
