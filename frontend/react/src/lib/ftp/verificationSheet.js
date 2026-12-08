@@ -1,3 +1,5 @@
+import { aggregateSuggestion, dedupeOrganisations, documentaryPlacement, passingCurveRole } from './aggregateSheet.js'
+
 const PERFORMANCE_GROUPS = [
   { id: 'pcg', label: 'PCG', pattern: /pcg|12697 31/ },
   { id: 'duriez', label: 'Duriez', pattern: /duriez|12697 12 b/ },
@@ -59,7 +61,7 @@ export function technicalRole(item) {
   const nature = item?.original?.nature || item?.nature || ''
   if (/vides/.test(label) && /ornier/.test(`${method} ${label}`) && (nature === 'information' || nature === '')) return 'condition-ornierage'
   if (/etude de formulation de niveau|niveau de formulation/.test(label)) return 'formulation'
-  if (/^(type de produit|classe|granularite|codification europeenne)$/.test(label)) return 'classification'
+  if (/^(type de produit|classe|codification europeenne)$/.test(label)) return 'classification'
   if (/^(tel|telephone|fax)$/.test(label)) return 'contact'
   const value = item?.original?.valeur
   const withoutValue = value === null || value === undefined || value === ''
@@ -111,6 +113,8 @@ export function parameterSuggestion(item, parameters = []) {
   if (byCode) return { code: byCode.code, libelle: byCode.libelle, ambiguous: false }
   const proposals = (item?.propositions || []).filter((proposal) => proposal.code)
   if (proposals.length === 1) return { code: proposals[0].code, libelle: proposals[0].libelle, ambiguous: false }
+  const aggregate = aggregateSuggestion(item?.original?.libelle || item?.libelle || '', parameters)
+  if (aggregate) return aggregate
   if (proposals.length > 1) return { code: '', libelle: '', ambiguous: true }
   const keys = labelKeys(item?.original?.libelle || '')
   if (!keys.length) return { code: '', libelle: '', ambiguous: false }
@@ -208,7 +212,7 @@ export function decisionText(item, suggestion = null) {
 }
 
 export function validateRow(item, parameters = []) {
-  if (item?.section === 'documentaire' || item?.section === 'condition' || item?.section === 'applicabilite' || isDocumentary(item?.original?.libelle) || isConditionRow(item)) {
+  if (item?.section === 'documentaire' || item?.section === 'condition' || item?.section === 'applicabilite' || isDocumentary(item?.original?.libelle) || documentaryPlacement(item) || isConditionRow(item)) {
     return { ...item, resolution: 'documentaire' }
   }
   const suggestion = parameterSuggestion(item, parameters)
@@ -800,7 +804,7 @@ export function organisationRows(contenu, context = null) {
     if (!String(actor?.nom || '').trim() || actor.action === 'ecarter') continue
     rows.push({ role: actor.role || 'Acteur', name: actor.nom, provenance: 'FTP originale', coded: true })
   }
-  return rows
+  return dedupeOrganisations(rows)
 }
 
 export function contactTable(rows) {
@@ -879,10 +883,25 @@ export function groupSheet(contenu) {
   const binder = []
   const binderIdentity = []
   const classification = []
+  const normative = []
+  const periods = []
   const contacts = []
   const constituentRows = []
   const unassigned = []
   for (const item of contenu?.resultats || []) {
+    const placement = documentaryPlacement(item)
+    if (placement === 'classification-documentaire') {
+      normative.push(item)
+      continue
+    }
+    if (placement === 'periode') {
+      periods.push(item)
+      continue
+    }
+    if (placement === 'documentaire') {
+      documentary.push(item)
+      continue
+    }
     const role = technicalRole(item)
     if (role === 'formulation') {
       formulation.push(item)
@@ -963,7 +982,7 @@ export function groupSheet(contenu) {
     } else autres.push(series)
   }
   const performances = [...groups.values()].filter((group) => group.rows.length || group.conditions.length || group.applicability.length || group.series.length)
-  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions, classification, contacts, constituentRows, unassigned }
+  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions, classification, normative, periods, contacts, constituentRows, unassigned }
 }
 
 export function pendingLabels(contenu) {
@@ -1018,20 +1037,27 @@ export function granulometryModel(points, axis = 'tamis', chosen = '') {
     const x = sieveValue(point, axis)
     if (!x) continue
     const label = columnName(point, axis)
-    const bucket = groups.get(label) || { id: label, label: label || 'Courbe', kind: columnKind(label), cells: [] }
+    const bucket = groups.get(label) || { id: label, label: label || 'Courbe', kind: columnKind(label), curveRole: passingCurveRole(label), cells: [] }
     bucket.cells.push({ point, x, y: passingValue(point) })
     groups.set(label, bucket)
   }
   const columns = [...groups.values()]
-  const valued = columns.filter((column) => column.cells.some((cell) => cell.y != null))
+  const aggregate = columns.some((column) => column.curveRole)
+  const valued = columns.filter((column) => column.cells.some((cell) => cell.y != null) && (!aggregate || column.curveRole !== 'hors_courbe'))
   const named = valued.filter((column) => column.kind === 'principale')
+  const mean = aggregate ? valued.find((column) => column.curveRole === 'statistique' && markerIncludesMean(column.label)) : null
   let principalId = ''
   let uncertain = false
-  if (chosen && columns.some((column) => column.id === chosen)) principalId = chosen
+  if (chosen && valued.some((column) => column.id === chosen)) principalId = chosen
+  else if (mean) principalId = mean.id
   else if (named.length === 1) principalId = named[0].id
   else if (valued.length === 1) principalId = valued[0].id
   else if (valued.length > 1) uncertain = true
-  return { columns, valued, principalId, uncertain }
+  return { columns, valued, principalId, uncertain, aggregate }
+}
+
+function markerIncludesMean(label) {
+  return passingCurveRole(label) === 'statistique' && /moyenne/i.test(String(label || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
 }
 
 function readableTicks(ticks) {
@@ -1070,6 +1096,7 @@ export function granulometryLayout(points, axis = 'tamis', chosen = '') {
     id: column.id,
     label: column.label,
     role: column.id === model.principalId ? 'principale' : 'constituant',
+    family: column.curveRole === 'limite' || column.curveRole === 'statistique' ? column.curveRole : '',
     samples: place(column.cells),
   }))
   const principal = curves.find((curve) => curve.id === model.principalId) || null
@@ -1089,7 +1116,8 @@ export function granulometryLayout(points, axis = 'tamis', chosen = '') {
       columns: model.columns.map((column) => ({
         id: column.id,
         label: column.label,
-        role: column.id === model.principalId ? 'principale' : 'constituant',
+        role: column.curveRole === 'hors_courbe' ? 'hors_courbe' : (column.id === model.principalId ? 'principale' : 'constituant'),
+        family: column.curveRole === 'limite' || column.curveRole === 'statistique' ? column.curveRole : '',
       })),
       rows: sieves.map((sieve) => ({
         sieve,
@@ -1111,7 +1139,7 @@ export function granulometryLayout(points, axis = 'tamis', chosen = '') {
 export function unitRecognized(symbol) {
   const key = String(symbol || '').trim().toLowerCase().replace(/²/g, '2').replace(/³/g, '3').replace(/[µμ]/g, 'u').replace(/\s+/g, '')
   if (!key || key === '-' || key === '—') return true
-  const known = new Set(['%', 'mg/m3', 't/m3', 'tm3', 'm2/kg', 'kpa', 'mpa', '°c', 'c', 'cm', 'udef'])
+  const known = new Set(['%', 'mg/m3', 't/m3', 'tm3', 'm2/kg', 'kpa', 'mpa', '°c', 'c', 'cm', 'udef', 'g/cm3', 's'])
   if (known.has(key) || known.has(key.replace('°', ''))) return true
   return key.startsWith('%')
 }
@@ -1132,7 +1160,7 @@ export function sourceReport(contenu, parameters = []) {
   const absentes = []
   for (const item of contenu?.resultats || []) {
     const label = item.original?.libelle || item.cle
-    if (item.section === 'documentaire' || item.section === 'condition' || item.section === 'applicabilite' || isDocumentary(item.original?.libelle)) continue
+    if (item.section === 'documentaire' || item.section === 'condition' || item.section === 'applicabilite' || isDocumentary(item.original?.libelle) || documentaryPlacement(item)) continue
     if ((item.resolution || 'attente') !== 'attente') continue
     if (isAbsent(item) && !isRequirement(item)) {
       absentes.push(label)
@@ -1153,6 +1181,7 @@ export function sourceReport(contenu, parameters = []) {
       isDocumentary(subject.label)
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && (item.resolution || 'attente') !== 'attente')
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && parameterSuggestion(item, parameters).code)
+      || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && (documentaryPlacement(item) || aggregateSuggestion(subject.label)))
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && ['classification', 'contact', 'formulation', 'liant-grade'].includes(technicalRole(item)))
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && item.section === 'documentaire')
       || !(contenu?.resultats || []).some((item) => item.original?.libelle === subject.label)

@@ -25,6 +25,20 @@ _DOCUMENTARY = (
     re.compile(r"^n(umero|o)? etude$"),
     re.compile(r"^poste client$"),
     re.compile(r"^n(umero|o)? automate$"),
+    re.compile(r"^classification$"),
+    re.compile(r"^code a ang"),
+    re.compile(r"^article\b"),
+    re.compile(r"^reference nf"),
+    re.compile(r"^nf p\b"),
+    re.compile(r"^granularite$"),
+    re.compile(r"^nature petrographique$"),
+    re.compile(r"^origine du materiau$"),
+    re.compile(r"^lieu de prelevement$"),
+    re.compile(r"^domaine d emploi$"),
+    re.compile(r"^date d emission$"),
+    re.compile(r"^engagement du producteur$"),
+    re.compile(r"^controle de fabrication$"),
+    re.compile(r"^version\b"),
 )
 _TEMPERATURE = re.compile(r"\s+a\s+\d+(?:\s+\d+)?\s+c$")
 _SUPERSCRIPTS = str.maketrans({"²": "2", "³": "3", "µ": "u", "μ": "u"})
@@ -155,6 +169,24 @@ def label_keys(label: str) -> list[str]:
     return keys
 
 
+def aggregate_symbol(label: str) -> str:
+    raw = str(label or "")
+    folded = fold_label(raw)
+    if re.search(r"pre\s*sech|rhop|\brho\s*p\b", folded) or re.search(r"ρ\s*p", raw, re.IGNORECASE):
+        if re.search(r"\bmvrg\b|\bmva\b|masse volumique reelle|masse volumique apparente", folded):
+            return ""
+        return "masse_volumique_presechee"
+    if re.search(r"\bmvrg\b|\bmva\b|masse volumique reelle|masse volumique apparente", folded):
+        return ""
+    if re.search(r"\bfriabil|\bfs\b", folded):
+        return "friabilite_sable"
+    if re.search(r"module de finesse|\bfm\b", folded):
+        return "module_finesse"
+    if re.search(r"\becs\b|ecoulement des sables|\bangularit", folded):
+        return "angularite"
+    return ""
+
+
 def is_documentary_label(label: str) -> bool:
     folded = fold_label(label)
     return any(pattern.search(folded) for pattern in _DOCUMENTARY)
@@ -254,11 +286,19 @@ PARAMETRES = (
     _p("equivalent_sable", "Équivalent de sable", "numerique", "", "equivalent_sable", ("granulats", "sols"), synonymes=("ES",)),
     _p("valeur_bleu", "Valeur au bleu de méthylène", "numerique", "g/kg", "valeur_bleu",
        ("granulats", "sols"), synonymes=("VBS", "bleu de méthylène")),
-    _p("absorption_eau", "Absorption d'eau", "numerique", "%", "absorption_eau", ("granulats", "betons")),
+    _p("absorption_eau", "Absorption d'eau", "numerique", "%", "absorption_eau", ("granulats", "betons"),
+       synonymes=("WA24", "WA 24")),
+    _p("friabilite_sable", "Friabilité des sables", "numerique", "", "friabilite",
+       ("granulats",), synonymes=("FS", "Friabilité")),
+    _p("module_finesse", "Module de finesse", "numerique", "", "module_finesse",
+       ("granulats",), synonymes=("FM",)),
+    _p("masse_volumique_presechee", "Masse volumique préséchée", "numerique", "g/cm3", "masse_volumique_presechee",
+       ("granulats",), synonymes=("ρp", "masse volumique pré séchée")),
     _p("resistance_gel_degel", "Résistance au gel-dégel", "numerique", "%", "gel_degel", ("granulats",)),
     _p("chlorures", "Teneur en chlorures", "numerique", "%", "chlorures", ("granulats", "betons", "materiaux_alternatifs")),
     _p("sulfates", "Teneur en sulfates", "numerique", "%", "sulfates", ("granulats", "materiaux_alternatifs")),
-    _p("angularite", "Angularité", "numerique", "", "angularite", ("granulats",)),
+    _p("angularite", "Angularité", "numerique", "s", "angularite", ("granulats",),
+       synonymes=("Ecs", "Ecoulement des sables")),
     _p("surfaces_cassees", "Pourcentage de surfaces cassées", "numerique", "%", "surfaces_cassees", ("granulats",)),
     _p("classification_gtr", "Classification GTR", "classification", "", "classification_gtr", ("sols", "materiaux_traites"),
        synonymes=("classe GTR",)),

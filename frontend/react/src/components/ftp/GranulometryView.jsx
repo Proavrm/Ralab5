@@ -3,6 +3,26 @@ import Input, { Select } from '@/components/ui/Input'
 
 const COLORS = ['#5c6b7a', '#8a6a2f', '#3d6b4f', '#7a4e6a']
 
+function curvePaint(curve, index, principal) {
+  if (curve.family === 'limite') return { color: '#8a6a2f', dash: '7 4', width: 1.6 }
+  if (curve.family === 'statistique') {
+    const mean = curve.id === principal
+    return { color: mean ? '#003170' : '#1f6b4a', dash: mean ? undefined : '3 2', width: mean ? 2.6 : 1.5 }
+  }
+  return {
+    color: curve.id === principal ? '#003170' : COLORS[index % COLORS.length],
+    dash: curve.id === principal ? undefined : '4 3',
+    width: curve.id === principal ? 2.4 : 1.4,
+  }
+}
+
+function principalMark(column, principal) {
+  if (column.id !== principal || column.role === 'hors_courbe') return ''
+  if (column.family === 'statistique') return ' · moyenne'
+  if (column.family === 'limite') return ''
+  return ' · formule'
+}
+
 export default function GranulometryView({ layout, caption = 'Passants cumulés', editing = false, onChoosePrincipal, onChange }) {
   const [visible, setVisible] = useState(() => new Set(layout?.principalId ? [layout.principalId] : []))
   const [choice, setChoice] = useState(layout?.principalId || '')
@@ -58,13 +78,16 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
             <text x={tick.px} y={layout.height - 16} textAnchor="middle" fontSize="12" fill="#5c6b7a">{tick.value}</text>
           </g>
         ))}
+        {(layout.curves || []).some((curve) => curve.family) ? (
+          <text x={layout.left || 46} y={layout.height - 4} fontSize="11" fill="#5c6b7a">Limites normatives en ocre. Courbes statistiques en vert. Moyenne en bleu continu.</text>
+        ) : null}
         {drawn.map((curve, index) => {
-          const color = curve.id === principal ? '#003170' : COLORS[index % COLORS.length]
+          const paint = curvePaint(curve, index, principal)
           const path = curve.samples.map((item) => `${item.px},${item.py}`).join(' ')
           return (
             <g key={curve.id || 'courbe'}>
-              <polyline fill="none" stroke={color} strokeWidth={curve.id === principal ? 2.4 : 1.4} strokeDasharray={curve.id === principal ? undefined : '4 3'} points={path} />
-              {curve.samples.map((item) => <circle key={`${curve.id}-${item.x}-${item.y}`} cx={item.px} cy={item.py} r="3" fill={color} />)}
+              <polyline fill="none" stroke={paint.color} strokeWidth={paint.width} strokeDasharray={paint.dash} points={path} />
+              {curve.samples.map((item) => <circle key={`${curve.id}-${item.x}-${item.y}`} cx={item.px} cy={item.py} r="3" fill={paint.color} />)}
             </g>
           )
         })}
@@ -78,7 +101,7 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
                 <th className="py-1 pr-2 font-medium">Tamis</th>
                 {layout.table.columns.map((column) => (
                   <th key={column.id || 'courbe'} className={`py-1 pr-2 font-medium ${column.id === principal ? 'text-[#003170]' : ''}`}>
-                    {column.label}{column.id === principal ? ' · formule' : ''}
+                    {column.label}{principalMark(column, principal)}
                   </th>
                 ))}
               </tr>
@@ -89,7 +112,7 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
                   <td className="py-1 pr-2">{row.sieve}</td>
                   {layout.table.columns.map((column) => {
                     const cell = row.cells[column.id]
-                    const shown = cell?.absent || cell?.y == null ? '—' : cell.y
+                    const shown = cell?.absent || cell?.y == null ? (column.family || column.role === 'hors_courbe' ? '' : '—') : cell.y
                     return (
                       <td key={column.id || 'courbe'} className={`py-1 pr-2 ${column.id === principal ? 'bg-[#f4f7fb] font-medium' : ''}`}>
                         {editing && cell?.cle ? (

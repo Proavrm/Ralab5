@@ -31,7 +31,7 @@ const MODES = [
   ['document', 'Document'],
 ]
 
-export default function DocumentWorkspace({ url = '', fileName = 'document.pdf', focus = null, fill = false, children }) {
+export default function DocumentWorkspace({ url = '', fileName = 'document.pdf', focus = null, fill = false, initialFit = 'width', children }) {
   const [mode, setMode] = useState('split')
   const [width, setWidth] = useState(() => initialPaneWidth(
     globalThis.localStorage?.getItem(WIDTH_KEY),
@@ -94,6 +94,7 @@ export default function DocumentWorkspace({ url = '', fileName = 'document.pdf',
             hidden={mode === 'sheet'}
             wide={mode === 'document'}
             width={width}
+            initialFit={initialFit}
           />
         ) : null}
       </div>
@@ -101,7 +102,7 @@ export default function DocumentWorkspace({ url = '', fileName = 'document.pdf',
   )
 }
 
-function PdfViewer({ url, fileName, focus, hidden, wide, width }) {
+function PdfViewer({ url, fileName, focus, hidden, wide, width, initialFit = 'width' }) {
   const scrollRef = useRef(null)
   const canvasRef = useRef(null)
   const documentRef = useRef(null)
@@ -112,7 +113,7 @@ function PdfViewer({ url, fileName, focus, hidden, wide, width }) {
   const [page, setPage] = useState(1)
   const [pageCount, setPageCount] = useState(0)
   const [rotation, setRotation] = useState(0)
-  const [fit, setFit] = useState('width')
+  const [fit, setFit] = useState(initialFit)
   const [customScale, setCustomScale] = useState(1)
   const [shownScale, setShownScale] = useState(1)
   const [zone, setZone] = useState(null)

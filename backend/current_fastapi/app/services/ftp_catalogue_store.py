@@ -11,6 +11,7 @@ from app.services.ftp_catalogue import (
     ORIGINE_RECYCLEE,
     PARAMETRES,
     PROPOSITION,
+    aggregate_symbol,
     fold_label,
     label_keys,
     synonym_label,
@@ -467,6 +468,11 @@ def proposals_for(label: str) -> list[dict]:
             names.update(label_keys(name))
         if keys & names:
             found.append({"code": item["code"], "libelle": item["libelle"], "statut": "propose"})
+    if not any(item.get("code") for item in found):
+        symbol = aggregate_symbol(label)
+        named = next((item for item in PARAMETRES if item["code"] == symbol), None)
+        if named:
+            found.append({"code": named["code"], "libelle": named["libelle"], "statut": "propose"})
     folded = fold_label(label)
     for item in CORRESPONDANCES:
         if folded == fold_label(item["extrait"]):

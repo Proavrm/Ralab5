@@ -8,6 +8,7 @@ import { familyMatch } from '@/lib/ftp/catalogueDeposit'
 import { groupSheet } from '@/lib/ftp/verificationSheet'
 import { describeExtraction, documentaryIdentity } from '@/lib/ftp/documentDeposit'
 import { ftpDocumentApi } from '@/services/api'
+import DocumentWorkspace from '@/components/documents/DocumentWorkspace'
 
 function valueText(item) {
   if (item.presence !== 'connue') return item.presence
@@ -18,7 +19,7 @@ function valueText(item) {
   return item.presence
 }
 
-export default function FtpAnalysePanel({ dossier, families = [], catalogueContext = null, onExtracted }) {
+export default function FtpAnalysePanel({ dossier, families = [], catalogueContext = null, onExtracted, fillViewport = false }) {
   const access = useFtpAccess()
   const identity = documentaryIdentity(dossier?.revision)
   const suggestedFamily = dossier?.document?.famille_code || familyMatch(families, catalogueContext?.famille) || ''
@@ -211,6 +212,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
   const knownFamily = families.find((item) => item.code === famille)
 
   return (
+    <DocumentWorkspace url={pdfUrl} fileName={name.endsWith('.pdf') ? name : `${name}.pdf`} fill={fillViewport} initialFit="page">
     <section className="flex flex-col gap-4">
       <div className="rounded border border-border bg-surface p-3">
         <h2 className="text-sm font-medium">{name}</h2>
@@ -243,11 +245,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
         ) : null}
       </div>
 
-      {pdfUrl ? (
-        <iframe title="PDF original" src={pdfUrl} className="h-[28rem] w-full rounded border border-border bg-white" />
-      ) : (
-        <p className="text-sm text-text-muted">Ouverture du PDF original.</p>
-      )}
+      {pdfUrl ? null : <p className="text-sm text-text-muted">Ouverture du PDF original.</p>}
 
       {method === 'copilot' ? <>
       <div className="flex flex-col gap-3 rounded border border-border bg-surface p-3">
@@ -318,6 +316,8 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
               ['Composition et constituants', preview.constituentRows],
               ['Caractéristiques du liant', preview.binder],
               ['Caractéristiques du mélange', preview.mixture],
+              ['Classification documentaire', preview.normative || []],
+              ['Périodes documentaires', preview.periods || []],
               ['Informations non rattachées', preview.unassigned],
             ]
             return (
@@ -343,12 +343,17 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
                     ))}
                   </section>
                 ))}
-                {preview.constituents.map((item) => (
-                  <p key={item.cle} className="text-xs">Composition · {item.original?.libelle || 'Constituants'} · {(item.points || []).length} point(s)</p>
-                ))}
-                {preview.composition.map((item) => (
-                  <p key={item.cle} className="text-xs">Granulométrie · {item.original?.libelle || 'Courbe'} · {(item.points || []).length} point(s)</p>
-                ))}
+                {[
+                  ['Composition', preview.constituents],
+                  ['Granulométrie', preview.composition],
+                  ['Fractions', preview.fractions || []],
+                  ['Autres séries', preview.autres || []],
+                ].flatMap(([title, items]) => (items || []).map((item) => (
+                  <p key={`${title}-${item.cle}`} className="text-xs">
+                    {title} · {item.original?.libelle || item.original?.famille_serie || 'Série'} · {(item.points || []).length} point(s)
+                    {(item.original?.axes || []).length ? ` · ${(item.original.axes || []).map((axis) => axis.nom).join(' × ')}` : ''}
+                  </p>
+                )))}
               </div>
             )
           })()}
@@ -364,5 +369,6 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
       {error ? <p className="whitespace-pre-line text-sm text-red-700">{error}</p> : null}
       {saved ? <p className="text-xs text-text-muted">Statut : {saved.statut}.</p> : null}
     </section>
+    </DocumentWorkspace>
   )
 }

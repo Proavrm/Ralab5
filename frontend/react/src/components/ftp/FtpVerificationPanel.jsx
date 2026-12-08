@@ -50,6 +50,8 @@ import {
   visibleRow,
 } from '@/lib/ftp/verificationSheet'
 import { catalogueContradictions, catalogueSuggestions, contradictionMessage } from '@/lib/ftp/catalogueDeposit'
+import { characteristicTable, matrixTable, PERIOD_LABEL, periodKind } from '@/lib/ftp/aggregateSheet'
+import { buildVerificationExport, downloadJson, printVerificationReport, verificationReportHtml } from '@/lib/ftp/verificationExport'
 import { ftpDocumentApi } from '@/services/api'
 import FtpComplementPanel from '@/components/ftp/FtpComplementPanel'
 import GranulometryView from '@/components/ftp/GranulometryView'
@@ -123,7 +125,12 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [attachPrompt, setAttachPrompt] = useState(null)
   const [catalogue, setCatalogue] = useState(parameters)
   const suggestionApplied = useRef(false)
+  const savedStamp = useRef('')
   const manual = contenu?.origine === 'manuelle' || Number(dossier?.revision?.taille_octets || 0) === 0
+
+  function remember(value) {
+    savedStamp.current = JSON.stringify(value ?? null)
+  }
 
   useEffect(() => {
     setCatalogue(parameters)
@@ -149,6 +156,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   useEffect(() => {
     if (readOnly) {
       setContenu(seed || null)
+      remember(seed || null)
       setState({ publie: true, produit_id: productId })
       setBusy(false)
       return undefined
@@ -160,6 +168,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       if (cancelled) return
       setState(loaded)
       setContenu(loaded.contenu)
+      remember(loaded.contenu)
       setExtractionId(loaded.extraction?.extraction_id || null)
       setPublishedProduct(loaded.publie ? loaded.produit_id : null)
       setError('')
@@ -312,6 +321,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       })
       setState(saved)
       setContenu(saved.contenu)
+      remember(saved.contenu)
       setMessage('Brouillon enregistré.')
     } catch (reason) {
       setError(reason?.message || 'Le brouillon n’a pas été enregistré.')
@@ -330,6 +340,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       })
       setState(saved)
       setContenu(saved.contenu)
+      remember(saved.contenu)
       const published = await ftpDocumentApi.publishVerification(revisionId, saved.extraction.extraction_id)
       setPublishedProduct(published.produit_id)
       setState((current) => ({ ...(current || saved), publie: true, produit_id: published.produit_id }))
@@ -404,6 +415,22 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const document = contenu.produits?.[0] || {}
   const formulation = (contenu.formulations || [])[0] || null
 
+  function exportVerification(kind) {
+    const dirty = savedStamp.current !== '' && JSON.stringify(contenu ?? null) !== savedStamp.current
+    const payload = buildVerificationExport({
+      contenu,
+      dossier,
+      catalogueContext,
+      mode,
+      dirty,
+      parameters: catalogue,
+      productId: productId || publishedProduct,
+      extractionId: state?.extraction?.extraction_id || extractionId,
+    })
+    if (kind === 'json') downloadJson(payload)
+    else printVerificationReport(verificationReportHtml(payload, contenu))
+  }
+
   async function completeAttach(attach) {
     const produitId = attachPrompt?.produitId
     setAttachPrompt(null)
@@ -453,6 +480,13 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           <Button size="sm" onClick={() => setShowAbsent((value) => !value)}>
             {showAbsent ? 'Masquer les valeurs absentes' : 'Afficher les valeurs absentes'}
           </Button>
+          <details className="relative">
+            <summary className="cursor-pointer list-none rounded-full border border-[#dbe1ea] px-3 py-1 text-sm">Exporter pour vérification</summary>
+            <div className="absolute right-0 z-30 mt-1 flex min-w-[12rem] flex-col gap-1 rounded-[14px] border border-[#dbe1ea] bg-white p-2 shadow-[0_8px_24px_rgba(0,49,112,0.08)]">
+              <Button size="sm" type="button" onClick={() => exportVerification('pdf')}>Rapport PDF</Button>
+              <Button size="sm" type="button" onClick={() => exportVerification('json')}>Données JSON</Button>
+            </div>
+          </details>
         </div>
         <div>
           <h2 className="text-base font-medium">{sheetKind === 'base' ? (contenu.produit?.nom || 'FTP de base') : dossier?.revision?.nom_original}</h2>
@@ -619,6 +653,39 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         </SectionCard>
         </div>
 
+        {(sheet.normative || []).length ? (
+          <SectionCard title="Classification documentaire">
+            <p className="mb-2 text-xs text-text-muted">Libellés du document. Cette classification est distincte de la famille, de la catégorie et du type retenus dans RaLab5.</p>
+            <table className="w-full text-sm">
+              <tbody>
+                {sheet.normative.map((item) => (
+                  <tr key={item.cle} className="border-b border-border">
+                    <td className="py-1 pr-3">{item.original?.libelle}</td>
+                    <td className="py-1">{originalValue(item)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </SectionCard>
+        ) : null}
+
+        {(sheet.periods || []).length ? (
+          <SectionCard title="Périodes documentaires">
+            <p className="mb-2 text-xs text-text-muted">La date d’émission, l’engagement du producteur et le contrôle de fabrication restent des textes distincts.</p>
+            <table className="w-full text-sm">
+              <tbody>
+                {sheet.periods.map((item) => (
+                  <tr key={item.cle} className="border-b border-border">
+                    <td className="py-1 pr-3">{PERIOD_LABEL[periodKind(item)]}</td>
+                    <td className="py-1 pr-3 text-text-muted">{item.original?.libelle}</td>
+                    <td className="py-1">{originalValue(item)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </SectionCard>
+        ) : null}
+
         <SectionCard title="Organisations et provenance">
           <SectionEdit hidden={readOnly} id="acteurs" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
           <table className="w-full table-fixed text-sm">
@@ -699,7 +766,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         {(sheet.autres || []).length ? (
           <SectionCard title="Autres séries">
             {(sheet.autres || []).map((series) => (
-              <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'autres'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} />
+              <SeriesBlock key={series.cle} series={series} specified={contenu.resultats || []} showAbsent={showAbsent} editing={editing === 'autres'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} />
             ))}
             <SectionEdit hidden={readOnly} id="autres" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
           </SectionCard>
@@ -1119,11 +1186,68 @@ function BinderTable(props) {
   )
 }
 
-function SeriesBlock({ series, characteristics = [], showAbsent, editing = false, parameters, rowAction = {}, onToggleAction, granulometry = false, onChange, onValidate, onAddPoint, onRemovePoint, onReclassify, onChoosePrincipal }) {
+function MatrixTable({ table }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-sm">
+        <thead>
+          <tr className="border-b border-border text-left text-xs text-text-muted">
+            <th className="py-1 pr-2 font-medium">{table.rowAxis}</th>
+            {table.columns.map((column) => <th key={column || 'colonne'} className="py-1 pr-2 font-medium">{column}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row) => (
+            <tr key={row.label || 'ligne'} className="border-b border-border">
+              <td className="py-1 pr-2">{row.label}</td>
+              {table.columns.map((column) => <td key={column || 'colonne'} className="py-1 pr-2">{row.cells[column] || ''}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function CharacteristicTable({ table }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-sm">
+        <thead>
+          <tr className="border-b border-border text-left text-xs text-text-muted">
+            {['Caractéristique', 'Symbole', 'Valeur spécifiée', 'Moyenne', 'Maximum', 'Minimum', 'Nombre de valeurs', 'Unité', 'Date de prélèvement', 'Contexte'].map((label) => (
+              <th key={label} className="py-1 pr-2 font-medium">{label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row) => (
+            <tr key={row.symbole} className="border-b border-border">
+              <td className="py-1 pr-2">{row.caracteristique}</td>
+              <td className="py-1 pr-2">{row.symbole}</td>
+              <td className="py-1 pr-2">{row.specifiee}</td>
+              <td className="py-1 pr-2">{row.moyenne}</td>
+              <td className="py-1 pr-2">{row.maximum}</td>
+              <td className="py-1 pr-2">{row.minimum}</td>
+              <td className="py-1 pr-2">{row.effectif}</td>
+              <td className="py-1 pr-2">{row.unite}</td>
+              <td className="py-1 pr-2">{row.date}</td>
+              <td className="py-1 pr-2">{row.contexte}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function SeriesBlock({ series, characteristics = [], specified = [], showAbsent, editing = false, parameters, rowAction = {}, onToggleAction, granulometry = false, onChange, onValidate, onAddPoint, onRemovePoint, onReclassify, onChoosePrincipal }) {
   const points = (series.points || []).filter((item) => visibleRow(item, showAbsent))
   const axes = series.original?.axes || []
   const chart = granulometry ? granulometryLayout(series.points || [], axes[0]?.nom || 'tamis', series.courbe_principale || '') : null
   const pivot = chart ? null : seriesTable(series)
+  const matrix = pivot ? null : matrixTable(series)
+  const compact = characteristicTable(series, specified)
   const constituents = compositionTable(series, characteristics)
   const heading = referenceHeading([series.original, ...(series.points || [])])
   const seriesEditors = rowEditors(rowAction[series.cle])
@@ -1155,8 +1279,10 @@ function SeriesBlock({ series, characteristics = [], showAbsent, editing = false
         />
       ) : null}
       {pivot && !editing ? <PivotTable table={pivot} /> : null}
+      {compact && !editing ? <CharacteristicTable table={compact} /> : null}
+      {matrix && !compact && !chart && !editing ? <MatrixTable table={matrix} /> : null}
       {constituents && !editing ? <ConstituentTable rows={constituents} /> : null}
-      {(chart || pivot || constituents) && !editing ? null : (
+      {(chart || pivot || constituents || compact || (matrix && !chart)) && !editing ? null : (
       <table className="w-full table-fixed border-collapse text-sm">
         <thead>
           <tr className="border-b border-border text-left text-xs text-text-muted">
