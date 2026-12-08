@@ -1445,6 +1445,10 @@ export const atelierPlansApi = {
   recover: (planId, confirm) => api.post(`/atelier/plans/${planId}/recuperer`, { confirm }),
   view: (planId, vue) => api.put(`/atelier/plans/${planId}/vue`, vue),
   setRepresentation: (sourceId, niveau) => api.post(`/atelier/sources/${sourceId}/representation`, { niveau }),
+  setRepresentationBatch: (sourceIds, niveau) => api.post('/atelier/sources/representation-batch', { source_ids: sourceIds, niveau }),
+  readPublication: (planId, revisionId) => api.get(`/atelier/plans/${planId}/publications/${revisionId}`),
+  restorePublication: (planId, revisionId, confirm = true) => api.post(`/atelier/plans/${planId}/publications/${revisionId}/restaurer`, { confirm }),
+  exportProject: (espaceId) => api.get(`/atelier/espaces/${espaceId}/export`),
   importProject: (document, renames) => api.post('/atelier/importer', { document, renames }),
   imageUrl: (id, niveau = 100) => {
     const query = Number(niveau) && Number(niveau) !== 100 ? `?niveau=${Number(niveau)}` : ''

@@ -153,6 +153,67 @@ def _name_taken(connection, sql: str, params) -> bool:
     return connection.execute(sql, params).fetchone() is not None
 
 
+def _revision_numero(connection, revision_id) -> int | None:
+    if revision_id is None:
+        return None
+    row = connection.execute(
+        "SELECT numero FROM atelier.plan_revision WHERE id = ?",
+        (int(revision_id),),
+    ).fetchone()
+    return None if row is None else int(row["numero"])
+
+
+def _reference_generale_meta(connection, draft, plan) -> dict | None:
+    """État de la référence générale pour un plan spécifique (données réelles uniquement)."""
+    if plan is None or plan["kind"] != "specifique" or draft is None:
+        return None
+    linked_id = draft["plan_general_revision_id"]
+    linked = None
+    if linked_id is not None:
+        linked = connection.execute(
+            """
+            SELECT revision.id, revision.numero, revision.etat
+            FROM atelier.plan_revision AS revision
+            WHERE revision.id = ?
+            """,
+            (int(linked_id),),
+        ).fetchone()
+    latest = connection.execute(
+        """
+        SELECT revision.id, revision.numero
+        FROM atelier.plan AS plan
+        JOIN atelier.plan_revision AS revision ON revision.plan_id = plan.id
+        WHERE plan.espace_id = ? AND plan.kind = 'general' AND revision.etat = 'publiee'
+        ORDER BY revision.numero DESC
+        LIMIT 1
+        """,
+        (int(plan["espace_id"]),),
+    ).fetchone()
+    if latest is None and linked is None:
+        return {
+            "liee_id": None,
+            "liee_numero": None,
+            "liee_etat": None,
+            "derniere_publiee_id": None,
+            "derniere_publiee_numero": None,
+            "etat": "aucune",
+        }
+    if linked is None or linked["etat"] != "publiee":
+        etat = "mise_a_jour_disponible" if latest is not None else "a_mettre_a_jour"
+    elif latest is not None and int(latest["id"]) != int(linked["id"]):
+        etat = "mise_a_jour_disponible"
+    else:
+        etat = "a_jour"
+    return {
+        "liee_id": None if linked is None else int(linked["id"]),
+        "liee_numero": None if linked is None else int(linked["numero"]),
+        "liee_etat": None if linked is None else linked["etat"],
+        "derniere_publiee_id": None if latest is None else int(latest["id"]),
+        "derniere_publiee_numero": None if latest is None else int(latest["numero"]),
+        "etat": etat,
+    }
+
+
 def _ouvrir_espace_cree(connection, kind: str, nom: str, actor: str, affaire_rst_id=None) -> int:
     if kind == "libre":
         espace_id = connection.execute(
@@ -312,6 +373,7 @@ def lire(espace_id: int) -> dict:
                             "id": int(item["id"]),
                             "numero": int(item["numero"]),
                             "plan_general_revision_id": item["plan_general_revision_id"],
+                            "plan_general_numero": _revision_numero(connection, item["plan_general_revision_id"]),
                             "description": str(item["description"] or ""),
                             "created_at": (
                                 item["created_at"].isoformat()
@@ -324,6 +386,7 @@ def lire(espace_id: int) -> dict:
                         }
                         for index, item in enumerate(publications)
                     ],
+                    "reference_generale": _reference_generale_meta(connection, draft, plan),
                 }
             )
         return {
@@ -514,22 +577,62 @@ def enregistrer_sous(espace_id: int, nom: str, actor: str) -> dict:
 
 
 def liste() -> list[dict]:
+    """Catalogue des espaces atelier. Les plans libres vivent déjà dans PostgreSQL (schéma atelier)."""
+
     def work(connection):
         rows = connection.execute(
             """
-            SELECT id, kind, nom, affaire_rst_id FROM atelier.espace
-            ORDER BY id DESC
+            SELECT
+                espace.id,
+                espace.kind,
+                espace.nom,
+                espace.affaire_rst_id,
+                espace.created_at,
+                espace.created_by,
+                espace.write_version,
+                (
+                    SELECT COUNT(*)
+                    FROM atelier.plan AS plan
+                    JOIN atelier.plan_revision AS revision ON revision.plan_id = plan.id
+                    JOIN atelier.calque AS calque ON calque.plan_revision_id = revision.id
+                    WHERE plan.espace_id = espace.id AND revision.etat = 'brouillon'
+                ) AS calques,
+                (
+                    SELECT MAX(revision.created_at)
+                    FROM atelier.plan AS plan
+                    JOIN atelier.plan_revision AS revision ON revision.plan_id = plan.id
+                    WHERE plan.espace_id = espace.id
+                ) AS derniere_activite
+            FROM atelier.espace AS espace
+            ORDER BY COALESCE(
+                (
+                    SELECT MAX(revision.created_at)
+                    FROM atelier.plan AS plan
+                    JOIN atelier.plan_revision AS revision ON revision.plan_id = plan.id
+                    WHERE plan.espace_id = espace.id
+                ),
+                espace.created_at
+            ) DESC, espace.id DESC
             """
         ).fetchall()
-        return [
-            {
-                "id": int(row["id"]),
-                "kind": row["kind"],
-                "nom": row["nom"],
-                "affaire_rst_id": None if row["affaire_rst_id"] is None else int(row["affaire_rst_id"]),
-            }
-            for row in rows
-        ]
+        payload = []
+        for row in rows:
+            created = row["created_at"]
+            activity = row["derniere_activite"] or created
+            payload.append(
+                {
+                    "id": int(row["id"]),
+                    "kind": row["kind"],
+                    "nom": row["nom"],
+                    "affaire_rst_id": None if row["affaire_rst_id"] is None else int(row["affaire_rst_id"]),
+                    "created_at": created.isoformat() if hasattr(created, "isoformat") else (str(created) if created else None),
+                    "updated_at": activity.isoformat() if hasattr(activity, "isoformat") else (str(activity) if activity else None),
+                    "created_by": row["created_by"],
+                    "calques": int(row["calques"] or 0),
+                    "write_version": int(row["write_version"] or 1),
+                }
+            )
+        return payload
 
     return _run(work)
 
@@ -1765,3 +1868,229 @@ def importer_projet(document: dict, renames: dict, actor: str) -> dict:
     except Exception:
         raise
     return lire(espace_id)
+
+
+
+def lire_publication(plan_id: int, revision_id: int) -> dict:
+    """Consultation en lecture seule d'une révision publiée — ne remplace pas le brouillon."""
+
+    def work(connection):
+        revision = _one(
+            connection,
+            """
+            SELECT revision.*, plan.nom AS plan_nom, plan.kind, plan.espace_id
+            FROM atelier.plan_revision AS revision
+            JOIN atelier.plan AS plan ON plan.id = revision.plan_id
+            WHERE revision.id = ? AND revision.plan_id = ? AND revision.etat = 'publiee'
+            """,
+            (int(revision_id), int(plan_id)),
+        )
+        return {
+            "id": int(revision["id"]),
+            "plan_id": int(plan_id),
+            "plan_nom": revision["plan_nom"],
+            "kind": revision["kind"],
+            "numero": int(revision["numero"]),
+            "description": str(revision["description"] or ""),
+            "created_at": (
+                revision["created_at"].isoformat()
+                if hasattr(revision["created_at"], "isoformat")
+                else (str(revision["created_at"]) if revision["created_at"] else None)
+            ),
+            "created_by": revision["created_by"],
+            "referentiel_fixe": bool(revision["referentiel_fixe"]),
+            "plan_general_revision_id": revision["plan_general_revision_id"],
+            "plan_general_numero": _revision_numero(connection, revision["plan_general_revision_id"]),
+            "calques": _layers(connection, int(revision["id"])),
+            "calages": _calages(connection, int(revision["id"])),
+            "lecture_seule": True,
+        }
+
+    return _run(work)
+
+
+def restaurer_publication(plan_id: int, revision_id: int, confirm: bool, actor: str) -> dict:
+    """Recopie une révision publiée dans le brouillon. La publication originale reste intacte."""
+    if not confirm:
+        raise AtelierError(422, "Confirmer la restauration dans le brouillon.")
+
+    def work(connection):
+        draft = _draft(connection, plan_id)
+        published = _one(
+            connection,
+            """
+            SELECT id, numero FROM atelier.plan_revision
+            WHERE id = ? AND plan_id = ? AND etat = 'publiee'
+            """,
+            (int(revision_id), int(plan_id)),
+        )
+        source_layers = _layers(connection, int(published["id"]))
+        source_calages = _calages(connection, int(published["id"]))
+        connection.execute("DELETE FROM atelier.calage_valide WHERE plan_revision_id = ?", (draft["id"],))
+        connection.execute("DELETE FROM atelier.calque WHERE plan_revision_id = ?", (draft["id"],))
+        id_map = {}
+        for layer in source_layers:
+            crop = layer.get("crop") or {}
+            new_id = int(
+                connection.execute(
+                    """
+                    INSERT INTO atelier.calque (
+                        plan_revision_id, source_id, ordre, nom, x, y, rotation_deg, scale,
+                        crop_x, crop_y, crop_w, crop_h, opacity, visible, locked, validated,
+                        origin, composante, ancre, reprise
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    RETURNING id
+                    """,
+                    (
+                        draft["id"],
+                        layer["source_id"],
+                        layer["ordre"],
+                        layer["nom"],
+                        layer["x"],
+                        layer["y"],
+                        layer["rotation"],
+                        layer["scale"],
+                        None if layer.get("crop") is None else crop.get("x"),
+                        None if layer.get("crop") is None else crop.get("y"),
+                        None if layer.get("crop") is None else crop.get("w"),
+                        None if layer.get("crop") is None else crop.get("h"),
+                        layer["opacity"],
+                        layer["visible"],
+                        layer["locked"],
+                        layer["validated"],
+                        layer["origin"],
+                        layer.get("composante"),
+                        layer.get("ancre"),
+                        layer.get("reprise"),
+                    ),
+                ).fetchone()["id"]
+            )
+            id_map[int(layer["id"])] = new_id
+        for item in source_calages:
+            mobile = id_map.get(int(item["mobile_id"]))
+            if mobile is None:
+                continue
+            reference = None if item.get("reference_id") is None else id_map.get(int(item["reference_id"]))
+            connection.execute(
+                """
+                INSERT INTO atelier.calage_valide (
+                    plan_revision_id, calque_mobile_id, calque_reference_id, reference_plan_general,
+                    paires, x, y, rotation_deg, scale, rms, created_by
+                ) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    draft["id"],
+                    mobile,
+                    reference,
+                    bool(item.get("reference_plan_general")),
+                    json.dumps(item.get("pairs") or []),
+                    item["x"],
+                    item["y"],
+                    item["rotation"],
+                    item["scale"],
+                    item["rms"],
+                    actor,
+                ),
+            )
+        pub_meta = connection.execute(
+            "SELECT plan_general_revision_id, referentiel_fixe, ref_visible, ref_opacite FROM atelier.plan_revision WHERE id = ?",
+            (int(published["id"]),),
+        ).fetchone()
+        if pub_meta is not None:
+            connection.execute(
+                """
+                UPDATE atelier.plan_revision
+                SET plan_general_revision_id = ?, referentiel_fixe = ?, ref_visible = ?, ref_opacite = ?
+                WHERE id = ?
+                """,
+                (
+                    pub_meta["plan_general_revision_id"],
+                    bool(pub_meta["referentiel_fixe"]),
+                    bool(pub_meta["ref_visible"]),
+                    float(pub_meta["ref_opacite"]),
+                    draft["id"],
+                ),
+            )
+        connection.execute(
+            "UPDATE atelier.espace SET write_version = write_version + 1 WHERE id = ?",
+            (draft["espace_id"],),
+        )
+        return int(draft["espace_id"])
+
+    return lire(_run(work))
+
+
+def definir_niveau_sources(source_ids: list[int], niveau: int) -> dict:
+    """Optimise plusieurs sources du même espace (calques sélectionnés / plan)."""
+    level = int(niveau)
+    if level not in {100, 75, 50, 25}:
+        raise AtelierError(422, "Niveau d'optimisation invalide.")
+    ids = [int(item) for item in source_ids or []]
+    if not ids:
+        raise AtelierError(422, "Aucun document à optimiser.")
+    espace_id = None
+    for source_id in ids:
+        doc = definir_representation(source_id, level)
+        espace_id = doc["espace"]["id"]
+    return lire(int(espace_id))
+
+
+def exporter_projet(espace_id: int) -> dict:
+    """Export JSON d'un espace libre (format ralab5-implantation)."""
+    document = lire(int(espace_id))
+    if document["espace"]["kind"] != "libre":
+        raise AtelierError(422, "L'exportation JSON concerne l'implantation libre.")
+    plan = document["plans"][0] if document["plans"] else None
+    if plan is None or plan.get("brouillon") is None:
+        raise AtelierError(422, "Plan libre vide.")
+    assets = {}
+    for source in document["sources"]:
+        path = chemin_source(int(source["id"]), 100)
+        import base64
+
+        raw = path.read_bytes()
+        media = source.get("media_type") or "png"
+        mime = "image/jpeg" if media == "jpeg" else f"image/{media}"
+        key = f"s{source['id']}"
+        assets[key] = {
+            "name": source["nom"],
+            "w": source["largeur"],
+            "h": source["hauteur"],
+            "uri": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}",
+        }
+    layers = []
+    for layer in plan["brouillon"]["calques"]:
+        source_key = f"s{layer['source_id']}"
+        entry = {
+            "id": f"l{layer['id']}",
+            "name": layer["nom"],
+            "source": source_key,
+            "x": layer["x"],
+            "y": layer["y"],
+            "rotation": layer["rotation"],
+            "scale": layer["scale"],
+            "opacity": layer["opacity"],
+            "visible": layer["visible"],
+            "locked": layer["locked"],
+            "validated": layer["validated"],
+            "origin": layer["origin"],
+            "component": layer.get("composante"),
+        }
+        if layer.get("crop"):
+            entry["crop"] = layer["crop"]
+        layers.append(entry)
+    return {
+        "schema": "ralab5-implantation",
+        "current": {
+            "workspaceName": document["espace"]["nom"],
+            "assets": assets,
+            "plans": [
+                {
+                    "id": "general",
+                    "name": plan["nom"] or document["espace"]["nom"],
+                    "layers": layers,
+                    "fixed": bool(plan["brouillon"].get("referentiel_fixe")),
+                }
+            ],
+        },
+    }

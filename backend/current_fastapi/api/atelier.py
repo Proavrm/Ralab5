@@ -15,14 +15,17 @@ from app.services.atelier_plans import (
     creer_affaire,
     creer_libre,
     creer_plan,
+    definir_niveau_sources,
     definir_representation,
     enregistrer_sous,
     enregistrer_vue,
+    exporter_projet,
     fixer,
     importer_projet,
     importer_source,
     importer_source_plan_affaire,
     lire,
+    lire_publication,
     liste,
     presentation_reference,
     publier,
@@ -30,6 +33,7 @@ from app.services.atelier_plans import (
     recuperer_general,
     reinitialiser_transformation,
     restaurer_brouillon,
+    restaurer_publication,
     definir_utilisateur,
     reinitialiser_utilisateur,
     renommer_calque,
@@ -129,6 +133,17 @@ class PlanSourceBody(BaseModel):
 class RepresentationBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
     niveau: int
+
+
+class RepresentationBatchBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    source_ids: list[int]
+    niveau: int
+
+
+class RestorePublicationBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    confirm: bool = False
 
 
 class CalqueIdBody(BaseModel):
@@ -297,3 +312,23 @@ def drop_calage(plan_id: int, body: CalqueIdBody, _user: dict = Depends(get_curr
 @router.get("/historique")
 def historique(_user: dict = Depends(get_current_user)):
     return _call(comptages_historiques, _user)
+
+
+@router.post("/sources/representation-batch")
+def representation_batch(body: RepresentationBatchBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: definir_niveau_sources(body.source_ids, body.niveau), _user)
+
+
+@router.get("/plans/{plan_id}/publications/{revision_id}")
+def publication_read(plan_id: int, revision_id: int, _user: dict = Depends(get_current_user)):
+    return _call(lambda: lire_publication(plan_id, revision_id), _user)
+
+
+@router.post("/plans/{plan_id}/publications/{revision_id}/restaurer")
+def publication_restore(plan_id: int, revision_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: restaurer_publication(plan_id, revision_id, body.confirm, _actor(user)), user)
+
+
+@router.get("/espaces/{espace_id}/export")
+def export_espace(espace_id: int, _user: dict = Depends(get_current_user)):
+    return _call(lambda: exporter_projet(espace_id), _user)
