@@ -153,44 +153,88 @@ def _name_taken(connection, sql: str, params) -> bool:
     return connection.execute(sql, params).fetchone() is not None
 
 
-def creer_libre(nom: str, actor: str) -> dict:
-    title = str(nom or "").strip()
-    if not title:
-        raise AtelierError(422, "Renseigner un nom.")
-
-    def work(connection):
+def _ouvrir_espace_cree(connection, kind: str, nom: str, actor: str, affaire_rst_id=None) -> int:
+    if kind == "libre":
         espace_id = connection.execute(
             """
             INSERT INTO atelier.espace (kind, nom, created_by)
             VALUES ('libre', ?, ?)
             RETURNING id
             """,
-            (title, actor),
+            (nom, actor),
         ).fetchone()["id"]
-        connection.execute(
-            "INSERT INTO atelier.referentiel_spatial (espace_id) VALUES (?)",
-            (espace_id,),
-        )
-        plan_id = connection.execute(
+    else:
+        espace_id = connection.execute(
             """
-            INSERT INTO atelier.plan (espace_id, kind, nom)
-            VALUES (?, 'general', ?)
+            INSERT INTO atelier.espace (kind, affaire_rst_id, nom, created_by)
+            VALUES ('affaire', ?, ?, ?)
             RETURNING id
             """,
-            (espace_id, title),
+            (int(affaire_rst_id), nom, actor),
         ).fetchone()["id"]
-        connection.execute(
+    connection.execute(
+        "INSERT INTO atelier.referentiel_spatial (espace_id) VALUES (?)",
+        (espace_id,),
+    )
+    plan_id = connection.execute(
+        """
+        INSERT INTO atelier.plan (espace_id, kind, nom)
+        VALUES (?, 'general', 'Plan général')
+        RETURNING id
+        """,
+        (espace_id,),
+    ).fetchone()["id"]
+    connection.execute(
+        """
+        INSERT INTO atelier.plan_revision (plan_id, numero, etat, created_by)
+        VALUES (?, 0, 'brouillon', ?)
+        """,
+        (plan_id, actor),
+    )
+    connection.execute(
+        "INSERT INTO atelier.vue_travail (plan_id, utilisateur) VALUES (?, ?)",
+        (plan_id, utilisateur_courant()),
+    )
+    return int(espace_id)
+
+
+def creer_libre(nom: str, actor: str) -> dict:
+    title = str(nom or "").strip()
+    if not title:
+        raise AtelierError(422, "Renseigner un nom.")
+
+    def work(connection):
+        return _ouvrir_espace_cree(connection, "libre", title, actor)
+
+    return lire(_run(work))
+
+
+def creer_affaire(affaire_rst_id: int, nom: str, actor: str) -> dict:
+    """Ouvre l'espace métier de l'affaire, ou le crée s'il n'existe pas encore."""
+
+    def work(connection):
+        affaire = connection.execute(
             """
-            INSERT INTO atelier.plan_revision (plan_id, numero, etat, created_by)
-            VALUES (?, 0, 'brouillon', ?)
+            SELECT id, reference, chantier
+            FROM core.affaires_rst
+            WHERE id = ?
             """,
-            (plan_id, actor),
-        )
-        connection.execute(
-            "INSERT INTO atelier.vue_travail (plan_id, utilisateur) VALUES (?, ?)",
-            (plan_id, utilisateur_courant()),
-        )
-        return int(espace_id)
+            (int(affaire_rst_id),),
+        ).fetchone()
+        if affaire is None:
+            raise AtelierError(404, "Affaire introuvable.")
+        existing = connection.execute(
+            "SELECT id FROM atelier.espace WHERE affaire_rst_id = ?",
+            (int(affaire_rst_id),),
+        ).fetchone()
+        if existing:
+            return int(existing["id"])
+        reference = str(affaire["reference"] or "").strip()
+        chantier = str(affaire["chantier"] or "").strip()
+        label = str(nom or "").strip()
+        if not label:
+            label = f"{reference} · {chantier}".strip(" ·") if reference or chantier else f"Affaire {int(affaire_rst_id)}"
+        return _ouvrir_espace_cree(connection, "affaire", label, actor, affaire_rst_id=int(affaire_rst_id))
 
     return lire(_run(work))
 
@@ -205,7 +249,7 @@ def lire(espace_id: int) -> dict:
         )
         sources = connection.execute(
             """
-            SELECT id, nom, media_type, largeur_native, hauteur_native, empreinte_sha256
+            SELECT id, nom, media_type, largeur_native, hauteur_native, empreinte_sha256, stockage_chemin
             FROM atelier.source_image WHERE espace_id = ? ORDER BY id
             """,
             (int(espace_id),),
@@ -229,7 +273,8 @@ def lire(espace_id: int) -> dict:
             ).fetchone()
             publications = connection.execute(
                 """
-                SELECT id, numero, plan_general_revision_id, referentiel_fixe
+                SELECT id, numero, plan_general_revision_id, referentiel_fixe,
+                       description, created_at, created_by
                 FROM atelier.plan_revision
                 WHERE plan_id = ? AND etat = 'publiee'
                 ORDER BY numero
@@ -267,8 +312,17 @@ def lire(espace_id: int) -> dict:
                             "id": int(item["id"]),
                             "numero": int(item["numero"]),
                             "plan_general_revision_id": item["plan_general_revision_id"],
+                            "description": str(item["description"] or ""),
+                            "created_at": (
+                                item["created_at"].isoformat()
+                                if hasattr(item["created_at"], "isoformat")
+                                else (str(item["created_at"]) if item["created_at"] else None)
+                            ),
+                            "created_by": item["created_by"],
+                            "referentiel_fixe": bool(item["referentiel_fixe"]),
+                            "derniere": index == len(publications) - 1,
                         }
-                        for item in publications
+                        for index, item in enumerate(publications)
                     ],
                 }
             )
@@ -277,6 +331,7 @@ def lire(espace_id: int) -> dict:
                 "id": int(espace["id"]),
                 "kind": espace["kind"],
                 "nom": espace["nom"],
+                "affaire_rst_id": None if espace["affaire_rst_id"] is None else int(espace["affaire_rst_id"]),
                 "write_version": int(espace["write_version"]),
             },
             "referentiel": {
@@ -292,6 +347,7 @@ def lire(espace_id: int) -> dict:
                     "largeur": int(item["largeur_native"]),
                     "hauteur": int(item["hauteur_native"]),
                     "empreinte": item["empreinte_sha256"],
+                    **_source_representation_meta(item),
                 }
                 for item in sources
             ],
@@ -461,11 +517,19 @@ def liste() -> list[dict]:
     def work(connection):
         rows = connection.execute(
             """
-            SELECT id, kind, nom FROM atelier.espace
+            SELECT id, kind, nom, affaire_rst_id FROM atelier.espace
             ORDER BY id DESC
             """
         ).fetchall()
-        return [{"id": int(row["id"]), "kind": row["kind"], "nom": row["nom"]} for row in rows]
+        return [
+            {
+                "id": int(row["id"]),
+                "kind": row["kind"],
+                "nom": row["nom"],
+                "affaire_rst_id": None if row["affaire_rst_id"] is None else int(row["affaire_rst_id"]),
+            }
+            for row in rows
+        ]
 
     return _run(work)
 
@@ -477,6 +541,54 @@ def _store_bytes(digest: str, data: bytes) -> str:
     if not path.exists():
         path.write_bytes(data)
     return str(path.relative_to(_STORAGE.parent.parent))
+
+
+def importer_source_plan_affaire(espace_id: int, stored_path: str, nom: str = "") -> dict:
+    """Attache une image Plans de l'affaire comme source atelier, sans recopier le fichier si l'empreinte existe."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    from app.services.demande_document_storage_service import _resolve_document_file
+
+    path_text = str(stored_path or "").strip()
+    if not path_text:
+        raise AtelierError(422, "Chemin du plan manquant.")
+
+    def work(connection):
+        espace = _one(connection, "SELECT affaire_rst_id FROM atelier.espace WHERE id = ?", (int(espace_id),))
+        if espace["affaire_rst_id"] is None:
+            raise AtelierError(422, "Seuls les ateliers métier attachent les plans de l'affaire.")
+        affaire = connection.execute(
+            "SELECT reference FROM core.affaires_rst WHERE id = ?",
+            (int(espace["affaire_rst_id"]),),
+        ).fetchone()
+        if affaire is None:
+            raise AtelierError(404, "Affaire introuvable.")
+        try:
+            path = _resolve_document_file(path_text, affaire["reference"])
+        except ValueError as exc:
+            raise AtelierError(422, str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise AtelierError(404, "Fichier introuvable.") from exc
+        data = path.read_bytes()
+        try:
+            image = Image.open(BytesIO(data))
+            image.load()
+            largeur, hauteur = image.size
+            fmt = (image.format or "").lower()
+        except Exception as exc:
+            raise AtelierError(422, "Image illisible.") from exc
+        media = {"png": "png", "jpeg": "jpeg", "jpg": "jpeg", "webp": "webp", "gif": "gif"}.get(fmt)
+        if media is None:
+            raise AtelierError(422, "Image PNG, JPEG, WEBP ou GIF requise.")
+        title = str(nom or path.name or "").strip()
+        if not title:
+            raise AtelierError(422, "Renseigner le nom du document.")
+        return data, media, int(largeur), int(hauteur), title
+
+    payload = _run(work)
+    return importer_source(espace_id, payload[4], payload[0], payload[1], payload[2], payload[3])
 
 
 def importer_source(espace_id: int, nom: str, data: bytes, media: str, largeur: int, hauteur: int) -> dict:
@@ -588,10 +700,43 @@ def creer_plan(espace_id: int, nom: str, actor: str) -> dict:
             """,
             (plan_id, link, actor),
         )
-        connection.execute(
-            "INSERT INTO atelier.vue_travail (plan_id, utilisateur) VALUES (?, ?)",
-            (plan_id, utilisateur_courant()),
-        )
+        # Cadrage initial cohérent avec le Plan général (vue indépendante ensuite).
+        user = utilisateur_courant()
+        general_plan = connection.execute(
+            "SELECT id FROM atelier.plan WHERE espace_id = ? AND kind = 'general'",
+            (int(espace_id),),
+        ).fetchone()
+        source_vue = None
+        if general_plan is not None:
+            source_vue = connection.execute(
+                "SELECT * FROM atelier.vue_travail WHERE plan_id = ? AND utilisateur = ?",
+                (int(general_plan["id"]), user),
+            ).fetchone()
+            if source_vue is None:
+                source_vue = connection.execute(
+                    "SELECT * FROM atelier.vue_travail WHERE plan_id = ? ORDER BY updated_at DESC NULLS LAST LIMIT 1",
+                    (int(general_plan["id"]),),
+                ).fetchone()
+        if source_vue is not None:
+            connection.execute(
+                """
+                INSERT INTO atelier.vue_travail (plan_id, utilisateur, zoom, centre_x, centre_y, rotation_deg)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    plan_id,
+                    user,
+                    float(source_vue["zoom"] or 1),
+                    float(source_vue["centre_x"] or 0),
+                    float(source_vue["centre_y"] or 0),
+                    float(source_vue["rotation_deg"] or 0),
+                ),
+            )
+        else:
+            connection.execute(
+                "INSERT INTO atelier.vue_travail (plan_id, utilisateur) VALUES (?, ?)",
+                (plan_id, user),
+            )
         return int(espace_id)
 
     return lire(_run(work))
@@ -804,15 +949,36 @@ def valider_calage(plan_id: int, mobile_id: int, reference_id: int | None, pairs
             else:
                 component = reference["composante"] or component
         anchored = draft["kind"] != "general"
-        connection.execute(
-            """
-            UPDATE atelier.calque
-            SET x = ?, y = ?, rotation_deg = ?, scale = ?,
-                validated = true, locked = true, composante = ?, ancre = ?
-            WHERE id = ?
-            """,
-            (result["x"], result["y"], result["rotation"], result["scale"], component, anchored, int(mobile_id)),
-        )
+        updated = layers
+        for key, value in (("x", result["x"]), ("y", result["y"]), ("rotation", result["rotation"]), ("scale", result["scale"])):
+            updated = transform_group(updated, int(mobile_id), key, float(value))
+        by_id = {int(item["id"]): item for item in updated}
+        member_ids = {int(mobile_id)}
+        if mobile.get("composante"):
+            member_ids |= {
+                int(item["id"])
+                for item in layers
+                if item.get("composante") == mobile.get("composante")
+            }
+        for member_id in member_ids:
+            member = by_id[member_id]
+            connection.execute(
+                """
+                UPDATE atelier.calque
+                SET x = ?, y = ?, rotation_deg = ?, scale = ?,
+                    validated = true, locked = true, composante = ?, ancre = ?
+                WHERE id = ?
+                """,
+                (
+                    float(member["x"]),
+                    float(member["y"]),
+                    float(member["rotation"]),
+                    float(member["scale"]),
+                    component,
+                    anchored,
+                    member_id,
+                ),
+            )
         connection.execute(
             """
             INSERT INTO atelier.calage_valide (
@@ -835,6 +1001,78 @@ def valider_calage(plan_id: int, mobile_id: int, reference_id: int | None, pairs
             ),
         )
         return int(draft["espace_id"])
+
+    return lire(_run(work))
+
+
+def supprimer_calage(plan_id: int, calque_id: int) -> dict:
+    """Retire la liaison spatiale d'un calque sans supprimer le document source."""
+
+    def work(connection):
+        draft = _draft(connection, plan_id)
+        if draft["kind"] == "general" and draft["referentiel_fixe"]:
+            raise AtelierError(422, "Le référentiel fixé protège les calages. Opération explicite requise.")
+        layers = _layers(connection, int(draft["id"]))
+        target = next((layer for layer in layers if layer["id"] == int(calque_id)), None)
+        if target is None:
+            raise AtelierError(404, "Calque introuvable.")
+        members = [layer for layer in layers if target["composante"] and layer["composante"] == target["composante"]]
+        if not members:
+            members = [target]
+        for member in members:
+            connection.execute(
+                """
+                UPDATE atelier.calque
+                SET validated = false, locked = false, origin = false, composante = NULL, ancre = false
+                WHERE id = ?
+                """,
+                (member["id"],),
+            )
+            connection.execute(
+                """
+                DELETE FROM atelier.calage_valide
+                WHERE plan_revision_id = ? AND calque_mobile_id = ?
+                """,
+                (draft["id"], member["id"]),
+            )
+        return int(draft["espace_id"])
+
+    return lire(_run(work))
+
+
+def reinitialiser_transformation(calque_id: int) -> dict:
+    def work(connection):
+        row = _one(
+            connection,
+            """
+            SELECT calque.*, plan.kind, revision.referentiel_fixe, revision.plan_id, plan.espace_id
+            FROM atelier.calque AS calque
+            JOIN atelier.plan_revision AS revision ON revision.id = calque.plan_revision_id
+            JOIN atelier.plan AS plan ON plan.id = revision.plan_id
+            WHERE calque.id = ?
+            """,
+            (int(calque_id),),
+        )
+        if row["referentiel_fixe"] and row["kind"] == "general":
+            raise AtelierError(422, "La transformation est protégée par le référentiel fixé.")
+        if row["validated"] and row["kind"] == "general" and row["referentiel_fixe"]:
+            raise AtelierError(422, "La transformation est protégée.")
+        if row["ancre"] or (row["validated"] and row["kind"] != "general"):
+            raise AtelierError(422, "La transformation validée est protégée.")
+        connection.execute(
+            """
+            UPDATE atelier.calque
+            SET x = 0, y = 0, rotation_deg = 0, scale = 1,
+                validated = false, locked = false, origin = false, composante = NULL, ancre = false
+            WHERE id = ?
+            """,
+            (int(calque_id),),
+        )
+        connection.execute(
+            "DELETE FROM atelier.calage_valide WHERE plan_revision_id = ? AND calque_mobile_id = ?",
+            (row["plan_revision_id"], int(calque_id)),
+        )
+        return int(row["espace_id"])
 
     return lire(_run(work))
 
@@ -896,11 +1134,34 @@ def publier(plan_id: int, description: str, actor: str) -> dict:
             target = None
             if link is not None:
                 target = connection.execute(
-                    "SELECT etat FROM atelier.plan_revision WHERE id = ?",
+                    "SELECT id, etat FROM atelier.plan_revision WHERE id = ?",
                     (int(link),),
                 ).fetchone()
+            latest = connection.execute(
+                """
+                SELECT revision.id
+                FROM atelier.plan AS plan
+                JOIN atelier.plan_revision AS revision ON revision.plan_id = plan.id
+                WHERE plan.espace_id = ? AND plan.kind = 'general' AND revision.etat = 'publiee'
+                ORDER BY revision.numero DESC
+                LIMIT 1
+                """,
+                (draft["espace_id"],),
+            ).fetchone()
             if target is None or target["etat"] != "publiee":
+                if latest is not None:
+                    raise AtelierError(
+                        422,
+                        "Une révision générale publiée est disponible. Récupérer la référence liée avant de publier le plan spécifique.",
+                        "reference_a_mettre_a_jour",
+                    )
                 raise AtelierError(422, "Le plan spécifique publié exige une révision générale publiée.")
+            if latest is not None and int(latest["id"]) != int(target["id"]):
+                raise AtelierError(
+                    422,
+                    "Une révision générale plus récente est disponible. Récupérer la référence liée avant de publier.",
+                    "reference_a_mettre_a_jour",
+                )
         if draft["kind"] == "general" and len(layers) == 1:
             layer = layers[0]
             component = layer["composante"] or f"o{layer['id']}"
@@ -1126,23 +1387,152 @@ def presentation_reference(plan_id: int, visible: bool, opacite: float) -> dict:
     return lire(_run(work))
 
 
-def chemin_source(source_id: int) -> Path:
+def _storage_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def _absolute_storage(relative: str) -> Path:
+    root = _storage_root()
+    path = (root / relative).resolve()
+    if root.resolve() not in path.parents and path != root.resolve():
+        raise AtelierError(404, "Fichier introuvable.")
+    return path
+
+
+def _pref_path(digest: str) -> Path:
+    folder = _storage_root() / "storage" / "atelier" / "prefs"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{digest}.json"
+
+
+def _read_pref(digest: str) -> dict:
+    path = _pref_path(digest)
+    if not path.is_file():
+        return {"niveau": 100}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"niveau": 100}
+
+
+def _write_pref(digest: str, payload: dict) -> None:
+    _pref_path(digest).write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _derivative_path(digest: str, niveau: int) -> Path:
+    folder = _storage_root() / "storage" / "atelier" / "derivatives" / digest[:2]
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{digest}_{int(niveau)}.webp"
+
+
+def _source_representation_meta(row) -> dict:
+    digest = row["empreinte_sha256"]
+    relative = row["stockage_chemin"]
+    try:
+        original = _absolute_storage(relative)
+        octets = original.stat().st_size if original.is_file() else None
+    except Exception:
+        octets = None
+    pref = _read_pref(digest)
+    niveau = int(pref.get("niveau") or 100)
+    if niveau not in {100, 75, 50, 25}:
+        niveau = 100
+    largeur = int(row["largeur_native"])
+    hauteur = int(row["hauteur_native"])
+    work_w = max(1, int(round(largeur * niveau / 100)))
+    work_h = max(1, int(round(hauteur * niveau / 100)))
+    octets_opt = None
+    if niveau < 100:
+        derived = _derivative_path(digest, niveau)
+        if derived.is_file():
+            octets_opt = derived.stat().st_size
+    return {
+        "octets": octets,
+        "representation": {
+            "niveau": niveau,
+            "largeur": work_w if niveau < 100 else largeur,
+            "hauteur": work_h if niveau < 100 else hauteur,
+            "octets": octets_opt,
+        },
+    }
+
+
+def _ensure_derivative(original: Path, digest: str, niveau: int, largeur: int, hauteur: int) -> Path:
+    target = _derivative_path(digest, niveau)
+    if target.is_file():
+        return target
+    from PIL import Image
+
+    image = Image.open(original)
+    image.load()
+    size = (
+        max(1, int(round(largeur * niveau / 100))),
+        max(1, int(round(hauteur * niveau / 100))),
+    )
+    resized = image.convert("RGBA") if image.mode in {"P", "RGBA"} else image.convert("RGB")
+    resized = resized.resize(size, Image.Resampling.LANCZOS)
+    resized.save(target, format="WEBP", quality=82, method=4)
+    return target
+
+
+def chemin_source(source_id: int, niveau: int | None = None) -> Path:
+    def work(connection):
+        return _one(
+            connection,
+            """
+            SELECT stockage_chemin, empreinte_sha256, largeur_native, hauteur_native
+            FROM atelier.source_image WHERE id = ?
+            """,
+            (int(source_id),),
+        )
+
+    row = _run(work)
+    original = _absolute_storage(row["stockage_chemin"])
+    if not original.is_file():
+        raise AtelierError(404, "Fichier introuvable.")
+    preferred = int(niveau) if niveau is not None else int(_read_pref(row["empreinte_sha256"]).get("niveau") or 100)
+    if preferred not in {100, 75, 50, 25}:
+        preferred = 100
+    if preferred == 100:
+        return original
+    return _ensure_derivative(
+        original,
+        row["empreinte_sha256"],
+        preferred,
+        int(row["largeur_native"]),
+        int(row["hauteur_native"]),
+    )
+
+
+def definir_representation(source_id: int, niveau: int) -> dict:
+    level = int(niveau)
+    if level not in {100, 75, 50, 25}:
+        raise AtelierError(422, "Niveau d'optimisation invalide.")
+
     def work(connection):
         row = _one(
             connection,
-            "SELECT stockage_chemin FROM atelier.source_image WHERE id = ?",
+            """
+            SELECT id, espace_id, empreinte_sha256, stockage_chemin, largeur_native, hauteur_native
+            FROM atelier.source_image WHERE id = ?
+            """,
             (int(source_id),),
         )
-        return Path(row["stockage_chemin"])
+        original = _absolute_storage(row["stockage_chemin"])
+        if not original.is_file():
+            raise AtelierError(404, "Fichier introuvable.")
+        if level < 100:
+            _ensure_derivative(
+                original,
+                row["empreinte_sha256"],
+                level,
+                int(row["largeur_native"]),
+                int(row["hauteur_native"]),
+            )
+        _write_pref(row["empreinte_sha256"], {"niveau": level})
+        return int(row["espace_id"])
 
-    relative = _run(work)
-    root = Path(__file__).resolve().parents[2]
-    path = (root / relative).resolve()
-    if root.resolve() not in path.parents:
-        raise AtelierError(404, "Fichier introuvable.")
-    if not path.is_file():
-        raise AtelierError(404, "Fichier introuvable.")
-    return path
+    return lire(_run(work))
 
 
 def restaurer_brouillon(plan_id: int, referentiel_fixe: bool, layers: list[dict], calages: list[dict] | None = None) -> dict:
@@ -1181,13 +1571,14 @@ def restaurer_brouillon(plan_id: int, referentiel_fixe: bool, layers: list[dict]
             connection.execute(
                 """
                 UPDATE atelier.calque
-                SET x = ?, y = ?, rotation_deg = ?, scale = ?,
+                SET ordre = ?, x = ?, y = ?, rotation_deg = ?, scale = ?,
                     crop_x = ?, crop_y = ?, crop_w = ?, crop_h = ?,
                     opacity = ?, visible = ?, locked = ?, validated = ?,
                     origin = ?, composante = ?, ancre = ?, nom = ?
                 WHERE id = ? AND plan_revision_id = ?
                 """,
                 (
+                    int(item.get("ordre", 0)),
                     _finie(item["x"]),
                     _finie(item["y"]),
                     _finie(item["rotation"]),

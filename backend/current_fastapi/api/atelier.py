@@ -1,7 +1,7 @@
 """API du module Plans & Calage V18.7."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -12,24 +12,29 @@ from app.services.atelier_plans import (
     ajouter_calque,
     chemin_source,
     comptages_historiques,
+    creer_affaire,
     creer_libre,
     creer_plan,
+    definir_representation,
     enregistrer_sous,
     enregistrer_vue,
     fixer,
     importer_projet,
     importer_source,
+    importer_source_plan_affaire,
     lire,
     liste,
     presentation_reference,
     publier,
     recadrer,
     recuperer_general,
+    reinitialiser_transformation,
     restaurer_brouillon,
     definir_utilisateur,
     reinitialiser_utilisateur,
     renommer_calque,
     renommer_source,
+    supprimer_calage,
     transformer,
     valider_calage,
 )
@@ -40,6 +45,12 @@ router = APIRouter()
 class NomBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
     nom: str
+
+
+class AffaireEspaceBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    affaire_rst_id: int
+    nom: str = ""
 
 
 class CalqueBody(BaseModel):
@@ -109,6 +120,22 @@ class ImportBody(BaseModel):
     renames: dict = {}
 
 
+class PlanSourceBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    stored_path: str
+    nom: str = ""
+
+
+class RepresentationBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    niveau: int
+
+
+class CalqueIdBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    calque_id: int
+
+
 def _actor(user: dict) -> str:
     return str(user.get("sub") or "session")
 
@@ -133,6 +160,11 @@ def nouvel_espace(body: NomBody, user: dict = Depends(get_current_user)):
     return _call(lambda: creer_libre(body.nom, _actor(user)), user)
 
 
+@router.post("/espaces/affaire")
+def nouvel_espace_affaire(body: AffaireEspaceBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: creer_affaire(body.affaire_rst_id, body.nom, _actor(user)), user)
+
+
 @router.get("/espaces/{espace_id}")
 def ouvrir(espace_id: int, _user: dict = Depends(get_current_user)):
     return _call(lambda: lire(espace_id), _user)
@@ -155,6 +187,11 @@ async def source(
 ):
     data = await file.read()
     return _call(lambda: importer_source(espace_id, nom, data, media, largeur, hauteur), _user)
+
+
+@router.post("/espaces/{espace_id}/sources/from-plan")
+def source_from_plan(espace_id: int, body: PlanSourceBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: importer_source_plan_affaire(espace_id, body.stored_path, body.nom), _user)
 
 
 @router.post("/espaces/{espace_id}/plans")
@@ -233,9 +270,28 @@ def project(body: ImportBody, user: dict = Depends(get_current_user)):
 
 
 @router.get("/sources/{source_id}/fichier")
-def fichier(source_id: int, _user: dict = Depends(get_current_user)):
-    path = _call(lambda: chemin_source(source_id), _user)
+def fichier(
+    source_id: int,
+    niveau: int | None = Query(default=None),
+    _user: dict = Depends(get_current_user),
+):
+    path = _call(lambda: chemin_source(source_id, niveau), _user)
     return FileResponse(path)
+
+
+@router.post("/sources/{source_id}/representation")
+def representation(source_id: int, body: RepresentationBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: definir_representation(source_id, body.niveau), _user)
+
+
+@router.post("/calques/{calque_id}/reinitialiser-transformation")
+def reset_transform(calque_id: int, _user: dict = Depends(get_current_user)):
+    return _call(lambda: reinitialiser_transformation(calque_id), _user)
+
+
+@router.post("/plans/{plan_id}/supprimer-calage")
+def drop_calage(plan_id: int, body: CalqueIdBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: supprimer_calage(plan_id, body.calque_id), _user)
 
 
 @router.get("/historique")

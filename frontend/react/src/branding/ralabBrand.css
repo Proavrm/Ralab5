@@ -1,0 +1,42 @@
+/* Logo RaLab NGE — proportions du fichier source (1024×256). */
+.ralab-brand-logo {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  object-position: left center;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.ralab-brand-logo-sidebar {
+  width: 148px;
+  height: 37px;
+}
+
+.ralab-brand-logo-login {
+  width: 220px;
+  height: 55px;
+}
+
+.ralab-brand-logo-loginCompact {
+  width: 132px;
+  height: 33px;
+}
+
+.ralab-brand-logo-loader {
+  width: 180px;
+  height: 45px;
+}
+
+/* Fond clair pour conserver les couleurs navy/or sur chrome sombre. */
+.ralab-brand-logo-plate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fff;
+  line-height: 0;
+}

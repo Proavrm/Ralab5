@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Outlet, NavLink, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
+import RaLabLogo from '@/branding/RaLabLogo'
 import { useAuth } from '@/hooks/useAuth'
 import { confirmLogout } from '@/lib/unsavedChanges'
 import { authApi } from '@/services/api'
@@ -475,8 +476,10 @@ export default function AppLayout() {
                 <div className="app-sidebar-panel flex h-full flex-col">
                     <div className="shrink-0 border-b border-white/10 px-4 pb-4 pt-3">
                         <div className="app-chrome-stripe mb-3" />
-                        <h1 className="text-[17px] font-black leading-none tracking-tight text-white">RaLab5</h1>
-                        <p className="mt-1 text-[11px] font-semibold text-[#ffcc00]">Laboratoire géotechnique</p>
+                        <div className="ralab-brand-logo-plate">
+                            <RaLabLogo size="sidebar" />
+                        </div>
+                        <p className="mt-2 text-[11px] font-semibold text-[#ffcc00]">Laboratoire géotechnique</p>
                     </div>
 
                     <div className="flex shrink-0 items-center justify-end gap-1 border-b border-white/10 px-3 py-2">
@@ -583,7 +586,7 @@ export default function AppLayout() {
                         <SessionPreviewButton enabled={authorizations?.full_control === true} />
                     </div>
                 </div>
-                <main className="app-main flex-1 overflow-y-auto overflow-x-clip pb-0">
+                <main className={`app-main flex-1 min-h-0 overflow-x-clip pb-0 ${location.pathname.startsWith('/atelier/') ? 'overflow-hidden flex flex-col' : 'overflow-y-auto'}`}>
                     <FtpDemoProvider>{routeGuard}</FtpDemoProvider>
                 </main>
             </div>

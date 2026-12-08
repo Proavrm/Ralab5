@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import RaLabLogo from '@/branding/RaLabLogo'
 import { useAuth } from '@/hooks/useAuth'
 import { authApi, clearAuthSessionLocal } from '@/services/api'
 import Button from '@/components/ui/Button'
@@ -237,7 +238,9 @@ export default function LoginPage() {
           <div className="absolute right-0 bottom-0 w-[220px] h-2 bg-nge-yellow rounded-tl-full" />
           <div className="relative flex flex-col justify-center p-10 text-white xl:p-14">
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/70">NGE Géotechnique</p>
-            <h1 className="mt-4 text-4xl font-black leading-tight">RaLab5</h1>
+            <div className="ralab-brand-logo-plate mt-4">
+              <RaLabLogo size="login" />
+            </div>
             <p className="mt-4 max-w-sm text-sm leading-7 text-white/80">
               Connexion à l'espace de travail — demandes, laboratoire, terrain et qualité.
             </p>
@@ -248,8 +251,8 @@ export default function LoginPage() {
           <div className="w-full max-w-md space-y-4">
             <div className="rounded-[20px] border border-border bg-white p-6 shadow-[0_10px_34px_rgba(0,49,112,0.08)]">
               <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-[14px] bg-nge text-lg font-black text-white">
-                  R5
+                <div className="ralab-brand-logo-plate lg:hidden">
+                  <RaLabLogo size="loginCompact" />
                 </div>
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted lg:hidden">NGE Géotechnique</p>

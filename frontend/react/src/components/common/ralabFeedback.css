@@ -1,0 +1,24 @@
+.ralab-tooltip-anchor{position:relative;display:inline-flex;align-items:center}
+.ralab-tooltip{position:absolute;z-index:80;max-width:260px;padding:6px 8px;border-radius:4px;background:#183c66;color:#fff;font:600 11px/1.35 Inter,'Segoe UI',Arial,sans-serif;box-shadow:0 4px 14px #102d4c33;pointer-events:none;white-space:normal}
+.ralab-tooltip-bottom{top:calc(100% + 6px);left:50%;transform:translateX(-50%)}
+.ralab-tooltip-top{bottom:calc(100% + 6px);left:50%;transform:translateX(-50%)}
+.ralab-tooltip-left{right:calc(100% + 6px);top:50%;transform:translateY(-50%)}
+.ralab-tooltip-right{left:calc(100% + 6px);top:50%;transform:translateY(-50%)}
+
+.ralab-loader{z-index:70;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.ralab-loader-blocking{position:absolute;inset:0;background:#edf1f5cc;pointer-events:auto}
+.ralab-loader-inline{position:absolute;left:50%;top:58px;transform:translateX(-50%)}
+.ralab-loader-card{min-width:220px;max-width:360px;padding:16px 18px;border-radius:8px;background:#fffffff2;border:1px solid #d5dee8;box-shadow:0 8px 28px #203c6018;display:flex;flex-direction:column;align-items:center;gap:12px}
+.ralab-loader-logo-wrap{position:relative;width:180px;height:45px;overflow:hidden}
+.ralab-loader-logo{width:180px;height:45px;object-fit:contain;object-position:left center;display:block}
+.ralab-loader-logo-gray{filter:grayscale(1) brightness(1.05);opacity:.9}
+.ralab-loader-logo-color{position:absolute;inset:0 auto 0 0;overflow:hidden;width:0}
+.ralab-loader-logo-color.ralab-loader-indeterminate{animation:ralab-loader-sweep 1.4s ease-in-out infinite}
+.ralab-loader-logo-color img{filter:none}
+.ralab-loader-fallback{width:180px;height:45px;display:flex;align-items:center;justify-content:center;font:800 18px Inter,'Segoe UI',sans-serif;color:#003170;letter-spacing:-.03em}
+.ralab-loader-message{display:flex;flex-direction:column;align-items:center;gap:4px;font:600 12px/1.4 Inter,'Segoe UI',sans-serif;color:#45617f;text-align:center}
+.ralab-loader-pct{font-variant-numeric:tabular-nums;color:#003170}
+.ralab-loader-summary{width:100%;font:12px/1.45 Inter,'Segoe UI',sans-serif;color:#36516e}
+.ralab-loader-summary strong{display:block;color:#003170;font-size:13px;margin-bottom:6px}
+.ralab-loader-summary ul{margin:0;padding-left:18px}
+@keyframes ralab-loader-sweep{0%{width:8%}50%{width:92%}100%{width:8%}}

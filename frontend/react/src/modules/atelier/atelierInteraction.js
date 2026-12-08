@@ -8,11 +8,13 @@ export function emptyCalage(reference = '', mobile = '') {
     mobile,
     pairs: [],
     pending: null,
+    draftPair: null,
     editing: null,
     result: null,
     applied: false,
     split: false,
     views: {},
+    oldTransforms: null,
   }
 }
 
@@ -39,50 +41,112 @@ function cleared(calage) {
   return { ...calage, result: null, applied: false }
 }
 
-export function placeCalagePoint(calage, target, world, native) {
+function isReferenceTarget(calage, target, meta = {}) {
+  const id = String(target)
+  if (id === String(calage.reference) || (calage.reference === 'reference' && id === 'reference')) return true
+  const refIds = meta.referenceIds
+  if (refIds && refIds.has(id)) {
+    if (calage.reference === 'reference') return true
+    if (refIds.has(String(calage.reference))) return true
+  }
+  return false
+}
+
+function isMobileTarget(calage, target, meta = {}) {
+  const id = String(target)
+  if (id === String(calage.mobile)) return true
+  const mobileIds = meta.mobileIds
+  return Boolean(mobileIds && mobileIds.has(id) && mobileIds.has(String(calage.mobile)))
+}
+
+/** Placement libre : la première extrémité peut être référence ou mobile. */
+export function placeCalagePoint(calage, target, world, native, meta = {}) {
   if (!calage.reference || !calage.mobile) {
     return { calage, message: 'Sélectionner la référence et le document mobile.' }
   }
   if (String(calage.reference) === String(calage.mobile)) {
     return { calage, message: 'Choisir deux documents distincts.' }
   }
-  const next = { ...calage, pairs: calage.pairs.map((pair) => ({ ...pair, a: { ...pair.a }, b: { ...pair.b }, native: pair.native ? { ...pair.native } : null })) }
+  const onRef = isReferenceTarget(calage, target, meta)
+  const onMobile = isMobileTarget(calage, target, meta)
+  if (!onRef && !onMobile) {
+    return { calage, message: 'Cliquer sur la référence ou sur le document mobile.' }
+  }
+
+  const next = {
+    ...calage,
+    pairs: calage.pairs.map((pair) => ({
+      ...pair,
+      a: pair.a ? { ...pair.a } : null,
+      b: pair.b ? { ...pair.b } : null,
+      native: pair.native ? { ...pair.native } : null,
+    })),
+  }
+
   if (next.editing) {
     const pair = next.pairs[next.editing.index]
-    const expected = next.editing.side === 'ref' ? next.reference : next.mobile
-    if (String(target) !== String(expected)) {
-      return {
-        calage,
-        message: next.editing.side === 'ref'
-          ? 'Cliquer sur le document de référence.'
-          : 'Cliquer sur le document mobile.',
-      }
-    }
-    if (next.editing.side === 'ref') pair.a = { ...world }
+    const expectedRef = next.editing.side === 'ref'
+    if (expectedRef && !onRef) return { calage, message: 'Cliquer sur le document de référence.' }
+    if (!expectedRef && !onMobile) return { calage, message: 'Cliquer sur le document mobile.' }
+    if (expectedRef) pair.a = { ...world }
     else {
       pair.b = { ...world }
       pair.native = { ...native }
     }
-    return { calage: { ...cleared(next), pending: null, editing: null }, clearedPreview: true }
+    return { calage: { ...cleared(next), pending: null, draftPair: null, editing: null }, clearedPreview: true }
   }
-  const expected = next.pending ? next.mobile : next.reference
-  if (String(target) !== String(expected)) {
-    return {
-      calage,
-      message: next.pending ? 'Cliquer sur le document mobile.' : 'Cliquer sur le document de référence.',
-    }
-  }
+
   if (next.applied && !next.split) {
     return { calage, message: 'Ajuster un repère existant ou revenir à Côte à côte avant d’ajouter une paire.' }
   }
+
   const base = next.applied ? cleared(next) : next
-  if (!base.pending) return { calage: { ...base, pending: { ...world } }, clearedPreview: next.applied }
+  const draft = base.draftPair
+
+  if (draft) {
+    if (draft.side === 'ref' && onMobile) {
+      return {
+        calage: {
+          ...base,
+          pairs: [...base.pairs, { a: { ...draft.world }, b: { ...world }, native: { ...native } }],
+          draftPair: null,
+          pending: null,
+          result: null,
+        },
+        clearedPreview: next.applied,
+      }
+    }
+    if (draft.side === 'mobile' && onRef) {
+      return {
+        calage: {
+          ...base,
+          pairs: [...base.pairs, { a: { ...world }, b: { ...draft.world }, native: { ...draft.native } }],
+          draftPair: null,
+          pending: null,
+          result: null,
+        },
+        clearedPreview: next.applied,
+      }
+    }
+    if (draft.side === 'ref' && onRef) {
+      return { calage: { ...base, draftPair: { side: 'ref', world: { ...world } } } }
+    }
+    if (draft.side === 'mobile' && onMobile) {
+      return { calage: { ...base, draftPair: { side: 'mobile', world: { ...world }, native: { ...native } } } }
+    }
+  }
+
+  if (onRef) {
+    return {
+      calage: { ...base, draftPair: { side: 'ref', world: { ...world } }, pending: { ...world } },
+      clearedPreview: next.applied,
+    }
+  }
   return {
     calage: {
       ...base,
-      pairs: [...base.pairs, { a: { ...base.pending }, b: { ...world }, native: { ...native } }],
+      draftPair: { side: 'mobile', world: { ...world }, native: { ...native } },
       pending: null,
-      result: null,
     },
     clearedPreview: next.applied,
   }
@@ -94,10 +158,13 @@ export function moveCalageHandle(calage, index, side, world, native) {
     if (side === 'ref') return { ...pair, a: { ...world } }
     return { ...pair, b: { ...world }, native: { ...native } }
   })
-  return { ...cleared(calage), pairs, editing: null }
+  return { ...cleared(calage), pairs, editing: null, draftPair: null }
 }
 
 export function movePending(calage, world) {
+  if (calage.draftPair?.side === 'ref') {
+    return { ...calage, pending: { ...world }, draftPair: { ...calage.draftPair, world: { ...world } } }
+  }
   return { ...calage, pending: { ...world } }
 }
 
@@ -109,4 +176,10 @@ export function markerPoint(pair, side, referenceLayer, mobileLayer) {
 
 export function worldFromNative(local, layer) {
   return localToWorld(local, layer)
+}
+
+export function ensembleMembers(layer, layers) {
+  if (!layer) return []
+  if (!layer.composante) return [layer]
+  return layers.filter((item) => item.composante === layer.composante)
 }

@@ -35,6 +35,7 @@ function apiFailure(error, status) {
   failure.status = status
   if (error?.detail && typeof error.detail === 'object' && !Array.isArray(error.detail)) {
     failure.ecarts = Array.isArray(error.detail.ecarts) ? error.detail.ecarts : []
+    failure.code = error.detail.code || error.detail.error_code || ''
   }
   return failure
 }
@@ -1408,6 +1409,10 @@ export const ftpDocumentApi = {
 export const atelierPlansApi = {
   list: () => api.get('/atelier/espaces'),
   create: (nom) => api.post('/atelier/espaces', { nom }),
+  createAffaire: (affaireRstId, nom = '') => api.post('/atelier/espaces/affaire', {
+    affaire_rst_id: affaireRstId,
+    nom,
+  }),
   open: (id) => api.get(`/atelier/espaces/${id}`),
   saveAs: (id, nom) => api.post(`/atelier/espaces/${id}/enregistrer-sous`, { nom }),
   createPlan: (id, nom) => api.post(`/atelier/espaces/${id}/plans`, { nom }),
@@ -1420,18 +1425,30 @@ export const atelierPlansApi = {
     form.append('media', media)
     return api.postForm(`/atelier/espaces/${id}/sources`, form)
   },
+  importFromPlan: (id, storedPath, nom = '') => api.post(`/atelier/espaces/${id}/sources/from-plan`, {
+    stored_path: storedPath,
+    nom,
+  }),
   addLayer: (planId, sourceId, nom) => api.post(`/atelier/plans/${planId}/calques`, { source_id: sourceId, nom }),
   renameSource: (id, nom) => api.post(`/atelier/sources/${id}/renommer`, { nom }),
   renameLayer: (id, nom) => api.post(`/atelier/calques/${id}/renommer`, { nom }),
   crop: (id, crop) => api.post(`/atelier/calques/${id}/recadrage`, { crop }),
   transform: (id, key, value) => api.post(`/atelier/calques/${id}/transformation`, { key, value }),
+  resetTransform: (id) => api.post(`/atelier/calques/${id}/reinitialiser-transformation`, {}),
+  display: (id, body) => api.post(`/atelier/calques/${id}/affichage`, body),
+  referenceView: (planId, body) => api.put(`/atelier/plans/${planId}/reference`, body),
   calage: (planId, body) => api.post(`/atelier/plans/${planId}/calage`, body),
+  removeCalage: (planId, calqueId) => api.post(`/atelier/plans/${planId}/supprimer-calage`, { calque_id: calqueId }),
   restore: (planId, body) => api.post(`/atelier/plans/${planId}/restaurer`, body),
   fix: (planId) => api.post(`/atelier/plans/${planId}/fixer`, {}),
   publish: (planId, description) => api.post(`/atelier/plans/${planId}/publier`, { description }),
   recover: (planId, confirm) => api.post(`/atelier/plans/${planId}/recuperer`, { confirm }),
   view: (planId, vue) => api.put(`/atelier/plans/${planId}/vue`, vue),
+  setRepresentation: (sourceId, niveau) => api.post(`/atelier/sources/${sourceId}/representation`, { niveau }),
   importProject: (document, renames) => api.post('/atelier/importer', { document, renames }),
-  imageUrl: (id) => fetchAuthorizedBlobUrl(`/api/atelier/sources/${id}/fichier`),
+  imageUrl: (id, niveau = 100) => {
+    const query = Number(niveau) && Number(niveau) !== 100 ? `?niveau=${Number(niveau)}` : ''
+    return fetchAuthorizedBlobUrl(`/api/atelier/sources/${id}/fichier${query}`)
+  },
   history: () => api.get('/atelier/historique'),
 }
