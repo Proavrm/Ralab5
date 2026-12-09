@@ -199,6 +199,7 @@ export default function AtelierPlansPage() {
   const [planOptLevel, setPlanOptLevel] = useState(100)
   const libreDocsRef = useRef({})
   const libreSessionsRef = useRef({})
+  const pendingUrlAffaireRef = useRef('')
   const toastTimer = useRef(0)
   const rootRef = useRef(null)
   const imageInput = useRef(null)
@@ -307,16 +308,21 @@ export default function AtelierPlansPage() {
       libreDocsRef.current[next.espace.id] = next
       setLibreMode(true)
       setOpenLibreIds((current) => (current.includes(next.espace.id) ? current : [...current, next.espace.id]))
+    } else {
+      // Contexte métier : sortir explicitement du mode libre pour éviter un chrome libre sans document.
+      setLibreMode(false)
     }
+    const nextLibreMode = next.espace?.kind === 'libre'
+    const nextOpenLibreIds = nextLibreMode
+      ? Array.from(new Set([...(openLibreIds || []), next.espace.id]))
+      : []
     writeSession({
       espaceId: next.espace?.id || null,
       planId: chosen?.id || null,
       kind: next.espace?.kind || null,
       affaireUid: next.espace?.affaire_rst_id || affaireState.selected?.uid || null,
-      libreMode: next.espace?.kind === 'libre' || libreMode,
-      openLibreIds: next.espace?.kind === 'libre'
-        ? Array.from(new Set([...(openLibreIds || []), next.espace.id]))
-        : openLibreIds,
+      libreMode: nextLibreMode,
+      openLibreIds: nextOpenLibreIds,
     })
   }
 
@@ -413,7 +419,15 @@ export default function AtelierPlansPage() {
         setDoc(null)
         setPlanId(null)
         setLayerId(null)
-        writeSession({ libreMode: true, openLibreIds: [], espaceId: null, planId: null, kind: 'libre' })
+        setSelectedIds([])
+        setLibreMode(true)
+        writeSession({
+          libreMode: true,
+          openLibreIds: [],
+          espaceId: null,
+          planId: null,
+          kind: 'libre',
+        })
       }
       return
     }
@@ -452,23 +466,43 @@ export default function AtelierPlansPage() {
         if (cancelled) return
         setEspaces(rows)
         const session = readSession()
-        if (session?.libreMode || session?.kind === 'libre') {
-          setLibreMode(true)
+        const urlAffaire = String(new URLSearchParams(window.location.search).get('affaire') || '').trim()
+        // L’URL métier a priorité sur une session libre orpheline (libreMode sans document).
+        const restoreLibre = !urlAffaire && (session?.libreMode || session?.kind === 'libre')
+        if (restoreLibre) {
           const ids = Array.isArray(session.openLibreIds) && session.openLibreIds.length
-            ? session.openLibreIds
+            ? session.openLibreIds.filter(Boolean)
             : (session.espaceId ? [session.espaceId] : [])
           setOpenLibreIds(ids)
           if (session.espaceId) {
-            const next = await atelierPlansApi.open(session.espaceId)
-            if (cancelled) return
-            await openDoc(next, {
-              preserveView: false,
-              planId: session.planId,
-              markPersisted: true,
-              track: { message: 'Ouverture du plan…', blocking: true },
-            })
+            try {
+              const next = await atelierPlansApi.open(session.espaceId)
+              if (cancelled) return
+              await openDoc(next, {
+                preserveView: false,
+                planId: session.planId,
+                markPersisted: true,
+                track: { message: 'Ouverture du plan…', blocking: true },
+              })
+            } catch (error) {
+              if (cancelled) return
+              setLibreMode(true)
+              setDoc(null)
+              setPlanId(null)
+              setMessage(error.message || 'Plan libre introuvable.')
+              writeSession({
+                libreMode: true,
+                openLibreIds: ids.filter((id) => id !== session.espaceId),
+                espaceId: null,
+                planId: null,
+                kind: 'libre',
+              })
+            }
+          } else {
+            setLibreMode(true)
           }
-        } else if (session?.espaceId) {
+        } else if (session?.espaceId && (!urlAffaire || session?.kind !== 'libre')) {
+          setLibreMode(false)
           const next = await atelierPlansApi.open(session.espaceId)
           if (cancelled) return
           await openDoc(next, {
@@ -478,6 +512,10 @@ export default function AtelierPlansPage() {
             track: { message: 'Ouverture du plan…', blocking: true },
           })
           if (session.affaireUid) affaireState.select(String(session.affaireUid))
+          else if (urlAffaire) affaireState.select(urlAffaire)
+        } else if (urlAffaire) {
+          setLibreMode(false)
+          pendingUrlAffaireRef.current = urlAffaire
         }
       } catch (error) {
         if (!cancelled) setMessage(error.message)
@@ -577,15 +615,35 @@ export default function AtelierPlansPage() {
     if (!bootDone || !doc || !plan) return undefined
     const timer = window.setTimeout(() => {
       atelierPlansApi.view(plan.id, vueRef.current).catch(() => {})
+      const kind = doc.espace?.kind || null
       writeSession({
         espaceId: doc.espace?.id || null,
         planId: plan.id,
-        kind: doc.espace?.kind || null,
+        kind,
         affaireUid: doc.espace?.affaire_rst_id || affaireState.selected?.uid || null,
+        libreMode: kind === 'libre',
+        openLibreIds: kind === 'libre' ? openLibreIds : [],
       })
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [bootDone, doc?.espace?.id, plan?.id, vue.zoom, vue.cx, vue.cy, vue.rotation])
+  }, [bootDone, doc?.espace?.id, plan?.id, vue.zoom, vue.cx, vue.cy, vue.rotation, openLibreIds])
+
+  // Une seule ouverture métier depuis l’URL si le boot n’a pas déjà restauré un document.
+  useEffect(() => {
+    if (!bootDone || libreMode || doc) return undefined
+    const pending = pendingUrlAffaireRef.current || String(affaireState.selected?.uid || '').trim()
+    if (!pending) return undefined
+    pendingUrlAffaireRef.current = ''
+    let cancelled = false
+    ;(async () => {
+      try {
+        if (!cancelled) await selectAffaire(pending)
+      } catch {
+        /* selectAffaire / apply notifient déjà l’erreur */
+      }
+    })()
+    return () => { cancelled = true }
+  }, [bootDone, libreMode, doc, affaireState.selected?.uid])
 
   useEffect(() => {
     try { localStorage.setItem(NAMES_KEY, showNames ? '1' : '0') } catch { /* ignore */ }
@@ -706,9 +764,13 @@ export default function AtelierPlansPage() {
     if (!value) {
       setDoc(null)
       setPlanId(null)
+      setLibreMode(false)
       writeSession(null)
       return
     }
+    // Retour métier : ne pas conserver un chrome libre pendant le chargement.
+    setLibreMode(false)
+    setLibreCatalogOpen(false)
     const row = affaireState.affaires.find((item) => String(item.uid) === value)
       || (await affairesApi.get(value).catch(() => null))
     if (!row) {
@@ -2051,13 +2113,13 @@ export default function AtelierPlansPage() {
   }
 
   const libreTreeDocs = (libreMode || doc?.espace?.kind === 'libre')
-    ? openLibreIds.map((id) => libreDocsRef.current[id]).filter(Boolean)
+    ? openLibreIds.map((id) => libreDocsRef.current[id]).filter((workspace) => workspace?.espace)
     : []
   const treePlans = (libreMode || doc?.espace?.kind === 'libre')
     ? (libreTreeDocs.length
       ? libreTreeDocs.flatMap((workspace) => (workspace.plans || []).map((item) => ({ item, workspace })))
       : [])
-    : (doc?.plans || []).map((item) => ({ item, workspace: doc }))
+    : (doc?.espace ? (doc.plans || []).map((item) => ({ item, workspace: doc })) : [])
 
   const tree = treePlans.length ? treePlans.map(({ item, workspace }) => {
     const open = expanded[`${workspace.espace.id}:${item.id}`] !== false
@@ -2577,10 +2639,14 @@ export default function AtelierPlansPage() {
     : saved
       ? null
       : (isLibre ? 'Plan libre' : 'Brouillon')
+  // Cause série 3 : isLibre pouvait être vrai (libreMode) avec doc === null → lecture de doc.espace plantait.
+  const libreSlotName = doc?.espace?.kind === 'libre'
+    ? (doc.espace.nom || 'Plan libre')
+    : (isLibre ? 'Aucun plan ouvert' : '')
   const affaireSlot = isLibre ? (
     <div>
       <label>Plan libre</label>
-      <div className="affaire-value"><Icon name="folder" /><span className="ell">{doc.espace.nom}</span></div>
+      <div className="affaire-value"><Icon name="folder" /><span className="ell">{libreSlotName}</span></div>
     </div>
   ) : (
     <AffaireSelectControl {...affaireState} select={selectAffaire} id="atelier-plans-affaire" tone="light" />
