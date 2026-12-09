@@ -758,3 +758,46 @@ def _exercise_service(atelier_plans) -> None:
     again = atelier_plans.enregistrer_vue(published["plans"][0]["id"], 3, 1, 1, 0)
     assert again["plans"][0]["brouillon"]["calques"][0]["x"] == pytest.approx(frozen["x"])
     assert again["plans"][0]["publications"][-1]["numero"] == 1
+
+    # Série 4 — aller-retour export/import, unicité et suppression transactionnelle.
+    roundtrip_src = atelier_plans.creer_libre("__B1_roundtrip_src__", "test")
+    roundtrip_src = atelier_plans.importer_source(roundtrip_src["espace"]["id"], "a.png", png, "png", 1, 1)
+    roundtrip_src = atelier_plans.importer_source(roundtrip_src["espace"]["id"], "b.png", png, "png", 1, 1)
+    plan_rt = roundtrip_src["plans"][0]
+    roundtrip_src = atelier_plans.ajouter_calque(plan_rt["id"], roundtrip_src["sources"][0]["id"], "Base")
+    roundtrip_src = atelier_plans.ajouter_calque(plan_rt["id"], roundtrip_src["sources"][1]["id"], "Mobile")
+    layers_rt = roundtrip_src["plans"][0]["brouillon"]["calques"]
+    pairs_rt = [
+        {"a": {"x": 0, "y": 0}, "b": {"x": 0, "y": 0}},
+        {"a": {"x": 10, "y": 0}, "b": {"x": 5, "y": 0}},
+    ]
+    roundtrip_src = atelier_plans.valider_calage(plan_rt["id"], layers_rt[1]["id"], layers_rt[0]["id"], pairs_rt, "test")
+    layers_rt = roundtrip_src["plans"][0]["brouillon"]["calques"]
+    mobile_rt = next(item for item in layers_rt if item["nom"] == "Mobile")
+    roundtrip_src = atelier_plans.recadrer(mobile_rt["id"], {"x": 0, "y": 0, "w": 1, "h": 1})
+    roundtrip_src = atelier_plans.affichage(mobile_rt["id"], None, 0.55)
+    roundtrip_src = atelier_plans.fixer(plan_rt["id"], "test")
+    exported = atelier_plans.exporter_projet(roundtrip_src["espace"]["id"])
+    assert exported["schema"] == "ralab5-implantation"
+    assert exported["current"]["plans"][0].get("fixed") is True
+    assert exported["current"]["plans"][0].get("calages")
+    exported["current"]["workspaceName"] = "__B1_roundtrip_dst__"
+    imported_rt = atelier_plans.importer_projet(exported, {}, "test")
+    assert imported_rt["espace"]["id"] != roundtrip_src["espace"]["id"]
+    assert imported_rt["referentiel"]["etat"] == "fixe"
+    assert imported_rt["referentiel"]["origine_calque_id"] is not None
+    dst_layers = imported_rt["plans"][0]["brouillon"]["calques"]
+    assert len(dst_layers) == 2
+    mobile_dst = next(item for item in dst_layers if item["nom"] == "Mobile")
+    assert mobile_dst["opacity"] == pytest.approx(0.55)
+    assert mobile_dst["crop"] == {"x": 0, "y": 0, "w": 1, "h": 1}
+    assert mobile_dst["validated"] is True
+    assert len(imported_rt["plans"][0]["brouillon"].get("calages") or []) >= 1
+    with pytest.raises(atelier_plans.AtelierError) as conflict:
+        atelier_plans.creer_libre("  __B1_roundtrip_dst__ ", "test")
+    assert conflict.value.status == 409
+    deleted = atelier_plans.supprimer_espace_libre(imported_rt["espace"]["id"], True, "test")
+    assert deleted["deleted_id"] == imported_rt["espace"]["id"]
+    with pytest.raises(atelier_plans.AtelierError):
+        atelier_plans.lire(imported_rt["espace"]["id"])
+    atelier_plans.supprimer_espace_libre(roundtrip_src["espace"]["id"], True, "test")

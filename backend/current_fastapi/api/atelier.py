@@ -37,8 +37,10 @@ from app.services.atelier_plans import (
     definir_utilisateur,
     reinitialiser_utilisateur,
     renommer_calque,
+    renommer_espace_libre,
     renommer_source,
     supprimer_calage,
+    supprimer_espace_libre,
     transformer,
     valider_calage,
 )
@@ -332,3 +334,13 @@ def publication_restore(plan_id: int, revision_id: int, body: RestorePublication
 @router.get("/espaces/{espace_id}/export")
 def export_espace(espace_id: int, _user: dict = Depends(get_current_user)):
     return _call(lambda: exporter_projet(espace_id), _user)
+
+
+@router.post("/espaces/{espace_id}/renommer")
+def rename_espace(espace_id: int, body: NomBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: renommer_espace_libre(espace_id, body.nom), user)
+
+
+@router.post("/espaces/{espace_id}/supprimer")
+def delete_espace(espace_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: supprimer_espace_libre(espace_id, body.confirm, _actor(user)), user)

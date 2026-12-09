@@ -1450,6 +1450,8 @@ export const atelierPlansApi = {
   restorePublication: (planId, revisionId, confirm = true) => api.post(`/atelier/plans/${planId}/publications/${revisionId}/restaurer`, { confirm }),
   exportProject: (espaceId) => api.get(`/atelier/espaces/${espaceId}/export`),
   importProject: (document, renames) => api.post('/atelier/importer', { document, renames }),
+  renameEspace: (espaceId, nom) => api.post(`/atelier/espaces/${espaceId}/renommer`, { nom }),
+  deleteEspace: (espaceId, confirm = true) => api.post(`/atelier/espaces/${espaceId}/supprimer`, { confirm }),
   imageUrl: (id, niveau = 100) => {
     const query = Number(niveau) && Number(niveau) !== 100 ? `?niveau=${Number(niveau)}` : ''
     return fetchAuthorizedBlobUrl(`/api/atelier/sources/${id}/fichier${query}`)

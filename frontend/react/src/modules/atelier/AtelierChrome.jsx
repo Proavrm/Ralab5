@@ -62,6 +62,7 @@ export default function AtelierChrome({
   onSave,
   onPublish,
   onNewPlan,
+  onOpenCatalog,
   onToggleLeft,
   onToggleRight,
   onResize,
@@ -78,7 +79,7 @@ export default function AtelierChrome({
   return (
     <div className={`atelier-root${fullscreen ? ' fullscreen' : ''}`} ref={rootRef} onClick={onCloseMenu}>
       <IconSprite />
-      <div className={`app${fullscreen ? ' fullscreen' : ''}`} id="app">
+      <div className="app" id="app">
         <header className="header">
           <div className="heading"><small>Implantation</small><h1>Plans &amp; Calage</h1></div>
           <div className="affaire">
@@ -146,7 +147,12 @@ export default function AtelierChrome({
               <span className="pane-title-text">{leftTitle}</span>
               <span className="spacer" />
               <div className="pane-actions">
-                <button type="button" className="iconbtn" title="Créer un plan" onClick={onNewPlan}><Icon name="plus" /></button>
+                <button
+                  type="button"
+                  className="iconbtn"
+                  title={isLibre ? 'Ouvrir ou ajouter un plan libre' : 'Créer un plan'}
+                  onClick={isLibre && onOpenCatalog ? onOpenCatalog : onNewPlan}
+                ><Icon name="plus" /></button>
               </div>
               <button type="button" className="iconbtn" title="Replier / déplier les plans" onClick={onToggleLeft}><Icon name="panel-left" /></button>
             </div>

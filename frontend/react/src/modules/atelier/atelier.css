@@ -16,7 +16,7 @@
 .atelier-root{position:relative;height:100%;min-height:0;overflow:hidden}
 .app-main:has(.atelier-root){display:flex;flex-direction:column;min-height:0}
 .app-main:has(.atelier-root)>*,.app-main:has(.atelier-root) .atelier-root{min-height:0;flex:1;height:100%}
-.atelier-root.fullscreen{position:fixed;inset:0;z-index:80;height:100%}
+.atelier-root.fullscreen{position:fixed;inset:0;z-index:1200;height:100%;background:#edf1f5}
 .atelier-root .menu{z-index:40}
 .atelier-root .modal-backdrop{z-index:41}
 .atelier-root .toast{z-index:42}

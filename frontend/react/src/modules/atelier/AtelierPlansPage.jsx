@@ -197,10 +197,13 @@ export default function AtelierPlansPage() {
   const [libreCatalogOpen, setLibreCatalogOpen] = useState(false)
   const [consultRevision, setConsultRevision] = useState(null)
   const [planOptLevel, setPlanOptLevel] = useState(100)
+  const [opacityDraft, setOpacityDraft] = useState(null)
+  const [libreCatalogQuery, setLibreCatalogQuery] = useState('')
   const libreDocsRef = useRef({})
   const libreSessionsRef = useRef({})
   const pendingUrlAffaireRef = useRef('')
   const toastTimer = useRef(0)
+  const interactionGenRef = useRef(0)
   const rootRef = useRef(null)
   const imageInput = useRef(null)
   const jsonInput = useRef(null)
@@ -223,10 +226,17 @@ export default function AtelierPlansPage() {
   docRef.current = doc
 
   const plan = doc?.plans?.find((item) => item.id === planId) || null
-  const layers = visualLayers(plan?.brouillon?.calques || [])
-  const referenceLayers = plan?.brouillon?.reference || []
+  const readingPublication = Boolean(consultRevision)
+  const layers = visualLayers(readingPublication ? (consultRevision.calques || []) : (plan?.brouillon?.calques || []))
+  const referenceLayers = readingPublication
+    ? (consultRevision.reference || [])
+    : (plan?.brouillon?.reference || [])
   const layer = layers.find((item) => item.id === layerId) || null
-  const fixe = Boolean(plan?.brouillon?.referentiel_fixe || (doc?.referentiel?.etat === 'fixe' && plan?.kind === 'general'))
+  const fixe = Boolean(
+    readingPublication
+      ? consultRevision.referentiel_fixe
+      : (plan?.brouillon?.referentiel_fixe || (doc?.referentiel?.etat === 'fixe' && plan?.kind === 'general')),
+  )
   const shown = layers.map((item) => {
     if (!override) return item
     if (override.group) {
@@ -247,6 +257,18 @@ export default function AtelierPlansPage() {
   }
 
   async function openDoc(next, options = {}) {
+    if (!next?.espace) return null
+    const incoming = Number(next.espace.write_version || 0)
+    const current = Number(docRef.current?.espace?.write_version || 0)
+    if (
+      !options.force
+      && docRef.current?.espace?.id === next.espace.id
+      && incoming
+      && current
+      && incoming < current
+    ) {
+      return docRef.current
+    }
     const keep = options.planId ?? planIdRef.current
     const chosen = next.plans.find((item) => item.id === keep) || next.plans[0]
     const summaryItems = []
@@ -662,6 +684,12 @@ export default function AtelierPlansPage() {
   }, [doc, plan, urls, size.w, size.h])
 
   async function apply(work, options = {}) {
+    if (consultRevision && !options.allowConsult) {
+      const text = 'Consultation en lecture seule. Retournez au brouillon pour modifier.'
+      setMessage(text)
+      notify(text, { duration: 4200 })
+      throw new Error(text)
+    }
     try {
       const next = await work()
       await openDoc(next, {
@@ -690,6 +718,11 @@ export default function AtelierPlansPage() {
   }
 
   async function commit(work) {
+    if (consultRevision) {
+      const text = 'Consultation en lecture seule. Retournez au brouillon pour modifier.'
+      notify(text)
+      throw new Error(text)
+    }
     const snap = snapshot()
     const next = await apply(work, { markPersisted: true })
     setDirty(false)
@@ -748,7 +781,16 @@ export default function AtelierPlansPage() {
   }
 
   function ask(title, fields, onAccept) {
-    setDialog({ title, fields, onAccept })
+    setDialog({
+      title,
+      fields: (fields || []).map((field) => ({
+        ...field,
+        autoComplete: field.autoComplete || 'off',
+        autoCorrect: field.autoCorrect || 'off',
+        spellCheck: field.spellCheck ?? false,
+      })),
+      onAccept,
+    })
   }
 
   function affaireLabel(row) {
@@ -851,7 +893,34 @@ export default function AtelierPlansPage() {
   }
 
   function openLibreCatalog() {
+    setLibreCatalogQuery('')
     setLibreCatalogOpen(true)
+  }
+
+  function confirmDeleteLibre(espaceId, nom, calques = 0) {
+    const id = Number(espaceId)
+    if (!Number.isFinite(id) || id < 1) return
+    setMenu(null)
+    setInfo({
+      title: 'Supprimer le plan libre',
+      text: 'Supprimer le plan libre "' + (nom || 'sans nom') + '" ? Cette opération supprime le plan et ses données propres. Les documents utilisés dans d’autres plans sont conservés.\n\nCalques concernés : ' + String(Number(calques) || 0) + '.',
+      confirmLabel: 'Supprimer le plan',
+      onConfirm: async () => {
+        setLoading({ message: 'Suppression du plan…', progress: null, blocking: true })
+        try {
+          await atelierPlansApi.deleteEspace(id, true)
+          closeLibreEspace(id)
+          delete libreDocsRef.current[id]
+          delete libreSessionsRef.current[id]
+          await refreshList()
+          notify('Plan libre supprimé : ' + (nom || id))
+        } catch (error) {
+          notify(error.message || 'Suppression impossible.')
+        } finally {
+          setLoading(null)
+        }
+      },
+    })
   }
 
   async function createMetierPlan() {
@@ -1014,6 +1083,10 @@ export default function AtelierPlansPage() {
   }
 
   function enterMode(next) {
+    if (consultRevision && next !== 'select' && next !== 'pan') {
+      notify('Consultation en lecture seule. Retournez au brouillon pour modifier.')
+      return
+    }
     if ((next === 'calage' || next === 'crop') && (!plan || !layers.length)) {
       notify(next === 'calage' ? 'Ajouter un calque avant de caler.' : 'Sélectionner un calque avant de recadrer.')
       return
@@ -1143,6 +1216,13 @@ export default function AtelierPlansPage() {
     const cropHandle = event.target.closest('[data-crop-handle]')
     const layerNode = event.target.closest('[data-layer-id]')
     stageRef.current?.setPointerCapture?.(event.pointerId)
+    interactionGenRef.current += 1
+    if (consultRevision && mode !== 'pan' && !(event.button === 1 || spacePan.current)) {
+      if (mode === 'select' || mode === 'crop' || mode === 'calage') {
+        dragRef.current = { kind: 'pan', sx: event.clientX, sy: event.clientY, screen: { ...screen } }
+        return
+      }
+    }
     if (event.button === 1 || mode === 'pan' || spacePan.current || (mode === 'crop' && cropPan)) {
       dragRef.current = { kind: 'pan', sx: event.clientX, sy: event.clientY, screen: { ...screen } }
       return
@@ -1408,9 +1488,13 @@ export default function AtelierPlansPage() {
       return
     }
     if (drag.kind === 'layer' && drag.moved) {
+      if (consultRevision) {
+        setOverride(null)
+        return
+      }
       const delta = { x: drag.x - drag.origin.x, y: drag.y - drag.origin.y }
       const members = drag.members || [{ id: drag.id, x: drag.origin.x, y: drag.origin.y }]
-      // Conserver l'override jusqu'à confirmation serveur pour éviter le saut vers l'ancienne position.
+      const token = interactionGenRef.current
       commit(async () => {
         let next = docRef.current
         for (const member of members) {
@@ -1419,9 +1503,9 @@ export default function AtelierPlansPage() {
         }
         return next
       }).then(() => {
-        setOverride(null)
+        if (interactionGenRef.current === token) setOverride(null)
       }).catch(() => {
-        setOverride(null)
+        if (interactionGenRef.current === token) setOverride(null)
       })
     }
   }
@@ -1734,6 +1818,42 @@ export default function AtelierPlansPage() {
     toastTimer.current = window.setTimeout(() => setToast(''), delay)
   }
 
+  function liveOpacity(targetId, fallback) {
+    if (opacityDraft && opacityDraft.id === targetId) return opacityDraft.value / 100
+    if (override?.group?.[targetId]?.opacity != null) return override.group[targetId].opacity
+    if (override && override.id === targetId && override.opacity != null) return override.opacity
+    return fallback
+  }
+
+  function beginOpacityDraft(targetId, percent, kind = 'layer') {
+    if (consultRevision) return
+    interactionGenRef.current += 1
+    const value = Math.max(10, Math.min(100, Number(percent) || 100))
+    setOpacityDraft({ id: targetId, value, kind })
+    if (kind === 'reference') setOverride({ id: 'reference', opacity: value / 100 })
+    else setOverride({ id: targetId, opacity: value / 100 })
+  }
+
+  function finishOpacityDraft() {
+    const draft = opacityDraft
+    if (!draft || consultRevision) {
+      setOpacityDraft(null)
+      return
+    }
+    const token = interactionGenRef.current
+    const value = draft.value / 100
+    setOpacityDraft(null)
+    const work = draft.kind === 'reference'
+      ? () => atelierPlansApi.referenceView(plan.id, { visible: plan.brouillon?.ref_visible !== false, opacite: value })
+      : () => atelierPlansApi.display(draft.id, { opacity: value })
+    commit(work).then(() => {
+      if (interactionGenRef.current === token) setOverride(null)
+    }).catch(() => {
+      if (interactionGenRef.current === token) setOverride(null)
+    })
+  }
+
+
   function openMenu(event, items) {
     event.stopPropagation()
     const rect = event.currentTarget.getBoundingClientRect()
@@ -1866,17 +1986,42 @@ export default function AtelierPlansPage() {
   ]) : []
 
   function planActions(item, espaceId = null) {
+    const libreMeta = espaces.find((row) => row.id === (espaceId || doc?.espace?.id))
+    const isLibrePlan = libreMode || doc?.espace?.kind === 'libre' || libreMeta?.kind === 'libre'
     const actions = [
-      { action: 'rename', icon: 'edit', label: 'Renommer', run: () => { setMenu(null); notify('Le nom du plan se choisit à la création.') } },
+      {
+        action: 'rename',
+        icon: 'edit',
+        label: 'Renommer',
+        run: () => {
+          setMenu(null)
+          if (!isLibrePlan) {
+            notify('Le nom du plan se choisit à la création.')
+            return
+          }
+          const targetId = espaceId || doc?.espace?.id
+          ask('Renommer le plan libre', [{ name: 'nom', label: 'Nom du plan', value: libreMeta?.nom || doc?.espace?.nom || item.nom || '', autoComplete: 'off' }], async (values) => {
+            const next = await apply(() => atelierPlansApi.renameEspace(targetId, values.nom), { preserveView: true, markPersisted: true })
+            await refreshList()
+            notify('Plan renommé : ' + next.espace.nom)
+          })
+        },
+      },
       { action: 'open', icon: 'folder', label: 'Ouvrir le plan', run: () => { setMenu(null); if (espaceId && doc?.espace?.id !== espaceId) activateLibreEspace(espaceId, item.id); else selectPlan(item) } },
       { action: 'add', icon: 'plus', label: (libreMode || doc?.espace?.kind === 'libre') ? 'Importer des plans' : 'Ajouter des calques', run: () => { setMenu(null); if (espaceId && doc?.espace?.id !== espaceId) activateLibreEspace(espaceId, item.id).then(() => openSourcesPicker()); else { selectPlan(item); openSourcesPicker() } } },
     ]
-    if (libreMode || doc?.espace?.kind === 'libre') {
+    if (isLibrePlan) {
       actions.push({
         action: 'close',
         icon: 'x',
         label: 'Fermer le plan',
-        run: () => closeLibreEspace(espaceId || doc?.espace?.id),
+        run: () => { setMenu(null); closeLibreEspace(espaceId || doc?.espace?.id) },
+      })
+      actions.push({
+        action: 'delete',
+        icon: 'x',
+        label: 'Supprimer le plan',
+        run: () => confirmDeleteLibre(espaceId || doc?.espace?.id, libreMeta?.nom || doc?.espace?.nom || item.nom, libreMeta?.calques ?? (item.brouillon?.calques || []).length),
       })
     } else {
       actions.push({
@@ -1937,8 +2082,16 @@ export default function AtelierPlansPage() {
     setLoading({ message: 'Ouverture de la publication…', progress: null, blocking: true })
     try {
       const payload = await atelierPlansApi.readPublication(targetPlanId, revisionId)
+      setMode('select')
+      setCalage(emptyCalage())
+      setOverride(null)
+      setOpacityDraft(null)
+      setCropDraft(null)
       setConsultRevision(payload)
-      notify(`Consultation révision ${payload.numero} (lecture seule).`)
+      const first = (payload.calques || [])[0]
+      setLayerId(first?.id ?? null)
+      setSelectedIds(first?.id ? [first.id] : [])
+      notify('Consultation — Révision ' + payload.numero + ' — Lecture seule')
     } catch (error) {
       notify(error.message || 'Consultation impossible.')
     } finally {
@@ -1946,6 +2099,13 @@ export default function AtelierPlansPage() {
     }
   }
 
+  function exitPublicationConsult() {
+    setConsultRevision(null)
+    setOverride(null)
+    setOpacityDraft(null)
+    setMode('select')
+    notify('Retour au brouillon.')
+  }
   function confirmRestorePublication(item, entry) {
     setInfo({
       title: 'Restaurer une publication',
@@ -2191,7 +2351,7 @@ export default function AtelierPlansPage() {
               </div>
             ))}
             {!own.length && (workspace.espace.kind === 'libre' || item.kind === 'general') ? <div className="tree-empty">Importer le premier document.</div> : null}
-            {active ? <button type="button" className="add-layer" onClick={() => openSourcesPicker()}><Icon name="plus" /> {(libreMode || workspace.espace.kind === 'libre') ? 'Importer des plans' : 'Ajouter des calques'}</button> : null}
+            {active && !readingPublication ? <button type="button" className="add-layer" onClick={() => openSourcesPicker()}><Icon name="plus" /> {(libreMode || workspace.espace.kind === 'libre') ? 'Importer des plans' : 'Ajouter des calques'}</button> : null}
           </div>
         )}
       </div>
@@ -2203,7 +2363,7 @@ export default function AtelierPlansPage() {
       <div className="intro"><strong>Plan général</strong><div className="name">Référence spatiale partagée</div><span className="tag blue">Géométrie protégée</span></div>
       <section className="section"><h3>Présentation locale</h3>
         <label className="row"><input className="check" type="checkbox" checked={plan?.brouillon?.ref_visible !== false} onChange={(event) => commit(() => atelierPlansApi.referenceView(plan.id, { visible: event.target.checked, opacite: plan.brouillon?.ref_opacite ?? 1 }))} /> Afficher le plan général</label>
-        <div className="field"><label>Opacité {Math.round((plan?.brouillon?.ref_opacite ?? 1) * 100)} %</label><input className="range" type="range" min="10" max="100" value={Math.round((plan?.brouillon?.ref_opacite ?? 1) * 100)} onChange={(event) => commit(() => atelierPlansApi.referenceView(plan.id, { visible: plan.brouillon?.ref_visible !== false, opacite: Number(event.target.value) / 100 }))} /></div>
+        <div className="field"><label>Opacité {Math.round((opacityDraft?.kind === 'reference' ? opacityDraft.value / 100 : liveOpacity('reference', plan?.brouillon?.ref_opacite ?? 1)) * 100)} %</label><input className="range" type="range" min="10" max="100" disabled={readingPublication} value={Math.round((opacityDraft?.kind === 'reference' ? opacityDraft.value / 100 : liveOpacity('reference', plan?.brouillon?.ref_opacite ?? 1)) * 100)} onChange={(event) => beginOpacityDraft('reference', event.target.value, 'reference')} onPointerUp={finishOpacityDraft} onPointerCancel={finishOpacityDraft} onBlur={finishOpacityDraft} /></div>
         <p className="help">Ces réglages ne modifient que l’affichage dans ce plan.</p>
       </section>
       <section className="section"><h3>Référentiel</h3><div className="notice"><Icon name="lock" /> La position, la rotation et l’échelle de la référence ne sont pas modifiables depuis ce plan.</div></section>
@@ -2213,7 +2373,7 @@ export default function AtelierPlansPage() {
       <div className="intro"><strong>{layer.nom}</strong><div className="name">{sourceOf(doc, layer.source_id)?.nom || layer.nom}</div><span className={`tag ${layer.validated ? 'ok' : 'warn'}`}>{layer.validated ? 'Transformation protégée' : layer.locked ? 'Verrouillé' : 'À caler'}</span></div>
       <section className="section"><h3>Affichage</h3>
         <label className="row"><input className="check" type="checkbox" checked={layer.visible !== false} onChange={(event) => commit(() => atelierPlansApi.display(layer.id, { visible: event.target.checked }))} /> Calque visible</label>
-        <div className="field"><label>Opacité {Math.round((layer.opacity ?? 1) * 100)} %</label><input className="range" type="range" min="10" max="100" value={Math.round((layer.opacity ?? 1) * 100)} onChange={(event) => commit(() => atelierPlansApi.display(layer.id, { opacity: Number(event.target.value) / 100 }))} /></div>
+        <div className="field"><label>Opacité {Math.round(liveOpacity(layer.id, layer.opacity ?? 1) * 100)} %</label><input className="range" type="range" min="10" max="100" disabled={readingPublication} value={Math.round(liveOpacity(layer.id, layer.opacity ?? 1) * 100)} onChange={(event) => beginOpacityDraft(layer.id, event.target.value, 'layer')} onPointerUp={finishOpacityDraft} onPointerCancel={finishOpacityDraft} onBlur={finishOpacityDraft} /></div>
       </section>
       <section className="section"><h3>Transformation</h3>
         <div className="fields">
@@ -2378,7 +2538,13 @@ export default function AtelierPlansPage() {
             <option value={25}>25 %</option>
           </select>
         </div>
-        <button type="button" className="btn wide" onClick={() => applyOptimization(selectedIds.map((id) => layers.find((row) => row.id === id)?.source_id).filter(Boolean), planOptLevel, 'Optimisation des calques sélectionnés…')}>Appliquer aux calques sélectionnés ({selectedIds.length || 0})</button>
+        <button
+          type="button"
+          className="btn wide"
+          disabled={readingPublication || !selectedIds.length}
+          title={!selectedIds.length ? 'Sélectionner au moins un calque du plan actif pour appliquer l’optimisation.' : 'Optimiser les calques sélectionnés du plan actif.'}
+          onClick={() => applyOptimization(selectedIds.map((id) => layers.find((row) => row.id === id)?.source_id).filter(Boolean), planOptLevel, 'Optimisation des calques sélectionnés…')}
+        >Appliquer aux calques sélectionnés ({selectedIds.length || 0})</button>
         <button type="button" className="btn wide" onClick={() => applyOptimization(layers.map((row) => row.source_id), planOptLevel, 'Optimisation de tous les calques du plan…')}>Appliquer à tous les calques du plan ({layers.length})</button>
         <p className="help">Les originaux, coordonnées natives, transformations, recadrages et calages restent inchangés. Aucune résolution réduite n’est imposée par défaut.</p>
       </section>
@@ -2530,7 +2696,7 @@ export default function AtelierPlansPage() {
       <div className={`viewport${showGrid ? '' : ' no-grid'}${spacePan.current ? ' space-pan' : ''}`} data-tool={mode} ref={stageRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onWheel={onWheel}>
         <svg className="stage" data-pairs={calage.pairs.length} viewBox={`0 0 ${size.w} ${size.h}`}>
           <g transform={`translate(${screen.x} ${screen.y}) scale(${screen.z}) rotate(${screen.r})`}>
-            {plan?.brouillon?.ref_visible !== false && referenceLayers.map((entry) => drawImage({ ...entry, opacity: plan.brouillon.ref_opacite ?? entry.opacity }, 'reference'))}
+            {(readingPublication ? (consultRevision.ref_visible !== false) : (plan?.brouillon?.ref_visible !== false)) && referenceLayers.map((entry) => drawImage({ ...entry, opacity: liveOpacity('reference', readingPublication ? (consultRevision.ref_opacite ?? entry.opacity) : (plan.brouillon.ref_opacite ?? entry.opacity)) }, 'reference'))}
             {[...shown].filter((entry) => entry.visible !== false).reverse().map((entry) => drawImage(entry, 'own'))}
             {pairMarks}
             {calage.pending && marker(calage.pending, `R${calage.pairs.length + 1}`, '#2d8b63', 'pending', 'pending')}
@@ -2634,11 +2800,13 @@ export default function AtelierPlansPage() {
   const isLibre = libreMode || doc?.espace?.kind === 'libre'
   const isAffaire = !isLibre && doc?.espace?.kind === 'affaire'
   const planFixed = Boolean(fixe)
-  const stateNote = dirty
-    ? 'Modifications en cours'
-    : saved
-      ? null
-      : (isLibre ? 'Plan libre' : 'Brouillon')
+  const stateNote = readingPublication
+    ? ('Consultation — Révision ' + consultRevision.numero + ' — Lecture seule')
+    : dirty
+      ? 'Modifications en cours'
+      : saved
+        ? null
+        : (isLibre ? 'Plan libre' : 'Brouillon')
   // Cause série 3 : isLibre pouvait être vrai (libreMode) avec doc === null → lecture de doc.espace plantait.
   const libreSlotName = doc?.espace?.kind === 'libre'
     ? (doc.espace.nom || 'Plan libre')
@@ -2658,7 +2826,7 @@ export default function AtelierPlansPage() {
       fullscreen={fullscreen}
       isLibre={isLibre}
       affaireSlot={affaireSlot}
-      planName={plan?.nom || (isLibre ? doc?.espace?.nom : '') || ''}
+      planName={(isLibre ? (doc?.espace?.nom || '') : (plan?.nom || '')) || ''}
       dirty={dirty}
       saved={saved}
       stateNote={stateNote}
@@ -2667,9 +2835,9 @@ export default function AtelierPlansPage() {
       zoomLabel={zoomLabel}
       canUndo={!cropping && Boolean(localUndo.current.length || undoRef.current.length)}
       canRedo={!cropping && Boolean(localRedo.current.length || redoRef.current.length)}
-      canAct={Boolean(plan)}
-      canCrop={Boolean(plan && layer)}
-      canCalage={Boolean(plan && layers.length)}
+      canAct={Boolean(plan) && !readingPublication}
+      canCrop={Boolean(plan && layer) && !readingPublication}
+      canCalage={Boolean(plan && layers.length) && !readingPublication}
       namesOn={showNames}
       gridOn={showGrid}
       leftCollapsed={leftCollapsed}
@@ -2727,9 +2895,9 @@ export default function AtelierPlansPage() {
             link.download = `${doc.espace.nom || 'plan-libre'}.json`
             link.click()
             URL.revokeObjectURL(url)
-            notify('Plan exporté.')
+            notify('Exportation terminée — ' + link.download)
           } catch (error) {
-            notify(error.message || 'Export impossible.')
+            notify(error.message || 'Exportation impossible.')
           }
         } },
       ] : [
@@ -2815,6 +2983,10 @@ export default function AtelierPlansPage() {
         else if (isLibre) createLibrePlan()
         else notify('Choisir une affaire ou ouvrir l’implantation libre.')
       }}
+      onOpenCatalog={() => {
+        if (isLibre) openLibreCatalog()
+        else notify('Le catalogue concerne l’implantation libre.')
+      }}
       onToggleLeft={() => setLeftCollapsed((value) => !value)}
       onToggleRight={() => setRightCollapsed((value) => !value)}
       onResize={startResize}
@@ -2841,7 +3013,7 @@ export default function AtelierPlansPage() {
               <form className="modal" onSubmit={(event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget).entries()); const action = dialog.onAccept; setDialog(null); action(values) }}>
                 <div className="modal-head"><h2>{dialog.title}</h2><span className="spacer" /><button type="button" className="iconbtn" onClick={() => setDialog(null)}><Icon name="x" /></button></div>
                 <div className="modal-body">
-                  {dialog.fields.map((field) => <div className="field" key={field.name}><label>{field.label}</label><input name={field.name} defaultValue={field.value || ''} required={field.value === ''} /></div>)}
+                  {dialog.fields.map((field) => <div className="field" key={field.name}><label>{field.label}</label><input name={field.name} defaultValue={field.value || ''} required={field.value === ''} autoComplete={field.autoComplete || 'off'} autoCorrect={field.autoCorrect || 'off'} spellCheck={field.spellCheck ?? false} data-form-type="other" data-lpignore="true" /></div>)}
                 </div>
                 <div className="modal-foot"><button type="button" className="btn" onClick={() => setDialog(null)}>Annuler</button><button type="submit" className="btn primary">Valider</button></div>
               </form>
@@ -2919,28 +3091,36 @@ export default function AtelierPlansPage() {
               <div className="modal">
                 <div className="modal-head"><h2>Plans libres enregistrés</h2><span className="spacer" /><button type="button" className="iconbtn" onClick={() => setLibreCatalogOpen(false)}><Icon name="x" /></button></div>
                 <div className="modal-body stack">
-                  <p className="help">Stockage PostgreSQL schéma atelier. Ouvrir un plan ne ferme pas les autres plans déjà présents dans l’arborescence.</p>
-                  {espaces.filter((item) => item.kind === 'libre').map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="source-row"
-                      onClick={async () => {
-                        setLibreCatalogOpen(false)
-                        if (openLibreIds.includes(item.id) && doc?.espace?.id === item.id) {
-                          notify(`Plan déjà actif : ${item.nom}`)
-                          return
-                        }
-                        await activateLibreEspace(item.id)
-                        notify(openLibreIds.includes(item.id) ? `Plan activé : ${item.nom}` : `Plan ouvert : ${item.nom}`)
-                      }}
-                    >
-                      <span className="source-name">{item.nom}</span>
-                      <span className="tag blue">{item.calques || 0} calque{(item.calques || 0) > 1 ? 's' : ''}</span>
-                      <span className="muted">{formatPublicationDate(item.updated_at || item.created_at)}</span>
-                      {item.created_by ? <span className="muted">{item.created_by}</span> : null}
-                      {openLibreIds.includes(item.id) ? <span className="tag ok">Ouvert</span> : null}
-                    </button>
+                  <p className="help">L’ouverture d’un plan ne ferme pas les autres plans déjà présents dans l’arborescence.</p>
+                  <div className="field"><label>Rechercher</label><input value={libreCatalogQuery} onChange={(event) => setLibreCatalogQuery(event.target.value)} placeholder="Nom du plan" autoComplete="off" spellCheck={false} /></div>
+                  {espaces.filter((item) => item.kind === 'libre').filter((item) => {
+                    const q = libreCatalogQuery.trim().toLowerCase()
+                    if (!q) return true
+                    return String(item.nom || '').toLowerCase().includes(q)
+                  }).map((item) => (
+                    <div key={item.id} className="source-row" style={{ alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className="source-row"
+                        style={{ flex: 1, border: 0, background: 'transparent', textAlign: 'left' }}
+                        onClick={async () => {
+                          setLibreCatalogOpen(false)
+                          if (openLibreIds.includes(item.id) && doc?.espace?.id === item.id) {
+                            notify('Plan déjà actif : ' + item.nom)
+                            return
+                          }
+                          await activateLibreEspace(item.id)
+                          notify((openLibreIds.includes(item.id) ? 'Plan activé : ' : 'Plan ouvert : ') + item.nom)
+                        }}
+                      >
+                        <span className="source-name">{item.nom}</span>
+                        <span className="tag blue">{item.calques || 0} calque{(item.calques || 0) > 1 ? 's' : ''}</span>
+                        <span className="muted">{formatPublicationDate(item.updated_at || item.created_at)}</span>
+                        {item.created_by || item.created_by_name ? <span className="muted">{authorLabel(item)}</span> : null}
+                        {openLibreIds.includes(item.id) ? <span className="tag ok">Ouvert</span> : null}
+                      </button>
+                      <button type="button" className="btn small" title="Supprimer le plan" onClick={() => confirmDeleteLibre(item.id, item.nom, item.calques || 0)}>Supprimer</button>
+                    </div>
                   ))}
                   {!espaces.some((item) => item.kind === 'libre') ? <p className="help">Aucun plan libre enregistré.</p> : null}
                 </div>
@@ -2952,13 +3132,12 @@ export default function AtelierPlansPage() {
             </div>
           )}
           {consultRevision && (
-            <div className="modal-backdrop">
-              <div className="modal" style={{ width: 'min(920px, 96vw)' }}>
+            <div className="modal-backdrop" style={{ pointerEvents: 'none', background: 'transparent' }}>
+              <div className="modal" style={{ pointerEvents: 'auto', width: 'min(520px, 92vw)', marginTop: 64, marginLeft: 'auto', marginRight: 24 }}>
                 <div className="modal-head">
-                  <h2>Consultation · révision {consultRevision.numero}</h2>
+                  <h2>Consultation — Révision {consultRevision.numero}</h2>
                   <span className="spacer" />
                   <span className="tag">Lecture seule</span>
-                  <button type="button" className="iconbtn" onClick={() => setConsultRevision(null)}><Icon name="x" /></button>
                 </div>
                 <div className="modal-body stack">
                   <div className="row small"><span className="muted">Plan</span><span className="spacer" /><strong>{consultRevision.plan_nom}</strong></div>
@@ -2967,17 +3146,19 @@ export default function AtelierPlansPage() {
                   {consultRevision.plan_general_numero != null ? (
                     <div className="row small"><span className="muted">Révision générale associée</span><span className="spacer" /><strong>Rév. {consultRevision.plan_general_numero}</strong></div>
                   ) : null}
-                  <p className="help">Composition figée au moment de la publication. Le brouillon de travail n’est pas remplacé.</p>
-                  {(consultRevision.calques || []).map((layer) => (
-                    <div key={layer.id} className="source-row">
-                      <span className="source-name">{layer.nom}</span>
-                      <span className="muted">x {displayNumber(layer.x)} · y {displayNumber(layer.y)} · rot {displayNumber(layer.rotation)}° · échelle {displayNumber(layer.scale, 4)}</span>
-                      {layer.crop ? <span className="tag">Recadré</span> : null}
-                      {layer.validated ? <span className="tag ok">Calé</span> : <span className="tag warn">Non calé</span>}
+                  <p className="help">La composition publiée est affichée dans l’atelier. Navigation autorisée · modifications interdites.</p>
+                  <div className="row" style={{ gap: 8 }}>
+                    <button type="button" className="btn primary" onClick={exitPublicationConsult}>Retour au brouillon</button>
+                  </div>
+                  {(consultRevision.calques || []).map((entry) => (
+                    <div key={entry.id} className="source-row">
+                      <span className="source-name">{entry.nom}</span>
+                      <span className="muted">x {displayNumber(entry.x)} · y {displayNumber(entry.y)} · rot {displayNumber(entry.rotation)}° · échelle {displayNumber(entry.scale, 4)}</span>
+                      {entry.crop ? <span className="tag">Recadré</span> : null}
+                      {entry.validated ? <span className="tag ok">Calé</span> : <span className="tag warn">Non calé</span>}
                     </div>
                   ))}
                 </div>
-                <div className="modal-foot"><button type="button" className="btn" onClick={() => setConsultRevision(null)}>Fermer</button></div>
               </div>
             </div>
           )}

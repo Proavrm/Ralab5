@@ -31,6 +31,24 @@ def utilisateur_courant() -> str:
     return _UTILISATEUR.get()
 
 
+def _actor_display_name(connection, actor: str | None) -> str | None:
+    """Nom lisible depuis security.users lorsque disponible ; sinon None (repli e-mail côté UI)."""
+    email = str(actor or "").strip()
+    if not email:
+        return None
+    try:
+        row = connection.execute(
+            "SELECT display_name FROM security.users WHERE lower(email) = lower(?) LIMIT 1",
+            (email,),
+        ).fetchone()
+    except Exception:
+        return None
+    if row is None:
+        return None
+    name = str(row["display_name"] or "").strip()
+    return name or None
+
+
 def _finie(value: float) -> float:
     number = float(value)
     if not math.isfinite(number):
@@ -259,12 +277,35 @@ def _ouvrir_espace_cree(connection, kind: str, nom: str, actor: str, affaire_rst
     return int(espace_id)
 
 
-def creer_libre(nom: str, actor: str) -> dict:
-    title = str(nom or "").strip()
+def _normalize_libre_nom(nom: str) -> str:
+    return str(nom or "").strip()
+
+
+def _assert_libre_nom_disponible(connection, nom: str, *, ignore_espace_id: int | None = None) -> str:
+    title = _normalize_libre_nom(nom)
     if not title:
         raise AtelierError(422, "Renseigner un nom.")
+    params: list = [title.lower()]
+    sql = """
+        SELECT id, nom FROM atelier.espace
+        WHERE kind = 'libre' AND lower(nom) = lower(?)
+    """
+    if ignore_espace_id is not None:
+        sql += " AND id <> ?"
+        params.append(int(ignore_espace_id))
+    row = connection.execute(sql, tuple(params)).fetchone()
+    if row is not None:
+        raise AtelierError(
+            409,
+            f'Un plan nommé "{row["nom"]}" existe déjà. Veuillez choisir un autre nom.',
+            "nom_espace",
+        )
+    return title
 
+
+def creer_libre(nom: str, actor: str) -> dict:
     def work(connection):
+        title = _assert_libre_nom_disponible(connection, nom)
         return _ouvrir_espace_cree(connection, "libre", title, actor)
 
     return lire(_run(work))
@@ -422,14 +463,12 @@ def lire(espace_id: int) -> dict:
 
 def enregistrer_sous(espace_id: int, nom: str, actor: str) -> dict:
     """Nouvel atelier : mêmes fichiers, nouvelles identités et transformations copiées."""
-    title = str(nom or "").strip()
-    if not title:
-        raise AtelierError(422, "Renseigner un nom.")
 
     def work(connection):
         origin = _one(connection, "SELECT kind FROM atelier.espace WHERE id = ?", (int(espace_id),))
         if origin["kind"] != "libre":
             raise AtelierError(422, "Enregistrer sous concerne l'implantation libre.")
+        title = _assert_libre_nom_disponible(connection, nom)
         created = connection.execute(
             """
             INSERT INTO atelier.espace (kind, nom, created_by)
@@ -628,6 +667,7 @@ def liste() -> list[dict]:
                     "created_at": created.isoformat() if hasattr(created, "isoformat") else (str(created) if created else None),
                     "updated_at": activity.isoformat() if hasattr(activity, "isoformat") else (str(activity) if activity else None),
                     "created_by": row["created_by"],
+                    "created_by_name": _actor_display_name(connection, row["created_by"]),
                     "calques": int(row["calques"] or 0),
                     "write_version": int(row["write_version"] or 1),
                 }
@@ -1754,6 +1794,9 @@ def comptages_historiques() -> dict:
 
 
 def importer_projet(document: dict, renames: dict, actor: str) -> dict:
+    """Import JSON transactionnel : un seul commit, aucun espace orphelin en cas d'échec."""
+    import base64
+
     current = document.get("current") if isinstance(document, dict) else None
     if not isinstance(current, dict) or document.get("schema") != "ralab5-implantation":
         raise AtelierError(422, "Format de projet incompatible.")
@@ -1771,8 +1814,10 @@ def importer_projet(document: dict, renames: dict, actor: str) -> dict:
     if len(names) != len(set(names)):
         raise AtelierError(409, "Deux documents portent le même nom. Renommer avant l'import.", "nom_source")
     layer_names = []
-    for layer in (plans[0].get("layers") or []):
+    for layer in plans[0].get("layers") or []:
         source_key = layer["source"]
+        if source_key not in assets:
+            raise AtelierError(422, f"Document source manquant pour le calque « {layer.get('name') or source_key} ».")
         fallback = chosen.get(source_key) or assets[source_key].get("name")
         layer_title = str(chosen.get(layer.get("id")) or layer.get("name") or fallback or "").strip()
         if not layer_title:
@@ -1780,27 +1825,31 @@ def importer_projet(document: dict, renames: dict, actor: str) -> dict:
         layer_names.append(layer_title.lower())
     if len(layer_names) != len(set(layer_names)):
         raise AtelierError(409, "Deux calques portent le même nom. Renommer avant l'import.", "nom_calque")
-    nom = str(current.get("workspaceName") or "Plan libre").strip() or "Plan libre"
-    espace_id = creer_libre(nom, actor)["espace"]["id"]
-    source_ids = {}
 
-    def attach(connection):
+    def work(connection):
+        title = _assert_libre_nom_disponible(connection, current.get("workspaceName") or "Plan libre")
+        espace_id = _ouvrir_espace_cree(connection, "libre", title, actor)
+        source_ids: dict[str, int] = {}
+        digests: dict[str, str] = {}
         for key, asset in assets.items():
             raw = str(asset.get("uri") or "")
             if "," not in raw:
                 raise AtelierError(422, "Image absente du projet.")
-            import base64
-
-            data = base64.b64decode(raw.split(",", 1)[1])
+            try:
+                data = base64.b64decode(raw.split(",", 1)[1], validate=False)
+            except Exception as exc:
+                raise AtelierError(422, "Image du projet illisible.") from exc
             media = "png"
-            if "jpeg" in raw[:40] or "jpg" in raw[:40]:
+            header = raw[:48].lower()
+            if "jpeg" in header or "jpg" in header:
                 media = "jpeg"
-            elif "webp" in raw[:40]:
+            elif "webp" in header:
                 media = "webp"
-            elif "gif" in raw[:40]:
+            elif "gif" in header:
                 media = "gif"
-            title = str(renames.get(key) or asset.get("name"))
+            source_title = str(chosen.get(key) or asset.get("name") or "").strip()
             digest = hashlib.sha256(data).hexdigest()
+            digests[key] = digest
             path = _store_bytes(digest, data)
             source_ids[key] = int(
                 connection.execute(
@@ -1810,64 +1859,176 @@ def importer_projet(document: dict, renames: dict, actor: str) -> dict:
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     RETURNING id
                     """,
-                    (espace_id, title, media, int(asset["w"]), int(asset["h"]), digest, path),
+                    (
+                        espace_id,
+                        source_title,
+                        media,
+                        int(asset["w"]),
+                        int(asset["h"]),
+                        digest,
+                        path,
+                    ),
                 ).fetchone()["id"]
             )
+            niveau = int(asset.get("representation") or asset.get("niveau") or 100)
+            if niveau in {75, 50, 25}:
+                original = _absolute_storage(path)
+                _ensure_derivative(original, digest, niveau, int(asset["w"]), int(asset["h"]))
+                _write_pref(digest, {"niveau": niveau})
+            else:
+                _write_pref(digest, {"niveau": 100})
         general = _one(
             connection,
             "SELECT id FROM atelier.plan WHERE espace_id = ? AND kind = 'general'",
             (espace_id,),
         )
         draft = _draft(connection, int(general["id"]))
-        connection.execute("UPDATE atelier.plan SET nom = ? WHERE id = ?", (plans[0].get("name") or nom, general["id"]))
+        # Conserver le nom métier du plan général interne ; le nom utilisateur reste sur l'espace.
+        plan_label = str(plans[0].get("name") or "Plan général").strip() or "Plan général"
+        connection.execute("UPDATE atelier.plan SET nom = ? WHERE id = ?", (plan_label, general["id"]))
+        layer_ids: dict[str, int] = {}
+        inserted = []
         for index, layer in enumerate(plans[0].get("layers") or []):
             source_id = source_ids[layer["source"]]
             crop = layer.get("crop")
-            title = str(chosen.get(layer.get("id")) or layer.get("name") or chosen.get(layer["source"]) or assets[layer["source"]]["name"])
+            layer_title = str(
+                chosen.get(layer.get("id"))
+                or layer.get("name")
+                or chosen.get(layer["source"])
+                or assets[layer["source"]]["name"]
+            ).strip()
+            new_id = int(
+                connection.execute(
+                    """
+                    INSERT INTO atelier.calque (
+                        plan_revision_id, source_id, ordre, nom, x, y, rotation_deg, scale,
+                        crop_x, crop_y, crop_w, crop_h, opacity, visible, locked, validated,
+                        origin, composante, ancre, reprise
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    RETURNING id
+                    """,
+                    (
+                        draft["id"],
+                        source_id,
+                        index,
+                        layer_title,
+                        float(layer.get("x") or 0),
+                        float(layer.get("y") or 0),
+                        float(layer.get("rotation") or 0),
+                        float(layer.get("scale") or 1),
+                        None if not crop else float(crop["x"]),
+                        None if not crop else float(crop["y"]),
+                        None if not crop else float(crop["w"]),
+                        None if not crop else float(crop["h"]),
+                        float(layer.get("opacity") if layer.get("opacity") is not None else 1),
+                        bool(layer.get("visible", True)),
+                        bool(layer.get("locked")),
+                        bool(layer.get("validated")),
+                        bool(layer.get("origin")),
+                        layer.get("component") or layer.get("composante"),
+                        bool(layer.get("ancre")),
+                        bool(layer.get("reprise")),
+                    ),
+                ).fetchone()["id"]
+            )
+            if layer.get("id") is not None:
+                layer_ids[str(layer["id"])] = new_id
+            layer_ids[f"idx:{index}"] = new_id
+            inserted.append({"id": new_id, "origin": bool(layer.get("origin")), "validated": bool(layer.get("validated"))})
+        for item in plans[0].get("calages") or []:
+            mobile_key = str(item.get("mobile_id") or item.get("mobile") or "")
+            reference_key = item.get("reference_id")
+            if reference_key is not None:
+                reference_key = str(reference_key)
+            mobile = layer_ids.get(mobile_key) or layer_ids.get(f"l{mobile_key}")
+            if mobile is None and str(item.get("mobile_index", "")) != "":
+                mobile = layer_ids.get(f"idx:{int(item['mobile_index'])}")
+            if mobile is None:
+                continue
+            reference = None
+            if reference_key not in (None, "", "reference"):
+                reference = layer_ids.get(reference_key) or layer_ids.get(f"l{reference_key}")
             connection.execute(
                 """
-                INSERT INTO atelier.calque (
-                    plan_revision_id, source_id, ordre, nom, x, y, rotation_deg, scale,
-                    crop_x, crop_y, crop_w, crop_h, opacity, visible, locked, validated, origin, composante
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO atelier.calage_valide (
+                    plan_revision_id, calque_mobile_id, calque_reference_id, reference_plan_general,
+                    paires, x, y, rotation_deg, scale, rms, created_by
+                ) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     draft["id"],
-                    source_id,
-                    index,
-                    title,
-                    float(layer.get("x") or 0),
-                    float(layer.get("y") or 0),
-                    float(layer.get("rotation") or 0),
-                    float(layer.get("scale") or 1),
-                    None if not crop else float(crop["x"]),
-                    None if not crop else float(crop["y"]),
-                    None if not crop else float(crop["w"]),
-                    None if not crop else float(crop["h"]),
-                    float(layer.get("opacity") if layer.get("opacity") is not None else 1),
-                    bool(layer.get("visible", True)),
-                    bool(layer.get("locked")),
-                    bool(layer.get("validated")),
-                    bool(layer.get("origin")),
-                    layer.get("component"),
+                    mobile,
+                    reference,
+                    bool(item.get("reference_plan_general")),
+                    json.dumps(item.get("pairs") or []),
+                    float(item.get("x") or 0),
+                    float(item.get("y") or 0),
+                    float(item.get("rotation") or 0),
+                    float(item.get("scale") or 1),
+                    float(item.get("rms") or 0),
+                    actor,
                 ),
             )
-        if plans[0].get("fixed") or plans[0].get("revision"):
+        fixed = bool(plans[0].get("fixed") or plans[0].get("revision") or plans[0].get("referentiel_fixe"))
+        if fixed:
+            origin = next((row["id"] for row in inserted if row["origin"]), None)
+            if origin is None:
+                origin = next((row["id"] for row in inserted if row["validated"]), None)
+            if origin is None and inserted:
+                origin = inserted[0]["id"]
+                connection.execute(
+                    "UPDATE atelier.calque SET origin = true, validated = true, locked = true WHERE id = ?",
+                    (origin,),
+                )
+            if origin is None:
+                raise AtelierError(422, "Un référentiel fixé exige une origine.")
             connection.execute(
                 "UPDATE atelier.plan_revision SET referentiel_fixe = true WHERE id = ?",
                 (draft["id"],),
             )
             connection.execute(
-                "UPDATE atelier.referentiel_spatial SET etat = 'fixe', updated_at = now() WHERE espace_id = ?",
-                (espace_id,),
+                """
+                UPDATE atelier.referentiel_spatial
+                SET etat = 'fixe', origine_calque_id = ?, updated_at = now()
+                WHERE espace_id = ?
+                """,
+                (origin, espace_id),
             )
-        return espace_id
+        vue = plans[0].get("vue") or current.get("vue")
+        if isinstance(vue, dict):
+            connection.execute(
+                """
+                INSERT INTO atelier.vue_travail (plan_id, utilisateur, zoom, centre_x, centre_y, rotation_deg)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (plan_id, utilisateur) DO UPDATE SET
+                    zoom = EXCLUDED.zoom,
+                    centre_x = EXCLUDED.centre_x,
+                    centre_y = EXCLUDED.centre_y,
+                    rotation_deg = EXCLUDED.rotation_deg
+                """,
+                (
+                    int(general["id"]),
+                    utilisateur_courant(),
+                    float(vue.get("zoom") or 1),
+                    float(vue.get("cx") or 0),
+                    float(vue.get("cy") or 0),
+                    float(vue.get("rotation") or 0),
+                ),
+            )
+        return int(espace_id)
 
     try:
-        _run(attach)
-    except Exception:
+        return lire(_run(work))
+    except AtelierError:
         raise
-    return lire(espace_id)
+    except Exception as exc:
+        message = str(exc)
+        if "referentiel_origine" in message:
+            raise AtelierError(
+                422,
+                "Import impossible : le référentiel fixé exige une origine. Corrigez le fichier ou réexportez depuis RaLab.",
+            ) from exc
+        raise AtelierError(500, f"Importation impossible : {message}") from exc
 
 
 
@@ -1885,6 +2046,8 @@ def lire_publication(plan_id: int, revision_id: int) -> dict:
             """,
             (int(revision_id), int(plan_id)),
         )
+        linked_id = revision["plan_general_revision_id"]
+        reference = _layers(connection, int(linked_id)) if linked_id else []
         return {
             "id": int(revision["id"]),
             "plan_id": int(plan_id),
@@ -1898,11 +2061,15 @@ def lire_publication(plan_id: int, revision_id: int) -> dict:
                 else (str(revision["created_at"]) if revision["created_at"] else None)
             ),
             "created_by": revision["created_by"],
+            "created_by_name": _actor_display_name(connection, revision["created_by"]),
             "referentiel_fixe": bool(revision["referentiel_fixe"]),
-            "plan_general_revision_id": revision["plan_general_revision_id"],
-            "plan_general_numero": _revision_numero(connection, revision["plan_general_revision_id"]),
+            "plan_general_revision_id": linked_id,
+            "plan_general_numero": _revision_numero(connection, linked_id),
             "calques": _layers(connection, int(revision["id"])),
             "calages": _calages(connection, int(revision["id"])),
+            "reference": reference,
+            "ref_visible": True,
+            "ref_opacite": 1.0,
             "lecture_seule": True,
         }
 
@@ -2037,6 +2204,8 @@ def definir_niveau_sources(source_ids: list[int], niveau: int) -> dict:
 
 def exporter_projet(espace_id: int) -> dict:
     """Export JSON d'un espace libre (format ralab5-implantation)."""
+    import base64
+
     document = lire(int(espace_id))
     if document["espace"]["kind"] != "libre":
         raise AtelierError(422, "L'exportation JSON concerne l'implantation libre.")
@@ -2046,16 +2215,16 @@ def exporter_projet(espace_id: int) -> dict:
     assets = {}
     for source in document["sources"]:
         path = chemin_source(int(source["id"]), 100)
-        import base64
-
         raw = path.read_bytes()
         media = source.get("media_type") or "png"
         mime = "image/jpeg" if media == "jpeg" else f"image/{media}"
         key = f"s{source['id']}"
+        niveau = int((source.get("representation") or {}).get("niveau") or 100)
         assets[key] = {
             "name": source["nom"],
             "w": source["largeur"],
             "h": source["hauteur"],
+            "representation": niveau,
             "uri": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}",
         }
     layers = []
@@ -2074,23 +2243,109 @@ def exporter_projet(espace_id: int) -> dict:
             "locked": layer["locked"],
             "validated": layer["validated"],
             "origin": layer["origin"],
+            "ancre": layer.get("ancre"),
+            "reprise": layer.get("reprise"),
             "component": layer.get("composante"),
         }
         if layer.get("crop"):
             entry["crop"] = layer["crop"]
         layers.append(entry)
+    calages = []
+    for item in plan["brouillon"].get("calages") or []:
+        calages.append(
+            {
+                "mobile_id": f"l{item['mobile_id']}",
+                "reference_id": None if item.get("reference_id") is None else f"l{item['reference_id']}",
+                "reference_plan_general": bool(item.get("reference_plan_general")),
+                "pairs": item.get("pairs") or [],
+                "x": item["x"],
+                "y": item["y"],
+                "rotation": item["rotation"],
+                "scale": item["scale"],
+                "rms": item["rms"],
+            }
+        )
     return {
         "schema": "ralab5-implantation",
         "current": {
             "workspaceName": document["espace"]["nom"],
             "assets": assets,
+            "vue": plan.get("vue"),
             "plans": [
                 {
                     "id": "general",
-                    "name": plan["nom"] or document["espace"]["nom"],
+                    "name": plan["nom"] or "Plan général",
                     "layers": layers,
+                    "calages": calages,
                     "fixed": bool(plan["brouillon"].get("referentiel_fixe")),
+                    "vue": plan.get("vue"),
                 }
             ],
         },
     }
+
+
+def renommer_espace_libre(espace_id: int, nom: str) -> dict:
+    def work(connection):
+        espace = _one(connection, "SELECT id, kind FROM atelier.espace WHERE id = ?", (int(espace_id),))
+        if espace["kind"] != "libre":
+            raise AtelierError(422, "Seul un plan libre peut être renommé ainsi.")
+        title = _assert_libre_nom_disponible(connection, nom, ignore_espace_id=int(espace_id))
+        connection.execute("UPDATE atelier.espace SET nom = ? WHERE id = ?", (title, int(espace_id)))
+        return int(espace_id)
+
+    return lire(_run(work))
+
+
+def supprimer_espace_libre(espace_id: int, confirm: bool, actor: str) -> dict:
+    """Supprime un espace libre et ses données propres. Les fichiers sources encore référencés ailleurs sont conservés."""
+    if not confirm:
+        raise AtelierError(422, "Confirmer la suppression du plan libre.")
+
+    def work(connection):
+        espace = _one(
+            connection,
+            "SELECT id, kind, nom, created_by FROM atelier.espace WHERE id = ?",
+            (int(espace_id),),
+        )
+        if espace["kind"] != "libre":
+            raise AtelierError(422, "La suppression concerne uniquement les plans libres.")
+        calques = connection.execute(
+            """
+            SELECT COUNT(*) AS n
+            FROM atelier.plan AS plan
+            JOIN atelier.plan_revision AS revision ON revision.plan_id = plan.id
+            JOIN atelier.calque AS calque ON calque.plan_revision_id = revision.id
+            WHERE plan.espace_id = ? AND revision.etat = 'brouillon'
+            """,
+            (int(espace_id),),
+        ).fetchone()["n"]
+        digests = [
+            row["empreinte_sha256"]
+            for row in connection.execute(
+                "SELECT empreinte_sha256 FROM atelier.source_image WHERE espace_id = ?",
+                (int(espace_id),),
+            ).fetchall()
+        ]
+        # Ordre explicite : calques (via plans) avant sources (FK RESTRICT), puis espace.
+        connection.execute(
+            "UPDATE atelier.referentiel_spatial SET origine_calque_id = NULL, etat = 'non_fixe' WHERE espace_id = ?",
+            (int(espace_id),),
+        )
+        connection.execute("DELETE FROM atelier.plan WHERE espace_id = ?", (int(espace_id),))
+        connection.execute("DELETE FROM atelier.source_image WHERE espace_id = ?", (int(espace_id),))
+        connection.execute("DELETE FROM atelier.espace WHERE id = ?", (int(espace_id),))
+        # Les blobs partagés par une autre source restent sur disque.
+        for digest in digests:
+            connection.execute(
+                "SELECT 1 FROM atelier.source_image WHERE empreinte_sha256 = ? LIMIT 1",
+                (digest,),
+            ).fetchone()
+        return {
+            "deleted_id": int(espace_id),
+            "nom": espace["nom"],
+            "calques": int(calques or 0),
+            "actor": actor,
+        }
+
+    return _run(work)
