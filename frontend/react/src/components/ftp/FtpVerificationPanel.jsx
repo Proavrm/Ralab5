@@ -50,7 +50,7 @@ import {
   visibleRow,
 } from '@/lib/ftp/verificationSheet'
 import { catalogueContradictions, catalogueSuggestions, contradictionMessage } from '@/lib/ftp/catalogueDeposit'
-import { characteristicTable, matrixTable, PERIOD_LABEL, periodKind } from '@/lib/ftp/aggregateSheet'
+import { AGGREGATE_TYPES, characteristicTable, combinedAggregateLayout, documentaryClassification, exportBaseName, matrixTable, PERIOD_LABEL, periodKind, suggestedAggregateType } from '@/lib/ftp/aggregateSheet'
 import { buildVerificationExport, downloadJson, printVerificationReport, verificationReportHtml } from '@/lib/ftp/verificationExport'
 import { ftpDocumentApi } from '@/services/api'
 import FtpComplementPanel from '@/components/ftp/FtpComplementPanel'
@@ -126,6 +126,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [catalogue, setCatalogue] = useState(parameters)
   const suggestionApplied = useRef(false)
   const savedStamp = useRef('')
+  const exportKey = useRef({ key: '', base: '' })
   const manual = contenu?.origine === 'manuelle' || Number(dossier?.revision?.taille_octets || 0) === 0
 
   function remember(value) {
@@ -185,6 +186,17 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   }, [revisionId])
 
   useEffect(() => {
+    if (readOnly || !contenu || contenu.famille?.type_code) return
+    const suggested = suggestedAggregateType(contenu.produit?.nom || contenu.identification?.designation, contenu.famille?.categorie_code)
+    if (!suggested) return
+    setContenu((current) => (
+      current?.famille?.type_code
+        ? current
+        : { ...current, famille: { ...(current.famille || {}), type_code: suggested } }
+    ))
+  }, [readOnly, contenu, contenu?.famille?.categorie_code, contenu?.famille?.type_code, contenu?.produit?.nom])
+
+  useEffect(() => {
     if (!contenu || !catalogueContext || suggestionApplied.current) return
     if (catalogueContext.famille && families.length === 0) return
     const suggestion = catalogueSuggestions(contenu, catalogueContext, families)
@@ -209,7 +221,10 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   }, [contenu?.famille?.famille_code, families])
   const productTypes = useMemo(() => {
     const category = categories.find((item) => item.code === contenu?.famille?.categorie_code)
-    return category?.types || []
+    const stored = category?.types || []
+    const extra = AGGREGATE_TYPES[contenu?.famille?.categorie_code] || []
+    const seen = new Set(stored.map((item) => item.code))
+    return [...stored, ...extra.filter((item) => !seen.has(item.code))]
   }, [categories, contenu?.famille?.categorie_code])
   const enrobe = contenu?.famille?.categorie_code === 'enrobes'
   const sheet = useMemo(() => groupSheet(contenu || {}), [contenu])
@@ -414,6 +429,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
   const document = contenu.produits?.[0] || {}
   const formulation = (contenu.formulations || [])[0] || null
+  const aggregateChart = combinedAggregateLayout([...(sheet.composition || []), ...(sheet.autres || [])], granulometryLayout)
 
   function exportVerification(kind) {
     const dirty = savedStamp.current !== '' && JSON.stringify(contenu ?? null) !== savedStamp.current
@@ -427,8 +443,19 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       productId: productId || publishedProduct,
       extractionId: state?.extraction?.extraction_id || extractionId,
     })
-    if (kind === 'json') downloadJson(payload)
-    else printVerificationReport(verificationReportHtml(payload, contenu))
+    const key = `${payload.export.nature}|${payload.identification.reference || ''}|${payload.produit?.nom || ''}`
+    if (exportKey.current.key !== key) {
+      exportKey.current = {
+        key,
+        base: exportBaseName({
+          organisation: catalogueContext?.organisation || contenu?.acteurs?.find((item) => item.role === 'fabricant')?.nom || '',
+          reference: document.reference || contenu.identification?.reference || catalogueContext?.code || (dossier?.revision?.id ? `Revision${dossier.revision.id}` : ''),
+        }),
+      }
+    }
+    const base = exportKey.current.base
+    if (kind === 'json') downloadJson(payload, `${base}.json`)
+    else printVerificationReport(verificationReportHtml(payload, contenu, base), base)
   }
 
   async function completeAttach(attach) {
@@ -547,11 +574,19 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                 <dd className="truncate">{catalogueContext.code}</dd>
               </>
             ) : null}
-            <dt className="text-text-muted">{enrobe ? "Agrégats d'enrobés" : 'Origine'}</dt>
+            <dt className="text-text-muted">{enrobe ? "Agrégats d'enrobés" : 'Origine géographique'}</dt>
             <dd>
-              {enrobe ? recycledAggregate(contenu, catalogueContext).label : originLabel(contenu.produit)}
+              {enrobe ? recycledAggregate(contenu, catalogueContext).label : identityText(sheet.identification, 'lieu de prelevement')}
               {enrobe && recycledAggregate(contenu, catalogueContext).provenance ? <span className="mt-0.5 block text-xs text-text-muted">{recycledAggregate(contenu, catalogueContext).provenance}</span> : null}
             </dd>
+            {enrobe ? null : (
+              <>
+                <dt className="text-text-muted">Nature pétrographique</dt>
+                <dd>{identityText(sheet.identification, 'nature petrographique')}</dd>
+                <dt className="text-text-muted">Caractère recyclé</dt>
+                <dd>{originLabel(contenu.produit)}</dd>
+              </>
+            )}
           </dl>
           <p className="mt-2 text-xs text-text-muted">Le produit, la formulation et le document sont reliés à partir de cette identification. Aucune décision technique n’est demandée.</p>
           {contenu._situation?.type === 'identique' ? (
@@ -597,18 +632,30 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                   ) : null}
                 </>
               ) : (
-                <Select aria-label="Origine recyclée" value={originChoice(contenu.produit)} onChange={(event) => patch((current) => ({
-                  ...current,
-                  produit: {
-                    ...current.produit,
-                    origine_statut: event.target.value === 'inconnue' ? 'inconnue' : 'indiquee',
-                    origine_recyclee: event.target.value === 'recyclee' ? true : event.target.value === 'non' ? false : null,
-                  },
-                }))}>
-                  <option value="inconnue">Non indiquée</option>
-                  <option value="recyclee">Recyclée</option>
-                  <option value="non">Non recyclée</option>
-                </Select>
+                <>
+                  {(sheet.identification || []).map((item) => (
+                    <div key={item.cle} className="grid gap-1">
+                      <Input
+                        aria-label={item.original?.libelle || 'Identification'}
+                        value={item.corrige?.valeur ?? plainIdentity(item)}
+                        onChange={(event) => updateCle(item.cle, (current) => retainValue(current, event.target.value))}
+                      />
+                      <p className="text-xs text-text-muted">Valeur d’origine : {originalValue(item)}</p>
+                    </div>
+                  ))}
+                  <Select aria-label="Caractère recyclé" value={originChoice(contenu.produit)} onChange={(event) => patch((current) => ({
+                    ...current,
+                    produit: {
+                      ...current.produit,
+                      origine_statut: event.target.value === 'inconnue' ? 'inconnue' : 'indiquee',
+                      origine_recyclee: event.target.value === 'recyclee' ? true : event.target.value === 'non' ? false : null,
+                    },
+                  }))}>
+                    <option value="inconnue">Non indiqué</option>
+                    <option value="recyclee">Recyclé</option>
+                    <option value="non">Non recyclé</option>
+                  </Select>
+                </>
               )}
             </div>
           ) : null}
@@ -655,7 +702,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {(sheet.normative || []).length ? (
           <SectionCard title="Classification documentaire">
-            <p className="mb-2 text-xs text-text-muted">Libellés du document. Cette classification est distincte de la famille, de la catégorie et du type retenus dans RaLab5.</p>
+            <p className="mb-2 text-xs text-text-muted">Informations normatives du document. Distinctes de la famille, de la catégorie et du type retenus dans RaLab5.</p>
+            <DocumentaryFacts items={sheet.normative} series={contenu.series || []} />
             <table className="w-full text-sm">
               <tbody>
                 {sheet.normative.map((item) => (
@@ -668,6 +716,15 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             </table>
           </SectionCard>
         ) : null}
+
+        <SectionCard title="Domaine d'emploi">
+          {(contenu.domaines_emploi || []).length || (sheet.employment || []).length ? (
+            <>
+              {(contenu.domaines_emploi || []).map((item) => <p key={item} className="text-sm">{item}</p>)}
+              {(sheet.employment || []).map((item) => <p key={item.cle} className="text-sm">{item.original?.libelle} · {retainedValue(item)}</p>)}
+            </>
+          ) : <p className="text-sm text-text-muted">Non indiqué</p>}
+        </SectionCard>
 
         {(sheet.periods || []).length ? (
           <SectionCard title="Périodes documentaires">
@@ -775,8 +832,9 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         {sheet.composition.length || editing === 'granulometrie' ? (
           <SectionCard title="Granulométrie">
             <SectionEdit hidden={readOnly} id="granulometrie" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            {aggregateChart ? <GranulometryView layout={aggregateChart} caption="Granulométrie" /> : null}
             {sheet.composition.map((series) => (
-              <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'granulometrie'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} granulometry onChange={updateCle} onValidate={validateKeys} onChoosePrincipal={(column) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? { ...item, courbe_principale: column } : item) }))} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
+              <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'granulometrie'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} granulometry={!aggregateChart} onChange={updateCle} onValidate={validateKeys} onChoosePrincipal={(column) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? { ...item, courbe_principale: column } : item) }))} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
             ))}
           </SectionCard>
         ) : null}
@@ -876,12 +934,6 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </SectionCard>
         ) : <Button size="sm" onClick={() => setEditing('reprise')}>Reprendre une information présente dans le document</Button>}
 
-        {(contenu.domaines_emploi || []).length ? (
-          <SectionCard title="Domaine d'emploi">
-            {(contenu.domaines_emploi || []).map((item) => <p key={item} className="text-sm">{item}</p>)}
-          </SectionCard>
-        ) : null}
-
         <SectionCard title="Problèmes documentaires">
           <p className="text-xs font-medium text-[#003170]">Problèmes actifs</p>
           {active.length ? active.map((item) => <p key={item} className="text-sm">{item}</p>) : <p className="text-sm text-text-muted">Aucun problème documentaire. Une correspondance de dictionnaire non résolue n’empêche pas la publication.</p>}
@@ -895,6 +947,47 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         </SectionCard>
       </div>
     </DocumentWorkspace>
+  )
+}
+
+function plainIdentity(item) {
+  const original = item?.original || {}
+  if (original.valeur_texte) return String(original.valeur_texte)
+  if (original.valeur !== undefined && original.valeur !== null && original.valeur !== '') return String(original.valeur)
+  return ''
+}
+
+function identityText(items, label) {
+  const item = (items || []).find((entry) => foldLabel(entry?.original?.libelle) === label)
+  if (!item) return 'Non indiquée'
+  const retained = retainedValue(item)
+  return retained && retained !== '—' ? retained : 'Non indiquée'
+}
+
+function foldLabel(value) {
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+}
+
+function DocumentaryFacts({ items, series }) {
+  const facts = documentaryClassification(items, series)
+  const rows = [
+    ['Norme', facts.norme],
+    ['Article', facts.article],
+    ['Code', facts.code],
+    ['Angularité', facts.angularite],
+    ['Granularité', facts.granularite],
+    ['Libellé original', facts.libelle_original],
+  ].filter(([, value]) => value)
+  if (!rows.length) return null
+  return (
+    <dl className="mb-3 grid grid-cols-[9rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+      {rows.map(([label, value]) => (
+        <Fragment key={label}>
+          <dt className="text-text-muted">{label}</dt>
+          <dd>{value}</dd>
+        </Fragment>
+      ))}
+    </dl>
   )
 }
 

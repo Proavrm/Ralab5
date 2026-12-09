@@ -30,6 +30,28 @@ ENROBE_TYPES = (
     ("BBMB", "BBMB", False, ()),
 )
 
+GRANULAT_TYPES = {
+    "sables": (
+        ("roule", "Roulé"),
+        ("concasse", "Concassé"),
+        ("mixte", "Mixte"),
+    ),
+    "gravillons": (
+        ("roule", "Roulé"),
+        ("concasse", "Concassé"),
+        ("mixte", "Mixte"),
+    ),
+    "graves": (
+        ("naturelle", "Naturelle"),
+        ("concasse", "Concassée"),
+        ("recomposee", "Recomposée"),
+    ),
+    "fillers": (
+        ("calcaire", "Calcaire"),
+        ("siliceux", "Siliceux"),
+    ),
+}
+
 RUTTING_MOTIF = (
     "En-tête du tableau d'orniérage. Condition d'essai, pas un résultat de teneur en vides."
 )
@@ -96,6 +118,23 @@ def ensure_product_types(connection) -> int:
                 """,
                 (synonym, code),
             )
+    for category, types in GRANULAT_TYPES.items():
+        for code, label in types:
+            row = _execute(
+                connection,
+                """
+                INSERT INTO referentiel.type_produit (categorie_id, code, libelle, etabli)
+                SELECT c.id, %s, %s, TRUE
+                FROM referentiel.categorie c
+                JOIN referentiel.famille f ON f.id = c.famille_id
+                WHERE f.code = 'granulats' AND c.code = %s
+                ON CONFLICT (categorie_id, code) DO NOTHING
+                RETURNING id
+                """,
+                (code, label, category),
+            ).fetchone()
+            if row:
+                created += 1
     return created
 
 

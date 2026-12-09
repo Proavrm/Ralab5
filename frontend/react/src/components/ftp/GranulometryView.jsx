@@ -2,8 +2,19 @@ import { useEffect, useState } from 'react'
 import Input, { Select } from '@/components/ui/Input'
 
 const COLORS = ['#5c6b7a', '#8a6a2f', '#3d6b4f', '#7a4e6a']
+const GROUPS = {
+  specification: { color: '#003170', dash: undefined, fill: 'rgba(0,49,112,0.12)' },
+  tolerance: { color: '#8a6a2f', dash: '7 4', fill: 'rgba(138,106,47,0.12)' },
+  fabrication: { color: '#1f6b4a', dash: '2 3', fill: 'rgba(31,107,74,0.12)' },
+  moyenne: { color: '#003170', dash: undefined, fill: 'transparent' },
+  enveloppe: { color: '#5c6b7a', dash: '1 3', fill: 'rgba(92,107,122,0.10)' },
+}
 
 function curvePaint(curve, index, principal) {
+  if (curve.groupe && GROUPS[curve.groupe]) {
+    const group = GROUPS[curve.groupe]
+    return { color: group.color, dash: curve.groupe === 'moyenne' ? undefined : group.dash, width: curve.groupe === 'moyenne' ? 2.6 : 1.6 }
+  }
   if (curve.family === 'limite') return { color: '#8a6a2f', dash: '7 4', width: 1.6 }
   if (curve.family === 'statistique') {
     const mean = curve.id === principal
@@ -16,6 +27,24 @@ function curvePaint(curve, index, principal) {
   }
 }
 
+function bandPath(curves, lowerTest, upperTest) {
+  const lower = curves.find(lowerTest)
+  const upper = curves.find(upperTest)
+  if (!lower || !upper) return ''
+  const shared = lower.samples.filter((sample) => upper.samples.some((item) => item.x === sample.x))
+  if (shared.length < 2) return ''
+  const forward = shared.map((sample) => `${sample.px},${sample.py}`)
+  const backward = [...shared].reverse().map((sample) => {
+    const other = upper.samples.find((item) => item.x === sample.x)
+    return `${other.px},${other.py}`
+  })
+  return [...forward, ...backward].join(' ')
+}
+
+function markerSafe(value) {
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+}
+
 function principalMark(column, principal) {
   if (column.id !== principal || column.role === 'hors_courbe') return ''
   if (column.family === 'statistique') return ' · moyenne'
@@ -23,47 +52,87 @@ function principalMark(column, principal) {
   return ' · formule'
 }
 
+function visibleIds(layout) {
+  if (layout?.mode === 'granulats') return (layout.curves || []).map((curve) => curve.id)
+  return layout?.principalId ? [layout.principalId] : []
+}
+
 export default function GranulometryView({ layout, caption = 'Passants cumulés', editing = false, onChoosePrincipal, onChange }) {
-  const [visible, setVisible] = useState(() => new Set(layout?.principalId ? [layout.principalId] : []))
+  const aggregate = layout?.mode === 'granulats'
+  const [visible, setVisible] = useState(() => new Set(visibleIds(layout)))
   const [choice, setChoice] = useState(layout?.principalId || '')
+  const signature = aggregate
+    ? (layout?.curves || []).map((curve) => curve.id).join('|')
+    : `${layout?.principalId || ''}|${layout?.uncertain ? '1' : '0'}`
 
   useEffect(() => {
     setChoice(layout?.principalId || '')
-    setVisible(new Set(layout?.principalId ? [layout.principalId] : []))
-  }, [layout?.principalId, layout?.uncertain])
+    setVisible(new Set(visibleIds(layout)))
+  }, [signature])
 
   if (!layout) return null
-  const principal = choice || layout.principalId
+  const principal = aggregate ? '' : (choice || layout.principalId)
   const drawn = (layout.curves || []).filter((curve) => visible.has(curve.id) && curve.samples.length > 1)
+  const bands = aggregate ? [
+    ['specification', (curve) => curve.groupe === 'specification' && /vsi$/i.test(markerSafe(curve.label)), (curve) => curve.groupe === 'specification' && /vss$/i.test(markerSafe(curve.label))],
+    ['tolerance', (curve) => curve.groupe === 'tolerance' && /vsi-u/i.test(markerSafe(curve.label)), (curve) => curve.groupe === 'tolerance' && /vss\+u/i.test(markerSafe(curve.label))],
+    ['fabrication', (curve) => curve.groupe === 'fabrication' && /xf-/i.test(markerSafe(curve.label)), (curve) => curve.groupe === 'fabrication' && /xf\+/i.test(markerSafe(curve.label))],
+    ['enveloppe', (curve) => curve.groupe === 'enveloppe' && /min/i.test(markerSafe(curve.label)), (curve) => curve.groupe === 'enveloppe' && /max/i.test(markerSafe(curve.label))],
+  ] : []
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-3 text-xs">
-        {layout.uncertain && !principal ? <span>Courbe principale à identifier.</span> : <span>Courbe principale : {layout.curves.find((curve) => curve.id === principal)?.label || '—'}</span>}
-        {(layout.curves || []).filter((curve) => curve.id !== principal).map((curve) => (
-          <label key={curve.id} className="flex items-center gap-1">
-            <input
-              type="checkbox"
-              checked={visible.has(curve.id)}
-              onChange={() => setVisible((current) => {
-                const next = new Set(current)
-                if (next.has(curve.id)) next.delete(curve.id)
-                else next.add(curve.id)
-                return next
-              })}
-            />
-            {curve.label}
-          </label>
-        ))}
-        {(layout.curves || []).length > 1 ? (
-          <Select aria-label="Courbe principale" value={principal} onChange={(event) => {
-            setChoice(event.target.value)
-            setVisible(new Set(event.target.value ? [event.target.value] : []))
-            onChoosePrincipal?.(event.target.value)
-          }}>
-            <option value="">Identifier la courbe principale</option>
-            {(layout.curves || []).map((curve) => <option key={curve.id || 'courbe'} value={curve.id}>{curve.label}</option>)}
-          </Select>
-        ) : null}
+        {aggregate ? (layout.groupes || []).map((group) => {
+          const members = (layout.curves || []).filter((curve) => curve.groupe === group.id)
+          const shown = members.some((curve) => visible.has(curve.id))
+          return (
+            <label key={group.id} className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={shown}
+                onChange={() => setVisible((current) => {
+                  const next = new Set(current)
+                  for (const curve of members) {
+                    if (shown) next.delete(curve.id)
+                    else next.add(curve.id)
+                  }
+                  return next
+                })}
+              />
+              <span style={{ color: GROUPS[group.id]?.color }}>{group.label}</span>
+              {group.detail ? <span className="text-text-muted">· {group.detail}</span> : null}
+            </label>
+          )
+        }) : (
+          <>
+            {layout.uncertain && !principal ? <span>Courbe principale à identifier.</span> : <span>Courbe principale : {layout.curves.find((curve) => curve.id === principal)?.label || '—'}</span>}
+            {(layout.curves || []).filter((curve) => curve.id !== principal).map((curve) => (
+              <label key={curve.id} className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={visible.has(curve.id)}
+                  onChange={() => setVisible((current) => {
+                    const next = new Set(current)
+                    if (next.has(curve.id)) next.delete(curve.id)
+                    else next.add(curve.id)
+                    return next
+                  })}
+                />
+                {curve.label}
+              </label>
+            ))}
+            {(layout.curves || []).length > 1 ? (
+              <Select aria-label="Courbe principale" value={principal} onChange={(event) => {
+                setChoice(event.target.value)
+                setVisible(new Set(event.target.value ? [event.target.value] : []))
+                onChoosePrincipal?.(event.target.value)
+              }}>
+                <option value="">Identifier la courbe principale</option>
+                {(layout.curves || []).map((curve) => <option key={curve.id || 'courbe'} value={curve.id}>{curve.label}</option>)}
+              </Select>
+            ) : null}
+          </>
+        )}
       </div>
       <svg viewBox={`0 0 ${layout.width} ${layout.height}`} className="h-[min(34rem,62vh)] min-h-[22rem] w-full" role="img" aria-label="Courbe granulométrique">
         {layout.ticksY.map((tick) => (
@@ -78,9 +147,14 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
             <text x={tick.px} y={layout.height - 16} textAnchor="middle" fontSize="12" fill="#5c6b7a">{tick.value}</text>
           </g>
         ))}
-        {(layout.curves || []).some((curve) => curve.family) ? (
-          <text x={layout.left || 46} y={layout.height - 4} fontSize="11" fill="#5c6b7a">Limites normatives en ocre. Courbes statistiques en vert. Moyenne en bleu continu.</text>
-        ) : null}
+        <text x={layout.left || 46} y={layout.height - 28} textAnchor="start" fontSize="11" fill="#5c6b7a">Tamis (mm), échelle logarithmique</text>
+        <text x="16" y={layout.top || 18} fontSize="11" fill="#5c6b7a" transform={`rotate(-90 16 ${(layout.top || 18) + 70})`}>Passant (%)</text>
+        {bands.map(([id, lower, upper]) => {
+          const active = (layout.curves || []).some((curve) => curve.groupe === id && visible.has(curve.id))
+          const path = active ? bandPath(drawn, lower, upper) : ''
+          if (!path) return null
+          return <polygon key={id} points={path} fill={GROUPS[id].fill} stroke="none" />
+        })}
         {drawn.map((curve, index) => {
           const paint = curvePaint(curve, index, principal)
           const path = curve.samples.map((item) => `${item.px},${item.py}`).join(' ')

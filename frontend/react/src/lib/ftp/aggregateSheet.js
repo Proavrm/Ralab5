@@ -10,9 +10,12 @@
 // Une évolution ultérieure, non créée et non appliquée ici, ajouterait
 // sur la révision ou la version publiée des dates séparées :
 // date_emission, engagement_debut, engagement_fin,
-// controle_fabrication_debut, controle_fabrication_fin.
-// Les périodes statistiques des autres caractéristiques resteraient
-// portées par leur série, et non par ces intervalles.
+// controle_fabrication_debut, controle_fabrication_fin,
+// controle_echeance.
+// La date d'émission ne se déduit pas d'une période d'engagement
+// ou de contrôle. Les périodes statistiques des autres caractéristiques
+// resteraient portées par leur série. Une échéance dépassée ne retire
+// pas la consultation historique.
 
 function fold(value) {
   return String(value || '')
@@ -46,7 +49,9 @@ export function marker(value) {
 export function documentaryPlacement(item) {
   const label = fold(item?.original?.libelle || item?.libelle || '')
   if (!label) return ''
-  if (/^classification$|^code a ang|^article\b|^reference nf|^nf p\b|^granularite$|^nature petrographique$|^origine du materiau$|^lieu de prelevement$|^domaine d emploi$/.test(label)) {
+  if (/^nature petrographique$|^origine du materiau$|^lieu de prelevement$/.test(label)) return 'identification'
+  if (/^domaine d emploi$/.test(label)) return 'domaine'
+  if (/^classification$|^code a ang|^article\b|^reference nf|^nf p\b|^granularite$/.test(label)) {
     return 'classification-documentaire'
   }
   if (/^date d emission$|^date emission$|engagement du producteur|controle de fabrication/.test(label)) return 'periode'
@@ -265,4 +270,183 @@ export function dedupeOrganisations(rows) {
     kept.push(row)
   }
   return kept
+}
+
+export const AGGREGATE_TYPES = {
+  sables: [
+    { code: 'roule', libelle: 'Roulé' },
+    { code: 'concasse', libelle: 'Concassé' },
+    { code: 'mixte', libelle: 'Mixte' },
+  ],
+  gravillons: [
+    { code: 'roule', libelle: 'Roulé' },
+    { code: 'concasse', libelle: 'Concassé' },
+    { code: 'mixte', libelle: 'Mixte' },
+  ],
+  graves: [
+    { code: 'naturelle', libelle: 'Naturelle' },
+    { code: 'concasse', libelle: 'Concassée' },
+    { code: 'recomposee', libelle: 'Recomposée' },
+  ],
+  fillers: [
+    { code: 'calcaire', libelle: 'Calcaire' },
+    { code: 'siliceux', libelle: 'Siliceux' },
+  ],
+}
+
+export function suggestedAggregateType(designation, category) {
+  const types = AGGREGATE_TYPES[category] || []
+  const tokens = new Set(fold(designation).split(' ').filter(Boolean))
+  const hits = types.filter((type) => tokens.has(fold(type.libelle)))
+  return hits.length === 1 ? hits[0].code : ''
+}
+
+export function plainValue(item) {
+  const original = item?.original || {}
+  if (original.valeur_texte) return String(original.valeur_texte)
+  if (original.valeur !== undefined && original.valeur !== null && original.valeur !== '') return String(original.valeur)
+  return ''
+}
+
+export function documentaryClassification(items = [], series = []) {
+  const facts = {
+    norme: '',
+    article: '',
+    code: '',
+    angularite: '',
+    granularite: '',
+    libelle_original: '',
+  }
+  for (const item of items || []) {
+    const label = fold(item?.original?.libelle || item?.libelle)
+    const value = plainValue(item)
+    if (label === 'classification' || label.startsWith('code ')) {
+      facts.libelle_original = value
+      const match = value.match(/^code\s+([a-z0-9]+)\s+ang\s*(\d+)\b/i)
+      if (match) {
+        facts.code = match[1]
+        facts.angularite = `Ang ${match[2]}`
+      }
+    }
+    if (label === 'article' || label.startsWith('article ')) {
+      const number = value.match(/(\d+)/)
+      facts.article = number ? number[1] : value
+    }
+    if (label === 'granularite') facts.granularite = value
+    if (label.startsWith('reference nf') || label.startsWith('nf p')) facts.norme = value
+  }
+  if (!facts.norme) {
+    const norms = new Set()
+    for (const entry of series || []) {
+      const own = String(entry?.original?.norme || '').trim()
+      if (own) norms.add(own)
+      for (const point of entry?.points || []) {
+        const norme = String(point?.original?.norme || '').trim()
+        if (norme) norms.add(norme)
+      }
+    }
+    if (norms.size === 1) facts.norme = [...norms][0]
+  }
+  return facts
+}
+
+export function fuseauGroup(label) {
+  const text = marker(label)
+  if (!text) return ''
+  if (/vss\+u|vsi-u/.test(text)) return 'tolerance'
+  if (/(^| )vss$|(^| )vsi$/.test(text)) return 'specification'
+  if (/xf\+|xf-/.test(text)) return 'fabrication'
+  if (/moyenne/.test(text)) return 'moyenne'
+  if (text === 'maximum' || text === 'minimum' || text === 'maxi' || text === 'mini') return 'enveloppe'
+  return ''
+}
+
+const FUSEAUX = [
+  { id: 'specification', label: 'Fuseau de spécification', detail: 'Vsi et Vss' },
+  { id: 'tolerance', label: 'Fuseau de tolérance', detail: 'Vsi-u et Vss+u' },
+  { id: 'fabrication', label: 'Fuseau de fabrication', detail: 'Xf-1,25sf et Xf+1,25sf' },
+  { id: 'moyenne', label: 'Moyenne Xf', detail: 'Courbe moyenne' },
+  { id: 'enveloppe', label: 'Minimum et maximum observés', detail: 'Enveloppe des valeurs observées' },
+]
+
+function partKey(label) {
+  const text = fold(label)
+  if (text.includes('normative')) return 'normative'
+  if (text.includes('informative')) return 'informative'
+  return ''
+}
+
+function columnOf(point) {
+  const coordinates = point?.original?.coordonnees || {}
+  return String(coordinates.indicateur || coordinates.statistique || coordinates.colonne || '').trim()
+}
+
+function isFines(point) {
+  const coordinates = point?.original?.coordonnees || {}
+  const characteristic = fold(coordinates.caracteristique || coordinates.essai)
+  const label = fold(point?.original?.libelle)
+  return characteristic === 'f' || label === 'fines' || label.startsWith('fines ')
+}
+
+export function combinedAggregateLayout(seriesList = [], layoutOf) {
+  if (typeof layoutOf !== 'function') return null
+  const granulometry = (seriesList || []).filter((series) => series?.original?.famille_serie === 'granulometrie')
+  if (!granulometry.length) return null
+  const points = []
+  for (const series of granulometry) {
+    points.push(...(series.points || []))
+    const part = partKey(series?.original?.libelle)
+    if (!part) continue
+    for (const companion of seriesList) {
+      if (companion === series || partKey(companion?.original?.libelle) !== part) continue
+      for (const point of companion.points || []) {
+        if (!isFines(point) || point?.resolution === 'ecarte') continue
+        const column = columnOf(point)
+        if (!column || passingCurveRole(column) === 'hors_courbe' || !fuseauGroup(column)) continue
+        const present = (series.points || []).some((item) => {
+          const sieve = Number(String(item?.original?.coordonnees?.tamis ?? '').replace(',', '.'))
+          return sieve === 0.063 && columnOf(item) === column
+        })
+        if (present) continue
+        const value = point?.original?.valeur
+        if (value === null || value === undefined || value === '' || point?.original?.presence === 'absente') continue
+        points.push({
+          cle: `fines-${part}-${column}`,
+          resolution: point.resolution || 'attente',
+          original: {
+            ...point.original,
+            rattachement: 'fines',
+            coordonnees: { tamis: 0.063, [point.original?.coordonnees?.statistique ? 'statistique' : 'indicateur']: column },
+          },
+        })
+      }
+    }
+  }
+  if (!points.some((point) => fuseauGroup(columnOf(point)))) return null
+  const layout = layoutOf(points, 'tamis')
+  if (!layout) return null
+  const curves = (layout.curves || []).map((curve) => ({ ...curve, groupe: fuseauGroup(curve.label) })).filter((curve) => curve.groupe)
+  return {
+    ...layout,
+    mode: 'granulats',
+    principalId: '',
+    uncertain: false,
+    curves,
+    table: null,
+    groupes: FUSEAUX.filter((group) => curves.some((curve) => curve.groupe === group.id)),
+  }
+}
+
+export function exportBaseName({ organisation = '', reference = '', now = new Date() } = {}) {
+  const token = (value, fallback) => {
+    const text = String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+    return text || fallback
+  }
+  const pad = (value) => String(value).padStart(2, '0')
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  return `RaLab5_FTP_Verification_${token(organisation, 'Document')}_${token(reference, 'SansReference')}_${stamp}`
 }

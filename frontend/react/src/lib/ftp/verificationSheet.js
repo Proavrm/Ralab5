@@ -109,11 +109,15 @@ export function labelKeys(label) {
 
 export function parameterSuggestion(item, parameters = []) {
   const code = String(item?.parametre_code || '').trim()
+  const aggregate = aggregateSuggestion(item?.original?.libelle || item?.libelle || '', parameters)
+  const storedDensity = ['masse_volumique', 'masse_volumique_reelle', 'masse_volumique_reelle_enrobe', 'masse_volumique_apparente', 'masse_volumique_proctor_normal', 'masse_volumique_proctor_modifie']
+  if (aggregate?.code === 'masse_volumique_presechee' && storedDensity.includes(code)) {
+    return { ...aggregate, stocke: code }
+  }
   const byCode = code ? parameters.find((parameter) => parameter.code === code) : null
   if (byCode) return { code: byCode.code, libelle: byCode.libelle, ambiguous: false }
   const proposals = (item?.propositions || []).filter((proposal) => proposal.code)
   if (proposals.length === 1) return { code: proposals[0].code, libelle: proposals[0].libelle, ambiguous: false }
-  const aggregate = aggregateSuggestion(item?.original?.libelle || item?.libelle || '', parameters)
   if (aggregate) return aggregate
   if (proposals.length > 1) return { code: '', libelle: '', ambiguous: true }
   const keys = labelKeys(item?.original?.libelle || '')
@@ -883,6 +887,8 @@ export function groupSheet(contenu) {
   const binder = []
   const binderIdentity = []
   const classification = []
+  const identification = []
+  const employment = []
   const normative = []
   const periods = []
   const contacts = []
@@ -890,6 +896,14 @@ export function groupSheet(contenu) {
   const unassigned = []
   for (const item of contenu?.resultats || []) {
     const placement = documentaryPlacement(item)
+    if (placement === 'identification') {
+      identification.push(item)
+      continue
+    }
+    if (placement === 'domaine') {
+      employment.push(item)
+      continue
+    }
     if (placement === 'classification-documentaire') {
       normative.push(item)
       continue
@@ -982,7 +996,24 @@ export function groupSheet(contenu) {
     } else autres.push(series)
   }
   const performances = [...groups.values()].filter((group) => group.rows.length || group.conditions.length || group.applicability.length || group.series.length)
-  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions, classification, normative, periods, contacts, constituentRows, unassigned }
+  const hosted = new Set()
+  for (const series of [...constituents, ...composition, ...fractions, ...autres, ...performances.flatMap((group) => group.series)]) {
+    const axis = (series?.original?.axes || []).find((item) => fold(item.nom) === 'essai')
+    if (!axis) continue
+    for (const point of series.points || []) {
+      const symbol = fold(point?.original?.coordonnees?.[axis.nom] || point?.corrige?.coordonnees?.[axis.nom])
+      if (symbol) hosted.add(symbol)
+    }
+  }
+  const techniques = []
+  const remaining = []
+  for (const item of unassigned) {
+    const tokens = fold(item?.original?.libelle).split(' ').filter(Boolean)
+    const symbol = aggregateSuggestion(item?.original?.libelle || '')
+    if (symbol || tokens.some((token) => hosted.has(token))) techniques.push(item)
+    else remaining.push(item)
+  }
+  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions, classification, identification, employment, normative, periods, contacts, constituentRows, techniques, unassigned: remaining }
 }
 
 export function pendingLabels(contenu) {

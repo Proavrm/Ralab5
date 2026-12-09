@@ -3,16 +3,21 @@ import test from 'node:test'
 import {
   aggregateSymbol,
   characteristicTable,
+  combinedAggregateLayout,
+  documentaryClassification,
   documentaryPlacement,
+  exportBaseName,
   matrixTable,
   passingCurveRole,
   periodKind,
+  suggestedAggregateType,
 } from './aggregateSheet.js'
-import { buildVerificationExport, exportSituation } from './verificationExport.js'
+import { buildVerificationExport, exportSituation, verificationReportHtml } from './verificationExport.js'
 import {
   granulometryLayout,
   groupSheet,
   organisationRows,
+  parameterSuggestion,
   sourceReport,
   unitRecognized,
 } from './verificationSheet.js'
@@ -216,7 +221,7 @@ test('l export décrit la représentation interprétée sans secret ni enregistr
   assert.equal(draft.export.nature, 'brouillon')
   assert.equal(draft.export.enregistrement, false)
   assert.equal(draft.export.publication, false)
-  assert.equal(draft.classification_documentaire[0].valeur, '0/4')
+  assert.equal(draft.classification_documentaire.granularite, '0/4')
   assert.equal(draft.series[0].points[0].coordonnees.indicateur, 'Vss')
   assert.equal(JSON.stringify(draft).includes('secret'), false)
   assert.equal(JSON.stringify(draft).includes('auth'), false)
@@ -225,5 +230,118 @@ test('l export décrit la représentation interprétée sans secret ni enregistr
   const dirty = buildVerificationExport({ contenu, mode: 'consultation', dirty: true })
   assert.equal(dirty.export.nature, 'modifications_non_enregistrees')
   assert.equal(exportSituation({ mode: 'verification', dirty: false }), 'brouillon')
-  assert.equal(draft.resultats.some((item) => item.libelle === 'ITSR' && item.valeur.includes('5')), true)
+  const itsr = draft.resultats.find((item) => item.libelle === 'ITSR')
+  assert.equal(itsr.valeur, null)
+  assert.equal(itsr.valeur_min, 5)
+  assert.equal(itsr.valeur_max, 8)
+  assert.equal(String(itsr.affichage).includes('5'), true)
+  assert.equal(String(itsr.affichage).includes('8'), true)
+})
+
+test('le type concassé est suggéré sans devenir un caractère recyclé', () => {
+  assert.equal(suggestedAggregateType('Sable 0/4 Concassé', 'sables'), 'concasse')
+  assert.equal(suggestedAggregateType('Sable 0/4 Concassé', 'graves'), '')
+  assert.equal(suggestedAggregateType('Sable 0/4', 'sables'), '')
+})
+
+test('la classification documentaire sépare le code, l angularité et le libellé original', () => {
+  const facts = documentaryClassification([
+    { original: { libelle: 'Classification', valeur_texte: 'Code a Ang 3' } },
+    { original: { libelle: 'Article', valeur_texte: 'Article 8' } },
+    { original: { libelle: 'Granularité', valeur_texte: '0/4' } },
+  ], [{ original: { norme: 'NF P 18-545' }, points: [] }])
+  assert.equal(facts.norme, 'NF P 18-545')
+  assert.equal(facts.article, '8')
+  assert.equal(facts.code, 'a')
+  assert.equal(facts.angularite, 'Ang 3')
+  assert.equal(facts.granularite, '0/4')
+  assert.equal(facts.libelle_original, 'Code a Ang 3')
+})
+
+test('le graphique commun intègre les fines documentées et laisse l enrobé inchangé', () => {
+  const normative = {
+    original: { libelle: 'Partie normative - Engagement', famille_serie: 'granulometrie', axes: [{ nom: 'tamis' }, { nom: 'indicateur' }] },
+    points: [
+      point('tamis', 2, 'indicateur', 'Vss', 70),
+      point('tamis', 4, 'indicateur', 'Vss', 100),
+      point('tamis', 2, 'indicateur', 'Vsi', 40),
+      point('tamis', 4, 'indicateur', 'Vsi', 90),
+      point('tamis', 2, 'indicateur', 'U', 3),
+      point('tamis', 4, 'indicateur', 'U', 2),
+    ],
+  }
+  const fines = {
+    original: { libelle: 'Partie normative - f', famille_serie: 'autre', axes: [{ nom: 'caracteristique' }, { nom: 'indicateur' }] },
+    points: [
+      point('caracteristique', 'f', 'indicateur', 'Vss', 14.5),
+      point('caracteristique', 'f', 'indicateur', 'Vsi', 8.5),
+      point('caracteristique', 'f', 'indicateur', 'U', 2),
+    ],
+  }
+  const layout = combinedAggregateLayout([normative, fines], granulometryLayout)
+  assert.equal(layout.mode, 'granulats')
+  assert.equal(layout.principalId, '')
+  const vss = layout.curves.find((curve) => curve.label === 'Vss')
+  assert.equal(vss.samples.some((sample) => sample.x === 0.063 && sample.y === 14.5), true)
+  assert.equal(vss.samples.some((sample) => sample.x === 1), false)
+  assert.equal(layout.curves.some((curve) => curve.label === 'U'), false)
+  const enrobe = combinedAggregateLayout([{
+    original: { libelle: 'Formule', famille_serie: 'granulometrie' },
+    points: [0.063, 4].map((tamis, index) => ({
+      original: { presence: 'connue', coordonnees: { tamis, colonne: '%' }, valeur: [8, 70][index] },
+    })),
+  }], granulometryLayout)
+  assert.equal(enrobe, null)
+  const own = granulometryLayout([0.063, 4, 10].map((tamis, index) => ({
+    original: { presence: 'connue', coordonnees: { tamis, colonne: '%' }, valeur: [8, 70, 100][index] },
+  })), 'tamis')
+  assert.equal(own.principalId, '%')
+  assert.equal(own.mode, undefined)
+})
+
+test('la correspondance préséchée prime sur le code stocké et les caractéristiques rattachées quittent les non rattachées', () => {
+  const contenu = {
+    produit: { nom: 'Sable 0/4 Concassé' },
+    produits: [{ reference: '742007', designation: 'Sable 0/4 Concassé' }],
+    domaines_emploi: ['Granulats pour chaussées'],
+    famille: { famille_code: 'granulats', categorie_code: 'sables' },
+    resultats: [
+      { original: { libelle: 'Lieu de prélèvement', valeur_texte: 'Carrière de Niévroz', nature: 'information', presence: 'connue' } },
+      { original: { libelle: 'Nature pétrographique', valeur_texte: 'Alluvions Silico-Calcaires', nature: 'information', presence: 'connue' } },
+      { parametre_code: 'masse_volumique_reelle', original: { libelle: 'Masse volumique pré séchée - ρp - Vs', nature: 'exigence', presence: 'connue', valeur: 2.65, unite_originale: 'g/cm3' } },
+      { original: { libelle: 'Friabilité - FS - Vs', nature: 'exigence', presence: 'connue', valeur: 40 } },
+    ],
+    series: [{
+      original: { libelle: 'Essais sur les 2 dernières années', famille_serie: 'autre', axes: [{ nom: 'essai' }, { nom: 'statistique' }] },
+      points: [point('essai', 'FS', 'statistique', 'Moyenne Xf', 29)],
+    }],
+  }
+  const density = contenu.resultats[2]
+  assert.equal(parameterSuggestion(density, []).code, 'masse_volumique_presechee')
+  assert.equal(parameterSuggestion(density, []).stocke, 'masse_volumique_reelle')
+  const draft = buildVerificationExport({
+    contenu,
+    dossier: { revision: { empreinte_sha256: 'abc', nom_original: 'ftp.pdf', id: 7 } },
+    catalogueContext: { organisation: 'VICAT' },
+  })
+  assert.equal(draft.identification.reference, '742007')
+  assert.equal(draft.identification.designation, 'Sable 0/4 Concassé')
+  assert.equal(draft.identification.empreinte, 'abc')
+  assert.deepEqual(draft.identification.origine_geographique, ['Carrière de Niévroz'])
+  assert.deepEqual(draft.identification.nature_petrographique, ['Alluvions Silico-Calcaires'])
+  assert.deepEqual(draft.domaines_emploi, ['Granulats pour chaussées'])
+  const exported = draft.resultats.find((item) => item.libelle.includes('pré séchée'))
+  assert.equal(exported.parametre_code, 'masse_volumique_presechee')
+  assert.equal(exported.correspondance_stockee, 'masse_volumique_reelle')
+  assert.equal(exported.valeur, 2.65)
+  assert.equal(draft.non_rattachees.some((item) => /friabil|pré séchée/i.test(item.libelle)), false)
+  const base = exportBaseName({ organisation: 'VICAT', reference: '742007', now: new Date(2026, 11, 8, 22, 55, 7) })
+  assert.equal(base, 'RaLab5_FTP_Verification_VICAT_742007_20261208_225507')
+  const html = verificationReportHtml({ ...draft, identification: { ...draft.identification, reference: '742007', designation: 'Sable 0/4 Concassé', organisation: 'VICAT' } }, contenu, base)
+  assert.equal(html.includes(base), true)
+  assert.equal(html.includes('Carrière de Niévroz'), true)
+  assert.equal(html.includes('Granulats pour chaussées'), true)
+  assert.equal(html.includes('margin: 0'), true)
+  assert.equal(html.includes('#003170'), true)
+  assert.equal(html.includes('#ffcc00'), true)
 })

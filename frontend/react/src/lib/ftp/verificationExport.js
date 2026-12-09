@@ -1,5 +1,5 @@
-import { characteristicTable, matrixTable, PERIOD_LABEL, periodKind } from './aggregateSheet.js'
-import { granulometryLayout, groupSheet, organisationRows, originalValue, sourceReport } from './verificationSheet.js'
+import { characteristicTable, combinedAggregateLayout, documentaryClassification, matrixTable, PERIOD_LABEL, periodKind } from './aggregateSheet.js'
+import { granulometryLayout, groupSheet, organisationRows, originalValue, parameterSuggestion, sourceReport } from './verificationSheet.js'
 
 const SECRET = /token|jeton|authorization|password|secret|cookie|api[_-]?key|prompt/i
 
@@ -26,18 +26,32 @@ function scrub(value) {
   return copy
 }
 
-function rowValue(item) {
+function typed(value) {
+  if (typeof value === 'number' || typeof value === 'boolean') return value
+  return value === undefined ? null : value
+}
+
+function rowValue(item, parameters = []) {
+  const original = item?.original || {}
+  const suggestion = parameterSuggestion(item, parameters)
   return {
-    libelle: item?.original?.libelle || '',
-    nature: item?.original?.nature || '',
-    presence: item?.original?.presence || '',
-    valeur: originalValue(item),
-    unite: item?.original?.unite_originale || '',
-    methode: item?.original?.methode || '',
-    norme: item?.original?.norme || '',
-    emplacement: item?.original?.emplacement || '',
+    libelle: original.libelle || '',
+    nature: original.nature || '',
+    presence: original.presence || '',
+    type_donnee: original.type_donnee || null,
+    operateur: original.operateur || null,
+    valeur: typed(original.valeur),
+    valeur_texte: original.valeur_texte ?? null,
+    valeur_min: typed(original.valeur_min),
+    valeur_max: typed(original.valeur_max),
+    affichage: originalValue(item),
+    unite: original.unite_originale || '',
+    methode: original.methode || '',
+    norme: original.norme || '',
+    emplacement: original.emplacement || '',
     resolution: item?.resolution || 'attente',
-    parametre_code: item?.parametre_code || '',
+    parametre_code: suggestion.code || item?.parametre_code || '',
+    correspondance_stockee: suggestion.stocke || '',
   }
 }
 
@@ -62,7 +76,10 @@ function seriesPayload(series, resultats) {
       libelle: point.original?.libelle || '',
       nature: point.original?.nature || '',
       presence: point.original?.presence || '',
-      valeur: point.original?.valeur ?? point.original?.valeur_texte ?? null,
+      valeur: typed(point.original?.valeur),
+      valeur_texte: point.original?.valeur_texte ?? null,
+      type_donnee: point.original?.type_donnee || null,
+      operateur: point.original?.operateur || null,
       unite: point.original?.unite_originale || '',
       coordonnees: point.original?.coordonnees || {},
       conditions: point.original?.conditions || [],
@@ -102,7 +119,12 @@ export function buildVerificationExport({
       revision_numero: dossier?.revision?.numero || null,
       document: dossier?.revision?.nom_original || dossier?.document?.nom_original || '',
       extraction_id: extractionId || null,
-      empreinte: dossier?.revision?.empreinte || '',
+      reference: product.reference || contenu?.identification?.reference || '',
+      designation: contenu?.produit?.nom || product.designation || '',
+      organisation: catalogueContext?.organisation || '',
+      empreinte: dossier?.revision?.empreinte_sha256 || dossier?.revision?.empreinte || '',
+      origine_geographique: (sheet.identification || []).filter((item) => /prelevement|origine du materiau/.test(String(item?.original?.libelle || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase())).map((item) => originalValue(item)),
+      nature_petrographique: (sheet.identification || []).filter((item) => /petrographique/.test(String(item?.original?.libelle || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase())).map((item) => originalValue(item)),
     },
     produit: scrub(contenu?.produit || {}),
     formulation: scrub((contenu?.formulations || [])[0] || null),
@@ -113,17 +135,22 @@ export function buildVerificationExport({
       type: contenu?.famille?.type_code || '',
       statut: contenu?.famille?.statut || '',
     },
-    classification_documentaire: (sheet.normative || []).map(rowValue),
+    domaines_emploi: [...(contenu?.domaines_emploi || []), ...(sheet.employment || []).map((item) => originalValue(item))].filter(Boolean),
+    classification_documentaire: {
+      ...documentaryClassification(sheet.normative, contenu?.series || []),
+      lignes: (sheet.normative || []).map((item) => rowValue(item, parameters)),
+    },
+    granulometrie: chartSummary(combinedAggregateLayout([...(sheet.composition || []), ...(sheet.autres || [])], granulometryLayout)),
     periodes: (sheet.periods || []).map((item) => ({
       role: periodKind(item),
       libelle: PERIOD_LABEL[periodKind(item)] || item.original?.libelle || '',
       texte: originalValue(item),
     })),
     organisations: organisationRows(contenu, catalogueContext),
-    documentaire: (sheet.documentary || []).map(rowValue),
-    resultats: (contenu?.resultats || []).map(rowValue),
+    documentaire: (sheet.documentary || []).map((item) => rowValue(item, parameters)),
+    resultats: (contenu?.resultats || []).map((item) => rowValue(item, parameters)),
     series: (contenu?.series || []).map((series) => seriesPayload(series, contenu?.resultats || [])),
-    non_rattachees: (sheet.unassigned || []).map(rowValue),
+    non_rattachees: (sheet.unassigned || []).map((item) => rowValue(item, parameters)),
     problemes: report.bloquants || [],
     avertissements: report.historiques || [],
     contradictions: report.contradictions || [],
@@ -135,48 +162,138 @@ export function buildVerificationExport({
   return scrub(payload)
 }
 
+function chartSummary(layout) {
+  if (!layout) return null
+  return {
+    mode: layout.mode || '',
+    logarithmique: Boolean(layout.logarithmic),
+    groupes: layout.groupes || [],
+    courbes: (layout.curves || []).map((curve) => ({
+      libelle: curve.label,
+      groupe: curve.groupe || '',
+      role: curve.role || '',
+      points: (curve.samples || []).map((sample) => ({ tamis: sample.x, passant: sample.y })),
+    })),
+  }
+}
+
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[character]))
 }
 
+function cellText(value) {
+  if (Array.isArray(value)) return value.filter((item) => item !== null && item !== undefined && item !== '').join(' · ')
+  if (value && typeof value === 'object') return value.message || value.sujet || ''
+  return value ?? ''
+}
+
 function table(headers, rows) {
+  const dateLike = (value) => {
+    const text = String(cellText(value))
+    return text.length > 0 && text.length < 48 && /\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}|\b\d{4}\b/.test(text) && !/\s{2,}/.test(text) && text.split(' ').length < 6
+  }
   return `<table><thead><tr>${headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${
-    rows.map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`).join('')
+    rows.map((row) => `<tr>${row.map((cell) => `<td${dateLike(cell) ? ' class="nowrap"' : ''}>${escapeHtml(cellText(cell))}</td>`).join('')}</tr>`).join('')
   }</tbody></table>`
+}
+
+const GROUP_PAINT = {
+  specification: { color: '#003170', dash: '', fill: 'rgba(0,49,112,0.12)' },
+  tolerance: { color: '#8a6a2f', dash: '7 4', fill: 'rgba(138,106,47,0.12)' },
+  fabrication: { color: '#1f6b4a', dash: '2 3', fill: 'rgba(31,107,74,0.12)' },
+  moyenne: { color: '#003170', dash: '', fill: 'transparent' },
+  enveloppe: { color: '#5c6b7a', dash: '1 3', fill: 'rgba(92,107,122,0.10)' },
+}
+
+function plainMark(value) {
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+}
+
+function bandPoints(curves, lowerTest, upperTest) {
+  const lower = curves.find(lowerTest)
+  const upper = curves.find(upperTest)
+  if (!lower || !upper) return ''
+  const shared = lower.samples.filter((sample) => upper.samples.some((item) => item.x === sample.x))
+  if (shared.length < 2) return ''
+  const forward = shared.map((sample) => `${sample.px},${sample.py}`)
+  const backward = [...shared].reverse().map((sample) => {
+    const other = upper.samples.find((item) => item.x === sample.x)
+    return `${other.px},${other.py}`
+  })
+  return [...forward, ...backward].join(' ')
+}
+
+function layoutSvg(layout) {
+  if (!layout?.width || !(layout.curves || []).length) return ''
+  const curves = (layout.curves || []).filter((curve) => curve.samples.length > 1)
+  const bands = [
+    ['specification', (curve) => curve.groupe === 'specification' && /vsi$/i.test(plainMark(curve.label)), (curve) => curve.groupe === 'specification' && /vss$/i.test(plainMark(curve.label))],
+    ['tolerance', (curve) => curve.groupe === 'tolerance' && /vsi-u/i.test(plainMark(curve.label)), (curve) => curve.groupe === 'tolerance' && /vss\+u/i.test(plainMark(curve.label))],
+    ['fabrication', (curve) => curve.groupe === 'fabrication' && /xf-/i.test(plainMark(curve.label)), (curve) => curve.groupe === 'fabrication' && /xf\+/i.test(plainMark(curve.label))],
+    ['enveloppe', (curve) => curve.groupe === 'enveloppe' && /min/i.test(plainMark(curve.label)), (curve) => curve.groupe === 'enveloppe' && /max/i.test(plainMark(curve.label))],
+  ].map(([id, lower, upper]) => {
+    const points = bandPoints(curves, lower, upper)
+    return points ? `<polygon points="${points}" fill="${GROUP_PAINT[id].fill}" stroke="none" />` : ''
+  }).join('')
+  const lines = curves.map((curve) => {
+    const paint = curve.groupe && GROUP_PAINT[curve.groupe]
+      ? GROUP_PAINT[curve.groupe]
+      : { color: curve.family === 'limite' ? '#8a6a2f' : '#003170', dash: curve.family === 'limite' ? '7 4' : '' }
+    const width = curve.groupe === 'moyenne' || curve.role === 'principale' ? 2.6 : 1.6
+    const points = curve.samples.map((sample) => `${sample.px},${sample.py}`).join(' ')
+    return `<polyline fill="none" stroke="${paint.color}" stroke-width="${width}" ${paint.dash ? `stroke-dasharray="${paint.dash}"` : ''} points="${points}" />`
+  }).join('')
+  const ticksX = (layout.ticksX || []).map((tick) => `<text x="${tick.px}" y="${layout.height - 16}" text-anchor="middle" font-size="12" fill="#5c6b7a">${escapeHtml(tick.value)}</text>`).join('')
+  const ticksY = (layout.ticksY || []).map((tick) => `<text x="${(layout.left || 46) - 6}" y="${tick.py + 3}" text-anchor="end" font-size="12" fill="#5c6b7a">${escapeHtml(tick.value)}</text>`).join('')
+  const legend = (layout.groupes || []).map((group) => `<span style="color:${GROUP_PAINT[group.id]?.color || '#003170'}">${escapeHtml(group.label)}</span> ${escapeHtml(group.detail || '')}`).join(' · ')
+  return `<svg viewBox="0 0 ${layout.width} ${layout.height}" width="100%" role="img" aria-label="Courbe granulométrique">${bands}${lines}${ticksX}${ticksY}<text x="${layout.left || 46}" y="${layout.height - 28}" font-size="11" fill="#5c6b7a">Tamis (mm), échelle logarithmique</text><text x="16" y="${(layout.top || 18) + 70}" font-size="11" fill="#5c6b7a" transform="rotate(-90 16 ${(layout.top || 18) + 70})">Passant (%)</text></svg><p>${legend || 'Courbe granulométrique'}. L'écart-type, U et le nombre de valeurs restent dans les tableaux.</p>`
 }
 
 function chartSvg(series) {
   const axes = series?.original?.axes || []
   if (series?.original?.famille_serie !== 'granulometrie') return ''
   const layout = granulometryLayout(series.points || [], axes[0]?.nom || 'tamis', series.courbe_principale || '')
-  if (!layout) return ''
-  const curves = (layout.curves || []).filter((curve) => curve.samples.length > 1).map((curve) => {
-    const color = curve.family === 'limite' ? '#8a6a2f' : curve.family === 'statistique' ? (curve.role === 'principale' ? '#003170' : '#1f6b4a') : '#003170'
-    const dash = curve.family === 'limite' || (curve.family === 'statistique' && curve.role !== 'principale') ? '7 4' : ''
-    const points = curve.samples.map((sample) => `${sample.px},${sample.py}`).join(' ')
-    return `<polyline fill="none" stroke="${color}" stroke-width="2" ${dash ? `stroke-dasharray="${dash}"` : ''} points="${points}" />`
-  }).join('')
-  return `<svg viewBox="0 0 ${layout.width} ${layout.height}" width="680" height="360" role="img">${curves}</svg><p>Limites normatives en ocre. Courbes statistiques en vert. La moyenne est le trait continu bleu. L'écart-type, U et le nombre de valeurs restent dans le tableau.</p>`
+  if (!layout || layout.mode === 'granulats') return ''
+  return layoutSvg(layout)
 }
 
-export function verificationReportHtml(payload, contenu = {}) {
+function messageOf(item) {
+  if (typeof item === 'string') return item
+  return item?.message || item?.sujet || ''
+}
+
+export function verificationReportHtml(payload, contenu = {}, title = 'Export de vérification') {
   const sheet = groupSheet(contenu || {})
   const nature = EXPORT_LABEL[payload?.export?.nature] || payload?.export?.nature || ''
+  const identity = payload.identification || {}
+  const facts = payload.classification_documentaire || {}
+  const factRows = Array.isArray(facts) ? [] : [
+    ['Norme', facts.norme],
+    ['Article', facts.article],
+    ['Code', facts.code],
+    ['Angularité', facts.angularite],
+    ['Granularité', facts.granularite],
+    ['Libellé original', facts.libelle_original],
+  ].filter(([, value]) => value)
+  const factLines = Array.isArray(facts) ? facts : (facts.lignes || [])
+  const aggregate = combinedAggregateLayout([...(sheet.composition || []), ...(sheet.autres || [])], granulometryLayout)
   const sections = []
-  sections.push(`<h1>Export de vérification</h1><p>${escapeHtml(nature)}. Représentation interprétée par RaLab5. Cet export n'enregistre pas et ne publie pas la fiche.</p>`)
-  sections.push(`<h2>Identification</h2>${table(['Champ', 'Valeur'], Object.entries(payload.identification || {}).map(([key, value]) => [key, value ?? '']))}`)
+  sections.push(`<header><p class="brand">RaLab5 · Référentiel FTP</p><h1>${escapeHtml(identity.designation || 'Fiche technique produit')}</h1><p>${escapeHtml(identity.reference || 'Référence non indiquée')} · ${escapeHtml(identity.organisation || 'Organisation non indiquée')}</p><p>${escapeHtml(nature)}. Représentation interprétée. Cet export n'enregistre pas et ne publie pas la fiche.</p><div class="mark"></div></header>`)
+  sections.push(`<h2>Identification</h2>${table(['Champ', 'Valeur'], Object.entries(identity).map(([key, value]) => [key, value ?? '']))}`)
   sections.push(`<h2>Classification interne</h2>${table(['Champ', 'Valeur'], Object.entries(payload.classification_interne || {}).map(([key, value]) => [key, value ?? '']))}`)
-  sections.push(`<h2>Classification documentaire</h2>${table(['Libellé', 'Valeur', 'Unité'], (payload.classification_documentaire || []).map((item) => [item.libelle, item.valeur, item.unite]))}`)
+  sections.push(`<h2>Classification documentaire</h2>${table(['Champ', 'Valeur'], factRows)}${table(['Libellé', 'Affichage', 'Unité', 'Méthode', 'Norme'], factLines.map((item) => [item.libelle, item.affichage || item.valeur, item.unite, item.methode, item.norme]))}`)
+  sections.push(`<h2>Domaine d'emploi</h2>${(payload.domaines_emploi || []).length ? (payload.domaines_emploi || []).map((item) => `<p>${escapeHtml(item)}</p>`).join('') : '<p>Non indiqué</p>'}`)
   sections.push(`<h2>Périodes documentaires</h2>${table(['Rôle', 'Texte du document'], (payload.periodes || []).map((item) => [item.libelle, item.texte]))}`)
   sections.push(`<h2>Organisations</h2>${table(['Rôle', 'Nom', 'Provenance'], (payload.organisations || []).map((item) => [item.role, item.name, item.provenance]))}`)
-  sections.push(`<h2>Informations documentaires</h2>${table(['Libellé', 'Valeur'], (payload.documentaire || []).map((item) => [item.libelle, item.valeur]))}`)
+  sections.push(`<h2>Informations documentaires</h2>${table(['Libellé', 'Affichage'], (payload.documentaire || []).map((item) => [item.libelle, item.affichage || item.valeur]))}`)
+  if (aggregate) sections.push(`<h2>Granulométrie</h2>${layoutSvg(aggregate)}`)
   const seriesHtml = (contenu?.series || []).map((series) => {
     const matrix = matrixTable(series)
     const compact = characteristicTable(series, contenu?.resultats || [])
-    const title = series?.original?.libelle || series?.original?.famille_serie || 'Série'
-    let body = chartSvg(series)
+    const heading = series?.original?.libelle || series?.original?.famille_serie || 'Série'
+    let body = aggregate && series?.original?.famille_serie === 'granulometrie' ? '' : chartSvg(series)
     if (compact) {
       body += table(
         ['Caractéristique', 'Symbole', 'Valeur spécifiée', 'Moyenne', 'Maximum', 'Minimum', 'Nombre de valeurs', 'Unité', 'Date de prélèvement', 'Contexte'],
@@ -185,19 +302,27 @@ export function verificationReportHtml(payload, contenu = {}) {
     } else if (matrix) {
       body += table([matrix.rowAxis, ...matrix.columns], matrix.rows.map((row) => [row.label, ...matrix.columns.map((column) => row.cells[column] || '')]))
     }
-    return `<h2>${escapeHtml(title)}</h2>${body}`
+    return `<h2>${escapeHtml(heading)}</h2>${body}`
   }).join('')
   sections.push(seriesHtml)
-  sections.push(`<h2>Informations non rattachées</h2>${table(['Libellé', 'Valeur'], (payload.non_rattachees || []).map((item) => [item.libelle, item.valeur]))}`)
-  sections.push(`<h2>Problèmes et avertissements</h2>${table(['Message'], [...(payload.problemes || []), ...(payload.avertissements || []).map((item) => item.message)].map((item) => [item]))}`)
+  sections.push(`<h2>Caractéristiques</h2>${table(['Libellé', 'Type', 'Opérateur', 'Valeur', 'Minimum', 'Maximum', 'Affichage', 'Unité', 'Méthode', 'Norme', 'Correspondance', 'Correspondance stockée'], (payload.resultats || []).map((item) => [item.libelle, item.type_donnee, item.operateur, item.valeur, item.valeur_min, item.valeur_max, item.affichage, item.unite, item.methode, item.norme, item.parametre_code, item.correspondance_stockee]))}`)
+  sections.push(`<h2>Informations non rattachées</h2>${table(['Libellé', 'Affichage'], (payload.non_rattachees || []).map((item) => [item.libelle, item.affichage || item.valeur]))}`)
+  sections.push(`<h2>Problèmes et avertissements</h2>${table(['Message'], [...(payload.problemes || []).map(messageOf), ...(payload.avertissements || []).map(messageOf)].map((item) => [item]))}`)
   sections.push(`<h2>Relations documentaires</h2>${table(['Champ', 'Valeur'], Object.entries(payload.relations || {}).map(([key, value]) => [key, value ?? '']))}`)
   const performances = (sheet.performances || []).map((group) => `<h2>${escapeHtml(group.label)}</h2>${table(['Libellé', 'Valeur'], (group.rows || []).map((item) => [item.original?.libelle, originalValue(item)]))}`).join('')
-  return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Export de vérification</title><style>
-    @page { size: A4; margin: 12mm; }
-    body { font-family: Georgia, serif; color: #172033; }
-    h1, h2 { break-after: avoid; }
+  return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
+    @page { size: A4 landscape; margin: 0; }
+    html, body { margin: 0; }
+    body { padding: 12mm 10mm 14mm; font-family: "Segoe UI", Georgia, sans-serif; color: #172033; }
+    header { background: #003170; color: #fff; padding: 14px 16px 0; margin: -12mm -10mm 14px; }
+    header h1 { margin: 0 0 4px; font-size: 16pt; color: #fff; }
+    header p { margin: 0 0 4px; }
+    .brand { letter-spacing: 0.04em; font-size: 9pt; }
+    .mark { height: 4px; background: #ffcc00; margin: 10px -16px 0; }
+    h2 { break-after: avoid; color: #003170; }
     table { width: 100%; border-collapse: collapse; margin: 0 0 12px; }
-    th, td { border: 1px solid #c5ced8; padding: 3px 4px; font-size: 9pt; text-align: left; white-space: normal; word-break: break-word; vertical-align: top; }
+    th, td { border: 1px solid #c5ced8; padding: 4px 6px; font-size: 9pt; text-align: left; white-space: normal; vertical-align: top; }
+    td.nowrap { white-space: nowrap; }
     tr, svg { break-inside: avoid; }
   </style></head><body>${sections.join('')}${performances}</body></html>`
 }
@@ -212,9 +337,9 @@ export function downloadJson(payload, name = 'verification-ftp.json') {
   URL.revokeObjectURL(url)
 }
 
-export function printVerificationReport(html) {
+export function printVerificationReport(html, title = 'Export de vérification') {
   const frame = document.createElement('iframe')
-  frame.setAttribute('title', 'Export de vérification')
+  frame.setAttribute('title', title)
   frame.style.position = 'fixed'
   frame.style.right = '0'
   frame.style.bottom = '0'
