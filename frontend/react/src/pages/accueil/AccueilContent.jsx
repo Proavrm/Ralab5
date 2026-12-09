@@ -1,0 +1,253 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  HardHat,
+  Home,
+  Info,
+  Layers,
+  Leaf,
+  Lightbulb,
+  RefreshCw,
+  ShieldCheck,
+  Users,
+  BarChart3,
+  FlaskConical,
+  Map,
+  Building2,
+  Microscope,
+} from 'lucide-react'
+import AccueilAccessCard from './AccueilAccessCard'
+import {
+  ACCUEIL_CAROUSEL_ITEMS,
+  ACCUEIL_EXPERTISE_BAND,
+  ACCUEIL_IDENTITY,
+  ACCUEIL_NAV_ITEMS,
+} from './editionConfig'
+
+const NAV_ICONS = {
+  ralab: Home,
+  projets: Layers,
+  expertises: Microscope,
+  equipes: Users,
+  apropos: Info,
+}
+
+const BAND_ICONS = {
+  amenagements: Leaf,
+  economie: RefreshCw,
+  innovation: Lightbulb,
+  materiaux: BarChart3,
+  securite: ShieldCheck,
+}
+
+const CARD_ICONS = {
+  'infrastructures-routieres': HardHat,
+  'genie-civil': Building2,
+  'laboratoire-essais': FlaskConical,
+  'expertises-terrain': Map,
+  'etudes-techniques': Microscope,
+  'equipes-en-action': Users,
+}
+
+function probeAsset(src) {
+  return new Promise((resolve) => {
+    if (!src) {
+      resolve(false)
+      return
+    }
+    const img = new Image()
+    img.onload = () => resolve(true)
+    img.onerror = () => resolve(false)
+    img.src = src
+  })
+}
+
+function CarouselCard({ item }) {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    setReady(false)
+    probeAsset(item.src).then((ok) => {
+      if (!cancelled) setReady(Boolean(ok))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [item.src])
+
+  const Icon = CARD_ICONS[item.id] || HardHat
+
+  return (
+    <article
+      className={`accueil-carousel-card${ready ? ' has-photo' : ' is-placeholder'}`}
+      data-asset={item.file}
+    >
+      {ready ? (
+        <img
+          src={item.src}
+          alt=""
+          width={item.width}
+          height={item.height}
+          style={{ objectPosition: item.focal }}
+          decoding="async"
+          draggable={false}
+        />
+      ) : (
+        <div className="accueil-carousel-ph" aria-hidden="true">
+          <Icon size={28} strokeWidth={1.5} />
+        </div>
+      )}
+      <div className="accueil-carousel-card-footer">
+        <Icon size={14} strokeWidth={2} />
+        <span>{item.title}</span>
+      </div>
+    </article>
+  )
+}
+
+/**
+ * Surface de contenu droite (~62 %) — composition référence.
+ * Pas de max-width global : seule la carte d’accès a une largeur propre.
+ */
+export default function AccueilContent({
+  edition,
+  authMode,
+  hint,
+  identifier,
+  accessKey,
+  selectedUser,
+  suggestedUsers,
+  usersLoading,
+  loading,
+  error,
+  onIdentifierChange,
+  onAccessKeyChange,
+  onSubmit,
+  onApplyIdentifier,
+}) {
+  const trackRef = useRef(null)
+
+  function scrollCarousel(direction) {
+    const node = trackRef.current
+    if (!node) return
+    const delta = Math.round(node.clientWidth * 0.55) * direction
+    node.scrollBy({ left: delta, behavior: 'smooth' })
+  }
+
+  return (
+    <div className="accueil-content">
+      <nav className="accueil-topnav" aria-label="Sections RaLab">
+        <ul>
+          {ACCUEIL_NAV_ITEMS.map((item) => {
+            const Icon = NAV_ICONS[item.id] || Home
+            return (
+              <li key={item.id}>
+                <a href={item.href}>
+                  <Icon size={14} strokeWidth={2} />
+                  <span>{item.label}</span>
+                </a>
+              </li>
+            )
+          })}
+        </ul>
+      </nav>
+
+      <div className="accueil-hero-row">
+        <header className="accueil-identity accueil-reveal" id="accueil-identite">
+          <div className="accueil-brand-mark accueil-brand-mark--reserve">
+            <img
+              src={ACCUEIL_IDENTITY.logoReserve}
+              alt="RaLab / NGE"
+              width={420}
+              height={105}
+              draggable={false}
+            />
+          </div>
+          <p className="accueil-nge-line">{ACCUEIL_IDENTITY.nge.expansion}</p>
+          <div className="accueil-dst-rule">
+            <span>{ACCUEIL_IDENTITY.dst.expansion}</span>
+          </div>
+          <p className="accueil-motto-script accueil-motto-animated">{ACCUEIL_IDENTITY.dst.motto}</p>
+
+          {edition?.seasonalMessage ? (
+            <div className="accueil-seasonal-hero" data-edition={edition.id}>
+              <p className="accueil-seasonal-hero-title">{edition.seasonalMessage}</p>
+              {edition.seasonalSub ? (
+                <p className="accueil-seasonal-hero-sub">{edition.seasonalSub}</p>
+              ) : null}
+            </div>
+          ) : null}
+        </header>
+
+        <div className="accueil-access-slot accueil-reveal accueil-reveal-delay-1">
+          <AccueilAccessCard
+            authMode={authMode}
+            hint={hint}
+            identifier={identifier}
+            accessKey={accessKey}
+            selectedUser={selectedUser}
+            suggestedUsers={suggestedUsers}
+            usersLoading={usersLoading}
+            loading={loading}
+            error={error}
+            onIdentifierChange={onIdentifierChange}
+            onAccessKeyChange={onAccessKeyChange}
+            onSubmit={onSubmit}
+            onApplyIdentifier={onApplyIdentifier}
+          />
+        </div>
+      </div>
+
+      <section
+        className="accueil-carousel-panel accueil-reveal accueil-reveal-delay-2"
+        id="accueil-carousel"
+        aria-label="Nos ouvrages et nos expertises"
+      >
+        <div className="accueil-carousel-head">
+          <h2>
+            <HardHat size={18} className="accueil-carousel-icon" aria-hidden="true" />
+            Nos ouvrages et nos expertises
+          </h2>
+          <div className="accueil-carousel-controls">
+            <button type="button" aria-label="Précédent" onClick={() => scrollCarousel(-1)}>
+              <ChevronLeft size={18} />
+            </button>
+            <button type="button" aria-label="Suivant" onClick={() => scrollCarousel(1)}>
+              <ChevronRight size={18} />
+            </button>
+          </div>
+        </div>
+        <div className="accueil-carousel-track" ref={trackRef}>
+          {ACCUEIL_CAROUSEL_ITEMS.map((item) => (
+            <CarouselCard key={item.id} item={item} />
+          ))}
+        </div>
+        <p className="accueil-carousel-note">
+          Illustrations générées provisoires — remplacement progressif par photographies autorisées.
+        </p>
+      </section>
+
+      <section
+        className="accueil-expertise-band accueil-reveal accueil-reveal-delay-3"
+        id="accueil-expertises"
+        aria-label="Expertises transversales"
+      >
+        {ACCUEIL_EXPERTISE_BAND.map((item) => {
+          const Icon = BAND_ICONS[item.id] || Leaf
+          return (
+            <div key={item.id} className="accueil-expertise-item">
+              <Icon size={18} strokeWidth={1.75} />
+              <span>{item.title}</span>
+            </div>
+          )
+        })}
+      </section>
+
+      <footer className="accueil-content-footer accueil-reveal accueil-reveal-delay-4" id="accueil-equipes">
+        <p className="accueil-teams-line" id="accueil-apropos">{ACCUEIL_IDENTITY.teamsHeadline}</p>
+        <p className="accueil-signature-pill">{ACCUEIL_IDENTITY.creatorSignature}</p>
+      </footer>
+    </div>
+  )
+}

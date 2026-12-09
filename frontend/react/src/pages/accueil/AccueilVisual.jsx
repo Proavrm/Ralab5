@@ -1,8 +1,7 @@
 /**
- * Panneau visuel gauche (~38 %) — hero.webp uniquement.
- * Les compositions complètes (references/) ne sont PAS des surfaces interactives.
- * Ne pas étirer le hero sur toute la page ; object-fit: cover + focal point.
- * Les marquages NGE / RaLab déjà dans les pixels ne doivent pas être doublés.
+ * Panneau immersif gauche (~38 %) — hero.webp uniquement.
+ * object-fit: cover + object-position édition (chantier / fenêtre / cheminée).
+ * Ne pas étirer full-page. Soft edge vers la surface bleue.
  */
 
 import { useEffect, useState } from 'react'
@@ -37,9 +36,10 @@ export default function AccueilVisual({ edition }) {
 
   const effects = {
     ...edition.effects,
-    // Cheminée CSS uniquement en secours sans hero (scène déjà peinte dans les assets retenus).
     fireplace: Boolean(edition.effects?.fireplace) && !heroReady,
   }
+
+  const objectPosition = edition?.heroObjectPosition || '38% 52%'
 
   return (
     <aside
@@ -56,6 +56,7 @@ export default function AccueilVisual({ edition }) {
           height={941}
           decoding="async"
           fetchPriority="high"
+          style={{ objectPosition }}
         />
       ) : (
         <div className="accueil-fallback-layers" aria-hidden="true">
@@ -66,7 +67,9 @@ export default function AccueilVisual({ edition }) {
         </div>
       )}
 
-      {/* Voile très léger uniquement hors hero — ne pas obscurcir les compositions approuvées. */}
+      {/* Transition douce vers le panneau contenu — pas de voile opaque sur le hero. */}
+      <div className="accueil-visual-edge" />
+
       {!heroReady ? <div className="accueil-visual-veil" /> : null}
 
       <AccueilEditionEffects edition={{ ...edition, effects }} />

@@ -1,15 +1,13 @@
 /**
  * Configuration centralisée des éditions de la page d’accueil RaLab.
- * Les chemins d’images pointent vers public/assets/accueil/{edition}/…
- *
- * hero.webp (630×941) = recadrage gauche ~38 % des compositions approuvées.
- * Les compositions complètes (references/) ne sont PAS des surfaces interactives.
- * Les fond-alternatif sont fournis uniquement à titre de comparaison.
+ * Composition cible = références graphiques (references/*/composition.webp).
+ * hero.webp = panneau immersif gauche uniquement — ne pas étirer full-page.
  */
 
 import { resolveNewYearLabel } from '@/lib/seasonalEdition'
 
 const ASSET = (edition, file) => `/assets/accueil/${edition}/${file}`
+const CAROUSEL = (file) => `/assets/accueil/carousel/${file}`
 
 export const ACCUEIL_IDENTITY = {
   productName: 'RaLab',
@@ -26,46 +24,106 @@ export const ACCUEIL_IDENTITY = {
   teamsHeadline: 'Nos équipes. Notre force.',
   accessLabel: 'Accéder à RaLab',
   accessLoadingLabel: 'Connexion…',
+  welcomeTitle: 'Bienvenue sur RaLab',
+  welcomeSub: 'Votre environnement scientifique et technique',
+  /** Logo couleur (fond clair) — carte d’accès / fonds clairs. Ne pas supprimer. */
+  logoColor: '/assets/logos/ralab-nge.png',
+  /** Réserve blanc + jaune NGE, fond transparent — grande identité sur fond bleu. */
+  logoReserve: '/assets/logos/ralab-nge-reserve.webp',
 }
 
+/** Navigation supérieure (ancres locales — page publique). */
+export const ACCUEIL_NAV_ITEMS = [
+  { id: 'ralab', label: 'RaLab', href: '#accueil-identite' },
+  { id: 'projets', label: 'Projets & Ouvrages', href: '#accueil-carousel' },
+  { id: 'expertises', label: 'Expertises', href: '#accueil-expertises' },
+  { id: 'equipes', label: 'Équipes', href: '#accueil-equipes' },
+  { id: 'apropos', label: 'À propos', href: '#accueil-apropos' },
+]
+
 /**
- * Tuiles carrousel « Nos ouvrages & expertises » (référence visuelle).
- * Assets manquants — à fournir sous public/assets/accueil/carousel/ ou par édition.
+ * Carrousel panoramique — cartes grandes (référence).
+ * Specs assets pour Marco / ChatGPT : docs/accueil-carousel-assets-manquants.md
  */
 export const ACCUEIL_CAROUSEL_ITEMS = [
   {
     id: 'infrastructures-routieres',
     title: 'Infrastructures routières',
-    assetHint: 'carousel/infrastructures-routieres.webp',
+    file: 'infrastructures-routieres.webp',
+    src: CAROUSEL('infrastructures-routieres.webp'),
+    width: 420,
+    height: 560,
+    ratio: '3:4',
+    focal: '50% 45%',
+    subject: 'Compacteur / enrobé chantier routier NGE',
   },
   {
     id: 'genie-civil',
-    title: 'Génie civil',
-    assetHint: 'carousel/genie-civil.webp',
+    title: 'Génie civil & ouvrages d’art',
+    file: 'genie-civil.webp',
+    src: CAROUSEL('genie-civil.webp'),
+    width: 420,
+    height: 560,
+    ratio: '3:4',
+    focal: '50% 40%',
+    subject: 'Piles / tablier de pont, équipes chantier',
   },
   {
     id: 'laboratoire-essais',
     title: 'Laboratoire & essais',
-    assetHint: 'carousel/laboratoire-essais.webp',
+    file: 'laboratoire-essais.webp',
+    src: CAROUSEL('laboratoire-essais.webp'),
+    width: 420,
+    height: 560,
+    ratio: '3:4',
+    focal: '50% 35%',
+    subject: 'Essais labo, microscope / paillasse',
   },
   {
     id: 'expertises-terrain',
     title: 'Expertises terrain',
-    assetHint: 'carousel/expertises-terrain.webp',
+    file: 'expertises-terrain.webp',
+    src: CAROUSEL('expertises-terrain.webp'),
+    width: 420,
+    height: 560,
+    ratio: '3:4',
+    focal: '45% 40%',
+    subject: 'Mesures / topographie sur site',
   },
   {
     id: 'etudes-techniques',
     title: 'Études techniques',
-    assetHint: 'carousel/etudes-techniques.webp',
+    file: 'etudes-techniques.webp',
+    src: CAROUSEL('etudes-techniques.webp'),
+    width: 420,
+    height: 560,
+    ratio: '3:4',
+    focal: '55% 40%',
+    subject: 'Poste d’études, maquette 3D / plans',
   },
   {
     id: 'equipes-en-action',
-    title: 'Équipes en action',
-    assetHint: 'carousel/equipes-en-action.webp',
+    title: 'Nos équipes en action',
+    file: 'equipes-en-action.webp',
+    src: CAROUSEL('equipes-en-action.webp'),
+    width: 420,
+    height: 560,
+    ratio: '3:4',
+    focal: '50% 35%',
+    subject: 'Équipes NGE en EPI sur ouvrage',
   },
 ]
 
-/** Conservé pour compatibilité — préférer ACCUEIL_CAROUSEL_ITEMS. */
+/** Bandeau expertises transversales (référence). */
+export const ACCUEIL_EXPERTISE_BAND = [
+  { id: 'amenagements', title: 'Aménagements durables' },
+  { id: 'economie', title: 'Économie circulaire' },
+  { id: 'innovation', title: 'Innovation & R&D' },
+  { id: 'materiaux', title: 'Performance des matériaux' },
+  { id: 'securite', title: 'Sécurité & qualité' },
+]
+
+/** Conservé pour compatibilité. */
 export const ACCUEIL_EXPERTISE_ITEMS = ACCUEIL_CAROUSEL_ITEMS.map((item) => ({
   id: item.id,
   title: item.title,
@@ -77,18 +135,11 @@ function baseEdition(id, label) {
     id,
     label,
     assets: {
-      /** Recadrage panneau gauche (630×941) — object-fit: cover, ne pas étirer full-page. */
       hero: ASSET(id, 'hero.webp'),
-      /** Optionnels / futurs — pas fournis dans RaLab_Accueil_Assets.zip */
       interior: ASSET(id, 'interior.webp'),
       ouvrages: ASSET(id, 'ouvrages.webp'),
       equipes: ASSET(id, 'equipes.webp'),
     },
-    /**
-     * Effets CSS de secours. Quand hero.webp est chargé :
-     * - fireplace CSS désactivé (cheminée déjà dans les pixels Noël / défaut)
-     * - ne pas superposer un second logo sur les marquages NGE / RaLab déjà dans l’image
-     */
     effects: {
       snow: false,
       fireplace: false,
@@ -96,6 +147,9 @@ function baseEdition(id, label) {
       goldLights: false,
     },
     seasonalMessage: null,
+    seasonalSub: null,
+    /** object-position du hero : valoriser chantier + fenêtre + cheminée */
+    heroObjectPosition: '38% 52%',
   }
 }
 
@@ -106,12 +160,13 @@ export function getAccueilEditionConfig(editionId, now = new Date()) {
       ...baseEdition('noel', 'Noël'),
       effects: {
         snow: true,
-        /** Cheminée CSS uniquement si hero absent — l’asset Noël inclut déjà le foyer. */
         fireplace: false,
         fireworks: false,
         goldLights: true,
       },
-      seasonalMessage: 'Joyeuses fêtes à toutes les équipes NGE DST !',
+      seasonalMessage: 'Joyeuses fêtes',
+      seasonalSub: 'à toutes les équipes NGE DST',
+      heroObjectPosition: '36% 55%',
     }
   }
   if (id === 'nouvel-an') {
@@ -124,7 +179,9 @@ export function getAccueilEditionConfig(editionId, now = new Date()) {
         fireworks: true,
         goldLights: true,
       },
-      seasonalMessage: `Bonne année ${year} !`,
+      seasonalMessage: `Bonne Année ${year} !`,
+      seasonalSub: 'À toutes les équipes NGE DST',
+      heroObjectPosition: '40% 50%',
     }
   }
   return {

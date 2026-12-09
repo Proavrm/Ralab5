@@ -8,7 +8,7 @@ import {
   SEASONAL_EDITION_IDS,
 } from '@/lib/seasonalEdition'
 import { authApi, clearAuthSessionLocal } from '@/services/api'
-import AccueilAccessPanel from './AccueilAccessPanel'
+import AccueilContent from './AccueilContent'
 import AccueilVisual from './AccueilVisual'
 import { getAccueilEditionConfig } from './editionConfig'
 import './accueil.css'
@@ -71,7 +71,7 @@ async function fetchLoginBootstrap() {
 }
 
 /**
- * Page d’accueil / connexion RaLab — composition institutionnelle + accès.
+ * Page d’accueil / connexion RaLab — composition référence V02.
  * Auth inchangée (proxy / access_key / passwordless).
  */
 export default function AccueilPage() {
@@ -183,8 +183,8 @@ export default function AccueilPage() {
       <RuntimeIdentity placement="corner" />
       <div className="accueil-stage">
         <AccueilVisual edition={edition} />
-        <section className="accueil-access-column" aria-label="Accès à RaLab">
-          <AccueilAccessPanel
+        <section className="accueil-access-column" aria-label="Accueil RaLab">
+          <AccueilContent
             edition={edition}
             authMode={authMode}
             hint={hint}
