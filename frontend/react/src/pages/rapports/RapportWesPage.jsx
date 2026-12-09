@@ -1,6 +1,13 @@
 import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
-import { computeWesResultats, unwrapWesPayload } from '@/lib/wesEssai'
+import {
+  WES_CONFORMITE_LABELS,
+  WES_ENGINE,
+  WES_VALIDITE_LABELS,
+  computeWesResultats,
+  unwrapWesPayload,
+} from '@/lib/wesEssai'
+import { wesContractCriteria } from '@/lib/wesSheetAlignment'
 
 const method = PORTANCE_METHODS.WES
 
@@ -16,6 +23,8 @@ export default function RapportWesPage() {
     >
       {({ payload }) => {
         const rows = payload.points?.length ? payload.points : [{}]
+        const criteria = wesContractCriteria(payload)
+        const rawMode = payload.mode_acquisition === 'mesures_brutes'
         return (
           <>
             <section className="rapport-section rapport-section-general">
@@ -30,19 +39,18 @@ export default function RapportWesPage() {
                   <div><span>Partie d'ouvrage :</span><strong>{valueOrEmpty(payload.partie_ouvrage)}</strong></div>
                   <div><span>Nature du matériau :</span><strong>{valueOrEmpty(payload.nature_materiau)}</strong></div>
                   <div><span>Grandeur :</span><strong>{method.grandeurLabel} ({method.unit})</strong></div>
-                  <div><span>Mode :</span><strong>{payload.mode_acquisition === 'mesures_brutes' ? 'Mesures brutes' : 'Résultats saisis'}</strong></div>
+                  <div><span>Mode :</span><strong>{rawMode ? 'Mesures brutes' : 'Résultats saisis'}</strong></div>
                   <div><span>Unité de référence :</span><strong>{valueOrEmpty(payload.unite_reference || method.unit)}</strong></div>
-                  <div><span>Validité :</span><strong>{valueOrEmpty(payload.validite)}</strong></div>
-                  <div><span>Conformité :</span><strong>{valueOrEmpty(payload.conformite_contractuelle)}</strong></div>
-                  <div><span>Référence du critère :</span><strong>{valueOrEmpty(payload.source_criteres)}</strong></div>
+                  <div><span>Validité :</span><strong>{valueOrEmpty(WES_VALIDITE_LABELS[payload.validite] || payload.validite)}</strong></div>
+                  <div><span>Conformité :</span><strong>{valueOrEmpty(WES_CONFORMITE_LABELS[payload.conformite_contractuelle] || payload.conformite_contractuelle)}</strong></div>
                 </div>
               </div>
             </section>
             <section className="rapport-section rapport-section-criteria">
               <h2>2/ <span>CRITERES DE CONFORMITE</span></h2>
               <div className="rapport-criteria-grid">
-                <div><span>Source :</span><strong>{valueOrEmpty(payload.source_criteres)}</strong></div>
-                <div><span>Kw mini :</span><strong>{valueOrEmpty(formatNumber(payload.critere_kw_min))} {method.unit}</strong></div>
+                <div><span>Source :</span><strong>{valueOrEmpty(criteria.source)}</strong></div>
+                <div><span>Kw mini :</span><strong>{valueOrEmpty(formatNumber(criteria.kwMin))} {method.unit}</strong></div>
               </div>
             </section>
             <section className="rapport-section rapport-section-results">
@@ -53,6 +61,7 @@ export default function RapportWesPage() {
                     <th>N° essai</th>
                     <th>Localisation</th>
                     <th>Kw (MPa/m)</th>
+                    <th>Provenance</th>
                     <th>Observations</th>
                   </tr>
                 </thead>
@@ -62,6 +71,7 @@ export default function RapportWesPage() {
                       <td>{valueOrEmpty(row.point_no || row.point)}</td>
                       <td>{valueOrEmpty(row.localisation)}</td>
                       <td>{formatNumber(row.kw_mpa_m)}</td>
+                      <td>{row.provenance_kw === 'saisi' ? 'Saisi' : '—'}</td>
                       <td>{valueOrEmpty(row.observation)}</td>
                     </tr>
                   ))}
@@ -76,10 +86,14 @@ export default function RapportWesPage() {
                         {formatNumber(payload.valeur_max)}
                       </strong>
                     </td>
+                    <td />
                     <td><strong>{formatNumber(payload.taux_conformes_percent)} %</strong></td>
                   </tr>
                 </tbody>
               </table>
+              <p className="mt-1 text-[11px] text-text-muted">
+                Moteur {payload.moteur_wes || WES_ENGINE.id}. Aucune formule Westergaard n’est appliquée. Seules les conversions d’unités connues sont utilisées.
+              </p>
             </section>
           </>
         )

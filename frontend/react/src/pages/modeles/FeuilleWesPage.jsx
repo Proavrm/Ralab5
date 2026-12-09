@@ -1,5 +1,6 @@
 import FeuilleTerrainPointsShell from '@/components/terrain/FeuilleTerrainPointsShell'
 import WesForm from '@/components/terrain/WesForm'
+import WesLifecycleBar from '@/components/terrain/WesLifecycleBar'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
 import {
   emptyWesPayload,
@@ -25,6 +26,7 @@ export default function FeuilleWesPage() {
           ? { value: String(payload.moyenne_kw), label: 'Kw moy. (MPa/m)' }
           : null
       )}
+      renderLifecycle={(context) => <WesLifecycleBar {...context} />}
     />
   )
 }
