@@ -1,4 +1,4 @@
-import { characteristicTable, combinedAggregateLayout, documentaryClassification, matrixTable, PERIOD_LABEL, periodKind } from './aggregateSheet.js'
+import { characteristicTable, combinedAggregateLayout, documentaryClassification, documentedBounds, matrixTable, PERIOD_LABEL, periodKind } from './aggregateSheet.js'
 import { granulometryLayout, groupSheet, organisationRows, originalValue, parameterSuggestion, sourceReport } from './verificationSheet.js'
 
 const SECRET = /token|jeton|authorization|password|secret|cookie|api[_-]?key|prompt/i
@@ -124,6 +124,9 @@ export function buildVerificationExport({
       reference: product.reference || contenu?.identification?.reference || '',
       designation: contenu?.produit?.nom || product.designation || '',
       organisation: catalogueContext?.organisation || '',
+      site: organisationRows(contenu, catalogueContext).filter((item) => /site/i.test(item.role)).map((item) => item.name),
+      date_emission: (sheet.periods || []).filter((item) => periodKind(item) === 'emission').map((item) => originalValue(item)).filter(Boolean),
+      signataire: (sheet.signatories || []).map((item) => originalValue(item)).filter(Boolean),
       empreinte: dossier?.revision?.empreinte_sha256 || dossier?.revision?.empreinte || '',
       origine_geographique: (sheet.identification || []).filter((item) => /prelevement|origine du materiau/.test(String(item?.original?.libelle || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase())).map((item) => originalValue(item)),
       nature_petrographique: (sheet.identification || []).filter((item) => /petrographique/.test(String(item?.original?.libelle || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase())).map((item) => originalValue(item)),
@@ -141,12 +144,17 @@ export function buildVerificationExport({
     classification_documentaire: {
       ...documentaryClassification(sheet.normative, contenu?.series || []),
       lignes: (sheet.normative || []).map((item) => rowValue(item, parameters)),
+      categories: (sheet.ftae?.classification || []).map((item) => ({
+        libelle: item.original?.libelle || '',
+        texte: originalValue(item),
+      })),
     },
     granulometrie: chartSummary(combinedAggregateLayout([...(sheet.composition || []), ...(sheet.autres || [])], granulometryLayout)),
     periodes: (sheet.periods || []).map((item) => ({
       role: periodKind(item),
       libelle: PERIOD_LABEL[periodKind(item)] || item.original?.libelle || '',
       texte: originalValue(item),
+      ...documentedBounds(originalValue(item)),
     })),
     organisations: organisationRows(contenu, catalogueContext),
     documentaire: (sheet.documentary || []).map((item) => rowValue(item, parameters)),
@@ -277,6 +285,7 @@ export function verificationReportHtml(payload, contenu = {}, title = 'Export de
     ['Code', facts.code],
     ['Angularité', facts.angularite],
     ['Granularité', facts.granularite],
+    ['Code B', facts.code_b],
     ['Libellé original', facts.libelle_original],
   ].filter(([, value]) => value)
   const factLines = Array.isArray(facts) ? facts : (facts.lignes || [])
@@ -285,7 +294,8 @@ export function verificationReportHtml(payload, contenu = {}, title = 'Export de
   sections.push(`<header><p class="brand">RaLab5 · Référentiel FTP</p><h1>${escapeHtml(identity.designation || 'Fiche technique produit')}</h1><p>${escapeHtml(identity.reference || 'Référence non indiquée')} · ${escapeHtml(identity.organisation || 'Organisation non indiquée')}</p><p>${escapeHtml(nature)}. Représentation interprétée. Cet export n'enregistre pas et ne publie pas la fiche.</p><div class="mark"></div></header>`)
   sections.push(`<h2>Identification</h2>${table(['Champ', 'Valeur'], Object.entries(identity).map(([key, value]) => [key, value ?? '']))}`)
   sections.push(`<h2>Classification interne</h2>${table(['Champ', 'Valeur'], Object.entries(payload.classification_interne || {}).map(([key, value]) => [key, value ?? '']))}`)
-  sections.push(`<h2>Classification documentaire</h2>${table(['Champ', 'Valeur'], factRows)}${table(['Libellé', 'Affichage', 'Unité', 'Méthode', 'Norme'], factLines.map((item) => [item.libelle, item.affichage || item.valeur, item.unite, item.methode, item.norme]))}`)
+  const categories = Array.isArray(facts.categories) ? facts.categories : []
+  sections.push(`<h2>Classification documentaire</h2>${table(['Champ', 'Valeur'], factRows)}${table(['Libellé', 'Affichage', 'Unité', 'Méthode', 'Norme'], factLines.map((item) => [item.libelle, item.affichage || item.valeur, item.unite, item.methode, item.norme]))}${categories.length ? table(['Catégorie documentaire', 'Texte'], categories.map((item) => [item.libelle, item.texte])) : ''}`)
   sections.push(`<h2>Domaine d'emploi</h2>${(payload.domaines_emploi || []).length ? (payload.domaines_emploi || []).map((item) => `<p>${escapeHtml(item)}</p>`).join('') : '<p>Non indiqué</p>'}`)
   sections.push(`<h2>Périodes documentaires</h2>${table(['Rôle', 'Texte du document'], (payload.periodes || []).map((item) => [item.libelle, item.texte]))}`)
   sections.push(`<h2>Organisations</h2>${table(['Rôle', 'Nom', 'Provenance'], (payload.organisations || []).map((item) => [item.role, item.name, item.provenance]))}`)

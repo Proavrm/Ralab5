@@ -169,6 +169,15 @@ def label_keys(label: str) -> list[str]:
     return keys
 
 
+def surface_symbol(label: str) -> str:
+    """Ctc, Cc et Ctr restent identifiables lorsqu'ils partagent une catégorie."""
+    folded = fold_label(label)
+    match = re.search(r"\b(ctc|cc|ctr)\b", folded)
+    if not match:
+        return ""
+    return {"ctc": "Ctc", "cc": "Cc", "ctr": "Ctr"}[match.group(1)]
+
+
 def aggregate_symbol(label: str) -> str:
     raw = str(label or "")
     folded = fold_label(raw)

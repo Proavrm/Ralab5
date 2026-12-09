@@ -459,3 +459,54 @@ test('la FTAE range les informations sans les laisser non rattachees', () => {
   assert.equal(sheet.ftae.environnement[0].cle, 'am')
   assert.equal(sheet.unassigned.some((item) => item.cle === 'f'), false)
 })
+
+test('l export restitue la date, le signataire, les periodes et la classification', () => {
+  const item = (cle, libelle, valeur) => ({
+    cle,
+    original: { libelle, valeur_texte: valeur, nature: 'information', presence: 'connue' },
+  })
+  const contenu = {
+    famille: { categorie_code: 'agregats_enrobes', famille_code: 'bitumineux', statut: 'valide' },
+    produits: [{ reference: 'Stock 11', designation: 'AE' }],
+    acteurs: [{ nom: 'P2R', role: 'fabricant' }, { nom: 'Pusignan', role: 'site' }],
+    resultats: [
+      item('emission', "Date d'émission", '12/03/2024'),
+      item('sig', 'Signataire', 'A. Martin'),
+      item('eng', 'Engagement du producteur', 'du 16 Octobre 2024 au 15 Avril 2025'),
+      item('const', 'Période de constitution', 'mars 2024'),
+      item('prel', 'Période de prélèvements', 'février 2024'),
+      item('val', 'Fin de validité', '31/12/2026'),
+      item('f', 'F1', 'F1'),
+      item('tl', 'TL0', 'TL0'),
+      item('b', 'Code B', 'B III'),
+    ],
+    series: [],
+  }
+  const payload = buildVerificationExport({
+    contenu,
+    dossier: { revision: { id: 10, empreinte_sha256: 'a'.repeat(64), nom_original: 'stock11.pdf' } },
+    catalogueContext: { organisation: 'P2R', site: 'Pusignan' },
+    mode: 'consultation',
+    extractionId: 17,
+  })
+  assert.equal(payload.export.nature, 'version_publiee')
+  assert.equal(payload.export.publication, false)
+  assert.equal(payload.export.enregistrement, false)
+  assert.equal(payload.identification.extraction_id, 17)
+  assert.equal(payload.identification.empreinte.length, 64)
+  assert.deepEqual(payload.identification.date_emission, ['12/03/2024'])
+  assert.deepEqual(payload.identification.signataire, ['A. Martin'])
+  assert.equal(payload.identification.site.includes('Pusignan'), true)
+  const roles = Object.fromEntries(payload.periodes.map((entry) => [entry.role, entry]))
+  assert.equal(roles.engagement.debut, '16 Octobre 2024')
+  assert.equal(roles.engagement.fin, '15 Avril 2025')
+  assert.equal(roles.constitution.texte, 'mars 2024')
+  assert.equal(roles.constitution.debut, '')
+  assert.equal(roles.prelevement.texte, 'février 2024')
+  assert.equal(roles.validite.texte, '31/12/2026')
+  assert.equal(payload.classification_documentaire.code_b, 'B III')
+  assert.equal(payload.classification_documentaire.categories.map((entry) => entry.texte).sort().join(','), 'F1,TL0')
+  const html = verificationReportHtml(payload, contenu)
+  assert.equal(html.includes('A. Martin'), true)
+  assert.equal(html.includes('a'.repeat(64)), true)
+})

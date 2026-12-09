@@ -13,6 +13,7 @@ from app.services.ftp_catalogue import (
     PROPOSITION,
     aggregate_symbol,
     fold_label,
+    surface_symbol,
     label_keys,
     synonym_label,
     synonym_method,
@@ -143,20 +144,208 @@ def seed_reference(connection) -> dict:
                 (parameter_id, category_id),
             )
         for synonym in item["synonymes"]:
-            _execute(
-                connection,
-                """
-                INSERT INTO referentiel.parametre_synonyme (parametre_id, libelle, methode)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (parametre_id, libelle, famille_id, categorie_id, methode) DO NOTHING
-                """,
-                (parameter_id, synonym_label(synonym), synonym_method(synonym)),
-            )
+            _insert_synonym_if_free(connection, parameter_id, item["code"], synonym)
     retire_erroneous_synonyms(connection)
     from app.services.ftp_classification import ensure_product_types
 
     types = ensure_product_types(connection)
     return {"familles": families, "categories": categories, "parametres": parameters, "types": types, "note": NOTE}
+
+
+REFERENCE_CODES = (
+    "bleu_methylene",
+    "bleu_methylene_fines",
+    "los_angeles_micro_deval",
+    "categorie_surfaces_cassees",
+)
+
+
+def _synonym_owners(connection, label: str) -> list[str]:
+    rows = _execute(
+        connection,
+        """
+        SELECT parametre.code
+        FROM referentiel.parametre_synonyme AS synonyme
+        JOIN referentiel.parametre AS parametre ON parametre.id = synonyme.parametre_id
+        WHERE lower(synonyme.libelle) = lower(%s)
+        """,
+        (label,),
+    ).fetchall()
+    return sorted({str(row[0]) for row in rows})
+
+
+def _insert_synonym_if_free(connection, parameter_id: int, code: str, synonym) -> bool:
+    """Ajoute un synonyme seulement s'il n'appartient pas déjà à un autre paramètre."""
+    label = synonym_label(synonym)
+    if any(owner != code for owner in _synonym_owners(connection, label)):
+        return False
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.parametre_synonyme (parametre_id, libelle, methode)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (parametre_id, libelle, famille_id, categorie_id, methode) DO NOTHING
+        """,
+        (parameter_id, label, synonym_method(synonym)),
+    )
+    return True
+
+
+def _link_reference(connection, item: dict, parameter_id: int, keep_unit: bool = True) -> dict:
+    linked_families = []
+    skipped_synonyms = []
+    if item["unite"] and keep_unit:
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.unite (symbole, grandeur)
+            VALUES (%s, %s)
+            ON CONFLICT (symbole, grandeur) DO NOTHING
+            """,
+            (item["unite"], item["grandeur"]),
+        )
+        unite_id = _one(
+            connection,
+            "SELECT id FROM referentiel.unite WHERE symbole = %s AND grandeur = %s",
+            (item["unite"], item["grandeur"]),
+        )
+        if unite_id is not None:
+            _execute(
+                connection,
+                """
+                INSERT INTO referentiel.parametre_unite (parametre_id, unite_id, est_reference)
+                VALUES (%s, %s, true)
+                ON CONFLICT (parametre_id, unite_id) DO NOTHING
+                """,
+                (parameter_id, unite_id),
+            )
+    for family_code in item["familles"]:
+        family_id = _one(connection, "SELECT id FROM referentiel.famille WHERE code = %s", (family_code,))
+        if family_id is None:
+            continue
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.parametre_famille (parametre_id, famille_id)
+            VALUES (%s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            (parameter_id, family_id),
+        )
+        linked_families.append(family_code)
+    for category_code in item["categories"]:
+        category_id = _one(
+            connection,
+            """
+            SELECT c.id
+            FROM referentiel.categorie c
+            JOIN referentiel.famille f ON f.id = c.famille_id
+            WHERE c.code = %s AND f.code = ANY(%s)
+            """,
+            (category_code, list(item["familles"])),
+        )
+        if category_id is None:
+            continue
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.parametre_categorie (parametre_id, categorie_id)
+            VALUES (%s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            (parameter_id, category_id),
+        )
+    for synonym in item["synonymes"]:
+        if not _insert_synonym_if_free(connection, parameter_id, item["code"], synonym):
+            skipped_synonyms.append(synonym_label(synonym))
+    return {"familles": linked_families, "synonymes_refuses": skipped_synonyms}
+
+
+def ensure_reference_parameters(connection, codes=REFERENCE_CODES) -> dict:
+    """Insère les paramètres manquants sans modifier un libellé, une unité ou un résultat.
+
+    Un synonyme déjà porté par un autre paramètre bloque la création de ce
+    code. Un second appel ne crée pas de doublon.
+    """
+    wanted = [item for item in PARAMETRES if item["code"] in set(codes)]
+    known = {item["code"] for item in wanted}
+    missing = [code for code in codes if code not in known]
+    refus = [{"code": code, "motif": "absent du dictionnaire de référence"} for code in missing]
+    plan = []
+    presents = []
+    for item in wanted:
+        existing = _execute(
+            connection,
+            """
+            SELECT id, libelle, unite_reference, grandeur, type_donnee
+            FROM referentiel.parametre
+            WHERE code = %s
+            """,
+            (item["code"],),
+        ).fetchone()
+        same_label = _execute(
+            connection,
+            """
+            SELECT code FROM referentiel.parametre
+            WHERE lower(libelle) = lower(%s) AND code <> %s
+            """,
+            (item["libelle"], item["code"]),
+        ).fetchall()
+        blocked = []
+        for synonym in item["synonymes"]:
+            owners = [owner for owner in _synonym_owners(connection, synonym_label(synonym)) if owner != item["code"]]
+            if owners:
+                blocked.append({"synonyme": synonym_label(synonym), "existant": owners})
+        if same_label or (blocked and existing is None):
+            refus.append({
+                "code": item["code"],
+                "motif": "libelle" if same_label else "synonyme",
+                "existant": [row[0] for row in same_label],
+                "synonymes": blocked,
+            })
+            continue
+        plan.append((item, existing, blocked))
+        if existing is not None:
+            presents.append({
+                "code": item["code"],
+                "libelle": existing[1],
+                "unite": existing[2] or "",
+                "grandeur": existing[3] or "",
+                "type_donnee": existing[4] or "",
+                "unite_proposee": item["unite"],
+                "unite_conservee": bool(item["unite"] and (existing[2] or "") not in {"", item["unite"]}),
+            })
+    created = []
+    links = []
+    for item, existing, _blocked in plan:
+        if existing is None:
+            parameter_id = _one(
+                connection,
+                """
+                INSERT INTO referentiel.parametre
+                    (code, libelle, grandeur, type_donnee, unite_reference, actif)
+                VALUES (%s, %s, %s, %s, %s, true)
+                ON CONFLICT (code) DO NOTHING
+                RETURNING id
+                """,
+                (item["code"], item["libelle"], item["grandeur"], item["type_donnee"], item["unite"]),
+            )
+            if parameter_id is None:
+                parameter_id = _one(connection, "SELECT id FROM referentiel.parametre WHERE code = %s", (item["code"],))
+            else:
+                created.append(item["code"])
+        else:
+            parameter_id = int(existing[0])
+        stored_unit = "" if existing is None else (existing[2] or "")
+        keep_unit = not stored_unit or stored_unit == item["unite"]
+        links.append({"code": item["code"], **_link_reference(connection, item, int(parameter_id), keep_unit)})
+    return {
+        "applique": not refus,
+        "crees": created,
+        "deja_presents": presents,
+        "liens": links,
+        "refus": refus,
+    }
 
 
 def retire_erroneous_synonyms(connection) -> int:
@@ -467,7 +656,11 @@ def proposals_for(label: str) -> list[dict]:
         for name in (item["libelle"], item["code"], *(synonym_label(synonym) for synonym in item["synonymes"])):
             names.update(label_keys(name))
         if keys & names:
-            found.append({"code": item["code"], "libelle": item["libelle"], "statut": "propose"})
+            proposal = {"code": item["code"], "libelle": item["libelle"], "statut": "propose"}
+            symbol = surface_symbol(label) if item["code"] == "categorie_surfaces_cassees" else ""
+            if symbol:
+                proposal["symbole"] = symbol
+            found.append(proposal)
     if not any(item.get("code") for item in found):
         symbol = aggregate_symbol(label)
         named = next((item for item in PARAMETRES if item["code"] == symbol), None)

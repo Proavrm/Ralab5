@@ -10,7 +10,7 @@ from psycopg.errors import UniqueViolation
 
 from app.services.ftp_document_depot import FtpDocumentError
 from app.services.ftp_extraction import store
-from app.services.ftp_catalogue_store import add_parameter
+from app.services.ftp_catalogue_store import REFERENCE_CODES, add_parameter, ensure_reference_parameters
 from app.services.ftp_catalogue import PROPOSITION
 from app.services.ftp_verification import (
     _insert_result,
@@ -909,4 +909,33 @@ def test_publication_independante_rattache_ou_annule(database_url, root):
             publish(connection, other_id, other_saved["extraction_id"], "marco@nge.fr")
         assert product_count() == after
         assert connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0] == versions
+
+
+def test_les_quatre_parametres_s_integrent_sans_modifier_l_existant(database_url):
+    with psycopg.connect(_native(database_url)) as connection:
+        first = ensure_reference_parameters(connection)
+        second = ensure_reference_parameters(connection)
+        assert first["refus"] == []
+        assert set(first["crees"]) | {item["code"] for item in first["deja_presents"]} == set(REFERENCE_CODES)
+        assert second["crees"] == []
+        assert second["refus"] == []
+        rows = connection.execute(
+            "SELECT code, libelle, unite_reference FROM referentiel.parametre WHERE code = ANY(%s) ORDER BY code",
+            (list(REFERENCE_CODES),),
+        ).fetchall()
+        assert [row[0] for row in rows] == sorted(REFERENCE_CODES)
+        labels = {row[0]: row[1] for row in rows}
+        assert labels["bleu_methylene"] == "Bleu de méthylène MB"
+        assert labels["categorie_surfaces_cassees"] == "Catégorie de surfaces cassées"
+        owners = connection.execute(
+            """
+            SELECT lower(synonyme.libelle), count(DISTINCT parametre.code)
+            FROM referentiel.parametre_synonyme AS synonyme
+            JOIN referentiel.parametre AS parametre ON parametre.id = synonyme.parametre_id
+            WHERE lower(synonyme.libelle) IN ('mb', 'mbf', 'ctc', 'cc', 'ctr')
+            GROUP BY lower(synonyme.libelle)
+            """
+        ).fetchall()
+        assert {row[0]: row[1] for row in owners} == {"mb": 1, "mbf": 1, "ctc": 1, "cc": 1, "ctr": 1}
+        connection.rollback()
 

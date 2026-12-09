@@ -84,3 +84,40 @@ def test_les_statistiques_complementaires_ne_sont_pas_des_contradictions():
     assert org == 1
     assert site == 4
     assert _org_site_pair("GRANULATS VICAT - Secteur Lyon", [(2, "VICAT")], [(5, "Niévroz")]) == (None, None)
+
+
+def test_ctc_cc_et_ctr_restent_interrogeables_sur_le_parametre_commun():
+    from app.services.ftp_catalogue import surface_symbol
+    from app.services.ftp_catalogue_store import proposals_for
+    from app.services.ftp_verification import _collision_messages, _context
+
+    assert surface_symbol("Ctc") == "Ctc"
+    assert surface_symbol("Cc") == "Cc"
+    assert surface_symbol("Ctr") == "Ctr"
+    assert surface_symbol("LA") == ""
+    ctc = proposals_for("Ctc")
+    cc = proposals_for("Cc")
+    assert ctc[0]["code"] == cc[0]["code"] == "categorie_surfaces_cassees"
+    assert ctc[0]["symbole"] == "Ctc"
+    assert cc[0]["symbole"] == "Cc"
+    assert "surfaces_cassees" not in [item.get("code") for item in ctc]
+
+    def category(symbol, text):
+        return {
+            "resolution": "associe",
+            "parametre_code": "categorie_surfaces_cassees",
+            "original": {
+                "libelle": symbol,
+                "nature": "information",
+                "presence": "connue",
+                "type_donnee": "classification",
+                "valeur_texte": text,
+                "methode": "NF EN 933-5",
+                "norme": "NF EN 933-5",
+            },
+        }
+
+    left = category("Ctc", "Ctc 20")
+    right = category("Cc", "Cc 50")
+    assert _context(left["original"]) != _context(right["original"])
+    assert _collision_messages([left, right]) == []

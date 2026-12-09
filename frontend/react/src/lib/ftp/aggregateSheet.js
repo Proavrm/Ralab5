@@ -66,27 +66,41 @@ export function documentaryPlacement(item) {
   if (!label) return ''
   if (/^nature petrographique$|^origine du materiau$|^lieu de prelevement$/.test(label)) return 'identification'
   if (/^domaine d emploi$/.test(label)) return 'domaine'
-  if (/^classification$|^code a ang|^article\b|^reference nf|^nf p\b|^granularite$/.test(label)) {
+  if (/^classification$|^code a ang|^code b\b|^article\b|^reference nf|^nf p\b|^granularite$/.test(label)) {
     return 'classification-documentaire'
   }
-  if (/^date d emission$|^date emission$|engagement du producteur|controle de fabrication/.test(label)) return 'periode'
+  if (/^signataire|^signe par|^redacteur|^redige par/.test(label)) return 'signataire'
+  if (periodKind(item)) return 'periode'
   if ((/^version\b|^indice\b/.test(label)) && !/formulation/.test(label)) return 'documentaire'
   return ''
 }
 
 export function periodKind(item) {
   const label = fold(item?.original?.libelle || item?.libelle || '')
-  if (/emission/.test(label)) return 'emission'
-  if (/engagement/.test(label)) return 'engagement'
-  if (/controle/.test(label)) return 'controle'
-  return 'statistique'
+  if (!label) return ''
+  if (/fin de validite|date de fin de validite|echeance de validite|validite jusqu/.test(label)) return 'validite'
+  if (/date d emission|^date emission|date emission/.test(label)) return 'emission'
+  if (/engagement du producteur|debut d engagement|fin d engagement/.test(label)) return 'engagement'
+  if (/controle de fabrication|periode de controle/.test(label)) return 'controle'
+  if (/periode de prelevement/.test(label)) return 'prelevement'
+  if (/periode de constitution|constitution du stock/.test(label)) return 'constitution'
+  return ''
+}
+
+export function documentedBounds(text) {
+  const value = String(text || '').replace(/\s+/g, ' ').trim()
+  const ranged = value.match(/^du\s+(.+?)\s+au\s+(.+)$/i)
+  if (!ranged) return { debut: '', fin: '' }
+  return { debut: ranged[1].trim(), fin: ranged[2].trim() }
 }
 
 export const PERIOD_LABEL = {
   emission: "Date d'émission",
   engagement: 'Engagement du producteur',
   controle: 'Contrôle de fabrication',
-  statistique: 'Période statistique',
+  prelevement: 'Période de prélèvements',
+  constitution: 'Période de constitution du stock',
+  validite: 'Fin de validité indiquée',
 }
 
 const AGGREGATE_LABEL = {
@@ -404,19 +418,22 @@ export function documentaryClassification(items = [], series = []) {
     code: '',
     angularite: '',
     granularite: '',
+    code_b: '',
     libelle_original: '',
   }
   for (const item of items || []) {
     const label = fold(item?.original?.libelle || item?.libelle)
     const value = plainValue(item)
     if (label === 'classification' || label.startsWith('code ')) {
-      facts.libelle_original = value
+      facts.libelle_original = facts.libelle_original ? `${facts.libelle_original} · ${value}` : value
       const match = value.match(/^code\s+([a-z0-9]+)\s+ang\s*(\d+)\b/i)
       if (match) {
         facts.code = match[1]
         facts.angularite = `Ang ${match[2]}`
       }
+      if (/^code b\b/i.test(value)) facts.code_b = value
     }
+    if (label === 'code b' || label.startsWith('code b ')) facts.code_b = value
     if (label === 'article' || label.startsWith('article ')) {
       const number = value.match(/(\d+)/)
       facts.article = number ? number[1] : value

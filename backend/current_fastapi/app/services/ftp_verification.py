@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from app.services.ftp_catalogue import aggregate_symbol
+from app.services.ftp_catalogue import aggregate_symbol, surface_symbol
 from app.services.ftp_catalogue_store import add_parameter, add_synonym, proposals_for
 from app.services.ftp_document_depot import FtpDocumentError
 from app.services.ftp_annuaire import _documentary_number, ftp_identifiant
@@ -522,6 +522,9 @@ def _context(value: dict) -> str:
         text = _plain(value.get(key))
         if text:
             identity[key] = text
+    symbol = surface_symbol(" ".join((str(value.get("libelle") or ""), str(value.get("valeur_texte") or ""))))
+    if symbol:
+        identity["symbole_documentaire"] = symbol
     if not identity:
         return ""
     raw = json.dumps(identity, ensure_ascii=False, sort_keys=True, default=str)

@@ -1,4 +1,4 @@
-import { aggregateSuggestion, dedupeOrganisations, documentaryPlacement, passingCurveRole } from './aggregateSheet.js'
+import { aggregateSuggestion, dedupeOrganisations, documentaryPlacement, passingCurveRole, periodKind } from './aggregateSheet.js'
 
 const PERFORMANCE_GROUPS = [
   { id: 'pcg', label: 'PCG', pattern: /pcg|12697 31/ },
@@ -905,6 +905,7 @@ export function groupSheet(contenu) {
   const employment = []
   const normative = []
   const periods = []
+  const signatories = []
   const contacts = []
   const constituentRows = []
   const unassigned = []
@@ -926,8 +927,16 @@ export function groupSheet(contenu) {
       normative.push(item)
       continue
     }
+    if (placement === 'signataire') {
+      signatories.push(item)
+      continue
+    }
     if (placement === 'periode') {
       periods.push(item)
+      const kind = periodKind(item)
+      if (contenu?.famille?.categorie_code === 'agregats_enrobes' && (kind === 'constitution' || kind === 'prelevement')) {
+        ftae.constitution.push(item)
+      }
       continue
     }
     if (placement === 'documentaire') {
@@ -1036,7 +1045,7 @@ export function groupSheet(contenu) {
     if (symbol || tokens.some((token) => hosted.has(token))) techniques.push(item)
     else remaining.push(item)
   }
-  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions, classification, identification, employment, normative, periods, contacts, constituentRows, techniques, ftae, unassigned: remaining }
+  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions, classification, identification, employment, normative, periods, signatories, contacts, constituentRows, techniques, ftae, unassigned: remaining }
 }
 
 function ftaePlace(item) {
