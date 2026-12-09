@@ -36,6 +36,8 @@ La grille, le script `bbdr_2026_ra_078.py` et la note d'hypothèses sont archiv�
 - Le tableau D.16 assimile un code BBDr aux propriétés thermiques d'un BB dense. Le réservoir et la base perméable sont absents du tableau. Ces valeurs n'ont pas été utilisées. Le gel reste non concluant tant que An, hn et les propriétés thermiques propres manquent.
 - Aucune perméabilité n'est disponible au catalogue. Les volumes archivés sont géométriques, sur la surface documentaire de 2 660 m². Ils ne sont pas des prix et ne sont pas un volume d'eau stockable.
 
+Ces sept limites sont conservées comme actions d'amélioration du moteur dans `ACTIONS_AMELIORATION_MOTEUR.md`. Le backlog REX associé est dans `docs/architecture/REX_CAPITALISATION_BACKLOG.md`. Aucune modification du moteur n'est autorisée par ces documents.
+
 ## Fichiers de calcul versionnés
 
 | Fichier | Empreinte SHA-256 |

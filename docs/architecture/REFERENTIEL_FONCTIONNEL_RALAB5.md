@@ -480,6 +480,8 @@ Ne pas confondre contre-essai, répétition d'une mesure dans une méthode, corr
 
 Si une FNC est créée depuis un essai, conserver le contexte de provenance utile (affaire, demande, intervention, essai). Le mécanisme exact de liaison au schéma `qsse`, les permissions et l'éventuel REX seront étudiés séparément. Ne pas modifier le module QSSE dans le développement actuel.
 
+**[DIFFÉRÉ — 09/12/2026]** L'évolution REX & Capitalisation (REX indépendant d'une FNC, origines multiples, rattachements facultatifs, actions d'amélioration suivies) est inscrite dans `docs/architecture/REX_CAPITALISATION_BACKLOG.md`. Origine : étude 2026-RA-078 — Gannat. Ne pas créer de FNC artificielle pour un REX. Conserver intégralement les REX issus des FNC et le circuit QSSE actuel. Cette inscription n'autorise aucun développement.
+
 ## 16. Recherche et navigation
 
 **[VALIDÉ — D04]** Toute ouverture cible l'essai explicitement choisi. Les identifiants numériques de `core.essais` et `core.feuilles_terrain` peuvent se chevaucher : ils ne sont pas interchangeables. Une recherche ne doit pas ouvrir une autre feuille en cas d'absence de correspondance.
@@ -646,7 +648,7 @@ Proposition uniquement. Aucune de ces étapes n'est commencée par l'intégratio
 3. **Recherche du laboratoire.** E-02, une fois l'identité de source fixée. Le Planning reste hors de cette étape.
 4. **Réception et préparation.** E-16 pour D05. E-10 : conserver le gel de la préparation portance. Ne pas inventer les champs de la fiche de réception encore marqués à préciser.
 5. **Contre-essai.** E-12 pour D07, une fois la création et le chrono stables.
-6. **Travaux différés.** E-07 actions documentaires hors base, E-09 structuration de campagne, E-11 compétences, E-13 Planning, E-15 liaison FNC. E-19 reprend plus tard les statuts d'affaire, de demande, d'intervention et d'échantillon. Le PMT n'est pas différé : D10 le place dans MC01. Les autres importateurs Excel ne sont pas repris dans ce plan, hors le statut opérationnel écrit sur l'essai ou la feuille.
+6. **Travaux différés.** E-07 actions documentaires hors base, E-09 structuration de campagne, E-11 compétences, E-13 Planning, E-15 liaison FNC, REX-CAP backlog REX & Capitalisation (`docs/architecture/REX_CAPITALISATION_BACKLOG.md`). E-19 reprend plus tard les statuts d'affaire, de demande, d'intervention et d'échantillon. Le PMT n'est pas différé : D10 le place dans MC01. Les autres importateurs Excel ne sont pas repris dans ce plan, hors le statut opérationnel écrit sur l'essai ou la feuille.
 
 Les moteurs PL, PLD et WES, les équipements, la page Implantation et QSSE ne font pas partie de ce plan. Les importateurs autres que celui du PMT non plus. L'importateur PMT est seulement concerné par la suppression du circuit parallèle, après validation.
 
@@ -706,5 +708,6 @@ Cette mention ne change pas les priorités en cours. La feuille de route PMT se 
 | 1.35 | 01/12/2026 | La création et la consultation d'une intervention, ainsi que l'essai de terrain, ne dépendent plus de l'activation des anciens modules. Le contact chantier devient une zone compacte. La fiche regroupe identification, organisation, contact et consignes. La demande ouvre la préparation existante sans la déclarer non initialisée. |
 | 1.36 | 01/12/2026 | La recherche d'une méthode officielle ne la propose qu'une fois. Une intervention sans campagne n'est plus présentée comme une campagne fictive. Le technicien prévu conserve l'identité officielle choisie. Le tableau PMT affiche le résultat individuel déjà calculé par le moteur. |
 | 1.37 | 01/12/2026 | Le module Implantation est raccordé au seul parcours PMT. La consultation d'une intervention ne crée pas de nivellement. Le support NI s'initialise lors d'un acte explicite de plan ou de représentation, une fois par intervention. Les lignes PMT conservent leur identité et leur surface implicite. La restitution officielle entre dans la révision existante. Aucune cote n'est imposée au PMT tant que la relation altimétrique n'est pas arrêtée. |
+| 1.38 | 09/12/2026 | Backlog REX & Capitalisation documenté (`REX_CAPITALISATION_BACKLOG.md`) à partir de 2026-RA-078 — Gannat. REX indépendant d'une FNC, origines multiples, actions d'amélioration suivies. Aucun développement autorisé. Les sept limites moteur sont conservées dans `docs/etudes/2026-RA-078/ACTIONS_AMELIORATION_MOTEUR.md`. |
 
 **Fin du référentiel.**
