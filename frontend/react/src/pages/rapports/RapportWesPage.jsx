@@ -1,5 +1,8 @@
 import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
+import RapportConcept03Portance from '@/components/rapports/RapportConcept03Portance'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
+import { portanceConclusionLabel, portanceZoneStats } from '@/lib/portance/commonSheet'
+import { reportModelChoices } from '@/lib/reportModels'
 import {
   WES_CONFORMITE_LABELS,
   WES_ENGINE,
@@ -7,7 +10,7 @@ import {
   computeWesResultats,
   unwrapWesPayload,
 } from '@/lib/wesEssai'
-import { wesContractCriteria } from '@/lib/wesSheetAlignment'
+import { wesContractCriteria, wesCriteriaRecords } from '@/lib/wesSheetAlignment'
 
 const method = PORTANCE_METHODS.WES
 
@@ -20,8 +23,72 @@ export default function RapportWesPage() {
       documentCode="DG-Q / RE WES"
       unwrapPayload={unwrapWesPayload}
       computePayload={computeWesResultats}
+      modelChoices={reportModelChoices('WES')}
     >
-      {({ payload }) => {
+      {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated }) => {
+        if (presentationModel === 'concept03') {
+          const stats = portanceZoneStats(payload.points || [], (row) => {
+            const value = Number(row?.kw_mpa_m)
+            return Number.isFinite(value) ? value : null
+          })
+          const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
+            ? String(Number(revisionNo)).padStart(2, '0')
+            : ''
+          return (
+            <RapportConcept03Portance
+              signature={signature}
+              revisionLabel={indice}
+              validatedAt={validatedAt}
+              unvalidated={unvalidated}
+              rows={(payload.points || []).map((row) => ({
+                point: row.point_no || row.point || '',
+                place: row.localisation || '',
+                kw: row.kw_mpa_m ?? '',
+                observation: row.observation || '',
+              }))}
+              model={{
+                method: 'WES',
+                methodTitle: 'Coefficient de Westergaard',
+                norm: payload.norme || method.norme,
+                reference: feuille?.reference || '',
+                affaire: feuille?.affaire_reference || '',
+                affaireRst: feuille?.affaire_rst || feuille?.affaire_reference || '',
+                demande: feuille?.demande_reference || '',
+                chantier: feuille?.chantier || '',
+                testDate: payload.date_essai || '',
+                operators: payload.operateur || '',
+                weather: payload.conditions_meteo || '',
+                section: payload.section_controlee || '',
+                productionSite: payload.lieu_production || '',
+                ftp: payload.ftp_identifiant || '',
+                ftpVersion: payload.ftp_version || '',
+                product: payload.produit_controle || '',
+                formula: payload.formulation_produit || '',
+                material: payload.nature_materiau || '',
+                grading: payload.granularite || '',
+                structurePart: payload.partie_ouvrage || '',
+                layer: payload.couche || '',
+                plannedThickness: payload.epaisseur_prevue || '',
+                actualThickness: payload.epaisseur_reelle || '',
+                implementationDate: payload.date_mise_en_oeuvre || '',
+                criteria: wesCriteriaRecords(payload),
+                ftpNotice: 'La FTP enregistrée n’est pas convertie en critère de réception.',
+                conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
+                comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
+                documentSignatures: payload.document_signatures || null,
+                columns: [
+                  { key: 'point', label: 'Point' },
+                  { key: 'place', label: 'Localisation' },
+                  { key: 'kw', label: 'Kw (MPa/m)', align: 'center' },
+                  { key: 'observation', label: 'Observation' },
+                ],
+                stats: stats.rows.length
+                  ? stats.rows.map((row) => `${row.zone ? `Zone ${row.zone}` : 'Population'} · ${row.count} mesures · moyenne ${row.mean.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} MPa/m`)
+                  : ['Aucune mesure exploitable.'],
+              }}
+            />
+          )
+        }
         const rows = payload.points?.length ? payload.points : [{}]
         const criteria = wesContractCriteria(payload)
         const rawMode = payload.mode_acquisition === 'mesures_brutes'
@@ -61,7 +128,6 @@ export default function RapportWesPage() {
                     <th>N° essai</th>
                     <th>Localisation</th>
                     <th>Kw (MPa/m)</th>
-                    <th>Provenance</th>
                     <th>Observations</th>
                   </tr>
                 </thead>
@@ -71,7 +137,6 @@ export default function RapportWesPage() {
                       <td>{valueOrEmpty(row.point_no || row.point)}</td>
                       <td>{valueOrEmpty(row.localisation)}</td>
                       <td>{formatNumber(row.kw_mpa_m)}</td>
-                      <td>{row.provenance_kw === 'saisi' ? 'Saisi' : '—'}</td>
                       <td>{valueOrEmpty(row.observation)}</td>
                     </tr>
                   ))}
@@ -86,7 +151,6 @@ export default function RapportWesPage() {
                         {formatNumber(payload.valeur_max)}
                       </strong>
                     </td>
-                    <td />
                     <td><strong>{formatNumber(payload.taux_conformes_percent)} %</strong></td>
                   </tr>
                 </tbody>
