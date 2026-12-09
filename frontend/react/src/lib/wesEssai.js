@@ -161,7 +161,21 @@ export function emptyWesPayload() {
     nature_materiau: '',
     source_criteres: '',
     critere_kw_min: '',
-    points: [emptyWesPoint(0), emptyWesPoint(1)],
+    conditions_meteo: '',
+    section_controlee: '',
+    lieu_production: '',
+    ftp_identifiant: '',
+    ftp_version: '',
+    ftp_designation: '',
+    produit_controle: '',
+    formulation_produit: '',
+    granularite: '',
+    couche: '',
+    epaisseur_prevue: '',
+    epaisseur_reelle: '',
+    date_mise_en_oeuvre: '',
+    conclusion_courte: '',
+    points: [],
     moyenne_kw: null,
     valeur_min: null,
     valeur_max: null,
@@ -429,6 +443,12 @@ function missingData(row, draft) {
   return missing
 }
 
+function gatedCriterion(draft, id, raw) {
+  const flags = draft?.criteres_activation
+  if (flags && Object.prototype.hasOwnProperty.call(flags, id) && flags[id] === false) return null
+  return num(raw)
+}
+
 function contractualStatus(row, sheetCriterion) {
   const kw = exploitableKw(row.kw_mpa_m)
   const objective = objectiveOf(row, sheetCriterion)
@@ -469,17 +489,18 @@ function parametersUsed(draft) {
 export function computeWesResultats(raw) {
   const draft = unwrapWesPayload(raw)
   const rawMode = draft.mode_acquisition === MODE_RAW
+  const sheetCriterion = gatedCriterion(draft, 'kw', draft.critere_kw_min)
   const points = draft.points.map((row) => {
     const evaluated = rawMode ? evaluateRawPoint(row) : evaluateResultsPoint(row)
     return {
       ...evaluated,
       donnees_manquantes: missingData(evaluated, draft),
-      conformite: contractualStatus(evaluated, draft.critere_kw_min),
+      conformite: contractualStatus(evaluated, sheetCriterion),
     }
   })
   const values = points.map((row) => exploitableKw(row.kw_mpa_m)).filter((value) => value != null)
   const summary = descriptiveSummary(values, 1)
-  const judged = points.filter((row) => exploitableKw(row.kw_mpa_m) != null && objectiveOf(row, draft.critere_kw_min) != null)
+  const judged = points.filter((row) => exploitableKw(row.kw_mpa_m) != null && objectiveOf(row, sheetCriterion) != null)
   const taux = judged.length
     ? rnd((judged.filter((row) => row.conformite === 'conforme').length / judged.length) * 100, 0)
     : null

@@ -13,6 +13,44 @@ export function wesContractCriteria(payload) {
   }
 }
 
+export function wesCriteriaRecords(payload) {
+  const source = payload && typeof payload === 'object' ? payload : {}
+  if (Array.isArray(source.criteres_figes) && source.criteres_figes.length) {
+    return source.criteres_figes.map((row) => ({ ...row }))
+  }
+  const origin = text(source.source_criteres)
+  const reference = text(source.critere_reference) || origin
+  return [
+    {
+      id: 'kw',
+      actif: text(source.critere_kw_min) !== '',
+      designation: 'Kw minimal',
+      seuil: text(source.critere_kw_min),
+      unite: 'MPa/m',
+      source: origin,
+      reference,
+    },
+  ]
+}
+
+export function applyWesCriterion(payload, id, patch) {
+  const source = payload && typeof payload === 'object' ? payload : {}
+  const records = wesCriteriaRecords(source).map((row) => (row.id === id ? { ...row, ...patch } : row))
+  const kw = records.find((row) => row.id === 'kw') || {}
+  const sharedSource = text(patch.source) || text(kw.source) || text(source.source_criteres)
+  return {
+    ...source,
+    source_criteres: sharedSource,
+    critere_reference: text(kw.reference),
+    critere_kw_min: text(kw.seuil),
+    criteres_activation: {
+      ...(source.criteres_activation && typeof source.criteres_activation === 'object' ? source.criteres_activation : {}),
+      kw: Boolean(kw.actif),
+    },
+    criteres_figes: records,
+  }
+}
+
 export function wesEquipmentValue(payload) {
   const source = payload && typeof payload === 'object' ? payload : {}
   return {
@@ -48,4 +86,22 @@ export function wesSignedRealisation(payload) {
   const rows = source.document_signatures?.applicable?.realisation
   if (!Array.isArray(rows)) return ''
   return rows.map((item) => item?.signature_display_name || item?.email).filter(Boolean).join(', ')
+}
+
+export function wesProduitValues(payload) {
+  const source = payload && typeof payload === 'object' ? payload : {}
+  return {
+    lieu_production: text(source.lieu_production),
+    ftp_identifiant: text(source.ftp_identifiant),
+    ftp_version: text(source.ftp_version),
+    produit_controle: text(source.produit_controle),
+    formulation_produit: text(source.formulation_produit),
+    nature_materiau: text(source.nature_materiau),
+    granularite: text(source.granularite),
+    partie_ouvrage: text(source.partie_ouvrage),
+    couche: text(source.couche),
+    epaisseur_prevue: text(source.epaisseur_prevue),
+    epaisseur_reelle: text(source.epaisseur_reelle),
+    date_mise_en_oeuvre: text(source.date_mise_en_oeuvre),
+  }
 }
