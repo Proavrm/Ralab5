@@ -1,5 +1,6 @@
 import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
-import { PL_EV2_EV1_NOTE, computePlResultats, unwrapPlPayload } from '@/lib/plEssai'
+import { PL_ENGINE, PL_EV2_EV1_NOTE, PL_VALIDITE_LABELS, computePlResultats, unwrapPlPayload } from '@/lib/plEssai'
+import { plContractCriteria } from '@/lib/plSheetAlignment'
 
 export default function RapportPlPage() {
   return (
@@ -13,6 +14,8 @@ export default function RapportPlPage() {
     >
       {({ payload }) => {
         const rows = payload.points?.length ? payload.points : [{}]
+        const criteria = plContractCriteria(payload)
+        const rawMode = payload.mode_acquisition === 'mesures_brutes'
         return (
           <>
             <section className="rapport-section rapport-section-general">
@@ -28,15 +31,16 @@ export default function RapportPlPage() {
                   <div><span>Nature du matériau :</span><strong>{valueOrEmpty(payload.nature_materiau)}</strong></div>
                   <div><span>Diamètre plaque :</span><strong>{valueOrEmpty(formatNumber(payload.diametre_plaque_mm))} mm</strong></div>
                   <div><span>Mode :</span><strong>{payload.mode_acquisition === 'mesures_brutes' ? 'Mesures brutes' : 'Résultats saisis'}</strong></div>
-                  <div><span>Validité :</span><strong>{valueOrEmpty(payload.validite)}</strong></div>
+                  <div><span>Validité :</span><strong>{valueOrEmpty(PL_VALIDITE_LABELS[payload.validite] || payload.validite)}</strong></div>
                 </div>
               </div>
             </section>
             <section className="rapport-section rapport-section-criteria">
               <h2>2/ <span>CRITERES DE CONFORMITE</span></h2>
               <div className="rapport-criteria-grid">
-                <div><span>Source :</span><strong>{valueOrEmpty(payload.source_criteres)}</strong></div>
-                <div><span>EV2 mini :</span><strong>{valueOrEmpty(formatNumber(payload.critere_ev2_min_mpa))} MPa</strong></div>
+                <div><span>Source :</span><strong>{valueOrEmpty(criteria.source)}</strong></div>
+                <div><span>EV2 mini :</span><strong>{valueOrEmpty(formatNumber(criteria.ev2Min))} MPa</strong></div>
+                <div><span>EV2/EV1 max :</span><strong>{criteria.ratioMax ? formatNumber(criteria.ratioMax) : '—'}</strong></div>
               </div>
             </section>
             <section className="rapport-section rapport-section-results">
@@ -47,8 +51,9 @@ export default function RapportPlPage() {
                     <th>N° essai</th>
                     <th>Localisation</th>
                     <th>EV1 (MPa)</th>
-                    <th>EV2 (MPa)</th>
+                    <th>{rawMode ? 'EV2 calculé (MPa)' : 'EV2 saisi (MPa)'}</th>
                     <th>EV2/EV1 (*)</th>
+                    <th>Provenance</th>
                     <th>Observations</th>
                   </tr>
                 </thead>
@@ -60,6 +65,7 @@ export default function RapportPlPage() {
                       <td>{formatNumber(row.ev1_mpa)}</td>
                       <td>{formatNumber(row.ev2_mpa)}</td>
                       <td>{formatNumber(row.rapport_ev2_ev1)}</td>
+                      <td>{row.provenance_ev2 === 'calcule_ralab' ? 'Calculé' : row.provenance_ev2 === 'saisi' ? 'Saisi' : '—'}</td>
                       <td>{valueOrEmpty(row.observation)}</td>
                     </tr>
                   ))}
@@ -68,11 +74,15 @@ export default function RapportPlPage() {
                     <td><strong>{formatNumber(payload.moyenne_ev1_mpa)}</strong></td>
                     <td><strong>{formatNumber(payload.moyenne_ev2_mpa)}</strong></td>
                     <td><strong>{formatNumber(payload.moyenne_rapport_ev2_ev1)}</strong></td>
+                    <td />
                     <td><strong>{formatNumber(payload.taux_conformes_percent)} %</strong></td>
                   </tr>
                 </tbody>
               </table>
               <p className="mt-2 text-[11px] italic">(*) {PL_EV2_EV1_NOTE}</p>
+              <p className="mt-1 text-[11px] text-text-muted">
+                Moteur {payload.moteur_pl || PL_ENGINE.id}. L’édition {PL_ENGINE.edition2026} n’est pas appliquée. EV1, EV2 et EV2/EV1 ne sont pas présentés comme validés selon cette édition.
+              </p>
             </section>
           </>
         )

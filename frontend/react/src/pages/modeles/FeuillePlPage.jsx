@@ -1,5 +1,6 @@
 import FeuilleTerrainPointsShell from '@/components/terrain/FeuilleTerrainPointsShell'
 import PlForm from '@/components/terrain/PlForm'
+import PlLifecycleBar from '@/components/terrain/PlLifecycleBar'
 import {
   emptyPlPayload,
   serializePlPayload,
@@ -17,11 +18,7 @@ export default function FeuillePlPage() {
       initialPayload={emptyPlPayload()}
       serializePayload={serializePlPayload}
       unwrapPayload={unwrapPlPayload}
-      heroFromPayload={(payload) => (
-        payload?.moyenne_ev2_mpa != null
-          ? { value: String(payload.moyenne_ev2_mpa), label: 'EV2 moy. (MPa)' }
-          : null
-      )}
+      renderLifecycle={(context) => <PlLifecycleBar {...context} />}
     />
   )
 }

@@ -27,6 +27,7 @@ export default function FeuilleTerrainPointsShell({
   serializePayload = (value) => value,
   unwrapPayload = (value) => value,
   heroFromPayload,
+  renderLifecycle = null,
 }) {
   const navigate = useNavigate()
   const params = useParams()
@@ -230,16 +231,29 @@ export default function FeuilleTerrainPointsShell({
         />
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {uid ? (
-            <EssaiLifecycleBar
-              placement="bar"
-              validation={validationInfo}
-              lifecycle={feuilleData}
-              reportId={`${normalizedCode}:${uid}`}
-              onReload={async () => {
+            typeof renderLifecycle === 'function' ? renderLifecycle({
+              payload,
+              feuille: feuilleData,
+              validation: validationInfo,
+              hasUnsavedChanges,
+              reportId: `${normalizedCode}:${uid}`,
+              reload: async () => {
                 const data = await feuillesTerrainApi.get(uid)
                 setFeuilleData(data)
-              }}
-            />
+                return data
+              },
+            }) : (
+              <EssaiLifecycleBar
+                placement="bar"
+                validation={validationInfo}
+                lifecycle={feuilleData}
+                reportId={`${normalizedCode}:${uid}`}
+                onReload={async () => {
+                  const data = await feuillesTerrainApi.get(uid)
+                  setFeuilleData(data)
+                }}
+              />
+            )
           ) : null}
           <Button variant="primary" size="sm" onClick={handleSave} disabled={saving || locked || (!uid && !hasIntervention) || (Boolean(uid) && !hasUnsavedChanges)}>
             {saving ? 'Enregistrement…' : 'Enregistrer'}
