@@ -14,6 +14,7 @@ import {
 } from './aggregateSheet.js'
 import { buildVerificationExport, exportSituation, verificationReportHtml } from './verificationExport.js'
 import {
+  attachmentIssues,
   granulometryLayout,
   groupSheet,
   organisationRows,
@@ -282,6 +283,7 @@ test('le graphique commun intègre les fines documentées et laisse l enrobé in
   assert.equal(layout.mode, 'granulats')
   assert.equal(layout.principalId, '')
   const vss = layout.curves.find((curve) => curve.label === 'Vss')
+  assert.equal(vss.trace, 'marqueur')
   assert.equal(vss.samples.some((sample) => sample.x === 0.063 && sample.y === 14.5), true)
   assert.equal(vss.samples.some((sample) => sample.x === 1), false)
   assert.equal(layout.curves.some((curve) => curve.label === 'U'), false)
@@ -341,7 +343,65 @@ test('la correspondance préséchée prime sur le code stocké et les caractéri
   assert.equal(html.includes(base), true)
   assert.equal(html.includes('Carrière de Niévroz'), true)
   assert.equal(html.includes('Granulats pour chaussées'), true)
+  assert.equal(html.includes('A4 portrait'), true)
   assert.equal(html.includes('margin: 0'), true)
+  const seriesPoint = (draft.series || []).flatMap((series) => series.points || []).find((point) => point.coordonnees?.essai === 'FS')
+  assert.equal(seriesPoint.parametre_code, 'friabilite_sable')
   assert.equal(html.includes('#003170'), true)
   assert.equal(html.includes('#ffcc00'), true)
+})
+
+test('les limites ponctuelles restent des marqueurs et un fuseau explicite reste continu', () => {
+  const series = {
+    original: { libelle: 'Partie normative', famille_serie: 'granulometrie', axes: [{ nom: 'tamis' }, { nom: 'indicateur' }] },
+    points: [
+      point('tamis', 2, 'indicateur', 'Vss', 70),
+      point('tamis', 4, 'indicateur', 'Vss', 100),
+      point('tamis', 2, 'indicateur', 'Vss+u', 75),
+      point('tamis', 4, 'indicateur', 'Vss+u', 100),
+      point('tamis', 2, 'indicateur', 'Xf+1,25sf', 72),
+      point('tamis', 4, 'indicateur', 'Xf+1,25sf', 98),
+      point('tamis', 2, 'indicateur', 'Fuseau Vss', 71),
+      point('tamis', 4, 'indicateur', 'Fuseau Vss', 99),
+    ],
+  }
+  const layout = combinedAggregateLayout([series], granulometryLayout)
+  const traces = Object.fromEntries(layout.curves.map((curve) => [curve.label, curve.trace]))
+  assert.equal(traces.Vss, 'marqueur')
+  assert.equal(traces['Vss+u'], 'marqueur')
+  assert.equal(traces['Xf+1,25sf'], 'courbe')
+  assert.equal(traces['Fuseau Vss'], 'courbe')
+})
+
+test('les opérateurs documentés restent visibles', () => {
+  const series = {
+    original: { libelle: 'Essais', axes: [{ nom: 'essai' }, { nom: 'statistique' }] },
+    points: [
+      point('essai', 'FS', 'statistique', 'Moyenne Xf', 29),
+      point('essai', 'Ecs', 'statistique', 'Moyenne Xf', 35),
+    ],
+  }
+  const table = characteristicTable(series, [
+    { original: { libelle: 'Friabilité - FS - Vs', nature: 'exigence', presence: 'connue', operateur: 'inferieur_egal', valeur: 40 } },
+    { original: { libelle: 'Angularité - Ecs - Vs', nature: 'exigence', presence: 'connue', operateur: 'superieur_egal', valeur: 30, unite_originale: 's' } },
+  ])
+  assert.equal(table.rows.find((row) => row.symbole === 'FS').specifiee, '≤ 40')
+  assert.equal(table.rows.find((row) => row.symbole === 'Ecs').specifiee, '≥ 30 s')
+})
+
+test('un rattachement incertain est signalé avant publication', () => {
+  const contenu = {
+    acteurs: [
+      { role: 'fournisseur', nom: 'GRANULATS VICAT - Secteur Lyon', action: 'attente' },
+      { role: 'site', nom: 'Carrière de NIEVROZ', action: 'attente' },
+    ],
+  }
+  assert.equal(attachmentIssues(contenu, [], []).length, 2)
+  assert.equal(attachmentIssues(contenu, [{ id: 1, nom: 'GRANULATS VICAT - Secteur Lyon' }], [{ id: 4, nom: 'Carrière de NIEVROZ' }]).length, 0)
+  assert.equal(attachmentIssues(contenu, [
+    { id: 1, nom: 'GRANULATS VICAT - Secteur Lyon' },
+    { id: 2, nom: 'granulats vicat - secteur lyon' },
+  ], []).some((item) => item.includes('plusieurs')), true)
+  assert.equal(attachmentIssues({ acteurs: [{ role: 'fournisseur', nom: 'GRANULATS VICAT - Secteur Lyon', action: 'ecarter' }] }, [], []).length, 0)
+  assert.equal(attachmentIssues({ acteurs: [{ role: 'fournisseur', nom: 'GRANULATS VICAT - Secteur Lyon', action: 'creer' }] }, [], []).length, 0)
 })

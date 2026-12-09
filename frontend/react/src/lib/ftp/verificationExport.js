@@ -86,7 +86,8 @@ function seriesPayload(series, resultats) {
       methode: point.original?.methode || '',
       norme: point.original?.norme || '',
       resolution: point.resolution || 'attente',
-      parametre_code: point.parametre_code || '',
+      parametre_code: parameterSuggestion(point).code || point.parametre_code || '',
+      correspondance_stockee: parameterSuggestion(point).stocke || '',
     })),
   }
 }
@@ -229,10 +230,8 @@ function layoutSvg(layout) {
   if (!layout?.width || !(layout.curves || []).length) return ''
   const curves = (layout.curves || []).filter((curve) => curve.samples.length > 1)
   const bands = [
-    ['specification', (curve) => curve.groupe === 'specification' && /vsi$/i.test(plainMark(curve.label)), (curve) => curve.groupe === 'specification' && /vss$/i.test(plainMark(curve.label))],
-    ['tolerance', (curve) => curve.groupe === 'tolerance' && /vsi-u/i.test(plainMark(curve.label)), (curve) => curve.groupe === 'tolerance' && /vss\+u/i.test(plainMark(curve.label))],
-    ['fabrication', (curve) => curve.groupe === 'fabrication' && /xf-/i.test(plainMark(curve.label)), (curve) => curve.groupe === 'fabrication' && /xf\+/i.test(plainMark(curve.label))],
-    ['enveloppe', (curve) => curve.groupe === 'enveloppe' && /min/i.test(plainMark(curve.label)), (curve) => curve.groupe === 'enveloppe' && /max/i.test(plainMark(curve.label))],
+    ['fabrication', (curve) => curve.trace !== 'marqueur' && curve.groupe === 'fabrication' && /xf-/i.test(plainMark(curve.label)), (curve) => curve.trace !== 'marqueur' && curve.groupe === 'fabrication' && /xf\+/i.test(plainMark(curve.label))],
+    ['enveloppe', (curve) => curve.trace !== 'marqueur' && curve.groupe === 'enveloppe' && /min/i.test(plainMark(curve.label)), (curve) => curve.trace !== 'marqueur' && curve.groupe === 'enveloppe' && /max/i.test(plainMark(curve.label))],
   ].map(([id, lower, upper]) => {
     const points = bandPoints(curves, lower, upper)
     return points ? `<polygon points="${points}" fill="${GROUP_PAINT[id].fill}" stroke="none" />` : ''
@@ -243,7 +242,9 @@ function layoutSvg(layout) {
       : { color: curve.family === 'limite' ? '#8a6a2f' : '#003170', dash: curve.family === 'limite' ? '7 4' : '' }
     const width = curve.groupe === 'moyenne' || curve.role === 'principale' ? 2.6 : 1.6
     const points = curve.samples.map((sample) => `${sample.px},${sample.py}`).join(' ')
-    return `<polyline fill="none" stroke="${paint.color}" stroke-width="${width}" ${paint.dash ? `stroke-dasharray="${paint.dash}"` : ''} points="${points}" />`
+    const marks = curve.samples.map((sample) => `<circle cx="${sample.px}" cy="${sample.py}" r="${curve.trace === 'marqueur' ? 4.5 : 3}" fill="${paint.color}" />`).join('')
+    const line = curve.trace === 'marqueur' ? '' : `<polyline fill="none" stroke="${paint.color}" stroke-width="${width}" ${paint.dash ? `stroke-dasharray="${paint.dash}"` : ''} points="${points}" />`
+    return `${line}${marks}`
   }).join('')
   const ticksX = (layout.ticksX || []).map((tick) => `<text x="${tick.px}" y="${layout.height - 16}" text-anchor="middle" font-size="12" fill="#5c6b7a">${escapeHtml(tick.value)}</text>`).join('')
   const ticksY = (layout.ticksY || []).map((tick) => `<text x="${(layout.left || 46) - 6}" y="${tick.py + 3}" text-anchor="end" font-size="12" fill="#5c6b7a">${escapeHtml(tick.value)}</text>`).join('')
@@ -311,7 +312,7 @@ export function verificationReportHtml(payload, contenu = {}, title = 'Export de
   sections.push(`<h2>Relations documentaires</h2>${table(['Champ', 'Valeur'], Object.entries(payload.relations || {}).map(([key, value]) => [key, value ?? '']))}`)
   const performances = (sheet.performances || []).map((group) => `<h2>${escapeHtml(group.label)}</h2>${table(['Libellé', 'Valeur'], (group.rows || []).map((item) => [item.original?.libelle, originalValue(item)]))}`).join('')
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
-    @page { size: A4 landscape; margin: 0; }
+    @page { size: A4 portrait; margin: 0; }
     html, body { margin: 0; }
     body { padding: 12mm 10mm 14mm; font-family: "Segoe UI", Georgia, sans-serif; color: #172033; }
     header { background: #003170; color: #fff; padding: 14px 16px 0; margin: -12mm -10mm 14px; }
@@ -338,6 +339,8 @@ export function downloadJson(payload, name = 'verification-ftp.json') {
 }
 
 export function printVerificationReport(html, title = 'Export de vérification') {
+  const previousTitle = document.title
+  document.title = title || previousTitle
   const frame = document.createElement('iframe')
   frame.setAttribute('title', title)
   frame.style.position = 'fixed'
@@ -352,5 +355,8 @@ export function printVerificationReport(html, title = 'Export de vérification')
   doc.write(html)
   doc.close()
   frame.contentWindow.focus()
+  const restore = () => { document.title = previousTitle }
+  window.addEventListener('afterprint', restore, { once: true })
+  frame.contentWindow.addEventListener('afterprint', restore, { once: true })
   frame.contentWindow.print()
 }

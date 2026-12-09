@@ -74,10 +74,8 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
   const principal = aggregate ? '' : (choice || layout.principalId)
   const drawn = (layout.curves || []).filter((curve) => visible.has(curve.id) && curve.samples.length > 1)
   const bands = aggregate ? [
-    ['specification', (curve) => curve.groupe === 'specification' && /vsi$/i.test(markerSafe(curve.label)), (curve) => curve.groupe === 'specification' && /vss$/i.test(markerSafe(curve.label))],
-    ['tolerance', (curve) => curve.groupe === 'tolerance' && /vsi-u/i.test(markerSafe(curve.label)), (curve) => curve.groupe === 'tolerance' && /vss\+u/i.test(markerSafe(curve.label))],
-    ['fabrication', (curve) => curve.groupe === 'fabrication' && /xf-/i.test(markerSafe(curve.label)), (curve) => curve.groupe === 'fabrication' && /xf\+/i.test(markerSafe(curve.label))],
-    ['enveloppe', (curve) => curve.groupe === 'enveloppe' && /min/i.test(markerSafe(curve.label)), (curve) => curve.groupe === 'enveloppe' && /max/i.test(markerSafe(curve.label))],
+    ['fabrication', (curve) => curve.trace !== 'marqueur' && curve.groupe === 'fabrication' && /xf-/i.test(markerSafe(curve.label)), (curve) => curve.trace !== 'marqueur' && curve.groupe === 'fabrication' && /xf\+/i.test(markerSafe(curve.label))],
+    ['enveloppe', (curve) => curve.trace !== 'marqueur' && curve.groupe === 'enveloppe' && /min/i.test(markerSafe(curve.label)), (curve) => curve.trace !== 'marqueur' && curve.groupe === 'enveloppe' && /max/i.test(markerSafe(curve.label))],
   ] : []
   return (
     <div className="flex flex-col gap-2">
@@ -160,8 +158,8 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
           const path = curve.samples.map((item) => `${item.px},${item.py}`).join(' ')
           return (
             <g key={curve.id || 'courbe'}>
-              <polyline fill="none" stroke={paint.color} strokeWidth={paint.width} strokeDasharray={paint.dash} points={path} />
-              {curve.samples.map((item) => <circle key={`${curve.id}-${item.x}-${item.y}`} cx={item.px} cy={item.py} r="3" fill={paint.color} />)}
+              {curve.trace === 'marqueur' ? null : <polyline fill="none" stroke={paint.color} strokeWidth={paint.width} strokeDasharray={paint.dash} points={path} />}
+              {curve.samples.map((item) => <circle key={`${curve.id}-${item.x}-${item.y}`} cx={item.px} cy={item.py} r={curve.trace === 'marqueur' ? 4.5 : 3} fill={paint.color} />)}
             </g>
           )
         })}

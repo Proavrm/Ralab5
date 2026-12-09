@@ -19,6 +19,7 @@ import {
   formulationLevel,
   absorbedCharacteristics,
   activeProblems,
+  attachmentIssues,
   binderGrid,
   compositionTable,
   contactTable,
@@ -52,6 +53,7 @@ import {
 import { catalogueContradictions, catalogueSuggestions, contradictionMessage } from '@/lib/ftp/catalogueDeposit'
 import { AGGREGATE_TYPES, characteristicTable, combinedAggregateLayout, documentaryClassification, exportBaseName, matrixTable, PERIOD_LABEL, periodKind, suggestedAggregateType } from '@/lib/ftp/aggregateSheet'
 import { buildVerificationExport, downloadJson, printVerificationReport, verificationReportHtml } from '@/lib/ftp/verificationExport'
+import RaLabLoader from '@/components/common/RaLabLoader'
 import { ftpDocumentApi } from '@/services/api'
 import FtpComplementPanel from '@/components/ftp/FtpComplementPanel'
 import GranulometryView from '@/components/ftp/GranulometryView'
@@ -114,6 +116,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [operation, setOperation] = useState('')
   const [showAbsent, setShowAbsent] = useState(false)
   const [editing, setEditing] = useState('')
   const [showPending, setShowPending] = useState(false)
@@ -310,8 +313,11 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   }
 
   async function recalculate() {
+    if (busy) return
     setBusy(true)
+    setOperation('correspondances')
     setError('')
+    setMessage('')
     try {
       const refreshed = await ftpDocumentApi.reinterpretVerification(revisionId, {
         extraction_id: state.extraction.extraction_id,
@@ -323,12 +329,16 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       setError(reason?.message || 'Le recalcul des correspondances a été refusé.')
     } finally {
       setBusy(false)
+      setOperation('')
     }
   }
 
   async function save() {
+    if (busy) return
     setBusy(true)
+    setOperation('brouillon')
     setError('')
+    setMessage('')
     try {
       const saved = await ftpDocumentApi.saveVerification(revisionId, {
         extraction_id: state.extraction.extraction_id,
@@ -342,12 +352,16 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       setError(reason?.message || 'Le brouillon n’a pas été enregistré.')
     } finally {
       setBusy(false)
+      setOperation('')
     }
   }
 
   async function publish() {
+    if (busy) return
     setBusy(true)
+    setOperation('publication')
     setError('')
+    setMessage('')
     try {
       const saved = await ftpDocumentApi.saveVerification(revisionId, {
         extraction_id: state.extraction.extraction_id,
@@ -373,9 +387,10 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       setMessage('La fiche a été publiée.')
       await onPublished?.({ produitId: published.produit_id, attach: false, rattache: false })
     } catch (reason) {
-      setError(reason?.message || 'La publication a été refusée.')
+      setError(`Publication refusée. ${reason?.message || 'La publication n’a pas abouti.'}`)
     } finally {
       setBusy(false)
+      setOperation('')
     }
   }
 
@@ -430,6 +445,26 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const document = contenu.produits?.[0] || {}
   const formulation = (contenu.formulations || [])[0] || null
   const aggregateChart = combinedAggregateLayout([...(sheet.composition || []), ...(sheet.autres || [])], granulometryLayout)
+  const dirty = savedStamp.current !== '' && JSON.stringify(contenu ?? null) !== savedStamp.current
+  const links = attachmentIssues(contenu, organisations, sites)
+  const savedStampText = state?.brouillon?.enregistre_le ? new Date(state.brouillon.enregistre_le) : null
+  const savedLabel = savedStampText && !Number.isNaN(savedStampText.getTime())
+    ? savedStampText.toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })
+    : ''
+  const ficheEtat = mode === 'consultation' || state?.publie
+    ? 'Version publiée'
+    : operation === 'publication'
+      ? 'Publication en cours'
+      : !state?.brouillon
+        ? 'Brouillon non enregistré'
+        : dirty
+          ? 'Modifications non enregistrées'
+          : 'Brouillon enregistré'
+  const operationMessage = {
+    brouillon: 'Enregistrement du brouillon',
+    correspondances: 'Recalcul des correspondances',
+    publication: 'Publication de la fiche',
+  }[operation] || ''
 
   function exportVerification(kind) {
     const dirty = savedStamp.current !== '' && JSON.stringify(contenu ?? null) !== savedStamp.current
@@ -469,6 +504,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
   return (
     <DocumentWorkspace url={manual ? '' : pdfUrl} fileName={dossier?.revision?.nom_original || 'document.pdf'} focus={focus} fill={fillViewport}>
+      <RaLabLoader open={busy} blocking message={operationMessage} />
       <div className="flex min-w-0 flex-col gap-3">
         {attachPrompt ? (
           <div role="dialog" aria-modal="true" aria-labelledby="ftp-attach-title" className="rounded-[18px] border border-[#dbe1ea] bg-white px-3 py-3">
@@ -481,6 +517,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </div>
         ) : null}
         <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-[18px] border border-[#dbe1ea] bg-white/95 px-3 py-2 shadow-[0_6px_22px_rgba(0,49,112,0.06)]">
+          <p className="w-full text-xs font-medium text-[#003170]">{ficheEtat}{savedLabel ? ` · Dernière sauvegarde ${savedLabel}` : ''}{dossier?.revision?.numero ? ` · Révision documentaire ${dossier.revision.numero}` : ''}</p>
           <p className="w-full truncate text-sm font-medium">{[contenu.produit?.nom || dossier?.revision?.nom_original, catalogueContext?.code, catalogueContext?.organisation, catalogueContext?.site].filter(Boolean).join(' · ')}</p>
           {sheetKind === 'base' ? <p className="text-sm">FTP de base. Les sections se remplissent à mesure que le document est déposé et vérifié.</p> : readOnly ? <p className="text-sm">Consultation. La fiche publiée est en lecture seule.</p> : null}
           {mode === 'correction' ? <Input aria-label="Motif de correction" value={motif} onChange={(event) => setMotif(event.target.value)} placeholder="Motif de la correction documentaire" /> : null}
@@ -514,6 +551,9 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               <Button size="sm" type="button" onClick={() => exportVerification('json')}>Données JSON</Button>
             </div>
           </details>
+          {links.length ? <div className="w-full rounded border border-[#8a6a2f] bg-[#fff8e8] px-2 py-1 text-sm">{links.map((item) => <p key={item}>{item}</p>)}</div> : null}
+          {error ? <p className="w-full whitespace-pre-line text-sm text-red-700">{error}</p> : null}
+          {message ? <p className="w-full text-sm text-[#003170]">{message}</p> : null}
         </div>
         <div>
           <h2 className="text-base font-medium">{sheetKind === 'base' ? (contenu.produit?.nom || 'FTP de base') : dossier?.revision?.nom_original}</h2>
@@ -537,8 +577,6 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             {state.extractions.map((item) => <option key={item.id} value={item.id}>Extraction {item.id} · {item.statut}</option>)}
           </Select>
         ) : null}
-        {error ? <p className="whitespace-pre-line text-sm text-red-700">{error}</p> : null}
-        {message ? <p className="text-sm">{message}</p> : null}
         {showPending ? (
           <SectionCard title="Informations restant à vérifier">
             {active.length ? active.map((label, index) => <p key={`${label}-${index}`} className="text-sm">{label}</p>) : <p className="text-sm text-text-muted">Aucun problème actif.</p>}
@@ -606,6 +644,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           ) : null}
           {editing === 'produit' ? (
             <div className="mt-2 grid gap-2">
+              <p className="text-xs text-text-muted">Désignation</p>
               <Input aria-label="Désignation" value={contenu.produit?.nom || ''} onChange={(event) => patch((current) => ({ ...current, produit: { ...current.produit, nom: event.target.value } }))} />
               {enrobe ? (
                 <>
@@ -635,6 +674,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                 <>
                   {(sheet.identification || []).map((item) => (
                     <div key={item.cle} className="grid gap-1">
+                      <p className="text-xs text-text-muted">{item.original?.libelle || 'Identification'}</p>
                       <Input
                         aria-label={item.original?.libelle || 'Identification'}
                         value={item.corrige?.valeur ?? plainIdentity(item)}
@@ -643,6 +683,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                       <p className="text-xs text-text-muted">Valeur d’origine : {originalValue(item)}</p>
                     </div>
                   ))}
+                  <p className="text-xs text-text-muted">Caractère recyclé</p>
                   <Select aria-label="Caractère recyclé" value={originChoice(contenu.produit)} onChange={(event) => patch((current) => ({
                     ...current,
                     produit: {
@@ -681,19 +722,24 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           {readOnly ? null : <div className="mt-2"><RowActions cle="classification" active={rowAction.classification} onToggle={toggleAction} actions={[['modifier', 'Modifier']]} /></div>}
           {!readOnly && rowEditors(rowAction.classification).modifier ? (
             <div className="mt-2 grid gap-2">
+              <p className="text-xs text-text-muted">Famille</p>
               <Select aria-label="Famille validée" value={contenu.famille?.famille_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, famille_code: event.target.value, categorie_code: '', type_code: '', statut: 'attente' } }))}>
                 <option value="">Famille</option>
                 {families.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
               </Select>
+              <p className="text-xs text-text-muted">Catégorie</p>
               <Select aria-label="Catégorie validée" value={contenu.famille?.categorie_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, categorie_code: event.target.value, type_code: '', statut: event.target.value ? 'valide' : 'attente' } }))}>
                 <option value="">Catégorie</option>
                 {categories.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
               </Select>
               {productTypes.length ? (
+                <>
+                <p className="text-xs text-text-muted">Type</p>
                 <Select aria-label="Type de produit" value={contenu.famille?.type_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, type_code: event.target.value } }))}>
                   <option value="">Type non identifié</option>
                   {productTypes.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
                 </Select>
+                </>
               ) : null}
             </div>
           ) : null}
@@ -779,6 +825,12 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               </tbody>
             </table>
           ) : null}
+          {readOnly ? null : (contenu.acteurs || []).filter((actor) => actor?.nom && actor.action !== 'ecarter' && (actor.role === 'site' || actor.role === 'fabricant' || actor.role === 'fournisseur')).map((actor) => (
+            <ActorResolution key={`${actor.role}-${actor.nom}`} actor={actor} organisations={organisations} sites={sites} onChange={(next) => patch((current) => ({
+              ...current,
+              acteurs: (current.acteurs || []).map((item) => item.role === actor.role && item.nom === actor.nom ? { ...item, ...next } : item),
+            }))} />
+          ))}
           <FtpComplementPanel embedded quiet readOnly={readOnly} contenu={contenu} patch={patch} author={author} organisations={organisations} sites={sites} />
         </SectionCard>
 
@@ -1550,3 +1602,56 @@ function QuickAdd({ title, onSubmit, withRole = false, withFamily = false, withG
   )
 }
 
+
+
+function foldedActor(value) {
+  return String(value || '').toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+function ActorResolution({ actor, organisations = [], sites = [], onChange }) {
+  const [choice, setChoice] = useState('')
+  const [createdName, setCreatedName] = useState('')
+  const isSite = actor.role === 'site'
+  const options = isSite ? sites : organisations
+  const title = actor.role === 'fournisseur' ? 'Fournisseur' : actor.role === 'fabricant' ? 'Fabricant' : 'Site de production'
+  const certain = options.filter((item) => foldedActor(item.nom || item.libelle) === foldedActor(actor.nom))
+  const linked = isSite ? actor.site_id : actor.organisation_id
+  return (
+    <div className="mt-3 grid gap-2 rounded border border-border p-2">
+      <p className="text-sm">{title} indiqué dans le document : {actor.nom}</p>
+      {linked ? <p className="text-xs text-text-muted">Rattachement choisi.</p> : null}
+      {certain.length === 1 && !linked ? <p className="text-sm">Correspondance certaine : {certain[0].nom || certain[0].libelle}. Elle sera réutilisée sans créer de doublon.</p> : null}
+      <label className="grid gap-1 text-xs text-text-muted">
+        {isSite ? 'Site du référentiel' : 'Organisation du référentiel'}
+        <Select aria-label={isSite ? 'Site du référentiel' : 'Organisation du référentiel'} value={choice} onChange={(event) => setChoice(event.target.value)}>
+          <option value="">Choisir</option>
+          {options.map((item) => <option key={item.id} value={item.id}>{item.nom || item.libelle}</option>)}
+        </Select>
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" type="button" onClick={() => {
+          const selected = options.find((item) => String(item.id) === choice)
+          if (!selected) return
+          onChange(isSite ? { site_id: selected.id, action: 'rattacher' } : { organisation_id: selected.id, action: 'rattacher' })
+        }}>Retenir</Button>
+        <Button size="sm" type="button" onClick={() => onChange(isSite ? { action: 'ecarter', site_id: null } : { action: 'ecarter', organisation_id: null })}>Ne pas rattacher</Button>
+      </div>
+      <label className="grid gap-1 text-xs text-text-muted">
+        {isSite ? 'Nouveau site' : 'Nouvelle organisation'}
+        <Input aria-label={isSite ? 'Nouveau site' : 'Nouvelle organisation'} value={createdName} placeholder={actor.nom} onChange={(event) => setCreatedName(event.target.value)} />
+      </label>
+      <Button size="sm" type="button" onClick={async () => {
+        const label = createdName.trim() || actor.nom
+        if (!label) return
+        if (isSite) {
+          const created = await ftpDocumentApi.createSite({ nom: label, type_site: /carri[eè]re/i.test(label) ? 'carriere' : 'autre' })
+          onChange({ site_id: created.id, action: 'rattacher' })
+        } else {
+          const created = await ftpDocumentApi.createOrganisation({ nom: label, role: actor.role })
+          onChange({ organisation_id: created.id, action: 'rattacher' })
+        }
+        setCreatedName('')
+      }}>Créer et rattacher</Button>
+    </div>
+  )
+}

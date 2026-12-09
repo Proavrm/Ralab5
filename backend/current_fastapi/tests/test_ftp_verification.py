@@ -717,3 +717,196 @@ def test_le_taux_catalogue_reste_un_texte():
     assert _documented_rate("R10") == "R10"
     assert _documented_rate(0) == "0"
 
+
+def test_publication_independante_rattache_ou_annule(database_url, root):
+    revision = _deposit(database_url, root)
+    revision_id = revision["revision"]["id"]
+    payload = _minimal(revision)
+    payload["produits"][0]["fournisseur"] = "Granulats Exemple"
+    payload["produits"][0]["sites"] = ["Carriere Exemple"]
+    payload["resultats"] = [
+        _value(
+            parametre_code="masse_volumique_reelle",
+            libelle="Masse volumique pre sechee - ρp - Vs",
+            nature="exigence",
+            operateur="egal",
+            valeur=2.67,
+            formulation_temp_id=None,
+            unite_originale="g/cm3",
+            conditions=[],
+        ),
+        _value(
+            parametre_code="",
+            libelle="Friabilite - FS - Vs",
+            nature="exigence",
+            operateur="inferieur_egal",
+            valeur=40,
+            formulation_temp_id=None,
+            unite_originale="",
+            conditions=[],
+        ),
+    ]
+    payload["series"] = [{
+        "temp_id": "S1",
+        "famille_serie": "autre",
+        "libelle": "Autres caracteristiques",
+        "methode": "",
+        "norme": "",
+        "axes": [{"nom": "essai", "unite": ""}, {"nom": "statistique", "unite": ""}],
+        "points": [
+            _value(
+                parametre_code="",
+                libelle="FS",
+                nature="mesure",
+                operateur="egal",
+                valeur=29,
+                formulation_temp_id=None,
+                unite_originale="",
+                conditions=[],
+            ) | {"coordonnees": {"essai": "FS", "statistique": "Moyenne Xf"}},
+        ],
+    }]
+    with psycopg.connect(_native(database_url)) as connection:
+        saved = store(connection, revision_id, payload, "marco@nge.fr")
+        connection.commit()
+        opened = open_verification(connection, revision_id, saved["extraction_id"])
+        contenu = opened["contenu"]
+        contenu["famille"] = {
+            "extrait": "enrobes",
+            "famille_code": "bitumineux",
+            "categorie_code": "enrobes",
+            "statut": "valide",
+            "propositions": [],
+        }
+        contenu["produit"] = {"action": "creer", "produit_id": None, "nom": "Sable 0/4", "origine_recyclee": None}
+
+        def persist():
+            save_draft(connection, revision_id, saved["extraction_id"], "marco@nge.fr", contenu)
+            connection.commit()
+
+        def product_count():
+            return connection.execute("SELECT count(*) FROM referentiel.produit").fetchone()[0]
+
+        persist()
+        before = product_count()
+        with pytest.raises(FtpDocumentError, match="Granulats Exemple"):
+            publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+        assert product_count() == before
+
+        connection.execute(
+            "INSERT INTO referentiel.organisation (nom) VALUES (%s), (%s)",
+            ("Fournisseur Double", "fournisseur double"),
+        )
+        connection.commit()
+        for actor in contenu["acteurs"]:
+            if actor.get("role") == "fournisseur":
+                actor["nom"] = "Fournisseur Double"
+        persist()
+        with pytest.raises(FtpDocumentError, match="plusieurs"):
+            publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+        assert product_count() == before
+
+        for actor in contenu["acteurs"]:
+            if actor.get("role") == "fournisseur":
+                actor["nom"] = "Granulats Exemple"
+        connection.execute("INSERT INTO referentiel.organisation (nom) VALUES (%s)", ("Granulats Exemple",))
+        connection.commit()
+        organisations = connection.execute(
+            "SELECT count(*) FROM referentiel.organisation WHERE lower(nom) = lower(%s)",
+            ("Granulats Exemple",),
+        ).fetchone()[0]
+        persist()
+        with pytest.raises(FtpDocumentError, match="Carriere Exemple"):
+            publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+        assert product_count() == before
+
+        connection.execute(
+            "INSERT INTO referentiel.site (nom, type_site) VALUES (%s, 'carriere')",
+            ("Carriere Exemple",),
+        )
+        for code, libelle in (
+            ("friabilite_sable", "Friabilite des sables"),
+            ("masse_volumique_presechee", "Masse volumique presechee"),
+            ("angularite", "Angularite"),
+            ("module_finesse", "Module de finesse"),
+        ):
+            add_parameter(connection, {"code": code, "libelle": libelle, "type_donnee": "numerique"})
+        connection.commit()
+        published = publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+        assert product_count() == before + 1
+        assert connection.execute(
+            "SELECT count(*) FROM referentiel.organisation WHERE lower(nom) = lower(%s)",
+            ("Granulats Exemple",),
+        ).fetchone()[0] == organisations
+        supplier = connection.execute(
+            """
+            SELECT organisation.nom
+            FROM referentiel.produit_organisation lien
+            JOIN referentiel.organisation organisation ON organisation.id = lien.organisation_id
+            WHERE lien.produit_id = %s AND lien.role = 'fournisseur'
+            """,
+            (published["produit_id"],),
+        ).fetchone()
+        assert supplier[0] == "Granulats Exemple"
+        site = connection.execute(
+            """
+            SELECT site.nom
+            FROM referentiel.produit_site lien
+            JOIN referentiel.site site ON site.id = lien.site_id
+            WHERE lien.produit_id = %s
+            """,
+            (published["produit_id"],),
+        ).fetchone()
+        assert site[0] == "Carriere Exemple"
+        rows = connection.execute(
+            """
+            SELECT parametre.code, resultat.serie_id IS NULL, resultat.nature_valeur, resultat.operateur
+            FROM referentiel.resultat resultat
+            JOIN referentiel.parametre parametre ON parametre.id = resultat.parametre_id
+            WHERE resultat.version_id = %s
+            """,
+            (published["version_id"],),
+        ).fetchall()
+        assert ("friabilite_sable", True, "exigence", "inferieur_egal") in rows
+        assert ("friabilite_sable", False, "mesure", "egal") in rows
+        assert ("masse_volumique_presechee", True, "exigence", "egal") in rows
+        coordinate = connection.execute(
+            """
+            SELECT coordonnee.valeur_texte
+            FROM referentiel.resultat resultat
+            JOIN referentiel.resultat_coordonnee coordonnee ON coordonnee.resultat_id = resultat.id
+            JOIN referentiel.parametre parametre ON parametre.id = resultat.parametre_id
+            WHERE resultat.version_id = %s AND parametre.code = 'friabilite_sable' AND resultat.serie_id IS NOT NULL
+            """,
+            (published["version_id"],),
+        ).fetchall()
+        assert "FS" in {row[0] for row in coordinate}
+        stored = connection.execute(
+            "SELECT interpretation FROM referentiel.extraction WHERE id = %s",
+            (saved["extraction_id"],),
+        ).fetchone()[0]
+        if isinstance(stored, str):
+            stored = json.loads(stored)
+        assert any(item.get("parametre_code") == "" and "FS" in (item.get("libelle") or "") for item in stored["resultats"])
+        assert any(item.get("parametre_code") == "masse_volumique_reelle" for item in stored["resultats"])
+
+        other = _deposit(database_url, root)
+        other_id = other["revision"]["id"]
+        other_saved = store(connection, other_id, _minimal(other), "marco@nge.fr")
+        connection.commit()
+        other_open = open_verification(connection, other_id, other_saved["extraction_id"])
+        other_contenu = other_open["contenu"]
+        other_contenu["famille"] = contenu["famille"]
+        other_contenu["produit"] = {"action": "creer", "produit_id": None, "nom": "Produit incomplet", "origine_recyclee": None}
+        other_contenu["acteurs"] = []
+        other_contenu["resultats"][0]["resolution"] = "connu"
+        other_contenu["resultats"][0]["parametre_code"] = "parametre_absent"
+        save_draft(connection, other_id, other_saved["extraction_id"], "marco@nge.fr", other_contenu)
+        connection.commit()
+        after = product_count()
+        versions = connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0]
+        with pytest.raises(FtpDocumentError, match="parametre_absent"):
+            publish(connection, other_id, other_saved["extraction_id"], "marco@nge.fr")
+        assert product_count() == after
+        assert connection.execute("SELECT count(*) FROM referentiel.version_technique").fetchone()[0] == versions
+

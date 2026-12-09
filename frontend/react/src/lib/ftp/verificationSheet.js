@@ -107,9 +107,15 @@ export function labelKeys(label) {
   return [fold(text), fold(stripped)].filter((value, index, all) => value && all.indexOf(value) === index)
 }
 
+function suggestionLabel(item) {
+  const original = item?.original || {}
+  const coordinates = original.coordonnees || {}
+  return [original.libelle || item?.libelle || '', coordinates.essai, coordinates.caracteristique].filter(Boolean).join(' ')
+}
+
 export function parameterSuggestion(item, parameters = []) {
   const code = String(item?.parametre_code || '').trim()
-  const aggregate = aggregateSuggestion(item?.original?.libelle || item?.libelle || '', parameters)
+  const aggregate = aggregateSuggestion(suggestionLabel(item), parameters)
   const storedDensity = ['masse_volumique', 'masse_volumique_reelle', 'masse_volumique_reelle_enrobe', 'masse_volumique_apparente', 'masse_volumique_proctor_normal', 'masse_volumique_proctor_modifie']
   if (aggregate?.code === 'masse_volumique_presechee' && storedDensity.includes(code)) {
     return { ...aggregate, stocke: code }
@@ -238,9 +244,13 @@ export function originalValue(item) {
   if (original.presence === 'absente') return 'Absente'
   if (original.presence === 'inconnue') return 'Inconnue'
   if (original.type_donnee === 'intervalle') return `${original.valeur_min ?? '—'} – ${original.valeur_max ?? '—'}`
-  if (original.valeur_texte) return original.valeur_texte
-  if (original.valeur !== undefined && original.valeur !== null && original.valeur !== '') return String(original.valeur)
-  return '—'
+  const text = original.valeur_texte
+    ? String(original.valeur_texte)
+    : (original.valeur !== undefined && original.valeur !== null && original.valeur !== '' ? String(original.valeur) : '')
+  if (!text) return '—'
+  const operator = OPERATOR_LABEL[original.operateur] || ''
+  if (!operator || operator === 'intervalle' || text.startsWith(operator)) return text
+  return `${operator} ${text}`
 }
 
 export function retainedValue(item) {
@@ -1242,6 +1252,36 @@ export function sourceReport(contenu, parameters = []) {
     historiquesRetires: retired,
     bloquants: blocking,
   }
+}
+
+function foldedName(value) {
+  return String(value || '').toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+export function attachmentIssues(contenu, organisations = [], sites = []) {
+  const issues = []
+  for (const actor of contenu?.acteurs || []) {
+    const name = String(actor?.nom || '').trim()
+    const action = actor?.action || 'attente'
+    if (!name || action === 'ecarter') continue
+    if (actor.role === 'site') {
+      if (actor.site_id) continue
+      const count = sites.filter((site) => foldedName(site.nom) === foldedName(name)).length
+      if (count === 1) continue
+      issues.push(count > 1
+        ? `Le site « ${name} » correspond à plusieurs sites. Choisissez-le. Aucun doublon n'est créé.`
+        : `Le site « ${name} » n'est pas rattaché. Sélectionnez un site existant ou créez-le.`)
+    } else if (actor.role === 'fabricant' || actor.role === 'fournisseur') {
+      if (actor.organisation_id) continue
+      if (action === 'creer') continue
+      const count = organisations.filter((item) => foldedName(item.nom || item.libelle) === foldedName(name)).length
+      if (count === 1) continue
+      issues.push(count > 1
+        ? `Le ${actor.role} « ${name} » correspond à plusieurs organisations. Choisissez l'organisation. Aucun doublon n'est créé.`
+        : `Le ${actor.role} « ${name} » n'est pas rattaché à une organisation. Sélectionnez-la ou créez-la. Le site n'est pas une organisation.`)
+    }
+  }
+  return issues
 }
 
 export function activeProblems(contenu) {

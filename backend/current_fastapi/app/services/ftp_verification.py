@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
+from app.services.ftp_catalogue import aggregate_symbol
 from app.services.ftp_catalogue_store import add_parameter, add_synonym, proposals_for
 from app.services.ftp_document_depot import FtpDocumentError
 from app.services.ftp_annuaire import _documentary_number, ftp_identifiant
@@ -564,18 +565,65 @@ def _proposal_codes(item: dict) -> set[str]:
     return {str(proposal.get("code") or "").strip() for proposal in (item.get("propositions") or []) if proposal.get("code")}
 
 
+_DENSITY_CODES = {
+    "masse_volumique",
+    "masse_volumique_reelle",
+    "masse_volumique_reelle_enrobe",
+    "masse_volumique_apparente",
+    "masse_volumique_proctor_normal",
+    "masse_volumique_proctor_modifie",
+}
+
+
+def _name_key(value) -> str:
+    return " ".join(str(value or "").strip().casefold().split())
+
+
+def _effective_parameter(item: dict) -> tuple[str, str]:
+    """Correspondance utilisée à la publication, sans réécrire l'extraction.
+
+    Le code stocké reste la trace lorsqu'il diffère. Un symbole de série
+    ne fusionne pas les populations : les coordonnées restent celles du point.
+    """
+    stored = str(item.get("parametre_code") or "").strip()
+    original = item.get("original") or {}
+    sources = [original.get("libelle") or item.get("libelle") or ""]
+    coordinates = original.get("coordonnees") or item.get("coordonnees") or {}
+    for key in ("essai", "caracteristique"):
+        if coordinates.get(key):
+            sources.append(str(coordinates.get(key)))
+    symbol = ""
+    for source in sources:
+        found = aggregate_symbol(source)
+        if found:
+            symbol = found
+            break
+    if symbol == "masse_volumique_presechee" and stored in _DENSITY_CODES:
+        return symbol, stored
+    if stored:
+        return stored, ""
+    if symbol:
+        return symbol, ""
+    return "", ""
+
+
 def catalogue_copy(item: dict) -> dict | None:
     """Prépare une copie pour le dictionnaire, sans modifier l'extraction conservée.
 
-    Une correspondance n'est retenue que si elle est déjà explicite ou unique.
-    Le libellé et la valeur d'origine restent ceux du document.
+    Une correspondance n'est retenue que si elle est déjà explicite, unique,
+    ou reconnue par le symbole technique du document.
     """
     resolution = item.get("resolution") or "attente"
     if resolution in {"ecarte", "documentaire"} or _outside_catalogue(item):
         return None
     code = str(item.get("parametre_code") or "").strip()
+    effective, stocke = _effective_parameter(item)
     if resolution in {"associe", "connu", "synonyme", "cree"} and (code or resolution == "cree"):
+        if effective and effective != code:
+            return {**item, "parametre_code": effective, "correspondance_stockee": stocke or code}
         return item
+    if effective and resolution == "attente":
+        return {**item, "parametre_code": effective, "resolution": "associe", "correspondance_stockee": stocke}
     codes = _proposal_codes(item)
     if resolution == "attente" and len(codes) == 1:
         return {**item, "parametre_code": next(iter(codes)), "resolution": "associe"}
@@ -683,6 +731,111 @@ def _insert_result(connection, version_id: int, revision_id: int, parameter_id: 
             (result_id, str(condition.get("libelle") or "condition"), str(condition.get("libelle") or ""), str(condition.get("valeur") or "")),
         )
     return result_id
+
+
+def _certain_match(rows, name: str) -> tuple[int | None, int]:
+    key = _name_key(name)
+    if not key:
+        return None, 0
+    matches = [row for row in rows if _name_key(row[1]) == key]
+    if len(matches) == 1:
+        return int(matches[0][0]), 1
+    return None, len(matches)
+
+
+def _role_label(role: str) -> str:
+    return {"fabricant": "fabricant", "fournisseur": "fournisseur", "site": "site"}.get(role, role)
+
+
+def attachment_problems(connection, contenu: dict) -> list[str]:
+    """Rattachements à résoudre avant toute écriture de publication."""
+    problems = []
+    organisations = _execute(connection, "SELECT id, nom FROM referentiel.organisation").fetchall()
+    sites = _execute(connection, "SELECT id, nom FROM referentiel.site").fetchall()
+    for actor in contenu.get("acteurs") or []:
+        name = str(actor.get("nom") or "").strip()
+        action = actor.get("action") or "attente"
+        if not name or action == "ecarter":
+            continue
+        role = actor.get("role")
+        if role == "site":
+            explicit = actor.get("site_id")
+            if explicit:
+                if _one(connection, "SELECT id FROM referentiel.site WHERE id = %s", (int(explicit),)) is None:
+                    problems.append(f"Le site « {name} » désigne un identifiant absent du référentiel.")
+                continue
+            _chosen, count = _certain_match(sites, name)
+            if count == 1:
+                continue
+            if count > 1:
+                problems.append(
+                    f"Le site « {name} » correspond à plusieurs sites. Choisissez-le dans Organisations et provenance. Aucun doublon n'est créé."
+                )
+            else:
+                problems.append(
+                    f"Le site « {name} » n'est pas rattaché. Sélectionnez un site existant ou créez-le. Un site n'est pas une organisation."
+                )
+        elif role in {"fabricant", "fournisseur"}:
+            explicit = actor.get("organisation_id")
+            if explicit:
+                if _one(connection, "SELECT id FROM referentiel.organisation WHERE id = %s", (int(explicit),)) is None:
+                    problems.append(f"Le {_role_label(role)} « {name} » désigne une organisation absente du référentiel.")
+                continue
+            _chosen, count = _certain_match(organisations, name)
+            if count > 1:
+                problems.append(
+                    f"Le {_role_label(role)} « {name} » correspond à plusieurs organisations. Choisissez l'organisation. Aucun doublon n'est créé."
+                )
+                continue
+            if count == 1 or action == "creer":
+                continue
+            problems.append(
+                f"Le {_role_label(role)} « {name} » n'est pas rattaché à une organisation. "
+                "Sélectionnez une organisation existante ou créez-la. Le site de production n'est pas une organisation."
+            )
+    return problems
+
+
+def _linked_organisation(connection, actor: dict) -> int:
+    explicit = actor.get("organisation_id")
+    if explicit:
+        found = _one(connection, "SELECT id FROM referentiel.organisation WHERE id = %s", (int(explicit),))
+        if found is None:
+            raise FtpDocumentError(f"L'organisation « {actor.get('nom') or ''} » est introuvable.")
+        _organisation(connection, {**actor, "action": "attente", "nom": _one(connection, "SELECT nom FROM referentiel.organisation WHERE id = %s", (int(found),))})
+        return int(found)
+    rows = _execute(connection, "SELECT id, nom FROM referentiel.organisation").fetchall()
+    chosen, count = _certain_match(rows, actor.get("nom"))
+    if count > 1:
+        raise FtpDocumentError(f"« {actor.get('nom')} » correspond à plusieurs organisations.")
+    if chosen is not None:
+        nom = next(row[1] for row in rows if int(row[0]) == chosen)
+        _organisation(connection, {**actor, "action": "attente", "nom": nom})
+        return chosen
+    if actor.get("action") == "creer":
+        created = _organisation(connection, {**actor, "action": "creer"})
+        if created is None:
+            raise FtpDocumentError(f"L'organisation « {actor.get('nom')} » n'a pas été créée.")
+        return int(created)
+    raise FtpDocumentError(
+        f"Le {_role_label(actor.get('role') or '')} « {actor.get('nom')} » n'est pas rattaché à une organisation."
+    )
+
+
+def _linked_site(connection, actor: dict) -> int:
+    explicit = actor.get("site_id")
+    if explicit:
+        found = _one(connection, "SELECT id FROM referentiel.site WHERE id = %s", (int(explicit),))
+        if found is None:
+            raise FtpDocumentError(f"Le site « {actor.get('nom') or ''} » est introuvable.")
+        return int(found)
+    rows = _execute(connection, "SELECT id, nom FROM referentiel.site").fetchall()
+    chosen, count = _certain_match(rows, actor.get("nom"))
+    if count > 1:
+        raise FtpDocumentError(f"Le site « {actor.get('nom')} » correspond à plusieurs sites.")
+    if chosen is None:
+        raise FtpDocumentError(f"Le site « {actor.get('nom')} » n'est pas rattaché.")
+    return chosen
 
 
 def _organisation(connection, actor: dict) -> int | None:
@@ -954,6 +1107,9 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
         product_choice["produit_id"] = linked_product
     elif product_choice.get("action") != "rattacher":
         product_choice["action"] = "creer"
+    links = attachment_problems(connection, contenu)
+    if links:
+        raise FtpDocumentError("\n".join(links))
     try:
         category_id = _one(
             connection,
@@ -1024,13 +1180,7 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
                 actor["_interne"] = internal
                 actor["_externe"] = external
             elif actor.get("role") == "site":
-                site_id = _one(
-                    connection,
-                    "SELECT id FROM referentiel.site WHERE lower(nom) = lower(%s)",
-                    (actor["nom"],),
-                )
-                if site_id is None:
-                    continue
+                site_id = _linked_site(connection, actor)
                 _execute(
                     connection,
                     """
@@ -1040,19 +1190,20 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
                     """,
                     (product_id, site_id),
                 )
+            elif actor.get("role") in {"fabricant", "fournisseur"}:
+                organisation_id = _linked_organisation(connection, actor)
+                role = "fabricant" if actor["role"] == "fabricant" else "fournisseur"
+                _execute(
+                    connection,
+                    """
+                    INSERT INTO referentiel.produit_organisation (produit_id, organisation_id, role)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT DO NOTHING
+                    """,
+                    (product_id, organisation_id, role),
+                )
             else:
-                organisation_id = _organisation(connection, actor)
-                if actor.get("role") in {"fabricant", "fournisseur"}:
-                    role = "fabricant" if actor["role"] == "fabricant" else "fournisseur"
-                    _execute(
-                        connection,
-                        """
-                        INSERT INTO referentiel.produit_organisation (produit_id, organisation_id, role)
-                        VALUES (%s, %s, %s)
-                        ON CONFLICT DO NOTHING
-                        """,
-                        (product_id, organisation_id, role),
-                    )
+                _organisation(connection, actor)
         numero = int(_one(
             connection,
             "SELECT COALESCE(MAX(numero), 0) + 1 FROM referentiel.version_technique WHERE produit_id = %s",

@@ -9,6 +9,7 @@ import { groupSheet } from '@/lib/ftp/verificationSheet'
 import { describeExtraction, documentaryIdentity } from '@/lib/ftp/documentDeposit'
 import { ftpDocumentApi } from '@/services/api'
 import DocumentWorkspace from '@/components/documents/DocumentWorkspace'
+import RaLabLoader from '@/components/common/RaLabLoader'
 
 function valueText(item) {
   if (item.presence !== 'connue') return item.presence
@@ -35,6 +36,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [operation, setOperation] = useState('')
   const [pdfUrl, setPdfUrl] = useState('')
 
   useEffect(() => {
@@ -110,7 +112,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
   }, [identity?.revisionId])
 
   async function startManual() {
-    if (!identity || !access.canUpdate) return
+    if (busy || !identity || !access.canUpdate) return
     setBusy(true)
     setError('')
     try {
@@ -124,7 +126,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
   }
 
   async function generate() {
-    if (!identity || !access.canView) return
+    if (busy || !identity || !access.canView) return
     setBusy(true)
     setError('')
     setNotice('Préparation du prompt.')
@@ -156,7 +158,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
   }
 
   async function checkResult() {
-    if (!identity) return
+    if (busy || !identity) return
     setError('')
     setSaved(null)
     let data
@@ -186,8 +188,9 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
   }
 
   async function save() {
-    if (!identity || !checked || !access.canUpdate) return
+    if (busy || !identity || !checked || !access.canUpdate) return
     setBusy(true)
+    setOperation('extraction')
     setError('')
     try {
       const response = await ftpDocumentApi.saveExtraction(identity.revisionId, parsedResult().data)
@@ -201,6 +204,7 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
       setError(reason?.message || 'L’enregistrement a échoué.')
     } finally {
       setBusy(false)
+      setOperation('')
     }
   }
 
@@ -214,6 +218,9 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
   return (
     <DocumentWorkspace url={pdfUrl} fileName={name.endsWith('.pdf') ? name : `${name}.pdf`} fill={fillViewport} initialFit="page">
     <section className="flex flex-col gap-4">
+      <RaLabLoader open={busy} blocking message={operation === 'extraction' ? "Enregistrement de l'extraction." : 'Traitement en cours.'} />
+      {notice ? <p className="text-sm text-[#003170]">{notice}</p> : null}
+      {error ? <p className="whitespace-pre-line text-sm text-red-700">{error}</p> : null}
       <div className="rounded border border-border bg-surface p-3">
         <h2 className="text-sm font-medium">{name}</h2>
         <p className="mt-1 text-xs text-text-muted">
@@ -365,8 +372,6 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
       ) : null}
       </> : null}
 
-      {notice ? <p className="text-sm">{notice}</p> : null}
-      {error ? <p className="whitespace-pre-line text-sm text-red-700">{error}</p> : null}
       {saved ? <p className="text-xs text-text-muted">Statut : {saved.statut}.</p> : null}
     </section>
     </DocumentWorkspace>

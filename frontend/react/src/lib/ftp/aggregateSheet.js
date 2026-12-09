@@ -31,9 +31,24 @@ function specifiedText(item) {
   const original = item?.original || {}
   if (original.presence === 'absente') return 'Absente'
   if (original.presence === 'inconnue') return 'Inconnue'
-  if (original.valeur_texte) return String(original.valeur_texte)
-  if (original.valeur !== undefined && original.valeur !== null && original.valeur !== '') return String(original.valeur)
-  return ''
+  const operator = {
+    egal: '=',
+    superieur: '>',
+    superieur_egal: '≥',
+    inferieur: '<',
+    inferieur_egal: '≤',
+    intervalle: '',
+  }[original.operateur] || ''
+  let value = ''
+  if (original.type_donnee === 'intervalle' || original.operateur === 'intervalle') {
+    value = `${original.valeur_min ?? ''} – ${original.valeur_max ?? ''}`.trim()
+  } else if (original.valeur_texte) value = String(original.valeur_texte)
+  else if (original.valeur !== undefined && original.valeur !== null && original.valeur !== '') value = String(original.valeur)
+  if (!value) return ''
+  const shown = operator && !value.startsWith(operator) ? `${operator} ${value}` : value
+  const unit = String(original.unite_originale || '').trim()
+  if (unit && unit !== '%' && !shown.endsWith(unit)) return `${shown} ${unit}`
+  return shown
 }
 
 export function marker(value) {
@@ -425,7 +440,13 @@ export function combinedAggregateLayout(seriesList = [], layoutOf) {
   if (!points.some((point) => fuseauGroup(columnOf(point)))) return null
   const layout = layoutOf(points, 'tamis')
   if (!layout) return null
-  const curves = (layout.curves || []).map((curve) => ({ ...curve, groupe: fuseauGroup(curve.label) })).filter((curve) => curve.groupe)
+  const curves = (layout.curves || []).map((curve) => {
+    const groupe = fuseauGroup(curve.label)
+    const text = marker(curve.label)
+    const continu = /fuseau/.test(text)
+    const trace = !continu && (groupe === 'specification' || groupe === 'tolerance') ? 'marqueur' : 'courbe'
+    return { ...curve, groupe, trace }
+  }).filter((curve) => curve.groupe)
   return {
     ...layout,
     mode: 'granulats',
