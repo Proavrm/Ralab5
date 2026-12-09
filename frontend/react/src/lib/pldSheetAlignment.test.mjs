@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  pldContractCriteria,
+  pldEquipmentPatch,
+  pldEquipmentValue,
+  pldSignedRealisation,
+} from './pldSheetAlignment.js'
+
+test('les critères Dynaplaque transmis restent distincts et vides quand ils ne sont pas prescrits', () => {
+  const criteria = pldContractCriteria({
+    critere_module_dyn_min_mpa: '45',
+    source_criteres: 'CCTP',
+  })
+  assert.deepEqual(criteria, { moduleDynMin: '45', source: 'CCTP' })
+  assert.deepEqual(pldContractCriteria({}), { moduleDynMin: '', source: '' })
+})
+
+test('la sélection du parc conserve l’équipement déjà enregistré', () => {
+  const stored = pldEquipmentValue({
+    equipment_id: 7,
+    equipment_code: 'PLD-07',
+    materiel: 'PLD-07 — Dynaplaque',
+    equipment_snapshot: { equipment_id: 7, code: 'PLD-07' },
+  })
+  assert.equal(stored.equipment_id, 7)
+  assert.equal(pldEquipmentPatch(stored).materiel, 'PLD-07 — Dynaplaque')
+  assert.equal(pldEquipmentPatch(null).equipment_id, null)
+})
+
+test('les signatures de réalisation déjà présentes sont relues', () => {
+  const names = pldSignedRealisation({
+    document_signatures: {
+      applicable: { realisation: [{ signature_display_name: 'Ada' }, { email: 'bia@nge.fr' }] },
+    },
+  })
+  assert.equal(names, 'Ada, bia@nge.fr')
+  assert.equal(pldSignedRealisation({}), '')
+})

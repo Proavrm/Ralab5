@@ -1,5 +1,6 @@
 import FeuilleTerrainPointsShell from '@/components/terrain/FeuilleTerrainPointsShell'
 import PldForm from '@/components/terrain/PldForm'
+import PldLifecycleBar from '@/components/terrain/PldLifecycleBar'
 import {
   emptyPldPayload,
   serializePldPayload,
@@ -17,6 +18,7 @@ export default function FeuillePldPage() {
       initialPayload={emptyPldPayload()}
       serializePayload={serializePldPayload}
       unwrapPayload={unwrapPldPayload}
+      renderLifecycle={(context) => <PldLifecycleBar {...context} />}
       heroFromPayload={(payload) => (
         payload?.moyenne_module_dyn_mpa != null
           ? { value: String(payload.moyenne_module_dyn_mpa), label: 'Module Dynaplaque moy. (MPa)' }

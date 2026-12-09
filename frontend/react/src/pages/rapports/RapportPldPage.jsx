@@ -1,6 +1,7 @@
 import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
-import { computePldResultats, unwrapPldPayload } from '@/lib/pldEssai'
+import { PLD_CONFORMITE_LABELS, PLD_VALIDITE_LABELS, computePldResultats, unwrapPldPayload } from '@/lib/pldEssai'
+import { pldContractCriteria } from '@/lib/pldSheetAlignment'
 
 const method = PORTANCE_METHODS.PLD
 
@@ -16,6 +17,7 @@ export default function RapportPldPage() {
     >
       {({ payload }) => {
         const rows = payload.points?.length ? payload.points : [{}]
+        const criteria = pldContractCriteria(payload)
         return (
           <>
             <section className="rapport-section rapport-section-general">
@@ -32,16 +34,16 @@ export default function RapportPldPage() {
                   <div><span>Diamètre plaque :</span><strong>{valueOrEmpty(formatNumber(payload.diametre_plaque_mm))} mm</strong></div>
                   <div><span>Grandeur :</span><strong>{method.grandeurLabel} ({method.unit})</strong></div>
                   <div><span>Mode :</span><strong>{payload.mode_acquisition === 'mesures_brutes' ? 'Mesures brutes' : 'Résultats saisis'}</strong></div>
-                  <div><span>Validité :</span><strong>{valueOrEmpty(payload.validite)}</strong></div>
-                  <div><span>Conformité :</span><strong>{valueOrEmpty(payload.conformite_contractuelle)}</strong></div>
+                  <div><span>Validité :</span><strong>{valueOrEmpty(PLD_VALIDITE_LABELS[payload.validite] || payload.validite)}</strong></div>
+                  <div><span>Conformité :</span><strong>{valueOrEmpty(PLD_CONFORMITE_LABELS[payload.conformite_contractuelle] || payload.conformite_contractuelle)}</strong></div>
                 </div>
               </div>
             </section>
             <section className="rapport-section rapport-section-criteria">
               <h2>2/ <span>CRITERES DE CONFORMITE</span></h2>
               <div className="rapport-criteria-grid">
-                <div><span>Source :</span><strong>{valueOrEmpty(payload.source_criteres)}</strong></div>
-                <div><span>Module Dynaplaque mini :</span><strong>{valueOrEmpty(formatNumber(payload.critere_module_dyn_min_mpa))} MPa</strong></div>
+                <div><span>Source :</span><strong>{valueOrEmpty(criteria.source)}</strong></div>
+                <div><span>Module Dynaplaque mini :</span><strong>{valueOrEmpty(formatNumber(criteria.moduleDynMin))} MPa</strong></div>
               </div>
             </section>
             <section className="rapport-section rapport-section-results">
