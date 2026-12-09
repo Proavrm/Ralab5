@@ -313,6 +313,8 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                     <th className="px-2 py-2 text-right font-medium">Pression 2 (MPa)</th>
                     <th className="px-2 py-2 text-right font-medium">Lecture</th>
                     <th className="px-2 py-2 text-right font-medium">Coef.</th>
+                  <th className="px-2 py-2 text-left font-medium">Stabilisation</th>
+                  <th className="px-2 py-2 text-left font-medium">Écart</th>
                     <th className="px-2 py-2 text-left font-medium">Stabilisation</th>
                     <th className="px-2 py-2 text-left font-medium">Écart</th>
                   </>

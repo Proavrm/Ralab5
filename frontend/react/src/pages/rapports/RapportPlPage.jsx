@@ -1,6 +1,9 @@
 import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
+import RapportConcept03Portance from '@/components/rapports/RapportConcept03Portance'
 import { PL_ENGINE, PL_EV2_EV1_NOTE, PL_VALIDITE_LABELS, computePlResultats, unwrapPlPayload } from '@/lib/plEssai'
 import { plContractCriteria } from '@/lib/plSheetAlignment'
+import { plCriteriaRecords, portanceConclusionLabel, portanceZoneStats } from '@/lib/portance/commonSheet'
+import { reportModelChoices } from '@/lib/reportModels'
 
 export default function RapportPlPage() {
   return (
@@ -11,8 +14,76 @@ export default function RapportPlPage() {
       documentCode="DG-Q / RE PL"
       unwrapPayload={unwrapPlPayload}
       computePayload={computePlResultats}
+      modelChoices={reportModelChoices('PL')}
     >
-      {({ payload }) => {
+      {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated }) => {
+        if (presentationModel === 'concept03') {
+          const stats = portanceZoneStats(payload.points || [], (row) => {
+            const value = Number(row?.ev2_mpa)
+            return Number.isFinite(value) ? value : null
+          })
+          const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
+            ? String(Number(revisionNo)).padStart(2, '0')
+            : ''
+          return (
+            <RapportConcept03Portance
+              signature={signature}
+              revisionLabel={indice}
+              validatedAt={validatedAt}
+              unvalidated={unvalidated}
+              rows={(payload.points || []).map((row) => ({
+                point: row.point_no || row.point || '',
+                place: row.localisation || '',
+                ev1: row.ev1_mpa ?? '',
+                ev2: row.ev2_mpa ?? '',
+                ratio: row.rapport_ev2_ev1 ?? '',
+                observation: row.observation || '',
+              }))}
+              model={{
+                method: 'PL',
+                methodTitle: 'Portance à la plaque',
+                norm: payload.norme || 'NF P 94-117-1',
+                reference: feuille?.reference || '',
+                affaire: feuille?.affaire_reference || '',
+                affaireRst: feuille?.affaire_rst || feuille?.affaire_reference || '',
+                demande: feuille?.demande_reference || '',
+                chantier: feuille?.chantier || '',
+                testDate: payload.date_essai || '',
+                operators: payload.operateur || '',
+                weather: payload.conditions_meteo || '',
+                section: payload.section_controlee || '',
+                productionSite: payload.lieu_production || '',
+                ftp: payload.ftp_identifiant || '',
+                ftpVersion: payload.ftp_version || '',
+                product: payload.produit_controle || '',
+                formula: payload.formulation_produit || '',
+                material: payload.nature_materiau || '',
+                grading: payload.granularite || '',
+                structurePart: payload.partie_ouvrage || '',
+                layer: payload.couche || '',
+                plannedThickness: payload.epaisseur_prevue || '',
+                actualThickness: payload.epaisseur_reelle || '',
+                implementationDate: payload.date_mise_en_oeuvre || '',
+                criteria: plCriteriaRecords(payload),
+                ftpNotice: 'La FTP enregistrée n’est pas convertie en critère de réception.',
+                conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
+                comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
+                documentSignatures: payload.document_signatures || null,
+                columns: [
+                  { key: 'point', label: 'Point' },
+                  { key: 'place', label: 'Localisation' },
+                  { key: 'ev1', label: 'EV1 (MPa)', align: 'center' },
+                  { key: 'ev2', label: 'EV2 (MPa)', align: 'center' },
+                  { key: 'ratio', label: 'EV2/EV1', align: 'center' },
+                  { key: 'observation', label: 'Observation' },
+                ],
+                stats: stats.rows.length
+                  ? stats.rows.map((row) => `${row.zone ? `Zone ${row.zone}` : 'Population'} · ${row.count} mesures · moyenne ${row.mean.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} MPa`)
+                  : ['Aucune mesure exploitable.'],
+              }}
+            />
+          )
+        }
         const rows = payload.points?.length ? payload.points : [{}]
         const criteria = plContractCriteria(payload)
         const rawMode = payload.mode_acquisition === 'mesures_brutes'

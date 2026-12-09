@@ -1,11 +1,16 @@
 export const REPORT_MODEL_ACTUEL = 'actuel'
 export const REPORT_MODEL_CONCEPT03 = 'concept03'
 
+const CONCEPT03_CHOICE = Object.freeze([
+  Object.freeze({ id: REPORT_MODEL_ACTUEL, label: 'Modèle actuel' }),
+  Object.freeze({ id: REPORT_MODEL_CONCEPT03, label: 'Concept 03' }),
+])
+
 const CHOICES = Object.freeze({
-  PMT: Object.freeze([
-    Object.freeze({ id: REPORT_MODEL_ACTUEL, label: 'Modèle actuel' }),
-    Object.freeze({ id: REPORT_MODEL_CONCEPT03, label: 'Concept 03' }),
-  ]),
+  PMT: CONCEPT03_CHOICE,
+  PL: CONCEPT03_CHOICE,
+  PLD: CONCEPT03_CHOICE,
+  WES: CONCEPT03_CHOICE,
 })
 
 export function reportModelLabel(value) {

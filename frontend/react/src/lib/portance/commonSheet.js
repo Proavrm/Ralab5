@@ -1,0 +1,135 @@
+/** Présentation commune Portance. Aucune formule de plaque, Dynaplaque ou Westergaard. */
+
+function text(value) {
+  if (value == null) return ''
+  return String(value).trim()
+}
+
+function frenchDate(value) {
+  const match = text(value).match(/^(\d{4})-(\d{2})-(\d{2})/)
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : ''
+}
+
+export function portanceDateHint(stored, planned) {
+  if (text(stored)) return ''
+  const plannedLabel = frenchDate(planned)
+  if (!plannedLabel) return ''
+  return `Date prévisionnelle ${plannedLabel}. Elle n'est pas la date d'essai.`
+}
+
+export function portanceConclusionLabel(value) {
+  if (value === 'conforme') return 'Conforme'
+  if (value === 'non_conforme') return 'Non conforme'
+  if (value === 'non_applicable') return 'Non applicable'
+  if (value === 'provisoire') return 'Synthèse provisoire'
+  return 'Non évaluée'
+}
+
+export function experimentalStdev(values) {
+  const numbers = (values || []).map(Number).filter((value) => Number.isFinite(value))
+  if (numbers.length < 2) return null
+  const mean = numbers.reduce((sum, value) => sum + value, 0) / numbers.length
+  const variance = numbers.reduce((sum, value) => sum + ((value - mean) ** 2), 0) / (numbers.length - 1)
+  return Math.sqrt(variance)
+}
+
+function zoneKey(row) {
+  return text(row?.zone_id) || ''
+}
+
+export function portanceZoneStats(points, readValue) {
+  const groups = new Map()
+  ;(Array.isArray(points) ? points : []).forEach((row) => {
+    const value = readValue(row)
+    const numeric = Number(value)
+    if (!Number.isFinite(numeric)) return
+    const key = zoneKey(row)
+    const bucket = groups.get(key) || []
+    bucket.push(numeric)
+    groups.set(key, bucket)
+  })
+  const rows = [...groups.entries()].map(([zone, values]) => ({
+    zone,
+    count: values.length,
+    mean: values.reduce((sum, value) => sum + value, 0) / values.length,
+    min: Math.min(...values),
+    max: Math.max(...values),
+    stdev: experimentalStdev(values),
+  }))
+  return {
+    mixed: rows.length > 1,
+    rows,
+  }
+}
+
+export function provenanceCaption(mode) {
+  if (mode === 'mesures_brutes') return 'Mode mesures brutes : la provenance du résultat calculé est celle du moteur, sans colonne répétée.'
+  return 'Mode résultats saisis : les valeurs de résultat sont saisies, sans colonne de provenance répétée.'
+}
+
+export function repeatedValidity(points, readValidity) {
+  const labels = (Array.isArray(points) ? points : [])
+    .map((row) => text(readValidity(row)))
+    .filter(Boolean)
+  if (!labels.length) return { uniform: '', exceptions: [] }
+  const first = labels[0]
+  if (labels.every((label) => label === first)) return { uniform: first, exceptions: [] }
+  return { uniform: '', exceptions: labels }
+}
+
+export function plCriteriaRecords(payload) {
+  const source = payload && typeof payload === 'object' ? payload : {}
+  if (Array.isArray(source.criteres_figes) && source.criteres_figes.length) {
+    return source.criteres_figes.map((row) => ({ ...row }))
+  }
+  const origin = text(source.source_criteres)
+  const reference = text(source.critere_reference) || origin
+  return [
+    {
+      id: 'ev2',
+      actif: text(source.critere_ev2_min_mpa) !== '',
+      designation: 'EV2 minimal',
+      seuil: text(source.critere_ev2_min_mpa),
+      unite: 'MPa',
+      source: origin,
+      reference,
+    },
+    {
+      id: 'ratio',
+      actif: text(source.critere_rapport_ev2_ev1_max) !== '',
+      designation: 'Rapport EV2/EV1 maximal',
+      seuil: text(source.critere_rapport_ev2_ev1_max),
+      unite: '',
+      source: origin,
+      reference,
+    },
+  ]
+}
+
+export function applyPlCriterion(payload, id, patch) {
+  const source = payload && typeof payload === 'object' ? payload : {}
+  const records = plCriteriaRecords(source).map((row) => (row.id === id ? { ...row, ...patch } : row))
+  const ev2 = records.find((row) => row.id === 'ev2') || {}
+  const ratio = records.find((row) => row.id === 'ratio') || {}
+  const sharedSource = text(patch.source) || text(ev2.source) || text(source.source_criteres)
+  return {
+    ...source,
+    source_criteres: sharedSource,
+    critere_reference: text(ev2.reference) || text(ratio.reference),
+    critere_ev2_min_mpa: text(ev2.seuil),
+    critere_rapport_ev2_ev1_max: text(ratio.seuil),
+    criteres_activation: {
+      ev2: Boolean(ev2.actif),
+      ratio: Boolean(ratio.actif),
+    },
+    criteres_figes: records,
+  }
+}
+
+export function activeThreshold(payload, id, value) {
+  const flags = payload?.criteres_activation
+  if (flags && Object.prototype.hasOwnProperty.call(flags, id) && flags[id] === false) return ''
+  return value
+}
+
+export const IMPLANTATION_PORTANCE_NOTE = 'Raccordement en attente de l’implantation validée sur la PMT. Aucune liaison n’est simulée.'
