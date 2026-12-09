@@ -114,7 +114,21 @@ export function emptyPldPayload() {
     diametre_plaque_mm: '',
     source_criteres: '',
     critere_module_dyn_min_mpa: '',
-    points: [emptyPldPoint(0), emptyPldPoint(1)],
+    conditions_meteo: '',
+    section_controlee: '',
+    lieu_production: '',
+    ftp_identifiant: '',
+    ftp_version: '',
+    ftp_designation: '',
+    produit_controle: '',
+    formulation_produit: '',
+    granularite: '',
+    couche: '',
+    epaisseur_prevue: '',
+    epaisseur_reelle: '',
+    date_mise_en_oeuvre: '',
+    conclusion_courte: '',
+    points: [],
     moyenne_module_dyn_mpa: null,
     valeur_min_mpa: null,
     valeur_max_mpa: null,
@@ -178,9 +192,9 @@ function normalizePoint(row, index) {
 
 export function unwrapPldPayload(raw) {
   const source = raw && typeof raw === 'object' ? raw : {}
-  const points = Array.isArray(source.points) && source.points.length
+  const points = Array.isArray(source.points)
     ? source.points.map((row, index) => normalizePoint(row, index))
-    : emptyPldPayload().points
+    : []
   const mode = text(source.mode_acquisition) === MODE_RAW ? MODE_RAW : MODE_RESULTS
   return {
     ...emptyPldPayload(),
@@ -289,6 +303,12 @@ function missingData(row, draft) {
   return missing
 }
 
+function gatedCriterion(draft, id, raw) {
+  const flags = draft?.criteres_activation
+  if (flags && Object.prototype.hasOwnProperty.call(flags, id) && flags[id] === false) return null
+  return num(raw)
+}
+
 function contractualStatus(row, sheetCriterion) {
   const module = exploitableModule(row.module_dyn_mpa)
   const objective = objectiveOf(row, sheetCriterion)
@@ -327,17 +347,18 @@ function parametersUsed(draft) {
 export function computePldResultats(raw) {
   const draft = unwrapPldPayload(raw)
   const rawMode = draft.mode_acquisition === MODE_RAW
+  const moduleMin = gatedCriterion(draft, 'module_dyn', draft.critere_module_dyn_min_mpa)
   const points = draft.points.map((row) => {
     const evaluated = rawMode ? evaluateRawPoint(row) : evaluateResultsPoint(row)
     return {
       ...evaluated,
       donnees_manquantes: missingData(evaluated, draft),
-      conformite: contractualStatus(evaluated, draft.critere_module_dyn_min_mpa),
+      conformite: contractualStatus(evaluated, moduleMin),
     }
   })
   const values = points.map((row) => exploitableModule(row.module_dyn_mpa)).filter((value) => value != null)
   const summary = descriptiveSummary(values, 1)
-  const judged = points.filter((row) => exploitableModule(row.module_dyn_mpa) != null && objectiveOf(row, draft.critere_module_dyn_min_mpa) != null)
+  const judged = points.filter((row) => exploitableModule(row.module_dyn_mpa) != null && objectiveOf(row, moduleMin) != null)
   const taux = judged.length
     ? rnd((judged.filter((row) => row.conformite === 'conforme').length / judged.length) * 100, 0)
     : null

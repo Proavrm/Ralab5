@@ -246,6 +246,8 @@ export function applyPortancePreparation(payload, intervention, code) {
     conditions_particulieres: draft.conditions_particulieres || preparation.conditions_particulieres,
     partie_ouvrage: draft.partie_ouvrage || uniqueFilled(zones, 'partie_ouvrage'),
     nature_materiau: draft.nature_materiau || uniqueFilled(zones, 'nature_materiau'),
+    couche: draft.couche || uniqueFilled(zones, 'couche'),
+    epaisseur_prevue: draft.epaisseur_prevue || uniqueFilled(zones, 'epaisseur'),
     source_criteres: draft.source_criteres || reference,
   }
   if (!conflictingObjectives) {

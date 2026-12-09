@@ -1,7 +1,10 @@
 import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
+import RapportConcept03Portance from '@/components/rapports/RapportConcept03Portance'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
-import { PLD_CONFORMITE_LABELS, PLD_VALIDITE_LABELS, computePldResultats, unwrapPldPayload } from '@/lib/pldEssai'
-import { pldContractCriteria } from '@/lib/pldSheetAlignment'
+import { PLD_CONFORMITE_LABELS, PLD_ENGINE, PLD_VALIDITE_LABELS, computePldResultats, unwrapPldPayload } from '@/lib/pldEssai'
+import { pldContractCriteria, pldCriteriaRecords } from '@/lib/pldSheetAlignment'
+import { portanceConclusionLabel, portanceZoneStats } from '@/lib/portance/commonSheet'
+import { reportModelChoices } from '@/lib/reportModels'
 
 const method = PORTANCE_METHODS.PLD
 
@@ -14,8 +17,73 @@ export default function RapportPldPage() {
       documentCode="DG-Q / RE PLD"
       unwrapPayload={unwrapPldPayload}
       computePayload={computePldResultats}
+      modelChoices={reportModelChoices('PLD')}
     >
-      {({ payload }) => {
+      {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated }) => {
+        if (presentationModel === 'concept03') {
+          const stats = portanceZoneStats(payload.points || [], (row) => {
+            const value = Number(row?.module_dyn_mpa)
+            return Number.isFinite(value) ? value : null
+          })
+          const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
+            ? String(Number(revisionNo)).padStart(2, '0')
+            : ''
+          return (
+            <RapportConcept03Portance
+              signature={signature}
+              revisionLabel={indice}
+              validatedAt={validatedAt}
+              unvalidated={unvalidated}
+              rows={(payload.points || []).map((row) => ({
+                point: row.point_no || row.point || '',
+                place: row.localisation || '',
+                module: row.module_dyn_mpa ?? '',
+                observation: row.observation || '',
+              }))}
+              model={{
+                method: 'PLD',
+                methodTitle: 'Portance Dynaplaque',
+                norm: payload.norme || method.norme,
+                reference: feuille?.reference || '',
+                affaire: feuille?.affaire_reference || '',
+                affaireRst: feuille?.affaire_rst || feuille?.affaire_reference || '',
+                demande: feuille?.demande_reference || '',
+                chantier: feuille?.chantier || '',
+                testDate: payload.date_essai || '',
+                operators: payload.operateur || '',
+                weather: payload.conditions_meteo || '',
+                section: payload.section_controlee || '',
+                productionSite: payload.lieu_production || '',
+                ftp: payload.ftp_identifiant || '',
+                ftpVersion: payload.ftp_version || '',
+                product: payload.produit_controle || '',
+                formula: payload.formulation_produit || '',
+                material: payload.nature_materiau || '',
+                grading: payload.granularite || '',
+                structurePart: payload.partie_ouvrage || '',
+                layer: payload.couche || '',
+                plannedThickness: payload.epaisseur_prevue || '',
+                actualThickness: payload.epaisseur_reelle || '',
+                implementationDate: payload.date_mise_en_oeuvre || '',
+                criteria: pldCriteriaRecords(payload),
+                ftpNotice: 'La FTP enregistrée n’est pas convertie en critère de réception Dynaplaque.',
+                conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
+                comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
+                documentSignatures: payload.document_signatures || null,
+                columns: [
+                  { key: 'point', label: 'Point' },
+                  { key: 'place', label: 'Localisation' },
+                  { key: 'module', label: 'Module Dynaplaque (MPa)', align: 'center' },
+                  { key: 'observation', label: 'Observation' },
+                ],
+                stats: stats.rows.length
+                  ? stats.rows.map((row) => `${row.zone ? `Zone ${row.zone}` : 'Population'} · ${row.count} mesures · moyenne ${row.mean.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} MPa`)
+                  : ['Aucune mesure exploitable.'],
+              }}
+            />
+          )
+        }
+
         const rows = payload.points?.length ? payload.points : [{}]
         const criteria = pldContractCriteria(payload)
         return (
@@ -81,6 +149,9 @@ export default function RapportPldPage() {
                   </tr>
                 </tbody>
               </table>
+              <p className="mt-1 text-[11px] text-text-muted">
+                Moteur {payload.moteur_pld || PLD_ENGINE.id}. Aucune formule de module Dynaplaque n’est appliquée.
+              </p>
             </section>
           </>
         )

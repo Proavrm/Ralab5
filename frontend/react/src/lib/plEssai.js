@@ -128,7 +128,21 @@ export function emptyPlPayload() {
     source_criteres: '',
     critere_ev2_min_mpa: '',
     critere_rapport_ev2_ev1_max: '',
-    points: [emptyPlPoint(0), emptyPlPoint(1)],
+    conditions_meteo: '',
+    section_controlee: '',
+    lieu_production: '',
+    ftp_identifiant: '',
+    ftp_version: '',
+    ftp_designation: '',
+    produit_controle: '',
+    formulation_produit: '',
+    granularite: '',
+    couche: '',
+    epaisseur_prevue: '',
+    epaisseur_reelle: '',
+    date_mise_en_oeuvre: '',
+    conclusion_courte: '',
+    points: [],
     moyenne_ev1_mpa: null,
     moyenne_ev2_mpa: null,
     moyenne_rapport_ev2_ev1: null,
@@ -231,6 +245,12 @@ function evaluateEnteredPoint(row) {
   }
 }
 
+function gatedCriterion(draft, id, raw) {
+  const flags = draft?.criteres_activation
+  if (flags && Object.prototype.hasOwnProperty.call(flags, id) && flags[id] === false) return null
+  return num(raw)
+}
+
 function contractualStatus(row, ev2Min, ratioMax) {
   const ev2 = num(row.ev2_mpa)
   const ratio = num(row.rapport_ev2_ev1)
@@ -265,8 +285,8 @@ export function computePlResultats(raw) {
   const points = draft.points.map((row) => (
     rawMode ? evaluateRawPoint(row, draft.diametre_plaque_mm) : evaluateEnteredPoint(row)
   ))
-  const ev2Min = num(draft.critere_ev2_min_mpa)
-  const ratioMax = num(draft.critere_rapport_ev2_ev1_max)
+  const ev2Min = gatedCriterion(draft, 'ev2', draft.critere_ev2_min_mpa)
+  const ratioMax = gatedCriterion(draft, 'ratio', draft.critere_rapport_ev2_ev1_max)
   const judged = points.map((row) => ({ ...row, conformite: contractualStatus(row, ev2Min, ratioMax) }))
   const ev1Values = judged.map((row) => num(row.ev1_mpa)).filter((value) => value != null)
   const ev2Values = judged.map((row) => num(row.ev2_mpa)).filter((value) => value != null)
