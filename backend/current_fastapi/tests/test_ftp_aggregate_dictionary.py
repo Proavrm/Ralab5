@@ -37,3 +37,50 @@ def test_g_cm3_est_la_meme_notation_et_pas_une_equivalence_vers_mg_m3():
     assert unit_known("g/cm³", {"g/cm3"})
     assert unit_known("g/cm3", {"g/cm3"})
     assert not unit_known("g/cm3", {"Mg/m3"})
+
+
+def test_mb_mbf_et_vbs_restent_distincts_et_le_gel_n_est_pas_une_absorption():
+    from app.services.ftp_catalogue import aggregate_symbol
+    from app.services.ftp_catalogue_store import proposals_for
+
+    assert aggregate_symbol("MB") == "bleu_methylene"
+    assert aggregate_symbol("MBf") == "bleu_methylene_fines"
+    assert aggregate_symbol("VBS") == "valeur_bleu"
+    assert aggregate_symbol("LA+MDE") == "los_angeles_micro_deval"
+    assert aggregate_symbol("LA") == "los_angeles"
+    assert aggregate_symbol("FI") == "coefficient_aplatissement"
+    assert aggregate_symbol("Sensibilité au gel-dégel WA24 ≤ 1 %") == ""
+    assert [item["code"] for item in proposals_for("MB") if item.get("code")] == ["bleu_methylene"]
+    assert "valeur_bleu" not in [item.get("code") for item in proposals_for("MBf")]
+
+
+def test_les_statistiques_complementaires_ne_sont_pas_des_contradictions():
+    from app.services.ftp_verification import _collision_messages, _org_site_pair
+
+    def item(label, value):
+        return {
+            "resolution": "associe",
+            "parametre_code": "teneur_liant",
+            "original": {
+                "libelle": label,
+                "nature": "mesure",
+                "presence": "connue",
+                "operateur": "egal",
+                "valeur": value,
+                "methode": "EN 12697-1",
+                "norme": "NF",
+            },
+        }
+
+    assert _collision_messages([item("TL moyenne", 5.1), item("TL minimum", 4.8), item("TL maximum", 5.4)]) == []
+    divergent = _collision_messages([item("TL moyenne", 5.1), item("TL moyenne", 4.2)])
+    assert divergent
+    categories = _collision_messages([
+        {"resolution": "associe", "parametre_code": "teneur_liant", "original": {"libelle": "TL", "nature": "information", "presence": "connue", "type_donnee": "texte", "valeur_texte": "TL0"}},
+        {"resolution": "associe", "parametre_code": "teneur_liant", "original": {"libelle": "TL", "nature": "information", "presence": "connue", "type_donnee": "texte", "valeur_texte": "T1"}},
+    ])
+    assert categories
+    org, site = _org_site_pair("P2R Pusignan", [(1, "P2R"), (2, "VICAT")], [(4, "Pusignan"), (5, "Niévroz")])
+    assert org == 1
+    assert site == 4
+    assert _org_site_pair("GRANULATS VICAT - Secteur Lyon", [(2, "VICAT")], [(5, "Niévroz")]) == (None, None)

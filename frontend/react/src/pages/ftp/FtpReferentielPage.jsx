@@ -94,6 +94,7 @@ export default function FtpReferentielPage() {
   const [productStatus, setProductStatus] = useState('')
   const [directoryQuery, setDirectoryQuery] = useState('')
   const [depositOpen, setDepositOpen] = useState(false)
+  const [pendingFile, setPendingFile] = useState(null)
   const [entryMissed, setEntryMissed] = useState(false)
   const [revisionTarget, setRevisionTarget] = useState('')
   const [dossier, setDossier] = useState(null)
@@ -602,7 +603,38 @@ export default function FtpReferentielPage() {
             </div>
             )}
 
-            {view === 'produits' ? (
+            {['produits', 'catalogues', 'documents'].includes(view) && !dossier ? (
+          <label
+            className="mb-3 block cursor-pointer rounded border border-dashed border-[#003170] bg-white px-3 py-3 text-center text-sm text-[#003170]"
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault()
+              const dropped = event.dataTransfer?.files?.[0]
+              if (!dropped || !access.canCreate) return
+              setPendingFile(dropped)
+              setRevisionTarget('')
+              setDepositKindLock('')
+              setDepositOpen(true)
+            }}
+          >
+            Glissez-déposez votre document PDF ici ou cliquez pour sélectionner un fichier
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              className="sr-only"
+              onChange={(event) => {
+                const selected = event.target.files?.[0]
+                if (!selected) return
+                setPendingFile(selected)
+                setRevisionTarget('')
+                setDepositKindLock('')
+                setDepositOpen(true)
+                event.target.value = ''
+              }}
+            />
+          </label>
+        ) : null}
+        {view === 'produits' ? (
               <>
                 <div className="grid gap-2 md:grid-cols-3">
                   <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Numéro FTP, désignation, référence fabricant" aria-label="Recherche" />
@@ -907,6 +939,7 @@ export default function FtpReferentielPage() {
         <FtpDepotPanel
           documentId={revisionTarget}
           context={depositContext}
+          initialFile={pendingFile}
           lockedKind={depositKindLock || (depositContext?.kind === 'ftp' || depositContext?.action === 'reprendre' ? 'ftp' : '')}
           onDeposited={afterDeposit}
         />

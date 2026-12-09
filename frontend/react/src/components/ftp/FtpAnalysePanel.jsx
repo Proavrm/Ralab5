@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { useAuth } from '@/hooks/useAuth'
+import { clearRecovery, readRecovery, writeRecovery } from '@/lib/ftp/workRecovery'
 import Button from '@/components/ui/Button'
 import { Select } from '@/components/ui/Input'
 import { copyTextToClipboard } from '@/lib/copilotPrompts'
@@ -22,6 +24,9 @@ function valueText(item) {
 
 export default function FtpAnalysePanel({ dossier, families = [], catalogueContext = null, onExtracted, fillViewport = false }) {
   const access = useFtpAccess()
+  const { user } = useAuth()
+  const author = user?.email || ''
+  const [recoveryOffer, setRecoveryOffer] = useState(null)
   const identity = documentaryIdentity(dossier?.revision)
   const suggestedFamily = dossier?.document?.famille_code || familyMatch(families, catalogueContext?.famille) || ''
   const [famille, setFamille] = useState(suggestedFamily)
@@ -194,6 +199,8 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
     setError('')
     try {
       const response = await ftpDocumentApi.saveExtraction(identity.revisionId, parsedResult().data)
+      clearRecovery(window.localStorage, { user: author, revisionId: identity.revisionId, scope: 'extraction' })
+      setRecoveryOffer(null)
       setSaved(response)
       setNotice(describeExtraction(response))
       if (response?.statut === 'interpretee') onExtracted?.(response)
@@ -208,6 +215,23 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
     }
   }
 
+  useEffect(() => {
+    if (!author || !identity?.revisionId) return
+    if (!raw && !prompt && !checked) return
+    writeRecovery(window.localStorage, {
+      user: author,
+      revisionId: identity.revisionId,
+      scope: 'extraction',
+      payload: { famille, prompt, raw, checked },
+    })
+  }, [author, checked, famille, identity?.revisionId, prompt, raw])
+
+  useEffect(() => {
+    if (!author || !identity?.revisionId) return
+    const record = readRecovery(window.localStorage, { user: author, revisionId: identity.revisionId, scope: 'extraction' })
+    setRecoveryOffer(record && !saved ? record : null)
+  }, [author, identity?.revisionId, saved])
+
   const interpretation = checked?.interpretation
   const products = interpretation?.produits || []
   const results = interpretation?.resultats || []
@@ -219,6 +243,21 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
     <DocumentWorkspace url={pdfUrl} fileName={name.endsWith('.pdf') ? name : `${name}.pdf`} fill={fillViewport} initialFit="page">
     <section className="flex flex-col gap-4">
       <RaLabLoader open={busy} blocking message={operation === 'extraction' ? "Enregistrement de l'extraction." : 'Traitement en cours.'} />
+      {recoveryOffer ? (
+        <div className="rounded border border-[#8a6a2f] bg-[#fff8e8] px-3 py-2 text-sm">
+          <p>Récupération automatique du {new Date(recoveryOffer.enregistre_le).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })}. L’extraction n’est pas encore enregistrée.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" type="button" onClick={() => {
+              setFamille(recoveryOffer.payload?.famille || famille)
+              setPrompt(recoveryOffer.payload?.prompt || '')
+              setRaw(recoveryOffer.payload?.raw || '')
+              setChecked(recoveryOffer.payload?.checked || null)
+              setRecoveryOffer(null)
+            }}>Reprendre le travail en cours</Button>
+            <Button size="sm" type="button" onClick={() => { clearRecovery(window.localStorage, { user: author, revisionId: identity.revisionId, scope: 'extraction' }); setRecoveryOffer(null) }}>Abandonner le travail récupéré</Button>
+          </div>
+        </div>
+      ) : null}
       {notice ? <p className="text-sm text-[#003170]">{notice}</p> : null}
       {error ? <p className="whitespace-pre-line text-sm text-red-700">{error}</p> : null}
       <div className="rounded border border-border bg-surface p-3">

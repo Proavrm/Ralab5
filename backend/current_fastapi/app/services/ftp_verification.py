@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -527,6 +528,40 @@ def _context(value: dict) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _statistic_role(value: dict) -> str:
+    coordinates = value.get("coordonnees") or {}
+    chunks = [str(value.get("libelle") or "")]
+    for key in ("statistique", "indicateur", "role"):
+        if coordinates.get(key):
+            chunks.append(str(coordinates.get(key)))
+    text = _plain(" ".join(chunks))
+    if re.search(r"ecart[- ]type", text):
+        return "ecart_type"
+    if "etendue" in text:
+        return "etendue"
+    if re.search(r"nombre de valeurs|nb de valeurs|nb valeurs|effectif", text):
+        return "effectif"
+    if re.search(r"\bmoyenne\b|\bmoy\b", text):
+        return "moyenne"
+    if re.search(r"\bminimum\b|\bmini\b", text):
+        return "minimum"
+    if re.search(r"\bmaximum\b|\bmaxi\b", text):
+        return "maximum"
+    if "nominale" in text:
+        return "nominale"
+    if re.search(r"limite de quantification|\blq\b", text):
+        return "limite_quantification"
+    return ""
+
+
+def _provenance_token(value: dict) -> str:
+    text = _plain(value.get("libelle"))
+    for token in ("synthese", "normatif", "production", "detail", "individuel"):
+        if token in text:
+            return token
+    return ""
+
+
 def _collision_messages(items: list[dict]) -> list[str]:
     grouped: dict[tuple, list[tuple[str, str]]] = {}
     for item in items:
@@ -541,10 +576,17 @@ def _collision_messages(items: list[dict]) -> list[str]:
         if not code:
             continue
         value = _merged(item)
-        key = (code, value.get("nature") or "information", _context(value))
+        key = (
+            code,
+            value.get("nature") or "information",
+            _statistic_role(value),
+            _provenance_token(value),
+            _context(value),
+        )
         grouped.setdefault(key, []).append((_item_label(item), _measured_signature(value)))
     messages = []
-    for (code, _nature, _fingerprint), entries in grouped.items():
+    for key, entries in grouped.items():
+        code = key[0]
         if len(entries) < 2:
             continue
         shown = " et ".join(f"« {label} »" for label, _signature in entries)
@@ -743,6 +785,31 @@ def _certain_match(rows, name: str) -> tuple[int | None, int]:
     return None, len(matches)
 
 
+def _org_site_pair(name, organisations, sites) -> tuple[int | None, int | None]:
+    """Organisation et site certains lorsque le texte est « Organisation Site »."""
+    key = _name_key(name)
+    if not key:
+        return None, None
+    candidates = []
+    for row in organisations:
+        org_key = _name_key(row[1])
+        if org_key and (key == org_key or key.startswith(org_key + " ")):
+            candidates.append((len(org_key), row, key[len(org_key):].strip()))
+    if not candidates:
+        return None, None
+    best = max(item[0] for item in candidates)
+    candidates = [item for item in candidates if item[0] == best]
+    if len(candidates) != 1:
+        return None, None
+    _length, org, remainder = candidates[0]
+    if not remainder:
+        return int(org[0]), None
+    site_matches = [site for site in sites if _name_key(site[1]) == remainder]
+    if len(site_matches) != 1:
+        return int(org[0]), None
+    return int(org[0]), int(site_matches[0][0])
+
+
 def _role_label(role: str) -> str:
     return {"fabricant": "fabricant", "fournisseur": "fournisseur", "site": "site"}.get(role, role)
 
@@ -767,6 +834,9 @@ def attachment_problems(connection, contenu: dict) -> list[str]:
             _chosen, count = _certain_match(sites, name)
             if count == 1:
                 continue
+            _org_id, paired_site = _org_site_pair(name, organisations, sites)
+            if paired_site is not None:
+                continue
             if count > 1:
                 problems.append(
                     f"Le site « {name} » correspond à plusieurs sites. Choisissez-le dans Organisations et provenance. Aucun doublon n'est créé."
@@ -788,6 +858,9 @@ def attachment_problems(connection, contenu: dict) -> list[str]:
                 )
                 continue
             if count == 1 or action == "creer":
+                continue
+            paired_org, _paired_site = _org_site_pair(name, organisations, sites)
+            if paired_org is not None:
                 continue
             problems.append(
                 f"Le {_role_label(role)} « {name} » n'est pas rattaché à une organisation. "
@@ -812,6 +885,12 @@ def _linked_organisation(connection, actor: dict) -> int:
         nom = next(row[1] for row in rows if int(row[0]) == chosen)
         _organisation(connection, {**actor, "action": "attente", "nom": nom})
         return chosen
+    sites = _execute(connection, "SELECT id, nom FROM referentiel.site").fetchall()
+    paired_org, _paired_site = _org_site_pair(actor.get("nom"), rows, sites)
+    if paired_org is not None:
+        nom = next(row[1] for row in rows if int(row[0]) == paired_org)
+        _organisation(connection, {**actor, "action": "attente", "nom": nom})
+        return paired_org
     if actor.get("action") == "creer":
         created = _organisation(connection, {**actor, "action": "creer"})
         if created is None:
@@ -834,7 +913,11 @@ def _linked_site(connection, actor: dict) -> int:
     if count > 1:
         raise FtpDocumentError(f"Le site « {actor.get('nom')} » correspond à plusieurs sites.")
     if chosen is None:
-        raise FtpDocumentError(f"Le site « {actor.get('nom')} » n'est pas rattaché.")
+        organisations = _execute(connection, "SELECT id, nom FROM referentiel.organisation").fetchall()
+        _paired_org, paired_site = _org_site_pair(actor.get("nom"), organisations, rows)
+        if paired_site is None:
+            raise FtpDocumentError(f"Le site « {actor.get('nom')} » n'est pas rattaché.")
+        return paired_site
     return chosen
 
 

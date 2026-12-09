@@ -41,6 +41,7 @@ function rowValue(item, parameters = []) {
     type_donnee: original.type_donnee || null,
     operateur: original.operateur || null,
     valeur: typed(original.valeur),
+    valeur_bool: original.valeur_bool === true || original.valeur_bool === false ? original.valeur_bool : null,
     valeur_texte: original.valeur_texte ?? null,
     valeur_min: typed(original.valeur_min),
     valeur_max: typed(original.valeur_max),
@@ -301,7 +302,8 @@ export function verificationReportHtml(payload, contenu = {}, title = 'Export de
         compact.rows.map((row) => [row.caracteristique, row.symbole, row.specifiee, row.moyenne, row.maximum, row.minimum, row.effectif, row.unite, row.date, row.contexte]),
       )
     } else if (matrix) {
-      body += table([matrix.rowAxis, ...matrix.columns], matrix.rows.map((row) => [row.label, ...matrix.columns.map((column) => row.cells[column] || '')]))
+      const groups = matrix.groupes?.length ? matrix.groupes : [matrix]
+      body += groups.map((group) => `${group.titre ? `<p>${escapeHtml(group.titre)}</p>` : ''}${table([group.rowAxis || matrix.rowAxis, ...group.columns], group.rows.map((row) => [row.label, ...group.columns.map((column) => row.cells[column] || '')]))}`).join('')
     }
     return `<h2>${escapeHtml(heading)}</h2>${body}`
   }).join('')

@@ -172,12 +172,40 @@ def label_keys(label: str) -> list[str]:
 def aggregate_symbol(label: str) -> str:
     raw = str(label or "")
     folded = fold_label(raw)
+    if re.search(r"gel", folded) and re.search(r"wa\s*24|absorption", folded):
+        return ""
     if re.search(r"pre\s*sech|rhop|\brho\s*p\b", folded) or re.search(r"ρ\s*p", raw, re.IGNORECASE):
         if re.search(r"\bmvrg\b|\bmva\b|masse volumique reelle|masse volumique apparente", folded):
             return ""
         return "masse_volumique_presechee"
     if re.search(r"\bmvrg\b|\bmva\b|masse volumique reelle|masse volumique apparente", folded):
         return ""
+    if re.search(r"la\s*\+\s*mde|lamde|los angeles\s*\+\s*micro", folded) or re.search(r"LA\s*\+\s*MDE", raw):
+        return "los_angeles_micro_deval"
+    if re.search(r"los angeles", folded) or folded == "la" or re.search(r"\bLA\b", raw):
+        return "los_angeles"
+    if re.search(r"micro[-\s]?deval", folded) or folded == "mde" or re.search(r"\bMDE\b", raw):
+        return "micro_deval"
+    if re.search(r"polished stone|polissage accelere", folded) or folded == "psv" or re.search(r"\bPSV\b", raw):
+        return "psv"
+    if re.search(r"aplatissement", folded) or folded == "fi" or re.search(r"\bFI\b", raw):
+        return "coefficient_aplatissement"
+    if re.search(r"surfaces cassees", folded):
+        return "surfaces_cassees"
+    if folded in {"ctc", "cc", "ctr"} or re.search(r"\bCtc\b|\bCtr\b|\bCc\b", raw):
+        return "categorie_surfaces_cassees"
+    if re.search(r"bleu de methylene des fines", folded) or folded == "mbf" or re.search(r"\bMBf\b", raw):
+        return "bleu_methylene_fines"
+    if (re.search(r"bleu de methylene", folded) and not re.search(r"fines|vbs", folded)) or folded == "mb" or re.search(r"\bMB\b", raw):
+        return "bleu_methylene"
+    if re.search(r"valeur au bleu", folded) or folded == "vbs" or re.search(r"\bVBS\b", raw):
+        return "valeur_bleu"
+    if re.search(r"teneur en fines", folded) or folded in {"fines", "f"}:
+        return "teneur_fines"
+    if re.search(r"granulom", folded):
+        return "granulometrie"
+    if re.search(r"\bwa\s*24\b|absorption d.eau", folded):
+        return "absorption_eau"
     if re.search(r"\bfriabil|\bfs\b", folded):
         return "friabilite_sable"
     if re.search(r"module de finesse|\bfm\b", folded):
@@ -276,30 +304,42 @@ PARAMETRES = (
        ("bitumineux",), ("bitumes_modifies", "emulsions")),
     _p("variation_masse_vieillissement", "Variation de masse après vieillissement", "numerique", "%", "variation_masse",
        ("bitumineux",), ("bitumes", "bitumes_modifies")),
-    _p("teneur_fines", "Teneur en fines", "numerique", "%", "teneur_fines", ("granulats", "sols")),
+    _p("teneur_fines", "Teneur en fines", "numerique", "%", "teneur_fines",
+       ("granulats", "bitumineux", "sols"), ("agregats_enrobes",)),
     _p("los_angeles", "Coefficient Los Angeles", "numerique", "", "los_angeles",
-       ("granulats", "materiaux_alternatifs"), synonymes=("LA",)),
+       ("granulats", "bitumineux", "materiaux_alternatifs"), ("agregats_enrobes",), synonymes=("LA",)),
     _p("micro_deval", "Coefficient micro-Deval", "numerique", "", "micro_deval",
-       ("granulats", "materiaux_alternatifs"), synonymes=("MDE", "micro-Deval")),
-    _p("psv", "Polished Stone Value", "numerique", "", "psv", ("granulats",), synonymes=("PSV", "coefficient de polissage accéléré")),
-    _p("coefficient_aplatissement", "Coefficient d'aplatissement", "numerique", "", "aplatissement", ("granulats",), synonymes=("A",)),
+       ("granulats", "bitumineux", "materiaux_alternatifs"), ("agregats_enrobes",), synonymes=("MDE", "micro-Deval")),
+    _p("los_angeles_micro_deval", "LA + MDE", "numerique", "", "los_angeles_micro_deval",
+       ("granulats", "bitumineux"), ("agregats_enrobes",), synonymes=("LA+MDE", "LA + MDE")),
+    _p("psv", "Polished Stone Value", "numerique", "", "psv",
+       ("granulats", "bitumineux"), ("agregats_enrobes",), synonymes=("PSV", "coefficient de polissage accéléré")),
+    _p("coefficient_aplatissement", "Coefficient d'aplatissement", "numerique", "", "aplatissement",
+       ("granulats", "bitumineux"), ("agregats_enrobes",), synonymes=("FI", "coefficient d'aplatissement")),
     _p("equivalent_sable", "Équivalent de sable", "numerique", "", "equivalent_sable", ("granulats", "sols"), synonymes=("ES",)),
     _p("valeur_bleu", "Valeur au bleu de méthylène", "numerique", "g/kg", "valeur_bleu",
-       ("granulats", "sols"), synonymes=("VBS", "bleu de méthylène")),
-    _p("absorption_eau", "Absorption d'eau", "numerique", "%", "absorption_eau", ("granulats", "betons"),
-       synonymes=("WA24", "WA 24")),
+       ("granulats", "sols"), synonymes=("VBS",)),
+    _p("bleu_methylene", "Bleu de méthylène MB", "numerique", "g/kg", "bleu_methylene",
+       ("granulats", "bitumineux"), ("agregats_enrobes",), synonymes=("MB",)),
+    _p("bleu_methylene_fines", "Bleu de méthylène des fines MBf", "numerique", "g/kg", "bleu_methylene_fines",
+       ("granulats", "bitumineux"), ("agregats_enrobes",), synonymes=("MBf", "MBF")),
+    _p("absorption_eau", "Absorption d'eau", "numerique", "%", "absorption_eau",
+       ("granulats", "bitumineux", "betons"), ("agregats_enrobes",), synonymes=("WA24", "WA 24")),
     _p("friabilite_sable", "Friabilité des sables", "numerique", "", "friabilite",
-       ("granulats",), synonymes=("FS", "Friabilité")),
+       ("granulats", "bitumineux"), ("agregats_enrobes",), synonymes=("FS", "Friabilité")),
     _p("module_finesse", "Module de finesse", "numerique", "", "module_finesse",
-       ("granulats",), synonymes=("FM",)),
+       ("granulats", "bitumineux"), ("agregats_enrobes",), synonymes=("FM",)),
     _p("masse_volumique_presechee", "Masse volumique préséchée", "numerique", "g/cm3", "masse_volumique_presechee",
-       ("granulats",), synonymes=("ρp", "masse volumique pré séchée")),
+       ("granulats", "bitumineux"), ("agregats_enrobes",), synonymes=("ρp", "masse volumique pré séchée")),
     _p("resistance_gel_degel", "Résistance au gel-dégel", "numerique", "%", "gel_degel", ("granulats",)),
     _p("chlorures", "Teneur en chlorures", "numerique", "%", "chlorures", ("granulats", "betons", "materiaux_alternatifs")),
     _p("sulfates", "Teneur en sulfates", "numerique", "%", "sulfates", ("granulats", "materiaux_alternatifs")),
-    _p("angularite", "Angularité", "numerique", "s", "angularite", ("granulats",),
-       synonymes=("Ecs", "Ecoulement des sables")),
-    _p("surfaces_cassees", "Pourcentage de surfaces cassées", "numerique", "%", "surfaces_cassees", ("granulats",)),
+    _p("angularite", "Angularité", "numerique", "s", "angularite",
+       ("granulats", "bitumineux"), ("agregats_enrobes",), synonymes=("Ecs", "Ecoulement des sables")),
+    _p("surfaces_cassees", "Pourcentage de surfaces cassées", "numerique", "%", "surfaces_cassees",
+       ("granulats", "bitumineux"), ("agregats_enrobes",)),
+    _p("categorie_surfaces_cassees", "Catégorie de surfaces cassées", "classification", "", "surfaces_cassees",
+       ("granulats", "bitumineux"), ("agregats_enrobes",), synonymes=("Ctc", "Cc", "Ctr")),
     _p("classification_gtr", "Classification GTR", "classification", "", "classification_gtr", ("sols", "materiaux_traites"),
        synonymes=("classe GTR",)),
     _p("dmax", "Diamètre maximal Dmax", "numerique", "mm", "dmax", ("sols", "granulats", "bitumineux")),

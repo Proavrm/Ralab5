@@ -20,6 +20,7 @@ import {
   absorbedCharacteristics,
   activeProblems,
   attachmentIssues,
+  certainPair,
   binderGrid,
   compositionTable,
   contactTable,
@@ -54,6 +55,8 @@ import { catalogueContradictions, catalogueSuggestions, contradictionMessage } f
 import { AGGREGATE_TYPES, characteristicTable, combinedAggregateLayout, documentaryClassification, exportBaseName, matrixTable, PERIOD_LABEL, periodKind, suggestedAggregateType } from '@/lib/ftp/aggregateSheet'
 import { buildVerificationExport, downloadJson, printVerificationReport, verificationReportHtml } from '@/lib/ftp/verificationExport'
 import RaLabLoader from '@/components/common/RaLabLoader'
+import Modal from '@/components/ui/Modal'
+import { clearRecovery, readRecovery, recoveryIsNewer, writeRecovery } from '@/lib/ftp/workRecovery'
 import { ftpDocumentApi } from '@/services/api'
 import FtpComplementPanel from '@/components/ftp/FtpComplementPanel'
 import GranulometryView from '@/components/ftp/GranulometryView'
@@ -126,6 +129,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [products, setProducts] = useState([])
   const [publishedProduct, setPublishedProduct] = useState(null)
   const [attachPrompt, setAttachPrompt] = useState(null)
+  const [recoveryOffer, setRecoveryOffer] = useState(null)
   const [catalogue, setCatalogue] = useState(parameters)
   const suggestionApplied = useRef(false)
   const savedStamp = useRef('')
@@ -139,6 +143,20 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   useEffect(() => {
     setCatalogue(parameters)
   }, [parameters])
+
+  useEffect(() => {
+    if (readOnly || !author || !revisionId || !contenu) return
+    if (JSON.stringify(contenu) === savedStamp.current) return
+    writeRecovery(window.localStorage, { user: author, revisionId, scope: 'brouillon', payload: contenu })
+  }, [author, contenu, readOnly, revisionId])
+
+  useEffect(() => {
+    if (readOnly || !author || !revisionId) return
+    const record = readRecovery(window.localStorage, { user: author, revisionId, scope: 'brouillon' })
+    const official = state?.brouillon?.enregistre_le || ''
+    if (record && recoveryIsNewer(record, official) && JSON.stringify(record.payload) !== savedStamp.current) setRecoveryOffer(record)
+    else setRecoveryOffer(null)
+  }, [author, readOnly, revisionId, state?.brouillon?.enregistre_le])
 
   useEffect(() => {
     if (!revisionId || Number(dossier?.revision?.taille_octets || 0) === 0) return undefined
@@ -347,6 +365,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       setState(saved)
       setContenu(saved.contenu)
       remember(saved.contenu)
+      clearRecovery(window.localStorage, { user: author, revisionId, scope: 'brouillon' })
+      setRecoveryOffer(null)
       setMessage('Brouillon enregistré.')
     } catch (reason) {
       setError(reason?.message || 'Le brouillon n’a pas été enregistré.')
@@ -910,6 +930,37 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </SectionCard>
         ) : null}
 
+        {recoveryOffer ? (
+          <div className="rounded border border-[#8a6a2f] bg-[#fff8e8] px-3 py-2 text-sm">
+            <p>Récupération automatique du {new Date(recoveryOffer.enregistre_le).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })}. Ce n’est ni l’enregistrement du brouillon ni la publication.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" type="button" onClick={() => { setContenu(recoveryOffer.payload); setRecoveryOffer(null) }}>Reprendre le travail en cours</Button>
+              <Button size="sm" type="button" onClick={() => { clearRecovery(window.localStorage, { user: author, revisionId, scope: 'brouillon' }); setRecoveryOffer(null) }}>Abandonner le travail récupéré</Button>
+            </div>
+          </div>
+        ) : null}
+        {Object.entries(sheet.ftae || {}).some(([, rows]) => rows.length) ? (
+          <SectionCard title="Structure FTAE">
+            {Object.entries({
+              identification: 'Identification du stock',
+              constitution: 'Constitution et préparation du stock',
+              emploi: "Domaine d'emploi",
+              classification: 'Classification documentaire',
+              etrangers: 'Teneur en éléments étrangers',
+              liant: 'Teneur en liant',
+              liantCaracteristiques: 'Caractéristiques du liant',
+              granulats: 'Caractéristiques intrinsèques des granulats',
+              masses: 'Masses volumiques',
+              environnement: 'Analyses environnementales',
+              mesures: 'Détail des mesures',
+            }).map(([key, title]) => (sheet.ftae[key] || []).length ? (
+              <div key={key} className="mt-2">
+                <p className="text-xs text-text-muted">{title}</p>
+                {sheet.ftae[key].map((item) => <p key={item.cle} className="text-sm">{item.original?.libelle} · {originalValue(item)}</p>)}
+              </div>
+            ) : null)}
+          </SectionCard>
+        ) : null}
         {(sheet.unassigned || []).length ? (
           <SectionCard title="Informations non rattachées">
             <ResultTable
@@ -1332,26 +1383,28 @@ function BinderTable(props) {
 }
 
 function MatrixTable({ table }) {
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-sm">
+  const groups = table?.groupes?.length ? table.groupes : [table]
+  return groups.map((group) => (
+    <div key={group.titre || group.rowAxis || 'matrice'} className="mt-2 overflow-x-auto">
+      {group.titre ? <p className="mb-1 text-xs text-text-muted">{group.titre}</p> : null}
+      <table className="w-full text-sm">
         <thead>
-          <tr className="border-b border-border text-left text-xs text-text-muted">
-            <th className="py-1 pr-2 font-medium">{table.rowAxis}</th>
-            {table.columns.map((column) => <th key={column || 'colonne'} className="py-1 pr-2 font-medium">{column}</th>)}
+          <tr>
+            <th className="py-1 pr-2 text-left font-medium">{group.rowAxis || table.rowAxis}</th>
+            {group.columns.map((column) => <th key={column || 'colonne'} className="py-1 pr-2 font-medium">{column}</th>)}
           </tr>
         </thead>
         <tbody>
-          {table.rows.map((row) => (
+          {group.rows.map((row) => (
             <tr key={row.label || 'ligne'} className="border-b border-border">
-              <td className="py-1 pr-2">{row.label}</td>
-              {table.columns.map((column) => <td key={column || 'colonne'} className="py-1 pr-2">{row.cells[column] || ''}</td>)}
+              <th className="py-1 pr-2 text-left font-medium">{row.label}</th>
+              {group.columns.map((column) => <td key={column || 'colonne'} className="py-1 pr-2">{row.cells[column] || ''}</td>)}
             </tr>
           ))}
         </tbody>
       </table>
     </div>
-  )
+  ))
 }
 
 function CharacteristicTable({ table }) {
@@ -1611,14 +1664,32 @@ function foldedActor(value) {
 function ActorResolution({ actor, organisations = [], sites = [], onChange }) {
   const [choice, setChoice] = useState('')
   const [createdName, setCreatedName] = useState('')
+  const [open, setOpen] = useState(false)
   const isSite = actor.role === 'site'
   const options = isSite ? sites : organisations
   const title = actor.role === 'fournisseur' ? 'Fournisseur' : actor.role === 'fabricant' ? 'Fabricant' : 'Site de production'
   const certain = options.filter((item) => foldedActor(item.nom || item.libelle) === foldedActor(actor.nom))
+  const pair = certainPair(actor.nom, organisations, sites)
   const linked = isSite ? actor.site_id : actor.organisation_id
+  const retained = linked
+    ? 'Rattachement choisi'
+    : isSite && pair?.site
+      ? pair.site.nom
+      : !isSite && pair?.organisation
+        ? (pair.organisation.nom || pair.organisation.libelle)
+        : certain.length === 1
+          ? (certain[0].nom || certain[0].libelle)
+          : 'À confirmer'
   return (
-    <div className="mt-3 grid gap-2 rounded border border-border p-2">
-      <p className="text-sm">{title} indiqué dans le document : {actor.nom}</p>
+    <>
+    <div className="mt-2 grid gap-2 text-sm sm:grid-cols-[9rem_minmax(0,1fr)_10rem_auto]">
+      <span>{title}</span>
+      <span className="truncate">{actor.nom}</span>
+      <span className="text-text-muted">{retained}</span>
+      <Button size="sm" type="button" onClick={() => setOpen(true)}>Compléter ou corriger</Button>
+    </div>
+    <Modal open={open} onClose={() => setOpen(false)} title={`${title} — ${actor.nom}`}>
+    <div className="grid gap-2">
       {linked ? <p className="text-xs text-text-muted">Rattachement choisi.</p> : null}
       {certain.length === 1 && !linked ? <p className="text-sm">Correspondance certaine : {certain[0].nom || certain[0].libelle}. Elle sera réutilisée sans créer de doublon.</p> : null}
       <label className="grid gap-1 text-xs text-text-muted">
@@ -1653,5 +1724,7 @@ function ActorResolution({ actor, organisations = [], sites = [], onChange }) {
         setCreatedName('')
       }}>Créer et rattacher</Button>
     </div>
+    </Modal>
+    </>
   )
 }

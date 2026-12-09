@@ -18,6 +18,7 @@ export default function FtpDepotPanel({
   context = null,
   lockedKind = '',
   defaultKind = '',
+  initialFile = null,
   onDeposited,
 }) {
   const access = useFtpAccess()
@@ -44,6 +45,10 @@ export default function FtpDepotPanel({
   useEffect(() => {
     setKind(contextual)
   }, [contextual])
+
+  useEffect(() => {
+    if (initialFile) setFile(initialFile)
+  }, [initialFile])
 
   async function submit(event) {
     event.preventDefault()
@@ -102,6 +107,12 @@ export default function FtpDepotPanel({
           type="file"
           accept="application/pdf,.pdf"
           aria-label="Fichier PDF"
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault()
+            const dropped = event.dataTransfer?.files?.[0]
+            if (dropped) setFile(dropped)
+          }}
           disabled={!access.canCreate || busy}
           onChange={(event) => setFile(event.target.files?.[0] || null)}
         />

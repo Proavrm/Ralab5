@@ -32,7 +32,7 @@ function specifiedText(item) {
   if (original.presence === 'absente') return 'Absente'
   if (original.presence === 'inconnue') return 'Inconnue'
   const operator = {
-    egal: '=',
+    egal: '',
     superieur: '>',
     superieur_egal: '≥',
     inferieur: '<',
@@ -94,16 +94,43 @@ const AGGREGATE_LABEL = {
   module_finesse: 'Module de finesse',
   masse_volumique_presechee: 'Masse volumique préséchée',
   angularite: 'Angularité',
+  los_angeles: 'Coefficient Los Angeles',
+  micro_deval: 'Coefficient micro-Deval',
+  los_angeles_micro_deval: 'LA + MDE',
+  psv: 'Polished Stone Value',
+  coefficient_aplatissement: "Coefficient d'aplatissement",
+  absorption_eau: "Absorption d'eau",
+  teneur_fines: 'Teneur en fines',
+  bleu_methylene: 'Bleu de méthylène MB',
+  bleu_methylene_fines: 'Bleu de méthylène des fines MBf',
+  valeur_bleu: 'Valeur au bleu de méthylène',
+  surfaces_cassees: 'Pourcentage de surfaces cassées',
+  categorie_surfaces_cassees: 'Catégorie de surfaces cassées',
+  granulometrie: 'Granulométrie',
 }
 
 export function aggregateSymbol(label) {
   const raw = String(label || '')
   const text = fold(raw)
+  if (/gel/.test(text) && /wa\s*24|absorption/.test(text)) return ''
   if (/pré\s*séch|pre\s*sech|ρ\s*p|rhop|\brho\s*p\b/i.test(raw) || text.includes('presech')) {
     if (/\bmvrg\b|\bmva\b|masse volumique reelle|masse volumique apparente/.test(text)) return ''
     return 'masse_volumique_presechee'
   }
   if (/\bmvrg\b|\bmva\b|masse volumique reelle|masse volumique apparente/.test(text)) return ''
+  if (/la\s*\+\s*mde|lamde|los angeles\s*\+\s*micro/.test(text) || /LA\s*\+\s*MDE/.test(raw)) return 'los_angeles_micro_deval'
+  if (/los angeles/.test(text) || text === 'la' || /\bLA\b/.test(raw)) return 'los_angeles'
+  if (/micro[-\s]?deval/.test(text) || text === 'mde' || /\bMDE\b/.test(raw)) return 'micro_deval'
+  if (/polished stone|polissage accelere/.test(text) || text === 'psv' || /\bPSV\b/.test(raw)) return 'psv'
+  if (/aplatissement/.test(text) || text === 'fi' || /\bFI\b/.test(raw)) return 'coefficient_aplatissement'
+  if (/surfaces cassees/.test(text)) return 'surfaces_cassees'
+  if (text === 'ctc' || text === 'cc' || text === 'ctr' || /\bCtc\b|\bCtr\b/.test(raw) || /\bCc\b/.test(raw)) return 'categorie_surfaces_cassees'
+  if (/bleu de methylene des fines/.test(text) || text === 'mbf' || /\bMBf\b/.test(raw)) return 'bleu_methylene_fines'
+  if ((/bleu de methylene/.test(text) && !/fines|vbs/.test(text)) || text === 'mb' || /\bMB\b/.test(raw)) return 'bleu_methylene'
+  if (/valeur au bleu/.test(text) || text === 'vbs' || /\bVBS\b/.test(raw)) return 'valeur_bleu'
+  if (/teneur en fines/.test(text) || text === 'fines' || text === 'f') return 'teneur_fines'
+  if (/granulom/.test(text)) return 'granulometrie'
+  if (/\bwa\s*24\b|absorption d.eau/.test(text)) return 'absorption_eau'
   if (/\bfriabil|\bfs\b/.test(text)) return 'friabilite_sable'
   if (/module de finesse|\bfm\b/.test(text)) return 'module_finesse'
   if (/\becs\b|ecoulement des sables|\bangularit/.test(text)) return 'angularite'
@@ -158,25 +185,69 @@ function coordinate(point, axis) {
 
 export function cellText(point) {
   if (!point || point.resolution === 'ecarte') return ''
-  const presence = point.original?.presence || point.presence || ''
+  const original = point.original || {}
+  const presence = original.presence || point.presence || ''
   if (presence === 'absente' || presence === 'inconnue') return ''
-  const corrected = point.corrige && Object.prototype.hasOwnProperty.call(point.corrige, 'valeur') ? point.corrige.valeur : undefined
-  const value = corrected !== undefined && corrected !== '' ? corrected : point.original?.valeur
-  if (value === 0 || value === '0') return '0'
-  if (value === null || value === undefined || value === '') {
-    const text = point.original?.valeur_texte
-    return text ? String(text) : ''
+  if (original.type_donnee === 'booleen' || original.valeur_bool === true || original.valeur_bool === false) {
+    if (original.valeur_bool === true) return 'Oui'
+    if (original.valeur_bool === false) return 'Non'
   }
-  return String(value)
+  const text = original.valeur_texte ? String(original.valeur_texte) : ''
+  if (/[<>≤≥]/.test(text)) return text
+  const corrected = point.corrige && Object.prototype.hasOwnProperty.call(point.corrige, 'valeur') ? point.corrige.valeur : undefined
+  const value = corrected !== undefined && corrected !== '' ? corrected : original.valeur
+  let shown = ''
+  if (value === 0 || value === '0') shown = '0'
+  else if (value !== null && value !== undefined && value !== '') shown = String(value)
+  else shown = text
+  if (!shown) return ''
+  const operator = {
+    superieur: '>',
+    superieur_egal: '≥',
+    inferieur: '<',
+    inferieur_egal: '≤',
+  }[original.operateur] || ''
+  if (operator && !shown.startsWith(operator)) shown = `${operator} ${shown}`
+  const unit = String(original.unite_originale || '').trim()
+  if (unit && unit !== '%' && !shown.endsWith(unit)) shown = `${shown} ${unit}`
+  return shown
 }
 
 export function matrixTable(series) {
   const axes = series?.original?.axes || []
   if (axes.length < 2) return null
-  const rowAxis = axes[0].nom
-  const columnAxis = axes[1].nom
   const points = (series?.points || []).filter((point) => point?.resolution !== 'ecarte')
   if (!points.length) return null
+  const rowAxis = axes[0].nom
+  const columnAxis = axes[1].nom
+  const extraAxes = axes.slice(2)
+  const grouped = new Map()
+  for (const point of points) {
+    const groupKey = extraAxes.map((axis) => coordinate(point, axis.nom)).join('||')
+    if (!grouped.has(groupKey)) {
+      const title = extraAxes
+        .map((axis) => {
+          const value = coordinate(point, axis.nom)
+          return value ? `${axis.nom} ${value}` : ''
+        })
+        .filter(Boolean)
+        .join(' · ')
+      grouped.set(groupKey, { titre: title, points: [] })
+    }
+    grouped.get(groupKey).points.push(point)
+  }
+  const groupes = [...grouped.values()].map((group) => ({ titre: group.titre, ...plane(group.points, rowAxis, columnAxis) }))
+  const first = groupes[0]
+  return {
+    rowAxis: first.rowAxis,
+    columnAxis: first.columnAxis,
+    columns: first.columns,
+    rows: first.rows,
+    groupes,
+  }
+}
+
+function plane(points, rowAxis, columnAxis) {
   const columnLabels = []
   const rowLabels = []
   const cells = new Map()
@@ -186,7 +257,10 @@ export function matrixTable(series) {
     if (!columnLabels.includes(column)) columnLabels.push(column)
     if (!rowLabels.includes(row)) rowLabels.push(row)
     const key = `${row}||${column}`
-    if (!cells.has(key)) cells.set(key, point)
+    const shown = cellText(point)
+    const previous = cells.get(key)
+    if (previous === undefined) cells.set(key, shown)
+    else if (shown && previous !== shown && !String(previous).split(' · ').includes(shown)) cells.set(key, `${previous} · ${shown}`)
   }
   const vocabulary = columnLabels.some((label) => NORMATIVE_COLUMNS.some((item) => item.test(marker(label))))
     ? NORMATIVE_COLUMNS
@@ -202,7 +276,7 @@ export function matrixTable(series) {
     columns,
     rows: rowLabels.map((label) => ({
       label,
-      cells: Object.fromEntries(columns.map((column) => [column, cellText(cells.get(`${label}||${column}`))])),
+      cells: Object.fromEntries(columns.map((column) => [column, cells.get(`${label}||${column}`) || ''])),
     })),
   }
 }

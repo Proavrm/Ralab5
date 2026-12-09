@@ -7,6 +7,7 @@ import {
   documentaryClassification,
   documentaryPlacement,
   exportBaseName,
+  cellText,
   matrixTable,
   passingCurveRole,
   periodKind,
@@ -15,6 +16,8 @@ import {
 import { buildVerificationExport, exportSituation, verificationReportHtml } from './verificationExport.js'
 import {
   attachmentIssues,
+  certainPair,
+  originalValue,
   granulometryLayout,
   groupSheet,
   organisationRows,
@@ -404,4 +407,55 @@ test('un rattachement incertain est signalé avant publication', () => {
   ], []).some((item) => item.includes('plusieurs')), true)
   assert.equal(attachmentIssues({ acteurs: [{ role: 'fournisseur', nom: 'GRANULATS VICAT - Secteur Lyon', action: 'ecarter' }] }, [], []).length, 0)
   assert.equal(attachmentIssues({ acteurs: [{ role: 'fournisseur', nom: 'GRANULATS VICAT - Secteur Lyon', action: 'creer' }] }, [], []).length, 0)
+})
+
+test('une valeur simple n affiche pas un signe egal et une limite reste une limite', () => {
+  assert.equal(originalValue({ original: { presence: 'connue', operateur: 'egal', valeur_texte: 'Carrière de Niévroz' } }), 'Carrière de Niévroz')
+  assert.equal(originalValue({ original: { presence: 'connue', operateur: 'egal', valeur_texte: 'Version 2-0' } }), 'Version 2-0')
+  assert.equal(cellText({ original: { presence: 'connue', operateur: 'inferieur', valeur: 0.5, unite_originale: 'mg/kg MB' } }), '< 0.5 mg/kg MB')
+  assert.equal(originalValue({ original: { presence: 'connue', type_donnee: 'booleen', valeur_bool: false } }), 'Non')
+  assert.equal(originalValue({ original: { presence: 'connue', type_donnee: 'booleen', valeur_bool: true } }), 'Oui')
+  assert.equal(originalValue({ original: { presence: 'absente', valeur_bool: false } }), 'Absente')
+})
+
+test('une serie a quatre dimensions ne fusionne pas des points distincts', () => {
+  const series = {
+    original: { libelle: 'Amiante', axes: [{ nom: 'echantillon' }, { nom: 'analyte' }, { nom: 'couche' }, { nom: 'methode' }] },
+    points: [
+      point('echantillon', 'E1', 'analyte', 'amiante', null),
+      point('echantillon', 'E1', 'analyte', 'amiante', null),
+    ],
+  }
+  series.points[0].original.valeur_texte = 'Non détecté'
+  series.points[0].original.coordonnees.couche = 'supérieure'
+  series.points[0].original.coordonnees.methode = 'META'
+  series.points[1].original.valeur_texte = 'Non concluant'
+  series.points[1].original.coordonnees.couche = 'supérieure'
+  series.points[1].original.coordonnees.methode = 'MOLP'
+  const table = matrixTable(series)
+  assert.equal(table.groupes.length, 2)
+  assert.equal(table.groupes.map((group) => group.rows[0].cells.amiante).sort().join('|'), 'Non concluant|Non détecté')
+})
+
+test('P2R Pusignan reutilise l organisation et le site existants', () => {
+  const pair = certainPair('P2R Pusignan', [{ id: 1, nom: 'P2R' }, { id: 2, nom: 'VICAT' }], [{ id: 4, nom: 'Pusignan' }, { id: 5, nom: 'Niévroz' }])
+  assert.equal(pair.organisation.nom, 'P2R')
+  assert.equal(pair.site.nom, 'Pusignan')
+  assert.equal(certainPair('GRANULATS VICAT - Secteur Lyon', [{ id: 2, nom: 'VICAT' }], [{ id: 5, nom: 'Niévroz' }]), null)
+})
+
+test('la FTAE range les informations sans les laisser non rattachees', () => {
+  const sheet = groupSheet({
+    famille: { categorie_code: 'agregats_enrobes' },
+    resultats: [
+      { cle: 'f', original: { libelle: 'F1', valeur_texte: 'F1', presence: 'connue' } },
+      { cle: 'tl', original: { libelle: 'TL0', valeur_texte: 'TL0', presence: 'connue' } },
+      { cle: 'am', original: { libelle: "Présence d'amiante", type_donnee: 'booleen', valeur_bool: false, presence: 'connue' } },
+      { cle: 'gel', original: { libelle: 'Sensibilité au gel-dégel WA24', operateur: 'inferieur_egal', valeur: 1, unite_originale: '%', presence: 'connue' } },
+    ],
+    series: [],
+  })
+  assert.equal(sheet.ftae.classification.map((item) => item.cle).sort().join(','), 'f,tl')
+  assert.equal(sheet.ftae.environnement[0].cle, 'am')
+  assert.equal(sheet.unassigned.some((item) => item.cle === 'f'), false)
 })

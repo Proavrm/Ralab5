@@ -243,13 +243,17 @@ export function originalValue(item) {
   const original = item?.original || {}
   if (original.presence === 'absente') return 'Absente'
   if (original.presence === 'inconnue') return 'Inconnue'
+  if (original.type_donnee === 'booleen' || original.valeur_bool === true || original.valeur_bool === false) {
+    if (original.valeur_bool === true) return 'Oui'
+    if (original.valeur_bool === false) return 'Non'
+  }
   if (original.type_donnee === 'intervalle') return `${original.valeur_min ?? '—'} – ${original.valeur_max ?? '—'}`
   const text = original.valeur_texte
     ? String(original.valeur_texte)
     : (original.valeur !== undefined && original.valeur !== null && original.valeur !== '' ? String(original.valeur) : '')
   if (!text) return '—'
   const operator = OPERATOR_LABEL[original.operateur] || ''
-  if (!operator || operator === 'intervalle' || text.startsWith(operator)) return text
+  if (!operator || operator === '=' || operator === 'intervalle' || text.startsWith(operator)) return text
   return `${operator} ${text}`
 }
 
@@ -904,6 +908,10 @@ export function groupSheet(contenu) {
   const contacts = []
   const constituentRows = []
   const unassigned = []
+  const ftae = {
+    identification: [], constitution: [], emploi: [], classification: [], etrangers: [],
+    liant: [], liantCaracteristiques: [], granulats: [], masses: [], environnement: [], mesures: [],
+  }
   for (const item of contenu?.resultats || []) {
     const placement = documentaryPlacement(item)
     if (placement === 'identification') {
@@ -988,6 +996,11 @@ export function groupSheet(contenu) {
       else bucket.rows.push(item)
       continue
     }
+    const ftaeKey = contenu?.famille?.categorie_code === 'agregats_enrobes' ? ftaePlace(item) : ''
+    if (ftaeKey) {
+      ftae[ftaeKey].push(item)
+      continue
+    }
     unassigned.push(item)
   }
   const constituents = []
@@ -1023,7 +1036,24 @@ export function groupSheet(contenu) {
     if (symbol || tokens.some((token) => hosted.has(token))) techniques.push(item)
     else remaining.push(item)
   }
-  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions, classification, identification, employment, normative, periods, contacts, constituentRows, techniques, unassigned: remaining }
+  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions, classification, identification, employment, normative, periods, contacts, constituentRows, techniques, ftae, unassigned: remaining }
+}
+
+function ftaePlace(item) {
+  const label = fold(item?.original?.libelle || item?.libelle || '')
+  if (!label) return ''
+  if (/amiante|hap\b|hydrocarbure/.test(label)) return 'environnement'
+  if (/element etranger|elements etrangers/.test(label)) return 'etrangers'
+  if (/penetrabil|bille et anneau|\btba\b/.test(label)) return 'liantCaracteristiques'
+  if (/^f\d|^tl\d|^b\d|^g\d|^r\d|code a\b|code b\b|ang \d|granularite/.test(label)) return 'classification'
+  if (/teneur en liant/.test(label)) return 'liant'
+  if (/masse volumique|\bmvr|\bmva\b|\brhop\b/.test(label)) return 'masses'
+  if (/\bla\b|\bmde\b|\bpsv\b|angularit|surfaces casse|ecoulement des sables|\becs\b/.test(label)) return 'granulats'
+  if (/couche de roulement|couche de liaison|couche d.assise|taux d.incorporation/.test(label)) return 'emploi'
+  if (/periode de constitution|periode de prelevement|mode d.elaboration|presence de polymere|presence d.additif|^protection\b/.test(label)) return 'constitution'
+  if (/codification|societe|site de stockage|quantite|type de stock|caractere recycle/.test(label)) return 'identification'
+  if (/prelevement|echantillon|tonnage/.test(label)) return 'mesures'
+  return ''
 }
 
 export function pendingLabels(contenu) {
@@ -1258,6 +1288,27 @@ function foldedName(value) {
   return String(value || '').toLowerCase().replace(/\s+/g, ' ').trim()
 }
 
+export function certainPair(name, organisations = [], sites = []) {
+  const key = foldedName(name)
+  if (!key) return null
+  const candidates = []
+  for (const org of organisations) {
+    const orgKey = foldedName(org.nom || org.libelle)
+    if (orgKey && (key === orgKey || key.startsWith(`${orgKey} `))) {
+      candidates.push({ length: orgKey.length, org, remainder: key.slice(orgKey.length).trim() })
+    }
+  }
+  if (!candidates.length) return null
+  const best = Math.max(...candidates.map((item) => item.length))
+  const same = candidates.filter((item) => item.length === best)
+  if (same.length !== 1) return null
+  const { org, remainder } = same[0]
+  if (!remainder) return { organisation: org, site: null }
+  const siteMatches = sites.filter((site) => foldedName(site.nom) === remainder)
+  if (siteMatches.length !== 1) return { organisation: org, site: null }
+  return { organisation: org, site: siteMatches[0] }
+}
+
 export function attachmentIssues(contenu, organisations = [], sites = []) {
   const issues = []
   for (const actor of contenu?.acteurs || []) {
@@ -1266,6 +1317,7 @@ export function attachmentIssues(contenu, organisations = [], sites = []) {
     if (!name || action === 'ecarter') continue
     if (actor.role === 'site') {
       if (actor.site_id) continue
+      if (certainPair(name, organisations, sites)?.site) continue
       const count = sites.filter((site) => foldedName(site.nom) === foldedName(name)).length
       if (count === 1) continue
       issues.push(count > 1
@@ -1274,6 +1326,7 @@ export function attachmentIssues(contenu, organisations = [], sites = []) {
     } else if (actor.role === 'fabricant' || actor.role === 'fournisseur') {
       if (actor.organisation_id) continue
       if (action === 'creer') continue
+      if (certainPair(name, organisations, sites)?.organisation) continue
       const count = organisations.filter((item) => foldedName(item.nom || item.libelle) === foldedName(name)).length
       if (count === 1) continue
       issues.push(count > 1
