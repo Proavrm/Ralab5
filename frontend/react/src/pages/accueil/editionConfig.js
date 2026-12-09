@@ -1,6 +1,6 @@
 /**
  * Configuration centralisée des éditions de la page d’accueil RaLab.
- * Composition cible = références graphiques (references/*/composition.webp).
+ * Composition cible = références graphiques (references/.../composition.webp).
  * hero.webp = panneau immersif gauche uniquement — ne pas étirer full-page.
  */
 
