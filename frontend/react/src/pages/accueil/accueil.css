@@ -1,0 +1,633 @@
+/* Page d’accueil RaLab — styles isolés (Mission 02).
+   Composition desktop de référence ~1672×941 :
+   - panneau gauche ~38 % = hero.webp (630×941), object-fit: cover
+   - panneau droit ~62 % = HTML/CSS (logo, accès, carrousel)
+   Ne pas étirer le hero sur toute la page.
+   Couleurs NGE officielles locales — ne pas modifier les tokens globaux. */
+
+.accueil-root {
+  --accueil-blue: #002c77;
+  --accueil-blue-deep: #001a4a;
+  --accueil-yellow: #f6be00;
+  --accueil-ink: #0f1c33;
+  --accueil-mist: #eef2f8;
+  --accueil-glass: rgba(255, 255, 255, 0.92);
+  --accueil-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  color: var(--accueil-ink);
+  background: var(--accueil-blue-deep);
+  overflow-x: hidden;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.accueil-stage {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  /* ~38 % / ~62 % — aligné sur hero 630 / composition 1672 */
+  grid-template-columns: minmax(0, 0.38fr) minmax(320px, 0.62fr);
+  gap: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* ——— Panneau visuel gauche (hero uniquement) ——— */
+
+.accueil-visual {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow: hidden;
+  isolation: isolate;
+  background: #0a1224;
+}
+
+.accueil-hero-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* Focal : intérieur + baie / chantier — conserver proportions du recadrage 630×941 */
+  object-position: 42% 48%;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+.accueil-visual-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(0, 26, 74, 0.35) 0%, rgba(0, 44, 119, 0.15) 55%, rgba(0, 26, 74, 0.4) 100%),
+    linear-gradient(180deg, rgba(0, 20, 55, 0.12) 0%, rgba(0, 20, 55, 0.35) 100%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Secours sans hero.webp */
+.accueil-fallback-layers {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.accueil-fallback-sky {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 80% 55% at 18% 78%, rgba(246, 190, 0, 0.22), transparent 55%),
+    radial-gradient(ellipse 70% 50% at 82% 18%, rgba(255, 255, 255, 0.12), transparent 50%),
+    linear-gradient(145deg, #003a8f 0%, var(--accueil-blue) 42%, var(--accueil-blue-deep) 100%);
+}
+
+.accueil-fallback-site {
+  position: absolute;
+  left: 8%;
+  right: 18%;
+  top: 12%;
+  bottom: 18%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 4px 4px 0 0;
+  box-shadow:
+    inset 0 0 0 1px rgba(246, 190, 0, 0.12),
+    0 30px 80px rgba(0, 0, 0, 0.25);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), transparent 40%),
+    repeating-linear-gradient(
+      90deg,
+      transparent 0,
+      transparent calc(12.5% - 1px),
+      rgba(255, 255, 255, 0.12) calc(12.5% - 1px),
+      rgba(255, 255, 255, 0.12) 12.5%
+    );
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.accueil-fallback-interior {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 22%;
+  background:
+    linear-gradient(180deg, transparent, rgba(12, 18, 32, 0.75)),
+    repeating-linear-gradient(90deg, #1a2740 0 48px, #243456 48px 96px);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.accueil-fallback-glow {
+  position: absolute;
+  left: 12%;
+  bottom: 14%;
+  width: min(180px, 22vw);
+  height: min(120px, 16vh);
+  border-radius: 8px 8px 2px 2px;
+  background: linear-gradient(180deg, #2a1a12, #120a08);
+  box-shadow: 0 0 40px rgba(246, 190, 0, 0.35), inset 0 -10px 30px rgba(255, 120, 40, 0.35);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.accueil-root[data-edition='noel'] .accueil-visual.fallback-scene .accueil-fallback-glow {
+  opacity: 1;
+}
+
+.accueil-fallback-glow::after {
+  content: '';
+  position: absolute;
+  inset: 18% 22% 8% 22%;
+  border-radius: 4px;
+  background: radial-gradient(circle at 50% 70%, #ffb347, #ff6a00 45%, transparent 70%);
+  animation: accueil-fire 1.8s ease-in-out infinite alternate;
+}
+
+/* ——— Colonne droite institutionnelle ——— */
+
+.accueil-access-column {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: clamp(1.1rem, 2.8vw, 2.4rem) clamp(1rem, 2.5vw, 2.2rem);
+  background:
+    radial-gradient(circle at 92% 8%, rgba(246, 190, 0, 0.16), transparent 34%),
+    linear-gradient(165deg, #003a8f 0%, var(--accueil-blue) 42%, var(--accueil-blue-deep) 100%);
+  color: #fff;
+  overflow-y: auto;
+}
+
+.accueil-access-stack {
+  width: 100%;
+  max-width: 28rem;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+  flex: 1;
+}
+
+.accueil-institution {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.accueil-logo-plate {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 0.45rem 0.6rem;
+  border-radius: 8px;
+  background: #fff;
+  line-height: 0;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+}
+
+.accueil-logo-plate img {
+  width: min(220px, 52vw);
+  height: auto;
+  max-height: 56px;
+  object-fit: contain;
+  object-position: left center;
+}
+
+.accueil-eyebrow-right {
+  margin: 0.85rem 0 0;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.accueil-motto-right {
+  margin: 0.15rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--accueil-yellow);
+}
+
+.accueil-motto-animated {
+  display: inline-block;
+  background: linear-gradient(90deg, var(--accueil-yellow), #fff4b8, var(--accueil-yellow));
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: accueil-motto-shine 5.5s ease-in-out infinite;
+}
+
+.accueil-seasonal-banner-right {
+  display: inline-flex;
+  align-self: flex-start;
+  margin: 0.55rem 0 0;
+  padding: 0.4rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(246, 190, 0, 0.18);
+  border: 1px solid rgba(246, 190, 0, 0.45);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+
+.accueil-access-card {
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: #fff;
+  color: var(--accueil-ink);
+  padding: 1.25rem 1.25rem 1.15rem;
+  box-shadow: var(--accueil-shadow);
+}
+
+.accueil-access-card h1 {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 850;
+  color: var(--accueil-blue);
+  letter-spacing: -0.02em;
+}
+
+.accueil-access-card .accueil-access-sub {
+  margin: 0.45rem 0 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: #5d6b82;
+}
+
+.accueil-identity-box,
+.accueil-mode-box,
+.accueil-user-box {
+  margin-top: 1rem;
+  border-radius: 12px;
+  border: 1px solid #dde3ee;
+  background: #f5f7fb;
+  padding: 0.8rem 0.9rem;
+}
+
+.accueil-identity-box .label,
+.accueil-mode-box .label {
+  margin: 0;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7a879c;
+}
+
+.accueil-form {
+  margin-top: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.accueil-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.accueil-form input {
+  border-radius: 12px;
+  border: 1px solid #d7deea;
+  background: #fff;
+  padding: 0.75rem 0.9rem;
+  font-size: 0.9rem;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.accueil-form input:focus {
+  border-color: var(--accueil-blue);
+}
+
+.accueil-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #7a879c;
+}
+
+.accueil-error {
+  margin: 0;
+  border-radius: 12px;
+  border: 1px solid #f0c2bf;
+  background: #fdf0ef;
+  color: #a32d2d;
+  padding: 0.65rem 0.8rem;
+  font-size: 0.88rem;
+}
+
+/* CTA jaune NGE — aligné composition de référence */
+.accueil-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  width: 100%;
+  border: 0;
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  font-size: 0.95rem;
+  font-weight: 750;
+  color: var(--accueil-blue-deep);
+  background: var(--accueil-yellow);
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+
+.accueil-submit:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.accueil-submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.accueil-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.45rem;
+}
+
+.accueil-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid #c5d4ea;
+  background: #eef3fa;
+  color: var(--accueil-blue);
+  padding: 0.15rem 0.55rem;
+  font-size: 0.68rem;
+  font-weight: 650;
+}
+
+.accueil-users-card,
+.accueil-secure-card {
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--accueil-ink);
+  padding: 1rem 1.1rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.accueil-users-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+@media (min-width: 420px) {
+  .accueil-users-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.accueil-user-btn {
+  display: flex;
+  gap: 0.65rem;
+  width: 100%;
+  text-align: left;
+  border-radius: 14px;
+  border: 1px solid #d7deea;
+  background: #fff;
+  padding: 0.7rem 0.75rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.accueil-user-btn:hover {
+  border-color: rgba(0, 44, 119, 0.35);
+  background: #f3f6fb;
+}
+
+.accueil-user-btn strong {
+  display: block;
+  font-size: 0.82rem;
+}
+
+.accueil-user-btn span {
+  display: block;
+  font-size: 0.7rem;
+  color: #7a879c;
+}
+
+/* Carrousel — placeholders jusqu’aux assets complémentaires */
+.accueil-carousel {
+  margin-top: 0.15rem;
+}
+
+.accueil-carousel-title {
+  margin: 0 0 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.accueil-carousel-track {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(7.5rem, 1fr);
+  gap: 0.45rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  scrollbar-width: thin;
+}
+
+.accueil-carousel-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  min-height: 4.75rem;
+  padding: 0.55rem 0.6rem;
+  border-radius: 12px;
+  border: 1px dashed rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.accueil-carousel-tile-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #fff;
+}
+
+.accueil-carousel-tile-miss {
+  font-size: 0.62rem;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.accueil-column-footer {
+  margin-top: auto;
+  padding-top: 0.5rem;
+}
+
+.accueil-teams-line {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 750;
+  color: #fff;
+}
+
+.accueil-signature-right {
+  margin: 0.35rem 0 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.accueil-dev-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  margin-top: 0.5rem;
+  max-width: 28rem;
+  margin-left: auto;
+  margin-right: auto;
+  width: 100%;
+}
+
+.accueil-dev-bar button {
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 650;
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+}
+
+.accueil-dev-bar button[aria-pressed='true'] {
+  background: var(--accueil-yellow);
+  border-color: var(--accueil-yellow);
+  color: var(--accueil-blue-deep);
+}
+
+/* Effects layer (neige / feux — pas de cheminée CSS si hero présent) */
+.accueil-effects {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  overflow: hidden;
+}
+
+.accueil-snowflake {
+  position: absolute;
+  top: -10px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  animation-name: accueil-snow;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.accueil-firework {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accueil-yellow);
+  box-shadow: 0 0 12px rgba(246, 190, 0, 0.8);
+  animation: accueil-firework 2.8s ease-out infinite;
+  opacity: 0;
+}
+
+.accueil-reveal {
+  animation: accueil-fade-up 0.7s ease both;
+}
+
+.accueil-reveal-delay-1 { animation-delay: 0.08s; }
+.accueil-reveal-delay-2 { animation-delay: 0.16s; }
+.accueil-reveal-delay-3 { animation-delay: 0.24s; }
+.accueil-reveal-delay-4 { animation-delay: 0.32s; }
+
+@keyframes accueil-fade-up {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes accueil-motto-shine {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+@keyframes accueil-fire {
+  from { opacity: 0.7; transform: scaleY(0.92); }
+  to { opacity: 1; transform: scaleY(1.05); }
+}
+
+@keyframes accueil-snow {
+  to { transform: translate3d(20px, 110vh, 0); }
+}
+
+@keyframes accueil-firework {
+  0% { opacity: 0; transform: translateY(20px) scale(0.4); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-80px) scale(1.6); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .accueil-reveal,
+  .accueil-motto-animated,
+  .accueil-fallback-glow::after,
+  .accueil-snowflake,
+  .accueil-firework {
+    animation: none !important;
+  }
+}
+
+@media (max-width: 1023px) {
+  .accueil-stage {
+    grid-template-columns: 1fr;
+  }
+
+  .accueil-visual {
+    min-height: min(48vh, 420px);
+    max-height: 48vh;
+  }
+
+  .accueil-hero-img {
+    object-position: 45% 40%;
+  }
+
+  .accueil-access-column {
+    min-height: auto;
+  }
+
+  .accueil-logo-plate img {
+    width: min(180px, 70vw);
+    max-height: 48px;
+  }
+}
+
+@media (max-width: 640px) {
+  .accueil-visual {
+    min-height: min(40vh, 320px);
+    max-height: 40vh;
+  }
+
+  .accueil-access-stack {
+    max-width: none;
+  }
+}
