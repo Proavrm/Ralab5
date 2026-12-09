@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  applyPldCriterion,
   pldContractCriteria,
+  pldCriteriaRecords,
   pldEquipmentPatch,
   pldEquipmentValue,
   pldSignedRealisation,
@@ -14,6 +16,23 @@ test('les critères Dynaplaque transmis restent distincts et vides quand ils ne 
   })
   assert.deepEqual(criteria, { moduleDynMin: '45', source: 'CCTP' })
   assert.deepEqual(pldContractCriteria({}), { moduleDynMin: '', source: '' })
+})
+
+test('un critère Dynaplaque figé conserve activation, seuil et référence', () => {
+  const records = pldCriteriaRecords({ critere_module_dyn_min_mpa: '45', source_criteres: 'CCTP' })
+  assert.equal(records.length, 1)
+  assert.equal(records[0].id, 'module_dyn')
+  assert.equal(records[0].actif, true)
+  assert.equal(records[0].unite, 'MPa')
+  const next = applyPldCriterion({}, 'module_dyn', {
+    seuil: '50',
+    actif: true,
+    source: 'CCTP',
+    reference: '§4',
+  })
+  assert.equal(next.critere_module_dyn_min_mpa, '50')
+  assert.equal(next.criteres_activation.module_dyn, true)
+  assert.equal(next.criteres_figes[0].reference, '§4')
 })
 
 test('la sélection du parc conserve l’équipement déjà enregistré', () => {

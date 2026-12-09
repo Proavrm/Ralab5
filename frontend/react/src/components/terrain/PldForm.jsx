@@ -4,6 +4,14 @@ import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
 import PortancePointMeta from '@/components/terrain/PortancePointMeta'
 import {
+  PortanceCriteriaConclusion,
+  PortanceField,
+  PortanceIdentification,
+  PortancePointsFrame,
+  PortanceProduitChantier,
+  PortanceStructureCard,
+} from '@/components/terrain/portance/PortanceFrames'
+import {
   PLD_CONFORMITE_LABELS,
   PLD_ENGINE,
   PLD_VALIDITE_LABELS,
@@ -22,43 +30,32 @@ import {
   competenceLines,
   evaluationContext,
 } from '@/lib/equipmentSelection'
-import { pldContractCriteria, pldEquipmentPatch, pldEquipmentValue, pldSignedRealisation } from '@/lib/pldSheetAlignment'
+import {
+  applyPldCriterion,
+  pldCriteriaRecords,
+  pldEquipmentPatch,
+  pldEquipmentValue,
+  pldProduitValues,
+  pldSignedRealisation,
+} from '@/lib/pldSheetAlignment'
+import {
+  experimentalStdev,
+  portanceDateHint,
+  portanceZoneStats,
+  provenanceCaption,
+  repeatedValidity,
+} from '@/lib/portance/commonSheet'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
 import { businessPointLabel } from '@/lib/pointMetier'
 import { qualiteApi } from '@/services/api'
 
-function StructureCard({ title, description, right, children }) {
-  return (
-    <div className="rounded-xl border border-border bg-surface shadow-sm overflow-hidden">
-      <div className="flex items-start justify-between gap-3 border-b border-border bg-bg px-4 py-3">
-        <div className="min-w-0">
-          <div className="text-[11px] font-bold uppercase tracking-wide text-text-muted">{title}</div>
-          {description ? <p className="mt-1 text-[11px] text-text-muted">{description}</p> : null}
-        </div>
-        {right ? <div className="shrink-0">{right}</div> : null}
-      </div>
-      <div className="p-4">{children}</div>
-    </div>
-  )
-}
-
-function FieldBox({ label, children, hint = '' }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <label className="text-[12px] text-text-muted">{label}</label>
-      {children}
-      {hint ? <span className="text-[11px] text-text-muted">{hint}</span> : null}
-    </div>
-  )
-}
-
-function shown(value) {
-  const text = value == null ? '' : String(value).trim()
-  return text || '—'
-}
-
 function labelOf(labels, value) {
   return labels[value] || ''
+}
+
+function formatStat(value, digits = 1) {
+  if (value == null || Number.isNaN(Number(value))) return '—'
+  return Number(value).toLocaleString('fr-FR', { maximumFractionDigits: digits })
 }
 
 export default function PldForm({ res = {}, onChange, readOnly = false, norme = 'NF P 94-117-2', interventionId = '', validatedBy = '', feuille = null }) {
@@ -68,7 +65,6 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
     'valeur_min_mpa',
     'valeur_max_mpa',
   ])
-  const criteria = pldContractCriteria(computed)
   const preparation = computed.preparation && typeof computed.preparation === 'object' ? computed.preparation : {}
   const zones = Array.isArray(preparation.zones) ? preparation.zones : []
   const identities = Array.isArray(computed.operateur_identites) ? computed.operateur_identites : []
@@ -93,6 +89,35 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
   })
   const rawMode = computed.mode_acquisition === 'mesures_brutes'
   const signedNames = pldSignedRealisation(computed)
+  const criteriaRecords = pldCriteriaRecords(computed)
+  const validitySummary = repeatedValidity(computed.points, (row) => labelOf(PLD_VALIDITE_LABELS, row.validite))
+  const zoneStats = portanceZoneStats(computed.points, (row) => {
+    const value = Number(row?.module_dyn_mpa)
+    return Number.isFinite(value) ? value : null
+  })
+  const globalValues = (computed.points || [])
+    .map((row) => Number(row?.module_dyn_mpa))
+    .filter((value) => Number.isFinite(value))
+  const statsItems = [
+    { label: 'Mesures', value: String(globalValues.length || 0) },
+    { label: 'Moyenne', value: formatStat(computed.moyenne_module_dyn_mpa) },
+    { label: 'Mini', value: formatStat(computed.valeur_min_mpa) },
+    { label: 'Maxi', value: formatStat(computed.valeur_max_mpa) },
+    { label: 'Écart-type', value: formatStat(experimentalStdev(globalValues)) },
+    { label: 'Conformes %', value: computed.taux_conformes_percent == null ? '—' : String(computed.taux_conformes_percent) },
+  ]
+  if (zoneStats.mixed) {
+    statsItems.push({
+      label: 'Zones',
+      value: zoneStats.rows.map((row) => `${row.zone || 'sans zone'}: ${row.count}`).join(' · '),
+    })
+  }
+  const alerts = []
+  if (validitySummary.uniform) {
+    alerts.push(`Validité technique : ${validitySummary.uniform}.`)
+  }
+  if (computed.avertissement_mode) alerts.push(computed.avertissement_mode)
+  if (validatedBy) alerts.push(`Validation technique : ${validatedBy}.`)
 
   function emit(next) {
     onChange?.(serializePldPayload(next))
@@ -159,39 +184,17 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
         </p>
       ) : null}
 
-      <StructureCard title="Données communes" description="Identification, préparation transmise, opérateurs et matériel. Le cycle de vie et les signatures sont ceux de la feuille.">
-        <p className="mb-3 text-[12px] text-text-muted">
-          {PORTANCE_FAMILY}. Norme {norme || method.norme}. Grandeur principale : {method.grandeurLabel} ({method.unit}). Ce n’est pas l’EV2 statique de la NF P 94-117-1, ni la plaque dynamique légère, ni un module de Young, ni un Kw.
-        </p>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="flex flex-col gap-1">
-            <span className="text-[12px] text-text-muted">Norme</span>
-            <span className="text-sm text-text">{norme || method.norme}</span>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[12px] text-text-muted">Feuille</span>
-            <span className="text-sm text-text">{shown(feuille?.reference)}</span>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[12px] text-text-muted">Affaire</span>
-            <span className="text-sm text-text">{shown(preparation.affaire_reference || feuille?.affaire_reference)}</span>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[12px] text-text-muted">Demande</span>
-            <span className="text-sm text-text">{shown(preparation.demande_reference || feuille?.demande_reference)}</span>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[12px] text-text-muted">Campagne</span>
-            <span className="text-sm text-text">{shown(preparation.campagne_reference || feuille?.campagne_reference || preparation.campagne_designation)}</span>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[12px] text-text-muted">Intervention</span>
-            <span className="text-sm text-text">{shown(preparation.intervention_reference || feuille?.intervention_reference)}</span>
-          </div>
-          <FieldBox label="Date essai">
-            <Input type="date" value={computed.date_essai || ''} disabled={readOnly} onChange={(event) => setField('date_essai', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="Opérateurs" hint={preparation.technicien_prevu ? `Technicien prévu : ${preparation.technicien_prevu}` : ''}>
+      <p className="text-[12px] text-text-muted">
+        {PORTANCE_FAMILY}. Grandeur principale : {method.grandeurLabel} ({method.unit}). Ce n’est pas l’EV2 statique, ni Kw. Moteur {computed.moteur_pld || PLD_ENGINE.id} — aucune formule de module n’est appliquée.
+      </p>
+
+      <PortanceIdentification
+        norme={norme || method.norme}
+        dateEssai={computed.date_essai}
+        dateHint={portanceDateHint(computed.date_essai, preparation.date_prevue)}
+        onDate={(value) => setField('date_essai', value)}
+        operators={(
+          <>
             <OperatorRoster
               names={String(computed.operateur || '').split(',')}
               identities={identities}
@@ -205,52 +208,38 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
               })}
             />
             <OperatorCompetenceNote lines={competenceLines(competence, operatorRows)} />
-          </FieldBox>
-          <FieldBox label="Matériel utilisé" hint="Le parc et les contrôles métrologiques sont ceux déjà utilisés pour la PMT.">
-            <EquipmentMultiSelect
-              role={method.equipmentRole}
-              value={pldEquipmentValue(computed)}
-              interventionId={resolvedIntervention}
-              demandeId={resolvedDemande}
-              onDate={evaluation.onDate}
-              evaluationScope={evaluation.evaluationScope}
-              disabled={readOnly}
-              placeholder="Ajouter une Dynaplaque du parc"
-              onChange={(next) => emit({ ...computed, ...pldEquipmentPatch(next) })}
-            />
-          </FieldBox>
-          <FieldBox label="Conditions météorologiques">
-            <Input value={computed.conditions_meteo || ''} disabled={readOnly} onChange={(event) => setField('conditions_meteo', event.target.value)} />
-          </FieldBox>
-        </div>
-        <div className="mt-3 text-[12px] text-text-muted">
-          {zones.length ? zones.map((zone) => (
-            <div key={zone.id}>
-              Zone {zone.identification || zone.id}
-              {zone.objectif ? ` · objectif ${zone.objectif}` : ' · sans objectif'}
-              {zone.plan_reference ? ` · plan transmis ${zone.plan_reference}` : ''}
-              {` · ${(zone.points || []).length} point(s) prévisionnel(s)`}
-            </div>
-          )) : 'Aucune zone transmise.'}
-          {validatedBy ? ` Validation technique : ${validatedBy}.` : ''}
-        </div>
-      </StructureCard>
+          </>
+        )}
+        equipment={(
+          <EquipmentMultiSelect
+            role={method.equipmentRole}
+            value={pldEquipmentValue(computed)}
+            interventionId={resolvedIntervention}
+            demandeId={resolvedDemande}
+            onDate={evaluation.onDate}
+            evaluationScope={evaluation.evaluationScope}
+            disabled={readOnly}
+            placeholder="Ajouter une Dynaplaque du parc"
+            onChange={(next) => emit({ ...computed, ...pldEquipmentPatch(next) })}
+          />
+        )}
+        meteo={computed.conditions_meteo}
+        onMeteo={(value) => setField('conditions_meteo', value)}
+        section={computed.section_controlee}
+        onSection={(value) => setField('section_controlee', value)}
+        readOnly={readOnly}
+      />
 
-      <StructureCard title="Préparation technique" description="Conditions propres à la Dynaplaque. Les deux modes de saisie restent distincts. Aucune formule de module n’est appliquée.">
-        <p className="mb-3 text-[12px] text-text-muted">
-          Moteur {computed.moteur_pld || PLD_ENGINE.id}. Une valeur saisie ne rend pas l’essai valide. Le matériel prévu reste distinct du matériel utilisé. Les paramètres ci-dessous décrivent cet essai, pas l’ensemble du parc.
-        </p>
+      <PortanceProduitChantier
+        values={pldProduitValues(computed)}
+        readOnly={readOnly}
+        ftpHint="Un essai peut être réalisé sans FTP. La référence enregistrée n’est pas un critère de réception Dynaplaque."
+        onChange={(key, value) => setField(key, value)}
+      />
+
+      <PortanceStructureCard title="Acquisition Dynaplaque" description="Particularités de saisie. Les deux modes restent distincts et ne convertissent aucune grandeur.">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <FieldBox label="Partie d'ouvrage">
-            <Input value={computed.partie_ouvrage || ''} disabled={readOnly} onChange={(event) => setField('partie_ouvrage', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="Nature du matériau">
-            <Input value={computed.nature_materiau || ''} disabled={readOnly} onChange={(event) => setField('nature_materiau', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="Diamètre plaque (mm)">
-            <Input value={computed.diametre_plaque_mm || ''} disabled={readOnly} onChange={(event) => setField('diametre_plaque_mm', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="Mode d'acquisition">
+          <PortanceField label="Mode d'acquisition">
             <select
               className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
               value={computed.mode_acquisition || 'resultats_mesures'}
@@ -260,144 +249,112 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
               <option value="resultats_mesures">Résultats saisis</option>
               <option value="mesures_brutes">Mesures brutes</option>
             </select>
-          </FieldBox>
+          </PortanceField>
+          <PortanceField label="Diamètre plaque (mm)" hint="Paramètre descriptif de l’essai. Aucune conversion n’est dérivée.">
+            <Input value={computed.diametre_plaque_mm || ''} disabled={readOnly} onChange={(event) => setField('diametre_plaque_mm', event.target.value)} />
+          </PortanceField>
+          <PortanceField label="Validité technique (feuille)">
+            <span className="text-sm text-text">{labelOf(PLD_VALIDITE_LABELS, computed.validite) || '—'}</span>
+          </PortanceField>
         </div>
-        {computed.avertissement_mode ? (
-          <p className="mt-3 rounded-lg border border-[#e7c98a] bg-[#fff8e6] px-3 py-2 text-[12px] text-[#6b4e16]">
-            {computed.avertissement_mode}
-          </p>
-        ) : null}
-      </StructureCard>
+      </PortanceStructureCard>
 
-      <StructureCard title="Critères contractuels" description="Seuils transmis par la préparation. Un seuil vide n’entraîne aucune conformité.">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <FieldBox label="Source des critères">
-            <Input value={criteria.source} disabled={readOnly} onChange={(event) => setField('source_criteres', event.target.value)} />
-          </FieldBox>
-          <FieldBox
-            label="Module Dynaplaque mini (MPa)"
-            hint={preparation.criteres?.objectif_module_dyn ? `Préparation : ${preparation.criteres.objectif_module_dyn}` : ''}
-          >
-            <Input value={criteria.moduleDynMin} disabled={readOnly} onChange={(event) => setField('critere_module_dyn_min_mpa', event.target.value)} />
-          </FieldBox>
-        </div>
-      </StructureCard>
-
-      <StructureCard title="Résultats descriptifs et validité technique" description="Moyennes descriptives seulement. Aucune formule physique Dynaplaque n’est implémentée.">
-        <div className="flex flex-wrap gap-3">
-          <div className="rounded-lg border border-border bg-white px-5 py-3 text-center">
-            <div className="text-[26px] font-bold leading-none text-text">{computed.moyenne_module_dyn_mpa ?? '—'}</div>
-            <div className="mt-1 text-[11px] font-medium text-text-muted">Module Dynaplaque moy. (MPa)</div>
-          </div>
-          <div className="rounded-lg border border-border bg-white px-5 py-3 text-center">
-            <div className="text-[22px] font-bold leading-none">{computed.valeur_min_mpa ?? '—'}</div>
-            <div className="mt-1 text-[11px] text-text-muted">Mini</div>
-          </div>
-          <div className="rounded-lg border border-border bg-white px-5 py-3 text-center">
-            <div className="text-[22px] font-bold leading-none">{computed.valeur_max_mpa ?? '—'}</div>
-            <div className="mt-1 text-[11px] text-text-muted">Maxi</div>
-          </div>
-          <div className="rounded-lg border border-border bg-white px-5 py-3 text-center">
-            <div className="text-[22px] font-bold leading-none text-text">{computed.taux_conformes_percent ?? '—'}</div>
-            <div className="mt-1 text-[11px] font-medium text-text-muted">Conformes %</div>
-          </div>
-          <div className="rounded-lg border border-border bg-white px-5 py-3 text-center">
-            <div className="text-[13px] font-bold leading-tight">{labelOf(PLD_VALIDITE_LABELS, computed.validite) || '—'}</div>
-            <div className="mt-1 text-[11px] text-text-muted">Validité technique</div>
-          </div>
-          <div className="rounded-lg border border-border bg-white px-5 py-3 text-center">
-            <div className="text-[13px] font-bold leading-tight">{labelOf(PLD_CONFORMITE_LABELS, computed.conformite_contractuelle) || '—'}</div>
-            <div className="mt-1 text-[11px] text-text-muted">Conformité contractuelle</div>
-          </div>
-        </div>
-      </StructureCard>
-
-      <StructureCard
-        title={rawMode ? 'Mesures brutes' : 'Résultats saisis'}
+      <PortancePointsFrame
+        title={rawMode ? 'Mesures brutes' : 'Points de mesure'}
         description={rawMode
-          ? 'Les mesures restent dans leur unité d’origine. Aucun coefficient n’est appliqué. Le résultat retenu est celui de la seule sollicitation désignée, lorsqu’elle porte déjà un module saisi.'
+          ? 'Les mesures restent dans leur unité d’origine. Le résultat retenu est celui de la seule sollicitation désignée, lorsqu’elle porte déjà un module saisi.'
           : 'Le module Dynaplaque est saisi. Une valeur saisie ne rend pas l’essai valide.'}
         right={<button type="button" className="text-xs font-semibold text-nge disabled:opacity-40" onClick={addPoint} disabled={readOnly}>+ Point</button>}
+        points={computed.points}
+        note={provenanceCaption(computed.mode_acquisition)}
+        alerts={alerts}
+        stats={statsItems}
       >
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-sm">
-            <thead>
-              <tr className="text-xs text-text-muted">
-                <th className="px-2 py-2 text-left font-medium">N° essai</th>
-                <th className="px-2 py-2 text-left font-medium">Localisation</th>
-                {rawMode ? null : (
-                  <th className="px-2 py-2 text-left font-medium">Identification</th>
-                )}
-                <th className="px-2 py-2 text-right font-medium">
-                  {rawMode ? 'Résultat retenu (MPa)' : 'Module Dynaplaque (MPa)'}
-                </th>
-                <th className="px-2 py-2 text-left font-medium">Provenance</th>
-                <th className="px-2 py-2 text-left font-medium">Validité</th>
-                <th className="px-2 py-2 text-left font-medium">Conformité</th>
-                <th className="px-2 py-2 text-left font-medium">Zone</th>
-                <th className="px-2 py-2 text-left font-medium">Statut</th>
-                <th className="px-2 py-2 text-left font-medium">Observations</th>
-                <th className="w-10 px-2 py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {computed.points.map((row, index) => {
-                const storedPoint = row.point_no || ''
-                const pointLabel = businessPointLabel({
-                  method: 'PLD',
-                  interventionReference: feuille?.intervention_reference || preparation.intervention_reference,
-                  point: storedPoint,
-                })
-                return (
-                  <tr key={row.id ?? index} className={`border-t border-border ${portanceRowTone(row)}`}>
+        <table className="w-full min-w-[720px] text-sm">
+          <thead>
+            <tr className="text-xs text-text-muted">
+              <th className="px-2 py-2 text-left font-medium">N° essai</th>
+              <th className="px-2 py-2 text-left font-medium">Localisation</th>
+              {rawMode ? null : (
+                <th className="px-2 py-2 text-left font-medium">Identification</th>
+              )}
+              <th className="px-2 py-2 text-right font-medium">
+                {rawMode ? 'Résultat retenu (MPa)' : 'Module Dynaplaque (MPa)'}
+              </th>
+              <th className="px-2 py-2 text-left font-medium">Conformité</th>
+              <th className="px-2 py-2 text-left font-medium">Zone</th>
+              <th className="px-2 py-2 text-left font-medium">Statut</th>
+              <th className="px-2 py-2 text-left font-medium">Observations</th>
+              <th className="w-10 px-2 py-2" />
+            </tr>
+          </thead>
+          <tbody>
+            {computed.points.map((row, index) => {
+              const storedPoint = row.point_no || ''
+              const pointLabel = businessPointLabel({
+                method: 'PLD',
+                interventionReference: feuille?.intervention_reference || preparation.intervention_reference,
+                point: storedPoint,
+              })
+              return (
+                <tr key={row.id ?? index} className={`border-t border-border ${portanceRowTone(row)}`}>
+                  <td className="px-2 py-1.5 align-middle">
+                    {pointLabel && pointLabel !== storedPoint ? (
+                      <div className="whitespace-nowrap text-[12px] font-semibold text-[#172033]">{pointLabel}</div>
+                    ) : null}
+                    <Input value={storedPoint} disabled={readOnly} onChange={(event) => setPoint(index, 'point_no', event.target.value)} className="min-w-[4.5rem]" />
+                  </td>
+                  <td className="px-2 py-1.5 align-middle">
+                    <Input value={row.localisation} disabled={readOnly} onChange={(event) => setPoint(index, 'localisation', event.target.value)} />
+                  </td>
+                  {rawMode ? null : (
                     <td className="px-2 py-1.5 align-middle">
-                      {pointLabel && pointLabel !== storedPoint ? (
-                        <div className="whitespace-nowrap text-[12px] font-semibold text-[#172033]">{pointLabel}</div>
-                      ) : null}
-                      <Input value={storedPoint} disabled={readOnly} onChange={(event) => setPoint(index, 'point_no', event.target.value)} className="min-w-[4.5rem]" />
+                      <Input value={row.identification_mesure || ''} disabled={readOnly} onChange={(event) => setPoint(index, 'identification_mesure', event.target.value)} />
                     </td>
-                    <td className="px-2 py-1.5 align-middle">
-                      <Input value={row.localisation} disabled={readOnly} onChange={(event) => setPoint(index, 'localisation', event.target.value)} />
-                    </td>
-                    {rawMode ? null : (
-                      <td className="px-2 py-1.5 align-middle">
-                        <Input value={row.identification_mesure || ''} disabled={readOnly} onChange={(event) => setPoint(index, 'identification_mesure', event.target.value)} />
-                      </td>
-                    )}
-                    <td className="px-2 py-1.5 align-middle">
-                      <Input
-                        value={row.module_dyn_mpa ?? ''}
-                        inputMode="decimal"
-                        disabled={readOnly || rawMode}
-                        onChange={(event) => setPoint(index, 'module_dyn_mpa', event.target.value)}
-                      />
-                    </td>
-                    <td className="px-2 py-1.5 text-[11px] text-text-muted">{row.provenance_module === 'saisi' ? 'Saisi' : '—'}</td>
-                    <td className="px-2 py-1.5 text-[11px] text-text-muted">{labelOf(PLD_VALIDITE_LABELS, row.validite) || (row.validite ? '' : 'Sans mesure')}</td>
-                    <td className="px-2 py-1.5 text-[11px] text-text-muted">{labelOf(PLD_CONFORMITE_LABELS, row.conformite) || '—'}</td>
-                    <PortancePointMeta
-                      row={row}
-                      zones={zones}
-                      readOnly={readOnly}
-                      onChange={(patch) => patchPoint(index, patch)}
+                  )}
+                  <td className="px-2 py-1.5 align-middle">
+                    <Input
+                      value={row.module_dyn_mpa ?? ''}
+                      inputMode="decimal"
+                      disabled={readOnly || rawMode}
+                      onChange={(event) => setPoint(index, 'module_dyn_mpa', event.target.value)}
                     />
-                    <td className="px-2 py-1.5 align-middle">
-                      <Input value={row.observation} disabled={readOnly} onChange={(event) => setPoint(index, 'observation', event.target.value)} />
-                    </td>
-                    <td className="px-2 py-1.5 text-center align-middle">
-                      <button type="button" className="text-[12px] font-bold text-[#a32d2d] disabled:opacity-40" disabled={readOnly} onClick={() => removePoint(index)} aria-label="Retirer le point">Retirer</button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      </StructureCard>
+                  </td>
+                  <td className="px-2 py-1.5 text-[11px] text-text-muted">{labelOf(PLD_CONFORMITE_LABELS, row.conformite) || '—'}</td>
+                  <PortancePointMeta
+                    row={row}
+                    zones={zones}
+                    readOnly={readOnly}
+                    onChange={(patch) => patchPoint(index, patch)}
+                  />
+                  <td className="px-2 py-1.5 align-middle">
+                    <Input value={row.observation} disabled={readOnly} onChange={(event) => setPoint(index, 'observation', event.target.value)} />
+                    {!rawMode ? (
+                      <Input
+                        className="mt-1"
+                        value={row.validite_indiquee || ''}
+                        disabled={readOnly}
+                        placeholder="Indication de validité (facultatif)"
+                        onChange={(event) => setPoint(index, 'validite_indiquee', event.target.value)}
+                      />
+                    ) : null}
+                    {!validitySummary.uniform && row.validite ? (
+                      <div className="mt-1 text-[11px] text-text-muted">{labelOf(PLD_VALIDITE_LABELS, row.validite)}</div>
+                    ) : null}
+                  </td>
+                  <td className="px-2 py-1.5 text-center align-middle">
+                    <button type="button" className="text-[12px] font-bold text-[#a32d2d] disabled:opacity-40" disabled={readOnly} onClick={() => removePoint(index)} aria-label="Retirer le point">Retirer</button>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </PortancePointsFrame>
 
       {rawMode ? (
-        <StructureCard title="Sollicitations" description="Particularité Dynaplaque : une seule sollicitation retenue peut porter le module déjà déterminé. Aucune formule n’est appliquée.">
-          {computed.points.map((row, pointIndex) => (
+        <PortanceStructureCard title="Sollicitations" description="Particularité Dynaplaque : une seule sollicitation retenue peut porter le module déjà déterminé. Aucune formule n’est appliquée.">
+          {computed.points.length ? computed.points.map((row, pointIndex) => (
             <div key={row.id ?? pointIndex} className="mb-4 border-b border-border pb-3 last:mb-0 last:border-0 last:pb-0">
               <div className="mb-2 flex items-center justify-between">
                 <strong className="text-[13px]">Point {row.point_no}</strong>
@@ -417,36 +374,36 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
               )}
               {(row.sollicitations || []).map((sol, solIndex) => (
                 <div key={sol.id ?? solIndex} className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-border p-2 md:grid-cols-3">
-                  <FieldBox label="Identification">
+                  <PortanceField label="Identification">
                     <Input value={sol.identification || ''} disabled={readOnly} onChange={(event) => patchSollicitation(pointIndex, solIndex, { identification: event.target.value })} />
-                  </FieldBox>
-                  <FieldBox label="Dispositif">
+                  </PortanceField>
+                  <PortanceField label="Dispositif">
                     <Input value={sol.dispositif || ''} disabled={readOnly} onChange={(event) => patchSollicitation(pointIndex, solIndex, { dispositif: event.target.value })} />
-                  </FieldBox>
-                  <FieldBox label="Module déjà déterminé (MPa)">
+                  </PortanceField>
+                  <PortanceField label="Module déjà déterminé (MPa)">
                     <Input value={sol.module_dyn_mpa ?? ''} disabled={readOnly} onChange={(event) => patchSollicitation(pointIndex, solIndex, { module_dyn_mpa: event.target.value })} />
-                  </FieldBox>
-                  <FieldBox label="Paramètres de cet équipement">
+                  </PortanceField>
+                  <PortanceField label="Paramètres de cet équipement">
                     <Input value={typeof sol.parametres_equipement === 'string' ? sol.parametres_equipement : JSON.stringify(sol.parametres_equipement || '')} disabled={readOnly} onChange={(event) => patchSollicitation(pointIndex, solIndex, { parametres_equipement: event.target.value })} />
-                  </FieldBox>
-                  <FieldBox label="Paramètres de traitement">
+                  </PortanceField>
+                  <PortanceField label="Paramètres de traitement">
                     <Input value={typeof sol.parametres_traitement === 'string' ? sol.parametres_traitement : JSON.stringify(sol.parametres_traitement || '')} disabled={readOnly} onChange={(event) => patchSollicitation(pointIndex, solIndex, { parametres_traitement: event.target.value })} />
-                  </FieldBox>
-                  <FieldBox label="Coefficient connu">
+                  </PortanceField>
+                  <PortanceField label="Coefficient connu">
                     <Input value={sol.coefficients ?? ''} disabled={readOnly} onChange={(event) => patchSollicitation(pointIndex, solIndex, { coefficients: event.target.value })} />
-                  </FieldBox>
-                  <FieldBox label="Retenue">
+                  </PortanceField>
+                  <PortanceField label="Retenue">
                     <select className="w-full rounded border border-border bg-bg px-2 py-1 text-[12px]" value={sol.retenue ? 'oui' : 'non'} disabled={readOnly} onChange={(event) => patchSollicitation(pointIndex, solIndex, { retenue: event.target.value === 'oui' })}>
                       <option value="non">Non retenue</option>
                       <option value="oui">Retenue</option>
                     </select>
-                  </FieldBox>
-                  <FieldBox label="Justification si non retenue">
+                  </PortanceField>
+                  <PortanceField label="Justification si non retenue">
                     <Input value={sol.justification_non_retenue || ''} disabled={readOnly || sol.retenue} onChange={(event) => patchSollicitation(pointIndex, solIndex, { justification_non_retenue: event.target.value })} />
-                  </FieldBox>
-                  <FieldBox label="Écart de réalisation">
+                  </PortanceField>
+                  <PortanceField label="Écart de réalisation">
                     <Input value={sol.ecart || ''} disabled={readOnly} onChange={(event) => patchSollicitation(pointIndex, solIndex, { ecart: event.target.value })} />
-                  </FieldBox>
+                  </PortanceField>
                   <div className="md:col-span-3">
                     <div className="mb-1 flex justify-between">
                       <span className="text-[11px] font-medium text-text-muted">Mesures d’origine</span>
@@ -470,27 +427,23 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
                 </div>
               ))}
             </div>
-          ))}
-        </StructureCard>
-      ) : (
-        <StructureCard title="Indication de validité" description="Cette indication est conservée. Elle ne remplace pas la validité technique du RaLab5.">
-          {computed.points.map((row, index) => (
-            <FieldBox key={row.id ?? index} label={`Point ${row.point_no}`}>
-              <Input value={row.validite_indiquee || ''} disabled={readOnly} onChange={(event) => setPoint(index, 'validite_indiquee', event.target.value)} />
-            </FieldBox>
-          ))}
-        </StructureCard>
-      )}
+          )) : (
+            <p className="text-sm text-text-muted">Aucun point. Ajoutez un point avant de saisir des sollicitations.</p>
+          )}
+        </PortanceStructureCard>
+      ) : null}
 
-      <StructureCard title="Observations et conclusion">
-        <textarea
-          rows={3}
-          disabled={readOnly}
-          value={computed.conclusion || ''}
-          onChange={(event) => setField('conclusion', event.target.value)}
-          className="w-full resize-y rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge"
-        />
-      </StructureCard>
+      <PortanceCriteriaConclusion
+        records={criteriaRecords}
+        onPatch={(id, patch) => emit(applyPldCriterion(computed, id, patch))}
+        readOnly={readOnly}
+        conclusion={computed.conformite_contractuelle || 'non_evaluee'}
+        conclusionText={computed.conclusion_courte || ''}
+        onConclusionText={(value) => setField('conclusion_courte', value)}
+        comments={computed.conclusion || ''}
+        onComments={(value) => setField('conclusion', value)}
+        details={preparation.criteres?.objectif_module_dyn ? [`Préparation : module Dynaplaque ${preparation.criteres.objectif_module_dyn}`] : []}
+      />
     </div>
   )
 }
