@@ -66,7 +66,12 @@ BEGIN
         LOOP
             libelle := COALESCE(item ->> 'point', item ->> 'point_no', '');
             numero := CASE
-                WHEN libelle ~* '^[A-Z]*[0-9]+$' THEN substring(libelle from '([0-9]+)$')::integer
+                WHEN coalesce(item ->> 'numero_permanent', '') ~ '^[0-9]+$'
+                    THEN (item ->> 'numero_permanent')::integer
+                WHEN libelle ~* '^[A-Z]+-[A-Z]+[0-9]+-P[0-9]+$'
+                    THEN substring(libelle from '([0-9]+)$')::integer
+                WHEN libelle ~* '^[A-Z]*[0-9]+$'
+                    THEN substring(libelle from '([0-9]+)$')::integer
                 ELSE NULL
             END;
             IF numero IS NULL OR numero < 1 THEN
