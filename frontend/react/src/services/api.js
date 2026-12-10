@@ -1217,6 +1217,7 @@ export const feuillesTerrainApi = {
   get:          (uid) => api.get(`/feuilles-terrain/${uid}`),
   create:       (data) => api.post('/feuilles-terrain', data),
   update:       (uid, data) => api.put(`/feuilles-terrain/${uid}`, data),
+  allocateBusinessNumber: (uid) => api.post(`/feuilles-terrain/${uid}/numero-metier`, {}),
   updatePreparation: (uid, data) => api.put(`/feuilles-terrain/${uid}/preparation`, data),
   delete:       (uid) => api.delete(`/feuilles-terrain/${uid}`),
   createPoint:  (uid, data) => api.post(`/feuilles-terrain/${uid}/points`, data),

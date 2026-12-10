@@ -1,5 +1,6 @@
 import { num, rnd } from '@/components/essais/essaiFormUi'
 import { PORTANCE_CALCUL_VERSION, PORTANCE_FAMILY, PORTANCE_METHODS } from '@/lib/portanceFamily'
+import { storedPointLabel } from '@/lib/portanceModeSwitch'
 
 export const PL_EV2_EV1_NOTE = 'Le rapport EV2/EV1 est indicatif. Il n’est calculé que lorsque EV1 et EV2 sont tous les deux renseignés. EV1 n’est pas déduit de la constante du second chargement.'
 
@@ -157,7 +158,7 @@ export function emptyPlPayload() {
 
 function normalizePoint(row, index) {
   const source = row && typeof row === 'object' ? row : {}
-  const pointNo = text(source.point_no || source.point || source.essai_no || '') || String(index + 1)
+  const pointNo = storedPointLabel(source, index)
   return {
     ...emptyPlPoint(index),
     ...source,
@@ -327,8 +328,8 @@ export function serializePlPayload(raw) {
     norme: method.norme,
     points: computed.points.map((row, index) => ({
       ...row,
-      point_no: text(row.point_no) || String(index + 1),
-      point: text(row.point_no) || String(index + 1),
+      point_no: storedPointLabel(row, index),
+      point: storedPointLabel(row, index),
       ev1_mpa: num(row.ev1_mpa) ?? row.ev1_mpa,
       ev2_mpa: num(row.ev2_mpa) ?? row.ev2_mpa,
       rapport_ev2_ev1: num(row.rapport_ev2_ev1) ?? row.rapport_ev2_ev1,

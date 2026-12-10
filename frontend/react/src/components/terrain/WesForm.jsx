@@ -20,7 +20,8 @@ import {
   provenanceCaption,
   repeatedValidity,
 } from '@/lib/portance/commonSheet'
-import { focusNextPortanceField, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
+import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
+import { feuillesTerrainApi } from '@/services/api'
 import {
   WES_CONFORMITE_LABELS,
   WES_ENGINE,
@@ -173,10 +174,22 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
     emit({ ...computed, points })
   }
 
-  function addPoint() {
-    const point = emptyWesPoint(computed.points.length)
+  async function addPoint() {
+    const point = markPendingPoint(emptyWesPoint(0))
     point.id = nextPortancePointId(computed.points)
     point.statut_point = 'supplementaire'
+    const uid = feuille?.uid || feuille?.id
+    if (uid) {
+      try {
+        const allocated = await feuillesTerrainApi.allocateBusinessNumber(uid)
+        point.point_no = allocated.point
+        point.point = allocated.point
+        point.numero_permanent = allocated.numero
+        delete point.allocation
+      } catch {
+        point.allocation = 'pending'
+      }
+    }
     emit({ ...computed, points: [...computed.points, point] })
   }
 

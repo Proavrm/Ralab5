@@ -126,8 +126,12 @@ export default function FeuilleTerrainPointsShell({
         if (returnTo) query.set('return_to', returnTo)
         navigate(`${routeBase}/${encodeURIComponent(persisted.feuilleUid)}${query.toString() ? `?${query}` : ''}`, { replace: true })
       }
-      setPayload(nextPayload)
-      setSavedSnapshot(JSON.stringify(nextPayload || {}))
+      const returned = persisted.saved?.payload
+      const stored = returned && typeof returned === 'object'
+        ? serializePayload(unwrapPayload(returned))
+        : nextPayload
+      setPayload(stored)
+      setSavedSnapshot(JSON.stringify(stored || {}))
       setResult({ type: 'ok', msg: `Feuille ${normalizedCode} enregistrée.` })
       return true
     } catch (err) {

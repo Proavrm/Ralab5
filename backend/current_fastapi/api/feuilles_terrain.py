@@ -729,7 +729,31 @@ def _load_points(conn: sqlite3.Connection, feuille_row: sqlite3.Row) -> list[dic
     return points
 
 
+def _affaire_id_for_feuille(conn: sqlite3.Connection, feuille_row: sqlite3.Row) -> int | None:
+    row = conn.execute(
+        '''
+        SELECT COALESCE(d.affaire_rst_id, di.affaire_rst_id) AS affaire_id
+        FROM feuilles_terrain f
+        LEFT JOIN demandes d ON d.id = f.demande_id
+        LEFT JOIN interventions i ON i.id = f.intervention_id
+        LEFT JOIN demandes di ON di.id = i.demande_id
+        WHERE f.id = ?
+        ''',
+        (feuille_row['id'],),
+    ).fetchone()
+    if row is None or row['affaire_id'] is None:
+        return None
+    return int(row['affaire_id'])
+
+
 def _next_point_code(conn: sqlite3.Connection, feuille_row: sqlite3.Row) -> str:
+    from app.services.point_metier import PERMANENT_METHODS, allocate_permanent_number, permanent_numbering_ready
+
+    method = _normalize_feuille_code(feuille_row['code_feuille'])
+    affaire_id = _affaire_id_for_feuille(conn, feuille_row)
+    if method in PERMANENT_METHODS and affaire_id is not None and permanent_numbering_ready(conn):
+        number = allocate_permanent_number(conn, affaire_id, method)
+        return f'{_default_point_prefix(feuille_row)}{number}'
     return allocate_next_point_code_for_scope(
         conn,
         _default_point_prefix(feuille_row),
@@ -1385,6 +1409,15 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
             if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
                 merged_payload = retain_pmt_preparation(existing_payload, merged_payload)
             merged_payload = retain_prepared_restitution(existing_payload, merged_payload)
+            if isinstance(merged_payload, dict):
+                from app.services.point_metier import assign_pending_business_numbers
+
+                merged_payload = assign_pending_business_numbers(
+                    conn,
+                    _affaire_id_for_feuille(conn, feuille_row),
+                    feuille_row['code_feuille'],
+                    merged_payload,
+                )
             feuille_values['resultats_json'] = _serialize_json(merged_payload)
         feuille_update = {key: value for key, value in feuille_values.items() if key in feuilles_columns}
         if feuille_update:
@@ -1483,6 +1516,26 @@ def delete_feuille_terrain(uid: int):
         conn.commit()
 
     return {'ok': True}
+
+
+@router.post('/{uid}/numero-metier')
+def allocate_feuille_business_number(uid: int):
+    from app.services.point_metier import PERMANENT_METHODS, allocate_permanent_number, permanent_numbering_ready
+
+    with _connect() as conn:
+        feuille_row = _get_feuille_row(conn, uid)
+        assert_subject_writable(conn, KIND_FEUILLE, uid, action='attribuer un numéro de point')
+        method = _normalize_feuille_code(feuille_row['code_feuille'])
+        if method not in PERMANENT_METHODS:
+            raise HTTPException(status_code=400, detail='Cette feuille n’utilise pas la numérotation permanente.')
+        if not permanent_numbering_ready(conn):
+            raise HTTPException(status_code=409, detail='Le compteur des points métier n’est pas installé.')
+        affaire_id = _affaire_id_for_feuille(conn, feuille_row)
+        if affaire_id is None:
+            raise HTTPException(status_code=409, detail='La feuille n’est pas rattachée à une affaire.')
+        number = allocate_permanent_number(conn, affaire_id, method)
+        conn.commit()
+    return {'numero': number, 'point': f'P{number:02d}'}
 
 
 @router.post('/{uid}/points')

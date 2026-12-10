@@ -408,9 +408,22 @@ export default function ModelePMTPage() {
           operateur: normalized?.meta?.operateur || '',
         })
         const nextReference = persisted.reference || reference
+        const returned = persisted.saved?.payload
+        const storedDraft = returned && typeof returned === 'object'
+          ? hydratePmtDraft({
+            ...returned,
+            meta: {
+              ...(returned.meta && typeof returned.meta === 'object' ? returned.meta : {}),
+              demande_id: persisted.saved?.demande_id || returned?.meta?.demande_id || '',
+              intervention_id: persisted.saved?.intervention_id || returned?.meta?.intervention_id || '',
+              campaign_id: persisted.saved?.campagne_id || returned?.meta?.campaign_id || '',
+            },
+          })
+          : normalized
+        setDraft(storedDraft)
         setSelectedEssaiId(String(persisted.feuilleUid))
         if (nextReference) setReference(cleanModelReference(nextReference))
-        setSavedSnapshot(JSON.stringify({ reference: String(cleanModelReference(nextReference) || ''), draft: normalized }))
+        setSavedSnapshot(JSON.stringify({ reference: String(cleanModelReference(nextReference) || ''), draft: storedDraft }))
         if (persisted.created) {
           const query = new URLSearchParams(searchParams)
           query.delete('vierge')
@@ -529,15 +542,29 @@ export default function ModelePMTPage() {
     })
   }
 
-  function handleAddRow() {
+  async function handleAddRow() {
+    let allocated = null
+    const id = String(feuilleUid || selectedEssaiId || '').trim()
+    if (id && id !== 'new') {
+      try {
+        allocated = await feuillesTerrainApi.allocateBusinessNumber(id)
+      } catch {
+        allocated = null
+      }
+    }
     setDraft((prev) => {
       const rows = Array.isArray(prev?.points_rows) ? prev.points_rows : []
+      const row = {
+        ...emptyForecastPmtRow(rows.length),
+        id: Date.now(),
+        point: allocated?.point || '',
+        numero_permanent: allocated?.numero ?? null,
+        allocation: allocated ? undefined : 'pending',
+      }
+      if (allocated) delete row.allocation
       return normalizePmtRuntimeValues({
         ...prev,
-        points_rows: [...rows, {
-          ...emptyForecastPmtRow(rows.length),
-          id: Date.now(),
-        }],
+        points_rows: [...rows, row],
       })
     })
   }

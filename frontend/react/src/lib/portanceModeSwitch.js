@@ -22,6 +22,27 @@ function clearedResult(key) {
   return ''
 }
 
+export function storedPointLabel(row, index) {
+  const permanent = Number(row?.numero_permanent)
+  if (Number.isInteger(permanent) && permanent >= 1) {
+    return `P${String(permanent).padStart(2, '0')}`
+  }
+  const stored = String(row?.point_no || row?.point || row?.essai_no || '').trim()
+  if (stored) return stored
+  if (row?.allocation === 'pending') return ''
+  return String(index + 1)
+}
+
+export function markPendingPoint(point) {
+  return {
+    ...point,
+    point_no: '',
+    point: '',
+    numero_permanent: null,
+    allocation: 'pending',
+  }
+}
+
 export function nextPortancePointId(points) {
   const max = (points || []).reduce((acc, row) => Math.max(acc, Number(row?.id) || 0), 0)
   return max + 1

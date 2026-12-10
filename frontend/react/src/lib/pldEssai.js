@@ -5,6 +5,7 @@ import {
   PORTANCE_METHODS,
   descriptiveSummary,
 } from '@/lib/portanceFamily'
+import { storedPointLabel } from '@/lib/portanceModeSwitch'
 
 /** Aucune formule physique Dynaplaque n’est implémentée. Le domaine de mesure n’est pas codé. */
 export const PLD_ENGINE = {
@@ -173,7 +174,7 @@ function normalizeSollicitation(raw, index) {
 
 function normalizePoint(row, index) {
   const source = row && typeof row === 'object' ? row : {}
-  const pointNo = text(source.point_no || source.point || source.essai_no || '') || String(index + 1)
+  const pointNo = storedPointLabel(source, index)
   return {
     ...emptyPldPoint(index),
     ...source,
@@ -401,8 +402,8 @@ export function serializePldPayload(raw) {
       const parsed = num(row.module_dyn_mpa)
       return {
         ...point,
-        point_no: text(row.point_no) || String(index + 1),
-        point: text(row.point_no) || String(index + 1),
+        point_no: storedPointLabel(row, index),
+        point: storedPointLabel(row, index),
         module_dyn_mpa: parsed ?? row.module_dyn_mpa,
         observation: text(row.observation),
       }

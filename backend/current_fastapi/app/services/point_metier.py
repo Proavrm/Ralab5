@@ -60,6 +60,61 @@ def business_point_label(method: object, intervention_reference: object, point: 
     return raw
 
 
+PERMANENT_METHODS = frozenset({"PMT", "PL", "PLD", "WES"})
+
+
+def permanent_numbering_ready(conn) -> bool:
+    try:
+        row = conn.execute(
+            """
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = 'core'
+              AND table_name = 'numerotation_point_metier'
+            """
+        ).fetchone()
+    except Exception:
+        return False
+    return row is not None
+
+
+def assign_pending_business_numbers(conn, affaire_id: int | None, method: object, payload: dict) -> dict:
+    """Numérote les points nouveaux. Les points déjà enregistrés restent inchangés."""
+    if not isinstance(payload, dict) or affaire_id is None:
+        return payload
+    code = str(method or "").strip().upper()
+    if code not in PERMANENT_METHODS or not permanent_numbering_ready(conn):
+        return payload
+    for key in ("points", "points_rows"):
+        rows = payload.get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict) or row.get("allocation") != "pending":
+                continue
+            number = _stored_permanent(row.get("numero_permanent"))
+            if number is None:
+                number = allocate_permanent_number(conn, int(affaire_id), code)
+            label = f"P{number:02d}"
+            row["numero_permanent"] = number
+            row.pop("allocation", None)
+            if key == "points_rows" or "point" in row:
+                row["point"] = label
+            if key == "points" or "point_no" in row:
+                row["point_no"] = label
+    return payload
+
+
+def _stored_permanent(value: object) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 1 else None
+
+
 def allocate_permanent_number(conn, affaire_id: int, method: object) -> int:
     """Avance le compteur de l'affaire et de la méthodologie.
 

@@ -10,7 +10,7 @@ export function normalizePmtRows(rows = []) {
     return {
       ...source,
       id: source.id ?? index + 1,
-      point: point || String(index + 1),
+      point: point || (source.allocation === 'pending' ? '' : String(index + 1)),
       profil: String(source.profil ?? ''),
       position_codes: normalizePositionCodes(source.position_codes),
       diametre_moyen_tache_mm:
