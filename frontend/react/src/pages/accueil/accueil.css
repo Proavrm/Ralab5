@@ -1,8 +1,7 @@
-/* Accueil RaLab — Identité visuelle V04 (MASTER structurel figé)
-   Scène intérieure et paysage bas = couches indépendantes (continuité graphique, pas physique).
-   Proportions desktop (vh) :
-   nav 0–5 % · identité+accès 6–33 % · carrousel 36–73 % · expertises 74–80 % · signatures 81–91 %
-   Refs figées : Default img17 · Noël img19 · Nouvel An img10 — ne pas inventer une nouvelle composition. */
+/* Accueil RaLab — Identité visuelle V05 (corrections ciblées après recette V04)
+   Refs figées 17 / 19 / 10 — composition générale inchangée.
+   Scène et paysage-bas restent indépendants (continuité graphique).
+   Carrousel : fill 100 % sur 6 cartes ; overlap = lean géométrique uniquement. */
 
 .accueil-root {
   --accueil-blue: #002c77;
@@ -14,11 +13,12 @@
   --accueil-script: Georgia, 'Palatino Linotype', 'Book Antiqua', Palatino, serif;
   /* Scène immersive gauche ~40–44 % (MASTER) */
   --accueil-scene-w: 42%;
-  --accueil-nav-h: 5vh;
+  --accueil-nav-h: 5.5vh;
   --accueil-hero-h: 27vh;
-  --accueil-carousel-h: 37vh;
-  --accueil-band-h: 6vh;
+  --accueil-carousel-h: 36.5vh;
+  --accueil-band-h: 6.5vh;
   --accueil-foot-h: 10vh;
+  /* Typo Accueil locale — pas de zoom global, pas d’impact hors .accueil-root */
   position: relative;
   height: 100vh;
   height: 100dvh;
@@ -51,13 +51,13 @@
   overflow: hidden;
 }
 
-/* Paysage bas — UNIQUEMENT sous le fond institutionnel (droite), horizon bas, fondu haut */
+/* Paysage bas — UNIQUEMENT sous le fond institutionnel ; voile réduit (route / viaduc lisibles) */
 .accueil-paysage-layer {
   position: absolute;
-  left: var(--accueil-scene-w);
+  left: calc(var(--accueil-scene-w) - 3%);
   right: 0;
   bottom: 0;
-  height: 32%;
+  height: 34%;
   z-index: 0;
   background-color: transparent;
   background-image: none;
@@ -67,17 +67,19 @@
   -webkit-mask-image: linear-gradient(
     180deg,
     transparent 0%,
-    rgba(0, 0, 0, 0.25) 18%,
-    rgba(0, 0, 0, 0.75) 42%,
-    #000 62%,
+    rgba(0, 0, 0, 0.2) 12%,
+    rgba(0, 0, 0, 0.55) 28%,
+    rgba(0, 0, 0, 0.88) 48%,
+    #000 68%,
     #000 100%
   );
   mask-image: linear-gradient(
     180deg,
     transparent 0%,
-    rgba(0, 0, 0, 0.25) 18%,
-    rgba(0, 0, 0, 0.75) 42%,
-    #000 62%,
+    rgba(0, 0, 0, 0.2) 12%,
+    rgba(0, 0, 0, 0.55) 28%,
+    rgba(0, 0, 0, 0.88) 48%,
+    #000 68%,
     #000 100%
   );
 }
@@ -92,26 +94,28 @@
   left: 0;
   top: 0;
   bottom: 0;
-  width: var(--accueil-scene-w);
+  width: calc(var(--accueil-scene-w) + 2.5%);
   z-index: 1;
   overflow: hidden;
   isolation: isolate;
   background: transparent;
-  /* Dissolve douce en bord droit seulement — cheminée reste lisible, pas de trait vertical */
+  /* Dissolve plus large en bas à droite — réduit la frontière verticale basse sans masquer la cheminée */
   -webkit-mask-image: linear-gradient(
-    90deg,
+    98deg,
     #000 0%,
-    #000 82%,
-    rgba(0, 0, 0, 0.78) 90%,
-    rgba(0, 0, 0, 0.28) 96%,
+    #000 72%,
+    rgba(0, 0, 0, 0.88) 82%,
+    rgba(0, 0, 0, 0.45) 91%,
+    rgba(0, 0, 0, 0.12) 96%,
     transparent 100%
   );
   mask-image: linear-gradient(
-    90deg,
+    98deg,
     #000 0%,
-    #000 82%,
-    rgba(0, 0, 0, 0.78) 90%,
-    rgba(0, 0, 0, 0.28) 96%,
+    #000 72%,
+    rgba(0, 0, 0, 0.88) 82%,
+    rgba(0, 0, 0, 0.45) 91%,
+    rgba(0, 0, 0, 0.12) 96%,
     transparent 100%
   );
 }
@@ -139,24 +143,25 @@
 /* Voile / profondeur — confiné au fond institutionnel (ne masque pas la cheminée) */
 .accueil-depth-wash {
   position: absolute;
-  left: calc(var(--accueil-scene-w) - 4%);
+  left: calc(var(--accueil-scene-w) - 6%);
   right: 0;
   top: 0;
   bottom: 0;
   z-index: 2;
   background:
-    radial-gradient(ellipse 60% 50% at 70% 22%, rgba(0, 58, 143, 0.38), transparent 65%),
-    radial-gradient(ellipse 45% 40% at 88% 68%, rgba(0, 26, 70, 0.22), transparent 70%),
+    radial-gradient(ellipse 60% 50% at 70% 22%, rgba(0, 58, 143, 0.32), transparent 65%),
+    radial-gradient(ellipse 45% 40% at 88% 68%, rgba(0, 26, 70, 0.12), transparent 70%),
     linear-gradient(
-      95deg,
+      102deg,
       transparent 0%,
-      rgba(0, 18, 44, 0.22) 12%,
-      rgba(0, 14, 36, 0.55) 28%,
-      rgba(0, 12, 30, 0.78) 55%,
-      rgba(0, 10, 24, 0.88) 100%
+      transparent 8%,
+      rgba(0, 18, 44, 0.18) 18%,
+      rgba(0, 14, 36, 0.42) 36%,
+      rgba(0, 12, 30, 0.62) 58%,
+      rgba(0, 10, 24, 0.72) 100%
     );
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 14%, #000 100%);
-  mask-image: linear-gradient(90deg, transparent 0%, #000 14%, #000 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.45) 10%, #000 22%, #000 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.45) 10%, #000 22%, #000 100%);
 }
 
 .accueil-atmosphere {
@@ -167,9 +172,9 @@
   bottom: 0;
   z-index: 3;
   background:
-    linear-gradient(180deg, rgba(0, 12, 32, 0.18) 0%, transparent 16%, transparent 62%, rgba(0, 8, 22, 0.28) 100%);
-  opacity: 0.9;
-  /* Pas de multiply sombre sur la scène — profondeur institutionnelle légère */
+    linear-gradient(180deg, rgba(0, 12, 32, 0.12) 0%, transparent 14%, transparent 70%, rgba(0, 8, 22, 0.12) 100%);
+  opacity: 0.75;
+  /* Voile bas réduit — paysage institutionnel reste lisible */
 }
 
 .accueil-effects {
@@ -264,12 +269,12 @@
 .accueil-topnav a {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.5rem;
   height: 100%;
-  padding: 0 0.1rem;
+  padding: 0 0.15rem;
   color: rgba(255, 255, 255, 0.88);
   text-decoration: none;
-  font-size: clamp(0.78rem, 1.05vw, 0.95rem);
+  font-size: clamp(0.9rem, 1.2vw, 1.08rem);
   font-weight: 650;
   letter-spacing: 0.02em;
   border-bottom: 2px solid transparent;
@@ -287,8 +292,8 @@
 }
 
 .accueil-topnav svg {
-  width: 1.05em;
-  height: 1.05em;
+  width: 1.15em;
+  height: 1.15em;
 }
 
 /* ——— Identité + accès 6–33 % ——— */
@@ -328,9 +333,9 @@
 
 .accueil-brand-mark img,
 .accueil-brand-mark--reserve img {
-  width: min(52vw, 34rem);
+  width: min(56vw, 40rem);
   height: auto;
-  max-height: 12.5vh;
+  max-height: 15vh;
   object-fit: contain;
 }
 
@@ -354,8 +359,8 @@
 }
 
 .accueil-nge-line {
-  margin: 1.1vh 0 0;
-  font-size: clamp(1rem, 1.55vw, 1.45rem);
+  margin: 1.2vh 0 0;
+  font-size: clamp(1.15rem, 1.75vw, 1.65rem);
   font-weight: 700;
   letter-spacing: 0.03em;
   color: #fff;
@@ -365,8 +370,8 @@
   display: flex;
   align-items: center;
   gap: 0.85rem;
-  margin-top: 0.7vh;
-  width: min(100%, 36rem);
+  margin-top: 0.8vh;
+  width: min(100%, 42rem);
 }
 
 .accueil-dst-rule::before,
@@ -378,16 +383,16 @@
 }
 
 .accueil-dst-rule span {
-  font-size: clamp(0.85rem, 1.15vw, 1.05rem);
+  font-size: clamp(0.98rem, 1.3vw, 1.2rem);
   font-weight: 700;
   color: var(--accueil-yellow);
   white-space: nowrap;
 }
 
 .accueil-motto-script {
-  margin: 0.7vh 0 0;
+  margin: 0.8vh 0 0;
   font-family: var(--accueil-script);
-  font-size: clamp(1.25rem, 2vw, 1.85rem);
+  font-size: clamp(1.45rem, 2.3vw, 2.15rem);
   font-style: italic;
   font-weight: 600;
   color: rgba(255, 255, 255, 0.96);
@@ -426,7 +431,7 @@
 /* Carte accès — bleu nuit / verre (style ref), pas petite carte blanche */
 .accueil-access-slot {
   width: 100%;
-  max-width: 22rem;
+  max-width: 24.5rem;
   justify-self: end;
   align-self: center;
   min-height: 0;
@@ -446,34 +451,34 @@
   background: rgba(0, 22, 58, 0.72);
   backdrop-filter: blur(12px);
   color: #fff;
-  padding: clamp(0.75rem, 1.4vh, 1.1rem) clamp(0.85rem, 1.2vw, 1.15rem);
+  padding: clamp(0.9rem, 1.6vh, 1.25rem) clamp(1rem, 1.35vw, 1.3rem);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
 }
 
 .accueil-access-card-logo {
   display: inline-flex;
   line-height: 0;
-  margin-bottom: 0.45rem;
+  margin-bottom: 0.5rem;
 }
 
 .accueil-access-card-logo img {
-  width: clamp(7.5rem, 12vw, 9.5rem);
+  width: clamp(8.5rem, 13vw, 10.5rem);
   height: auto;
-  max-height: 2.4rem;
+  max-height: 2.7rem;
   object-fit: contain;
 }
 
 .accueil-access-card h2 {
   margin: 0;
-  font-size: clamp(1.05rem, 1.35vw, 1.25rem);
+  font-size: clamp(1.2rem, 1.55vw, 1.4rem);
   font-weight: 800;
   color: #fff;
   letter-spacing: -0.01em;
 }
 
 .accueil-access-card .accueil-access-sub {
-  margin: 0.25rem 0 0;
-  font-size: clamp(0.72rem, 0.9vw, 0.82rem);
+  margin: 0.3rem 0 0;
+  font-size: clamp(0.8rem, 1vw, 0.92rem);
   line-height: 1.4;
   color: rgba(255, 255, 255, 0.72);
 }
@@ -559,8 +564,8 @@
   width: 100%;
   border: 0;
   border-radius: 11px;
-  padding: 0.75rem 1rem;
-  font-size: clamp(0.88rem, 1.05vw, 0.98rem);
+  padding: 0.85rem 1.05rem;
+  font-size: clamp(0.95rem, 1.15vw, 1.08rem);
   font-weight: 750;
   color: var(--accueil-blue-deep);
   background: var(--accueil-yellow);
@@ -640,29 +645,27 @@
   color: rgba(255, 255, 255, 0.6);
 }
 
-/* ——— Carrousel 36–73 % ——— */
+/* ——— Carrousel 36–73 % ———
+   Cause V04 : flex-basis clamp max 14.5rem + margin % du track → fill ~37 % desktop large.
+   V05 : largeur carte = track / (N - (N-1)*lean) ; overlap = lean*card uniquement (géométrie). */
 
 .accueil-carousel-panel {
-  --accueil-carousel-frame-lean: 2.6%;
+  --accueil-carousel-frame-lean: 2.4%;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   /* Pont graphique : débordement vers la scène immersive */
-  width: calc(100% + min(9vw, 6.5rem));
-  margin-left: calc(-1 * min(9vw, 6.5rem));
-  /* Cadre extérieur bord gauche incliné (MASTER) */
-  clip-path: polygon(var(--accueil-carousel-frame-lean) 0, 100% 0, 100% 100%, 0 100%);
+  width: calc(100% + min(10vw, 7.25rem));
+  margin-left: calc(-1 * min(10vw, 7.25rem));
+  /* Pas de clip-path sur le panneau : titre + commandes restent intacts */
   border-radius: 0 14px 14px 0;
   border: 1px solid rgba(246, 190, 0, 0.62);
-  border-left-width: 0;
-  background: rgba(0, 12, 36, 0.52);
+  background: rgba(0, 12, 36, 0.5);
   backdrop-filter: blur(2px);
-  padding: 0.7vh 0.75rem 0.55vh calc(0.55rem + var(--accueil-carousel-frame-lean));
+  padding: 0.75vh 0.85rem 0.55vh 0.85rem;
   box-sizing: border-box;
-  box-shadow:
-    -14px 10px 36px rgba(0, 0, 0, 0.3),
-    inset 1px 0 0 rgba(246, 190, 0, 0.55);
+  box-shadow: -14px 10px 36px rgba(0, 0, 0, 0.28);
 }
 
 .accueil-carousel-head {
@@ -672,31 +675,34 @@
   gap: 0.5rem;
   flex: 0 0 auto;
   margin-bottom: 0.55vh;
+  padding-left: 0.15rem;
 }
 
 .accueil-carousel-head h2 {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.5rem;
   margin: 0;
-  font-size: clamp(0.9rem, 1.2vw, 1.15rem);
+  font-size: clamp(1.05rem, 1.45vw, 1.4rem);
   font-weight: 750;
   color: #fff;
+  white-space: nowrap;
 }
 
 .accueil-carousel-icon { color: var(--accueil-yellow); }
 
 .accueil-carousel-controls {
   display: flex;
-  gap: 0.35rem;
+  gap: 0.4rem;
+  flex: 0 0 auto;
 }
 
 .accueil-carousel-controls button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.1rem;
-  height: 2.1rem;
+  width: 2.35rem;
+  height: 2.35rem;
   border-radius: 999px;
   border: 1px solid rgba(246, 190, 0, 0.55);
   background: rgba(255, 255, 255, 0.06);
@@ -713,33 +719,58 @@
   cursor: default;
 }
 
-/* Track scrollable — overflow réel si cartes hors viewport (extensible N items) */
-.accueil-carousel-track {
-  --accueil-carousel-lean: 11%;
+/* Cadre incliné : clip uniquement autour du track photo */
+.accueil-carousel-track-frame {
+  --accueil-carousel-frame-lean: 2.4%;
   flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  clip-path: polygon(var(--accueil-carousel-frame-lean) 0, 100% 0, 100% 100%, 0 100%);
+  border-left: 1px solid rgba(246, 190, 0, 0.55);
+  box-shadow: inset 1px 0 0 rgba(246, 190, 0, 0.4);
+}
+
+.accueil-carousel-track {
+  /* Lean = fraction de la carte (clip). Overlap = lean × largeur carte uniquement.
+     --accueil-carousel-visible = nb de cartes qui remplissent le track (défaut 6).
+     N > visible → overflow + navigation (catalogue extensible). */
+  --accueil-carousel-lean: 0.09;
+  --accueil-carousel-visible: 6;
+  --accueil-carousel-card-share: calc(
+    100% / (
+      var(--accueil-carousel-visible)
+      - (var(--accueil-carousel-visible) - 1) * var(--accueil-carousel-lean)
+    )
+  );
+  --accueil-carousel-overlap: calc(var(--accueil-carousel-card-share) * var(--accueil-carousel-lean));
   display: flex;
   flex-flow: row nowrap;
   align-items: stretch;
   gap: 0;
-  min-height: 0;
+  width: 100%;
   height: 100%;
+  min-height: 0;
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x mandatory;
-  scroll-padding-inline: 0.25rem;
-  padding: 0.35vh 0.2rem 0.55vh;
+  scroll-padding-inline: 0;
+  padding: 0;
   scrollbar-width: thin;
+  box-sizing: border-box;
 }
 
 .accueil-carousel-card {
   position: relative;
-  display: block;
-  /* ~4–5 cartes visibles : overflow réel dès 6 items (extensible N) */
-  flex: 0 0 clamp(10.5rem, 24.5%, 14.5rem);
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--accueil-carousel-card-share);
+  width: var(--accueil-carousel-card-share);
+  max-width: none;
+  min-width: 0;
   height: 100%;
   min-height: 0;
-  /* Chevauchement pour photos contiguës malgré le clip parallèle */
-  margin-right: calc(var(--accueil-carousel-lean) * -0.82);
+  /* Chevauchement = uniquement la largeur du biseau (pas un % empirique du track) */
+  margin-right: calc(var(--accueil-carousel-overlap) * -1);
   background: transparent;
   border: 0;
   overflow: visible;
@@ -752,11 +783,17 @@
 
 .accueil-carousel-card-media {
   position: relative;
+  flex: 1 1 auto;
   width: 100%;
-  height: 100%;
+  min-height: 0;
   overflow: hidden;
   /* Inclinaisons parallèles identiques — photos non transformées */
-  clip-path: polygon(var(--accueil-carousel-lean) 0, 100% 0, calc(100% - var(--accueil-carousel-lean)) 100%, 0 100%);
+  clip-path: polygon(
+    calc(var(--accueil-carousel-lean) * 100%) 0,
+    100% 0,
+    calc(100% - var(--accueil-carousel-lean) * 100%) 100%,
+    0 100%
+  );
   border: 0;
   box-shadow:
     inset 0 0 0 1px rgba(246, 190, 0, 0.75),
@@ -784,36 +821,34 @@
 
 .accueil-carousel-card-footer {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: calc(var(--accueil-carousel-lean) * 100% * 0.55);
+  right: calc(var(--accueil-carousel-lean) * 100% * 0.55);
   bottom: 0;
-  z-index: 2;
+  z-index: 3;
   display: flex;
   align-items: flex-end;
-  gap: 0.45rem;
-  min-height: 3.4rem;
-  padding: 1.45rem calc(var(--accueil-carousel-lean) + 0.4rem) 0.6rem calc(var(--accueil-carousel-lean) + 0.25rem);
-  background: linear-gradient(180deg, transparent 0%, rgba(0, 8, 24, 0.94) 48%);
+  gap: 0.5rem;
+  min-height: 3.6rem;
+  padding: 1.5rem 0.45rem 0.65rem;
+  background: linear-gradient(180deg, transparent 0%, rgba(0, 8, 24, 0.94) 46%);
   color: #fff;
-  font-size: clamp(0.68rem, 0.88vw, 0.82rem);
+  font-size: clamp(0.78rem, 1.05vw, 0.95rem);
   font-weight: 700;
   line-height: 1.25;
-  /* Textes / icônes hors clip : pas d’inclinaison */
+  pointer-events: none;
   transform: none;
 }
 
 .accueil-carousel-card-footer svg {
   flex: 0 0 auto;
-  width: 1.15rem;
-  height: 1.15rem;
+  width: 1.35rem;
+  height: 1.35rem;
   color: var(--accueil-yellow);
 }
 
 .accueil-carousel-card-footer span {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
+  display: block;
+  overflow: visible;
   overflow-wrap: anywhere;
   word-break: break-word;
   transform: none;
@@ -822,7 +857,7 @@
 .accueil-carousel-note {
   flex: 0 0 auto;
   margin: 0.35vh 0 0;
-  font-size: clamp(0.58rem, 0.7vw, 0.68rem);
+  font-size: clamp(0.62rem, 0.75vw, 0.72rem);
   color: rgba(255, 255, 255, 0.42);
 }
 
@@ -845,14 +880,14 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 0.55rem;
+  gap: 0.6rem;
   height: 100%;
   text-align: left;
   color: rgba(255, 255, 255, 0.92);
-  font-size: clamp(0.68rem, 0.95vw, 0.88rem);
+  font-size: clamp(0.78rem, 1.1vw, 1rem);
   font-weight: 650;
   line-height: 1.2;
-  padding: 0 0.45rem;
+  padding: 0 0.5rem;
   border-right: 1px solid rgba(255, 255, 255, 0.14);
 }
 
@@ -862,8 +897,8 @@
 
 .accueil-expertise-item svg {
   flex-shrink: 0;
-  width: clamp(1.15rem, 1.6vw, 1.55rem);
-  height: clamp(1.15rem, 1.6vw, 1.55rem);
+  width: clamp(1.35rem, 1.85vw, 1.75rem);
+  height: clamp(1.35rem, 1.85vw, 1.75rem);
   color: var(--accueil-yellow);
 }
 
@@ -884,7 +919,7 @@
 .accueil-teams-line {
   margin: 0;
   font-family: var(--accueil-script);
-  font-size: clamp(1.55rem, 2.8vw, 2.55rem);
+  font-size: clamp(1.75rem, 3.1vw, 2.85rem);
   font-style: italic;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -894,12 +929,12 @@
 
 .accueil-signature-pill {
   margin: 0;
-  padding: 0.35rem 0.95rem;
+  padding: 0.45rem 1.15rem;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.22);
   background: rgba(255, 255, 255, 0.08);
-  font-size: clamp(0.68rem, 0.85vw, 0.78rem);
-  color: rgba(255, 255, 255, 0.72);
+  font-size: clamp(0.78rem, 0.95vw, 0.9rem);
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .accueil-dev-bar {
@@ -1074,12 +1109,20 @@
     justify-self: center;
   }
 
+  .accueil-carousel-track-frame {
+    height: min(48vw, 17rem);
+  }
+
   .accueil-carousel-track {
-    height: min(42vw, 16rem);
+    height: 100%;
+    /* Mobile : cartes plus larges → overflow + navigation */
+    --accueil-carousel-card-share: min(42vw, 11.5rem);
+    --accueil-carousel-overlap: calc(var(--accueil-carousel-card-share) * var(--accueil-carousel-lean));
   }
 
   .accueil-carousel-card {
-    flex: 0 0 min(42vw, 11.5rem);
+    flex: 0 0 var(--accueil-carousel-card-share);
+    width: var(--accueil-carousel-card-share);
     height: 100%;
   }
 

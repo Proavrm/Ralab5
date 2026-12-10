@@ -96,13 +96,14 @@ function CarouselCard({ item }) {
           />
         ) : (
           <div className="accueil-carousel-ph" aria-hidden="true">
-            <Icon size={32} strokeWidth={1.5} />
+            <Icon size={36} strokeWidth={1.5} />
           </div>
         )}
-        <div className="accueil-carousel-card-footer">
-          <Icon size={20} strokeWidth={2} aria-hidden="true" />
-          <span>{item.title}</span>
-        </div>
+      </div>
+      {/* Footer hors clip-path média — titres / icônes jamais tronqués par la géométrie */}
+      <div className="accueil-carousel-card-footer">
+        <Icon size={22} strokeWidth={2} aria-hidden="true" />
+        <span>{item.title}</span>
       </div>
     </article>
   )
@@ -286,7 +287,7 @@ export default function AccueilContent({
       >
         <div className="accueil-carousel-head">
           <h2>
-            <HardHat size={20} className="accueil-carousel-icon" aria-hidden="true" />
+            <HardHat size={24} className="accueil-carousel-icon" aria-hidden="true" />
             Nos ouvrages et nos expertises
           </h2>
           <div className="accueil-carousel-controls">
@@ -297,7 +298,7 @@ export default function AccueilContent({
               aria-disabled={!canPrev}
               onClick={() => scrollCarousel(-1)}
             >
-              <ChevronLeft size={18} />
+              <ChevronLeft size={20} />
             </button>
             <button
               type="button"
@@ -306,20 +307,23 @@ export default function AccueilContent({
               aria-disabled={!canNext}
               onClick={() => scrollCarousel(1)}
             >
-              <ChevronRight size={18} />
+              <ChevronRight size={20} />
             </button>
           </div>
         </div>
-        <div
-          className="accueil-carousel-track"
-          ref={trackRef}
-          tabIndex={0}
-          role="region"
-          aria-label="Galerie ouvrages et expertises"
-        >
-          {ACCUEIL_CAROUSEL_ITEMS.map((item) => (
-            <CarouselCard key={item.id} item={item} />
-          ))}
+        {/* Clip cadre incliné sur le track seulement — titre / commandes hors clipping */}
+        <div className="accueil-carousel-track-frame">
+          <div
+            className="accueil-carousel-track"
+            ref={trackRef}
+            tabIndex={0}
+            role="region"
+            aria-label="Galerie ouvrages et expertises"
+          >
+            {ACCUEIL_CAROUSEL_ITEMS.map((item) => (
+              <CarouselCard key={item.id} item={item} />
+            ))}
+          </div>
         </div>
         <p className="accueil-carousel-note">
           Illustrations générées provisoires — remplacement progressif par photographies autorisées.
