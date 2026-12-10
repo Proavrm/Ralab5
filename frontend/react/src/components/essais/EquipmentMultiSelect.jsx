@@ -1,12 +1,13 @@
+import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { qualiteApi } from '@/services/api'
 import { equipmentNoLongerUsable } from '@/components/essais/TrialEquipmentSelect'
 import {
   addEquipmentSnapshot,
-  controlNatureLine,
+  equipmentSituationLines,
   recordedEquipment,
+  refreshEquipmentSnapshots,
   removeEquipmentSnapshot,
-  situationPhrase,
 } from '@/lib/equipmentSelection'
 
 const ORDER = ['Utilisable', 'Utilisable avec avertissement', 'Non utilisable']
@@ -65,6 +66,12 @@ export default function EquipmentMultiSelect({
     items: candidates.filter((item) => item.verdict === verdict && !chosenIds.has(item.equipment_id)),
   })).filter((group) => group.items.length)
 
+  useEffect(() => {
+    if (disabled) return
+    const next = refreshEquipmentSnapshots(value, candidates, { onDate, evaluationScope, locked: disabled })
+    if (next && next !== value) onChange?.(next)
+  }, [disabled, candidates, onDate, evaluationScope, value, onChange])
+
   function add(code) {
     const candidate = candidates.find((item) => item.code === code)
     if (!candidate?.selectable || !candidate.snapshot) return
@@ -75,16 +82,14 @@ export default function EquipmentMultiSelect({
     <div className="flex flex-col gap-1">
       {selected.map((item) => {
         const live = candidates.find((candidate) => candidate.equipment_id === item.equipment_id)
-        const natures = controlNatureLine(item)
-        const phrase = situationPhrase(item)
+        const lines = equipmentSituationLines(item)
         return (
           <div key={item.equipment_id || item.code} className="text-[11px] text-text-muted">
             <span className="text-[12px] text-text">{[item.code, item.label].filter(Boolean).join(' — ')}</span>
             {disabled ? null : (
               <button type="button" className="ml-2 text-[11px] text-text-muted hover:text-danger" onClick={() => onChange?.(removeEquipmentSnapshot(value, item.equipment_id))}>Retirer</button>
             )}
-            {phrase ? <p>{phrase}{item.verdict && item.evaluation_scope ? ` · ${item.verdict}` : ''}{item.metrology_situation && item.evaluation_scope ? ` · ${item.metrology_situation}` : ''}</p> : null}
-            {natures ? <p>{natures}</p> : null}
+            {lines.map((line) => <p key={line}>{line}</p>)}
             {equipmentNoLongerUsable(item, live) ? (
               <p className="font-medium text-danger">Le matériel sélectionné n'est plus utilisable actuellement. La situation enregistrée lors de l'essai est conservée.</p>
             ) : null}

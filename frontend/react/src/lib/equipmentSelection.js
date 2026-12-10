@@ -187,6 +187,34 @@ export function competenceLines(situation, identities) {
   return lines
 }
 
+export function refreshEquipmentSnapshots(stored, candidates, { onDate = '', evaluationScope = '', locked = false } = {}) {
+  if (locked || !stored) return stored
+  const items = recordedEquipment(stored)
+  if (!items.length) return stored
+  let changed = false
+  const next = items.map((item) => {
+    const live = (Array.isArray(candidates) ? candidates : []).find((candidate) => candidate?.equipment_id === item.equipment_id)
+    const snapshot = live?.snapshot
+    if (!snapshot) return item
+    const sameScope = String(item.evaluation_scope || '') === String(snapshot.evaluation_scope || evaluationScope || '')
+    const sameDate = String(item.assessed_on || '') === String(snapshot.assessed_on || onDate || '')
+    if (sameScope && sameDate && item.evaluation_scope) return item
+    changed = true
+    return snapshot
+  })
+  if (!changed) return stored
+  return equipmentRecord(next, { exterieur: stored?.exterieur || '' })
+}
+
+export function equipmentSituationLines(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return []
+  if (!snapshot.evaluation_scope || snapshot.evaluation_scope === 'non_datee') {
+    return ["Situation non rattachée à une date d'essai. La conformité métrologique n'est pas établie."]
+  }
+  const parts = [situationPhrase(snapshot), snapshot.verdict, snapshot.metrology_situation].filter(Boolean)
+  return parts.length ? [parts.join(' · ')] : []
+}
+
 export function equipmentWarningLines(stored, candidates = []) {
   const lines = []
   recordedEquipment(stored).forEach((item) => {
