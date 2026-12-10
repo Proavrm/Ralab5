@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import RaLabLoader from '@/components/common/RaLabLoader'
 import { joinFilled, productDesignation } from '@/lib/ftp/designation'
 import { ftpDocumentApi } from '@/services/api'
 import { useAuth } from '@/hooks/useAuth'
@@ -499,7 +500,7 @@ export default function FtpBibliotheque({
                       <button type="button" className="btn" onClick={() => { setScopeAll(true); setSelectedId(null) }}>Voir les produits de ce périmètre</button>
                     </div>
                   </div>
-                  {loading && facets.length === 0 ? <div className="empty">Chargement du référentiel…</div> : null}
+                  {loading && facets.length === 0 ? <div className="relative min-h-24"><RaLabLoader open message="Chargement du référentiel." /></div> : null}
                   <div className="grid subgrid">
                     {facets.map((item) => (
                       <Tile
@@ -569,7 +570,7 @@ export default function FtpBibliotheque({
                           <EntryRow key={entry.id} entry={entry} selected={selectedId === entry.id} onClick={() => setSelectedId(entry.id)} />
                         )) : null}
                         {!loading && !error && entries.length === 0 ? <div className="empty">Aucun résultat.</div> : null}
-                        {loading && entries.length === 0 ? <div className="empty">Chargement du référentiel…</div> : null}
+                        {loading && entries.length === 0 ? <div className="relative min-h-24"><RaLabLoader open message="Chargement du référentiel." /></div> : null}
                       </div>
                       {entries.length < total ? <button type="button" className="btn more" onClick={more}>Afficher la suite</button> : null}
                     </div>

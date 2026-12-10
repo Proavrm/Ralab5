@@ -15,6 +15,10 @@ export const EXPORT_LABEL = {
   modifications_non_enregistrees: 'Modifications non enregistrées',
 }
 
+export function exportFileOrganisation(contenu, catalogueContext) {
+  return catalogueContext?.organisation || documentedName(contenu, 'Société') || documentedName(contenu, 'Producteur') || ''
+}
+
 function documentedName(contenu, label) {
   const wanted = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   const found = (contenu?.resultats || []).find((item) => String(item?.original?.libelle || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() === wanted)
@@ -93,8 +97,8 @@ function seriesPayload(series, resultats) {
       methode: point.original?.methode || '',
       norme: point.original?.norme || '',
       resolution: point.resolution || 'attente',
-      parametre_code: correspondenceOf(point).code,
-      correspondance: correspondenceOf(point).correspondance,
+      parametre_code: correspondenceOf(point, series).code,
+      correspondance: correspondenceOf(point, series).correspondance,
       correspondance_stockee: parameterSuggestion(point).stocke || '',
     })),
   }
@@ -130,7 +134,7 @@ export function buildVerificationExport({
       extraction_id: extractionId || null,
       reference: product.reference || contenu?.identification?.reference || '',
       designation: contenu?.produit?.nom || product.designation || '',
-      organisation: catalogueContext?.organisation || documentedName(contenu, 'Société') || documentedName(contenu, 'Producteur') || '',
+      organisation: exportFileOrganisation(contenu, catalogueContext),
       site: organisationRows(contenu, catalogueContext).filter((item) => /site/i.test(item.role)).map((item) => item.name),
       date_emission: (sheet.periods || []).filter((item) => periodKind(item) === 'emission').map((item) => originalValue(item)).filter(Boolean),
       signataire: (sheet.signatories || []).map((item) => originalValue(item)).filter(Boolean),

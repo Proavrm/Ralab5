@@ -49,7 +49,7 @@ _DOCUMENTARY = (
     re.compile(r"^type de stock$"),
     re.compile(r"^nombre de resultats$"),
     re.compile(r"^mode d elaboration$"),
-    re.compile(r"^protection$"),
+    re.compile(r"^protection\b"),
     re.compile(r"^quantite"),
 )
 _TEMPERATURE = re.compile(r"\s+a\s+\d+(?:\s+\d+)?\s+c$")
@@ -234,6 +234,42 @@ def aggregate_symbol(label: str) -> str:
     if re.search(r"\becs\b|ecoulement des sables|\bangularit", folded):
         return "angularite"
     return ""
+
+
+def is_series_metadata(label: str) -> bool:
+    """Une catégorie, un effectif ou une métadonnée n'est pas un paramètre d'essai."""
+    folded = fold_label(label)
+    if not folded:
+        return False
+    return bool(re.search(
+        r"\bcategorie\b|nb de resultats|nombre de resultats|nombre de valeurs|nombre de preparations|nombre de lames|\beffectif\b",
+        folded,
+    ))
+
+
+def characteristic_symbol(label: str) -> str:
+    """Reconnaît le paramètre dans la caractéristique, pas dans le seul mot statistique."""
+    raw = str(label or "")
+    folded = fold_label(raw)
+    if re.search(r"\bcategorie\b", folded):
+        return ""
+    if re.search(r"\bmvrg\b", folded):
+        return "masse_volumique_reelle"
+    if re.search(r"\bmvre\b", folded):
+        return "masse_volumique_reelle_enrobe"
+    if re.search(r"\bmvr\b", folded):
+        return "masse_volumique_reelle"
+    if re.search(r"\bmva\b", folded):
+        return "masse_volumique_apparente"
+    if re.search(r"\btl\b|teneur en liant", folded) or re.search(r"%\s*liant", raw, re.IGNORECASE):
+        return "teneur_liant"
+    if re.search(r"\bpene\b|penetrab", folded):
+        return "penetrabilite"
+    if re.search(r"\btba\b|bille et anneau", folded):
+        return "temperature_ramollissement"
+    if re.search(r"\bang\b", folded):
+        return "angularite"
+    return aggregate_symbol(raw)
 
 
 def is_documentary_label(label: str) -> bool:

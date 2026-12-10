@@ -7,6 +7,7 @@ import CatalogueImportPanel from '@/components/ftp/CatalogueImportPanel'
 import CatalogueReferences from '@/components/ftp/CatalogueReferences'
 import { catalogueCounters } from '@/lib/ftp/catalogueColumns'
 import { FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/components/layout/FicheLayout'
+import RaLabLoader from '@/components/common/RaLabLoader'
 import { organisationLabel } from '@/lib/ftp/organisationLabel'
 import { compatibleSite, siteChoiceLabel, siteSearch, sitesForOrganisation } from '@/lib/ftp/siteChoices'
 import { ftpDocumentApi } from '@/services/api'
@@ -98,7 +99,7 @@ function AnnuaireFiche({ load, title, render, origin }) {
     return (
       <FichePageShell>
         <FicheTopbar eyebrow="Référentiels techniques" title={title} backLabel={back.label} onBack={() => navigate(back.href)} />
-        <FicheMain><p className="text-sm text-text-muted">{error || 'Ouverture de la fiche.'}</p></FicheMain>
+        <FicheMain>{error ? <p className="text-sm text-red-700">{error}</p> : <div className="relative min-h-[50vh]"><RaLabLoader open blocking message="Ouverture de la fiche." /></div>}</FicheMain>
       </FichePageShell>
     )
   }

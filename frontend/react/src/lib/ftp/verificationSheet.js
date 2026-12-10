@@ -1,4 +1,4 @@
-import { aggregateSuggestion, aggregateSymbol, dedupeOrganisations, documentaryPlacement, passingCurveRole, periodKind } from './aggregateSheet.js'
+import { aggregateSuggestion, aggregateSymbol, characteristicSymbol, dedupeOrganisations, documentaryPlacement, passingCurveRole, periodKind, seriesParameter } from './aggregateSheet.js'
 
 const PERFORMANCE_GROUPS = [
   { id: 'pcg', label: 'PCG', pattern: /pcg|12697 31/ },
@@ -42,6 +42,7 @@ export function isDocumentary(label) {
     /^n(umero|o)? etude$/,
     /^poste client$/,
     /^n(umero|o)? automate$/,
+    /^protection\b/,
   ].some((pattern) => pattern.test(text))
 }
 
@@ -133,18 +134,18 @@ export function parameterSuggestion(item, parameters = []) {
   return { code: '', libelle: '', ambiguous: matches.length > 1 }
 }
 
-export function correspondenceOf(item) {
+export function correspondenceOf(item, series) {
   const resolution = item?.resolution || 'attente'
   const suggestion = parameterSuggestion(item)
   if (['connu', 'associe', 'synonyme', 'cree'].includes(resolution)) {
     return { code: item?.parametre_code || suggestion.code || '', correspondance: 'confirmee' }
   }
   if (['documentaire', 'ecarte'].includes(resolution)) return { code: '', correspondance: '' }
-  const technical = aggregateSymbol([
-    item?.original?.libelle || item?.libelle || '',
-    item?.original?.coordonnees?.essai || '',
-    item?.original?.coordonnees?.caracteristique || '',
-  ].filter(Boolean).join(' '))
+  const label = item?.original?.libelle || item?.libelle || ''
+  if (item?.original?.nature === 'information' && characteristicSymbol(label) === 'psv' && Number(item?.original?.valeur) === 0) {
+    return { code: '', correspondance: '' }
+  }
+  const technical = seriesParameter(item, series) || aggregateSymbol(label)
   if (!technical) return { code: '', correspondance: '' }
   return { code: technical, correspondance: 'reconnue' }
 }
@@ -477,8 +478,24 @@ function contextKey(value) {
     const text = plainIdentity(value?.[key])
     if (text) identity[key] = text
   }
+  const role = statisticRole(value)
+  if (role) identity.role_statistique = role
   if (!Object.keys(identity).length) return ''
   return canonical(identity)
+}
+
+function statisticRole(value) {
+  const coordinates = value?.coordonnees || {}
+  const raw = [value?.libelle, coordinates.statistique, coordinates.indicateur, coordinates.role].filter(Boolean).join(' ')
+  const text = fold(raw).replace(/\./g, '')
+  if (raw.includes('Δ')) return 'etendue'
+  if (/ecart[- ]type/.test(text)) return 'ecart_type'
+  if (/etendue/.test(text)) return 'etendue'
+  if (/nombre de valeurs|nb de valeurs|nb valeurs|nb de resultats|nombre de resultats|effectif/.test(text)) return 'effectif'
+  if (/\bmoyenne\b|\bmoy\b/.test(text)) return 'moyenne'
+  if (/\bminimum\b|\bmini\b|\bmin\b/.test(text)) return 'minimum'
+  if (/\bmaximum\b|\bmaxi\b|\bmax\b/.test(text)) return 'maximum'
+  return ''
 }
 
 function measuredSignature(value) {

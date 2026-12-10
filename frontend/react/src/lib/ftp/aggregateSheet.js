@@ -151,6 +151,37 @@ export function aggregateSymbol(label) {
   return ''
 }
 
+export function isSeriesMetadata(label) {
+  const text = fold(label)
+  return /categorie|nb de resultats|nombre de resultats|nombre de valeurs|nombre de preparations|nombre de lames|\beffectif\b/.test(text)
+}
+
+export function characteristicSymbol(label) {
+  const raw = String(label || '')
+  const text = fold(raw)
+  if (/categorie/.test(text)) return ''
+  if (/\bmvrg\b/.test(text)) return 'masse_volumique_reelle'
+  if (/\bmvre\b/.test(text)) return 'masse_volumique_reelle_enrobe'
+  if (/\bmvr\b/.test(text)) return 'masse_volumique_reelle'
+  if (/\bmva\b/.test(text)) return 'masse_volumique_apparente'
+  if (/\btl\b|teneur en liant/.test(text) || /%\s*liant/i.test(raw)) return 'teneur_liant'
+  if (/\bpene\b|penetrab/.test(text)) return 'penetrabilite'
+  if (/\btba\b|bille et anneau/.test(text)) return 'temperature_ramollissement'
+  if (/\bang\b/.test(text)) return 'angularite'
+  return aggregateSymbol(raw)
+}
+
+export function seriesParameter(point, series) {
+  const original = point?.original || {}
+  const coordinates = original.coordonnees || {}
+  const context = [coordinates.caracteristique, coordinates.essai, coordinates.indicateur, coordinates.statistique, original.libelle].filter(Boolean).join(' ')
+  if (isSeriesMetadata(context)) return ''
+  const symbol = characteristicSymbol([coordinates.caracteristique, coordinates.essai, original.libelle].filter(Boolean).join(' '))
+  if (symbol) return symbol
+  if (series?.original?.famille_serie === 'granulometrie') return 'granulometrie'
+  return ''
+}
+
 export function aggregateSuggestion(label, parameters = []) {
   const code = aggregateSymbol(label)
   if (!code) return null

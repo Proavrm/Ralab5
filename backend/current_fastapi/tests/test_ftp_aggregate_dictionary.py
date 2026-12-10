@@ -50,6 +50,18 @@ def test_mb_mbf_et_vbs_restent_distincts_et_le_gel_n_est_pas_une_absorption():
     assert aggregate_symbol("LA +MDE") == "los_angeles_micro_deval"
     assert aggregate_symbol("M DE") == "micro_deval"
     assert aggregate_symbol("LA") == "los_angeles"
+    from app.services.ftp_catalogue import characteristic_symbol, is_series_metadata
+    assert characteristic_symbol("TL % - Maximum") == "teneur_liant"
+    assert characteristic_symbol("Péné") == "penetrabilite"
+    assert characteristic_symbol("TBA - MOYENNE") == "temperature_ramollissement"
+    assert characteristic_symbol("MVRe") == "masse_volumique_reelle_enrobe"
+    assert characteristic_symbol("MVRg") == "masse_volumique_reelle"
+    assert characteristic_symbol("Moyenne") == ""
+    assert characteristic_symbol("Passant") == ""
+    assert aggregate_symbol("MVRg") == ""
+    assert is_series_metadata("Catégorie")
+    assert is_series_metadata("Nb de résultats")
+    assert not is_series_metadata("Passant")
     assert aggregate_symbol("FI") == "coefficient_aplatissement"
     assert aggregate_symbol("Sensibilité au gel-dégel WA24 ≤ 1 %") == ""
     assert [item["code"] for item in proposals_for("MB") if item.get("code")] == ["bleu_methylene"]
@@ -123,3 +135,47 @@ def test_ctc_cc_et_ctr_restent_interrogeables_sur_le_parametre_commun():
     right = category("Cc", "Cc 50")
     assert _context(left["original"]) != _context(right["original"])
     assert _collision_messages([left, right]) == []
+
+
+def test_le_recalcul_lit_le_contexte_de_la_serie_sans_effacer_les_divergences():
+    from app.services.ftp_verification import refresh_correspondences
+
+    contenu = refresh_correspondences({
+        "famille": {"famille_code": "bitumineux"},
+        "resultats": [
+            {"resolution": "hors_famille", "parametre_code": "psv", "original": {"libelle": "PSV", "nature": "information", "valeur": 0}},
+            {"resolution": "inconnu", "parametre_code": "", "original": {"libelle": "Protection de stock", "nature": "information", "valeur_texte": "non protégé"}},
+            {"resolution": "connu", "parametre_code": "teneur_liant", "original": {"libelle": "TL moy", "nature": "mesure", "valeur": 4.69}},
+            {"resolution": "connu", "parametre_code": "teneur_liant", "original": {"libelle": "TL min", "nature": "mesure", "valeur": 4.26}},
+        ],
+        "series": [
+            {"original": {"famille_serie": "granulometrie", "libelle": "Détails des mesures - granulométrie"}, "points": [
+                {"resolution": "attente", "original": {"libelle": "Passant", "nature": "mesure", "coordonnees": {"tamis": "10", "tonnage": "1000"}}},
+                {"resolution": "attente", "original": {"libelle": "Catégorie", "nature": "information", "valeur_texte": "G1"}},
+                {"resolution": "attente", "original": {"libelle": "Nb de résultats", "nature": "information", "valeur": 12}},
+            ]},
+            {"original": {"famille_serie": "autre", "libelle": "Détails des mesures - autres caractéristiques"}, "points": [
+                {"resolution": "attente", "original": {"libelle": "% Liant", "nature": "mesure", "coordonnees": {"caracteristique": "% Liant"}}},
+                {"resolution": "attente", "original": {"libelle": "Moyenne", "nature": "mesure", "coordonnees": {"caracteristique": "Péné", "statistique": "Moyenne"}}},
+                {"resolution": "attente", "original": {"libelle": "TBA", "nature": "mesure"}},
+                {"resolution": "attente", "original": {"libelle": "MVRe", "nature": "mesure"}},
+            ]},
+        ],
+        "avertissements": ["Paramètre non catalogué : Protection de stock."],
+        "contradictions": [{"sujet": f"divergence {index}"} for index in range(7)],
+    })
+    granulometry = contenu["series"][0]["points"]
+    assert granulometry[0]["parametre_code"] == "granulometrie"
+    assert granulometry[0]["resolution"] == "reconnue"
+    assert granulometry[1]["resolution"] == "documentaire"
+    assert granulometry[1]["parametre_code"] == ""
+    assert granulometry[2]["parametre_code"] == ""
+    others = contenu["series"][1]["points"]
+    assert [point["parametre_code"] for point in others] == [
+        "teneur_liant", "penetrabilite", "temperature_ramollissement", "masse_volumique_reelle_enrobe",
+    ]
+    assert contenu["resultats"][0]["resolution"] == "documentaire"
+    assert contenu["resultats"][0]["parametre_code"] == ""
+    assert contenu["resultats"][1]["resolution"] == "documentaire"
+    assert contenu["resultats"][2]["resolution"] == "connu"
+    assert len(contenu["contradictions"]) == 7

@@ -54,7 +54,7 @@ import {
 } from '@/lib/ftp/verificationSheet'
 import { catalogueContradictions, catalogueSuggestions, contradictionMessage } from '@/lib/ftp/catalogueDeposit'
 import { AGGREGATE_TYPES, characteristicTable, combinedAggregateLayout, documentaryClassification, exportBaseName, matrixTable, PERIOD_LABEL, periodKind, suggestedAggregateType } from '@/lib/ftp/aggregateSheet'
-import { buildVerificationExport, downloadJson, printVerificationReport, verificationReportHtml } from '@/lib/ftp/verificationExport'
+import { buildVerificationExport, downloadJson, exportFileOrganisation, printVerificationReport, verificationReportHtml } from '@/lib/ftp/verificationExport'
 import RaLabLoader from '@/components/common/RaLabLoader'
 import Modal from '@/components/ui/Modal'
 import { clearRecovery, readRecovery, recoveryIsNewer, writeRecovery } from '@/lib/ftp/workRecovery'
@@ -119,7 +119,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [pdfUrl, setPdfUrl] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(() => Boolean(revisionId) && !readOnly)
   const [operation, setOperation] = useState('')
   const [showAbsent, setShowAbsent] = useState(false)
   const [editing, setEditing] = useState('')
@@ -460,7 +460,11 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   }
 
   if (!contenu) {
-    return <p className="text-sm text-text-muted">{busy ? 'Ouverture de l’extraction enregistrée.' : error}</p>
+    return (
+      <div className="relative min-h-[50vh]">
+        {error && !busy ? <p className="text-sm text-red-700">{error}</p> : <RaLabLoader open blocking message="Ouverture de l'extraction enregistrée." />}
+      </div>
+    )
   }
 
   const document = contenu.produits?.[0] || {}
@@ -504,7 +508,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       exportKey.current = {
         key,
         base: exportBaseName({
-          organisation: catalogueContext?.organisation || contenu?.acteurs?.find((item) => item.role === 'fabricant')?.nom || '',
+          organisation: exportFileOrganisation(contenu, catalogueContext),
           reference: document.reference || contenu.identification?.reference || catalogueContext?.code || (dossier?.revision?.id ? `Revision${dossier.revision.id}` : ''),
         }),
       }

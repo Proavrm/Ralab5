@@ -202,22 +202,50 @@ def _human_correction(item: dict) -> bool:
 _HUMAN_RESOLUTION = {"associe", "connu", "synonyme", "cree", "ecarte", "documentaire"}
 
 
-def _recognized_code(item: dict) -> str:
-    from app.services.ftp_catalogue import aggregate_symbol, is_documentary_label
+def _context_text(item: dict) -> str:
+    original = item.get("original") or {}
+    coordinates = original.get("coordonnees") or {}
+    return " ".join(
+        str(part)
+        for part in (
+            coordinates.get("caracteristique") or "",
+            coordinates.get("essai") or "",
+            coordinates.get("indicateur") or "",
+            coordinates.get("statistique") or "",
+            original.get("libelle") or "",
+        )
+        if str(part).strip()
+    )
+
+
+def _psv_information_zero(item: dict) -> bool:
+    original = item.get("original") or {}
+    if original.get("nature") != "information":
+        return False
+    from app.services.ftp_catalogue import characteristic_symbol
+
+    if characteristic_symbol(original.get("libelle") or "") != "psv":
+        return False
+    return original.get("valeur") in {0, 0.0, "0", "0,0", "0.0"}
+
+
+def _recognized_code(item: dict, series: dict | None = None) -> str:
+    from app.services.ftp_catalogue import characteristic_symbol, is_documentary_label, is_series_metadata
     from app.services.ftp_catalogue_store import proposals_for
 
     original = item.get("original") or {}
-    if is_documentary_label(original.get("libelle") or ""):
+    label = original.get("libelle") or ""
+    context = _context_text(item)
+    if is_documentary_label(label) or is_series_metadata(context) or _psv_information_zero(item):
         return ""
-    coordinates = original.get("coordonnees") or {}
-    label = " ".join(
-        str(part)
-        for part in (original.get("libelle") or "", coordinates.get("essai") or "", coordinates.get("caracteristique") or "")
-        if str(part).strip()
-    )
-    symbol = aggregate_symbol(label)
+    symbol = characteristic_symbol(context)
     if symbol:
         return symbol
+    family = str(((series or {}).get("original") or {}).get("famille_serie") or "")
+    if family == "granulometrie":
+        return "granulometrie"
+    if series is not None:
+        return ""
     proposals = [proposal for proposal in proposals_for(label) if proposal.get("code")]
     if len(proposals) == 1:
         return str(proposals[0]["code"])
@@ -235,20 +263,20 @@ def _family_allows(code: str, family: str) -> bool:
     return family in item["familles"]
 
 
-def _refresh_item(item: dict, family: str) -> None:
-    from app.services.ftp_catalogue import is_documentary_label
+def _refresh_item(item: dict, family: str, series: dict | None = None) -> None:
+    from app.services.ftp_catalogue import is_documentary_label, is_series_metadata
     from app.services.ftp_catalogue_store import proposals_for
 
     if (item.get("resolution") or "attente") in _HUMAN_RESOLUTION or _human_correction(item):
         return
     original = item.get("original") or {}
     label = original.get("libelle") or ""
-    if is_documentary_label(label):
+    if is_documentary_label(label) or is_series_metadata(_context_text(item)) or _psv_information_zero(item):
         item["resolution"] = "documentaire"
         item["parametre_code"] = ""
         item["propositions"] = []
         return
-    code = _recognized_code(item)
+    code = _recognized_code(item, series)
     item["propositions"] = [proposal for proposal in proposals_for(label) if proposal.get("code")]
     if not code:
         if item.get("resolution") == "hors_famille":
@@ -273,7 +301,7 @@ def refresh_correspondences(contenu: dict) -> dict:
         _refresh_item(item, family)
     for series in fresh.get("series") or []:
         for point in series.get("points") or []:
-            _refresh_item(point, family)
+            _refresh_item(point, family, series)
     kept = []
     for warning in fresh.get("avertissements") or []:
         text = warning if isinstance(warning, str) else str(warning.get("message") or "")

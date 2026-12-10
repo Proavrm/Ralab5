@@ -15,13 +15,14 @@ import {
   periodKind,
   suggestedAggregateType,
 } from './aggregateSheet.js'
-import { buildVerificationExport, exportSituation, verificationReportHtml } from './verificationExport.js'
+import { buildVerificationExport, exportFileOrganisation, exportSituation, verificationReportHtml } from './verificationExport.js'
 import {
   attachmentIssues,
   certainPair,
   originalValue,
   granulometryLayout,
   groupSheet,
+  contextConflicts,
   correspondenceOf,
   organisationRows,
   parameterSuggestion,
@@ -513,6 +514,35 @@ test('l export restitue la date, le signataire, les periodes et la classificatio
   const html = verificationReportHtml(payload, contenu)
   assert.equal(html.includes('A. Martin'), true)
   assert.equal(html.includes('a'.repeat(64)), true)
+})
+
+test('le contexte de serie retrouve le parametre et ignore les metadonnees', () => {
+  const granulometry = { original: { famille_serie: 'granulometrie', libelle: 'Détails des mesures - granulométrie' } }
+  const passant = correspondenceOf({ original: { libelle: 'Passant', nature: 'mesure', coordonnees: { tamis: '10' } }, resolution: 'attente' }, granulometry)
+  assert.equal(passant.code, 'granulometrie')
+  assert.equal(passant.correspondance, 'reconnue')
+  const category = correspondenceOf({ original: { libelle: 'Catégorie', nature: 'information', valeur_texte: 'G1' }, resolution: 'attente' }, granulometry)
+  assert.equal(category.code, '')
+  const count = correspondenceOf({ original: { libelle: 'Nb de résultats', nature: 'information' }, resolution: 'attente' }, granulometry)
+  assert.equal(count.code, '')
+  const liant = correspondenceOf({
+    original: { libelle: 'Moyenne', nature: 'mesure', coordonnees: { caracteristique: '% Liant', statistique: 'Moyenne' } },
+    resolution: 'attente',
+  }, { original: { famille_serie: 'autre' } })
+  assert.equal(liant.code, 'teneur_liant')
+  const psv = correspondenceOf({ original: { libelle: 'PSV', nature: 'information', valeur: 0 }, resolution: 'hors_famille', parametre_code: 'psv' })
+  assert.equal(psv.code, '')
+  const row = (label, value) => ({
+    resolution: 'connu',
+    parametre_code: 'teneur_liant',
+    original: { libelle: label, nature: 'mesure', valeur: value, methode: 'NF EN 12697-1', norme: 'NF EN 12697-1' },
+  })
+  assert.equal(contextConflicts({ resultats: [row('TL moy', 4.69), row('TL min', 4.26), row('TL max', 5.11)], series: [] }).length, 0)
+  assert.equal(contextConflicts({ resultats: [row('TL moy', 4.69), row('TL moy', 5.2)], series: [] }).length, 1)
+  assert.equal(exportFileOrganisation(
+    { resultats: [{ original: { libelle: 'Société', valeur_texte: 'P2R' } }], acteurs: [{ role: 'fabricant', nom: 'CombeChavanne' }] },
+    {},
+  ), 'P2R')
 })
 
 test('M DE et LA +MDE sont reconnus sans confirmer le resultat', () => {

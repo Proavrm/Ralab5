@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Input from '@/components/ui/Input'
 import { FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/components/layout/FicheLayout'
+import RaLabLoader from '@/components/common/RaLabLoader'
 import FtpVerificationPanel from '@/components/ftp/FtpVerificationPanel'
 import ReferenceDossier from '@/components/ftp/ReferenceDossier'
 import { useFtpAccess } from '@/lib/ftp/access'
@@ -165,7 +166,7 @@ export default function FtpProduitPage() {
       <FichePageShell>
         <FicheTopbar eyebrow="Référentiels techniques" title="Fiche technique" backLabel="Référentiel FTP" onBack={back} />
         <FicheMain>
-          <p className="text-sm text-text-muted">{error || 'Ouverture de la fiche publiée.'}</p>
+          {error ? <p className="text-sm text-red-700">{error}</p> : <div className="relative min-h-[50vh]"><RaLabLoader open blocking message="Ouverture de la fiche publiée." /></div>}
         </FicheMain>
       </FichePageShell>
     )
