@@ -47,6 +47,8 @@ def test_mb_mbf_et_vbs_restent_distincts_et_le_gel_n_est_pas_une_absorption():
     assert aggregate_symbol("MBf") == "bleu_methylene_fines"
     assert aggregate_symbol("VBS") == "valeur_bleu"
     assert aggregate_symbol("LA+MDE") == "los_angeles_micro_deval"
+    assert aggregate_symbol("LA +MDE") == "los_angeles_micro_deval"
+    assert aggregate_symbol("M DE") == "micro_deval"
     assert aggregate_symbol("LA") == "los_angeles"
     assert aggregate_symbol("FI") == "coefficient_aplatissement"
     assert aggregate_symbol("Sensibilité au gel-dégel WA24 ≤ 1 %") == ""

@@ -348,6 +348,60 @@ def ensure_reference_parameters(connection, codes=REFERENCE_CODES) -> dict:
     }
 
 
+def complete_reference_links(connection) -> dict:
+    """Ajoute les familles et catégories déclarées qui manquent encore en base.
+
+    Le libellé, l'unité, les synonymes et les résultats restent inchangés.
+    """
+    added = []
+    for item in PARAMETRES:
+        parameter_id = _one(connection, "SELECT id FROM referentiel.parametre WHERE code = %s", (item["code"],))
+        if parameter_id is None:
+            continue
+        for family_code in item["familles"]:
+            family_id = _one(connection, "SELECT id FROM referentiel.famille WHERE code = %s", (family_code,))
+            if family_id is None:
+                continue
+            inserted = _one(
+                connection,
+                """
+                INSERT INTO referentiel.parametre_famille (parametre_id, famille_id)
+                VALUES (%s, %s)
+                ON CONFLICT DO NOTHING
+                RETURNING parametre_id
+                """,
+                (parameter_id, family_id),
+            )
+            if inserted is not None:
+                added.append({"code": item["code"], "famille": family_code})
+        for category_code in item["categories"]:
+            category_id = _one(
+                connection,
+                """
+                SELECT c.id
+                FROM referentiel.categorie c
+                JOIN referentiel.famille f ON f.id = c.famille_id
+                WHERE c.code = %s AND f.code = ANY(%s)
+                """,
+                (category_code, list(item["familles"])),
+            )
+            if category_id is None:
+                continue
+            inserted = _one(
+                connection,
+                """
+                INSERT INTO referentiel.parametre_categorie (parametre_id, categorie_id)
+                VALUES (%s, %s)
+                ON CONFLICT DO NOTHING
+                RETURNING parametre_id
+                """,
+                (parameter_id, category_id),
+            )
+            if inserted is not None:
+                added.append({"code": item["code"], "categorie": category_code})
+    return {"ajoutes": added}
+
+
 def retire_erroneous_synonyms(connection) -> int:
     """Retire le synonyme qui confondait la compacité PCG avec le pourcentage de vides."""
     result = _execute(

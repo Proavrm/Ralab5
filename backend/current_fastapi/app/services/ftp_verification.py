@@ -199,19 +199,90 @@ def _human_correction(item: dict) -> bool:
     return any(corrected.get(key) not in (None, "", {}, []) for key in ("valeur", "valeur_texte", "valeur_min", "valeur_max", "coordonnees"))
 
 
-def refresh_correspondences(contenu: dict) -> dict:
-    """Recalcule les propositions d'un brouillon sans toucher au JSON source."""
+_HUMAN_RESOLUTION = {"associe", "connu", "synonyme", "cree", "ecarte", "documentaire"}
+
+
+def _recognized_code(item: dict) -> str:
+    from app.services.ftp_catalogue import aggregate_symbol, is_documentary_label
+    from app.services.ftp_catalogue_store import proposals_for
+
+    original = item.get("original") or {}
+    if is_documentary_label(original.get("libelle") or ""):
+        return ""
+    coordinates = original.get("coordonnees") or {}
+    label = " ".join(
+        str(part)
+        for part in (original.get("libelle") or "", coordinates.get("essai") or "", coordinates.get("caracteristique") or "")
+        if str(part).strip()
+    )
+    symbol = aggregate_symbol(label)
+    if symbol:
+        return symbol
+    proposals = [proposal for proposal in proposals_for(label) if proposal.get("code")]
+    if len(proposals) == 1:
+        return str(proposals[0]["code"])
+    return ""
+
+
+def _family_allows(code: str, family: str) -> bool:
+    from app.services.ftp_catalogue import PARAMETRES
+
+    if not family or not code:
+        return True
+    item = next((entry for entry in PARAMETRES if entry["code"] == code), None)
+    if item is None or not item["familles"]:
+        return True
+    return family in item["familles"]
+
+
+def _refresh_item(item: dict, family: str) -> None:
     from app.services.ftp_catalogue import is_documentary_label
     from app.services.ftp_catalogue_store import proposals_for
 
+    if (item.get("resolution") or "attente") in _HUMAN_RESOLUTION or _human_correction(item):
+        return
+    original = item.get("original") or {}
+    label = original.get("libelle") or ""
+    if is_documentary_label(label):
+        item["resolution"] = "documentaire"
+        item["parametre_code"] = ""
+        item["propositions"] = []
+        return
+    code = _recognized_code(item)
+    item["propositions"] = [proposal for proposal in proposals_for(label) if proposal.get("code")]
+    if not code:
+        if item.get("resolution") == "hors_famille":
+            item["resolution"] = "attente"
+        return
+    item["parametre_code"] = code
+    if not _family_allows(code, family):
+        item["resolution"] = "hors_famille"
+        return
+    item["resolution"] = "reconnue"
+
+
+def refresh_correspondences(contenu: dict) -> dict:
+    """Recalcule les correspondances sans confirmer le résultat et sans toucher au JSON source.
+
+    Une correspondance reconnue n'est pas une validation humaine.
+    Une information documentaire ne reçoit pas un paramètre d'essai.
+    """
     fresh = json.loads(json.dumps(contenu, ensure_ascii=False))
+    family = str((fresh.get("famille") or {}).get("famille_code") or "")
     for item in fresh.get("resultats") or []:
-        if (item.get("resolution") or "attente") != "attente" or _human_correction(item):
-            continue
-        label = (item.get("original") or {}).get("libelle") or ""
-        if is_documentary_label(label):
-            continue
-        item["propositions"] = [proposal for proposal in proposals_for(label) if proposal.get("code")]
+        _refresh_item(item, family)
+    for series in fresh.get("series") or []:
+        for point in series.get("points") or []:
+            _refresh_item(point, family)
+    kept = []
+    for warning in fresh.get("avertissements") or []:
+        text = warning if isinstance(warning, str) else str(warning.get("message") or "")
+        if text.startswith("Paramètre hors famille :") and family:
+            code = text.split(":", 1)[-1].strip().rstrip(".")
+            if _family_allows(code, family):
+                continue
+        kept.append(warning)
+    fresh["avertissements"] = kept
     return fresh
 
 
@@ -525,6 +596,12 @@ def _context(value: dict) -> str:
     symbol = surface_symbol(" ".join((str(value.get("libelle") or ""), str(value.get("valeur_texte") or ""))))
     if symbol:
         identity["symbole_documentaire"] = symbol
+    role = _statistic_role(value)
+    if role:
+        identity["role_statistique"] = role
+    provenance = _provenance_token(value)
+    if provenance:
+        identity["provenance"] = provenance
     if not identity:
         return ""
     raw = json.dumps(identity, ensure_ascii=False, sort_keys=True, default=str)
@@ -546,9 +623,9 @@ def _statistic_role(value: dict) -> str:
         return "effectif"
     if re.search(r"\bmoyenne\b|\bmoy\b", text):
         return "moyenne"
-    if re.search(r"\bminimum\b|\bmini\b", text):
+    if re.search(r"\bminimum\b|\bmini\b|\bmin\b", text):
         return "minimum"
-    if re.search(r"\bmaximum\b|\bmaxi\b", text):
+    if re.search(r"\bmaximum\b|\bmaxi\b|\bmax\b", text):
         return "maximum"
     if "nominale" in text:
         return "nominale"
@@ -663,6 +740,8 @@ def catalogue_copy(item: dict) -> dict | None:
         return None
     code = str(item.get("parametre_code") or "").strip()
     effective, stocke = _effective_parameter(item)
+    if resolution == "reconnue" and (effective or code):
+        return {**item, "parametre_code": effective or code, "correspondance_stockee": stocke, "resolution": "reconnue"}
     if resolution in {"associe", "connu", "synonyme", "cree"} and (code or resolution == "cree"):
         if effective and effective != code:
             return {**item, "parametre_code": effective, "correspondance_stockee": stocke or code}
@@ -774,6 +853,16 @@ def _insert_result(connection, version_id: int, revision_id: int, parameter_id: 
             VALUES (%s, %s, %s, %s)
             """,
             (result_id, str(condition.get("libelle") or "condition"), str(condition.get("libelle") or ""), str(condition.get("valeur") or "")),
+        )
+    if item.get("resolution") == "reconnue":
+        _execute(
+            connection,
+            """
+            INSERT INTO referentiel.resultat_condition
+                (resultat_id, code_fige, libelle_fige, valeur_texte)
+            VALUES (%s, %s, %s, %s)
+            """,
+            (result_id, "correspondance", "Correspondance technique reconnue", "reconnue"),
         )
     return result_id
 
@@ -1546,17 +1635,35 @@ def documentary_series(draft: dict) -> list:
                 continue
             value = _merged(point)
             if value.get("presence") in {"absente", "inconnue"}:
+                points.append({
+                    "id": f"documentaire-{original.get('famille_serie') or 'serie'}-{index}",
+                    "libelle": value.get("libelle") or "",
+                    "presence": value.get("presence"),
+                    "valeur": None,
+                    "unite": value.get("unite_originale") or value.get("unite") or "",
+                    "coordonnees": value.get("coordonnees") or {},
+                })
                 continue
-            if value.get("valeur") in (None, "") and not value.get("valeur_texte"):
+            boolean = value.get("valeur_bool")
+            has_boolean = boolean is not None or value.get("type_donnee") == "booleen"
+            if value.get("valeur") in (None, "") and not value.get("valeur_texte") and not has_boolean:
                 continue
-            points.append({
+            shown = value.get("valeur")
+            if shown in (None, ""):
+                shown = value.get("valeur_texte")
+            if shown in (None, "") and has_boolean:
+                shown = "Oui" if boolean else "Non"
+            kept = {
                 "id": f"documentaire-{original.get('famille_serie') or 'serie'}-{index}",
                 "libelle": value.get("libelle") or "",
                 "presence": value.get("presence") or "connue",
-                "valeur": value.get("valeur"),
+                "valeur": shown,
                 "unite": value.get("unite_originale") or value.get("unite") or "",
                 "coordonnees": value.get("coordonnees") or {},
-            })
+            }
+            if value.get("operateur"):
+                kept["operateur"] = value.get("operateur")
+            points.append(kept)
         if points:
             found.append({
                 "famille_serie": original.get("famille_serie") or "autre",

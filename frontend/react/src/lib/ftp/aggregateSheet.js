@@ -89,7 +89,7 @@ export function periodKind(item) {
 
 export function documentedBounds(text) {
   const value = String(text || '').replace(/\s+/g, ' ').trim()
-  const ranged = value.match(/^du\s+(.+?)\s+au\s+(.+)$/i)
+  const ranged = value.match(/^(?:du\s+)?(.+?)\s+au\s+(.+)$/i)
   if (!ranged) return { debut: '', fin: '' }
   return { debut: ranged[1].trim(), fin: ranged[2].trim() }
 }
@@ -132,9 +132,9 @@ export function aggregateSymbol(label) {
     return 'masse_volumique_presechee'
   }
   if (/\bmvrg\b|\bmva\b|masse volumique reelle|masse volumique apparente/.test(text)) return ''
-  if (/la\s*\+\s*mde|lamde|los angeles\s*\+\s*micro/.test(text) || /LA\s*\+\s*MDE/.test(raw)) return 'los_angeles_micro_deval'
+  if (/la\s*\+\s*mde|la\s+mde|lamde|los angeles\s*\+\s*micro/.test(text) || /LA\s*\+\s*MDE/.test(raw)) return 'los_angeles_micro_deval'
   if (/los angeles/.test(text) || text === 'la' || /\bLA\b/.test(raw)) return 'los_angeles'
-  if (/micro[-\s]?deval/.test(text) || text === 'mde' || /\bMDE\b/.test(raw)) return 'micro_deval'
+  if (/micro[-\s]?deval/.test(text) || text === 'mde' || text === 'm de' || /\bMDE\b|\bM\s+DE\b/.test(raw)) return 'micro_deval'
   if (/polished stone|polissage accelere/.test(text) || text === 'psv' || /\bPSV\b/.test(raw)) return 'psv'
   if (/aplatissement/.test(text) || text === 'fi' || /\bFI\b/.test(raw)) return 'coefficient_aplatissement'
   if (/surfaces cassees/.test(text)) return 'surfaces_cassees'
@@ -158,12 +158,18 @@ export function aggregateSuggestion(label, parameters = []) {
   return { code, libelle: known?.libelle || AGGREGATE_LABEL[code], ambiguous: false }
 }
 
+function curveMark(label) {
+  const compact = marker(label).replace(/\./g, '')
+  const parts = compact.split('·').map((item) => item.trim()).filter(Boolean)
+  return parts.length ? parts[parts.length - 1] : compact
+}
+
 export function passingCurveRole(label) {
-  const text = marker(label)
+  const text = curveMark(label)
   if (!text) return ''
   if (/ecart[- ]type/.test(text) || text === 'u' || /nombre de valeurs|nb de valeurs|nb valeurs/.test(text)) return 'hors_courbe'
   if (/(^| )vss\+u$|(^| )vss$|(^| )vsi-u$|(^| )vsi$|valeurs specifiees|valeurs limites/.test(text)) return 'limite'
-  if (/moyenne|xf\+|xf-|maximum|minimum|^maxi$|^mini$/.test(text)) return 'statistique'
+  if (/moyenne|^moy$|xf\+|xf-|maximum|^max$|minimum|^min$|^maxi$|^mini$/.test(text)) return 'statistique'
   return ''
 }
 
@@ -457,13 +463,13 @@ export function documentaryClassification(items = [], series = []) {
 }
 
 export function fuseauGroup(label) {
-  const text = marker(label)
+  const text = curveMark(label)
   if (!text) return ''
   if (/vss\+u|vsi-u/.test(text)) return 'tolerance'
   if (/(^| )vss$|(^| )vsi$/.test(text)) return 'specification'
   if (/xf\+|xf-/.test(text)) return 'fabrication'
-  if (/moyenne/.test(text)) return 'moyenne'
-  if (text === 'maximum' || text === 'minimum' || text === 'maxi' || text === 'mini') return 'enveloppe'
+  if (/moyenne|^moy$/.test(text)) return 'moyenne'
+  if (text === 'maximum' || text === 'minimum' || text === 'maxi' || text === 'mini' || text === 'max' || text === 'min') return 'enveloppe'
   return ''
 }
 
@@ -499,8 +505,22 @@ export function combinedAggregateLayout(seriesList = [], layoutOf) {
   const granulometry = (seriesList || []).filter((series) => series?.original?.famille_serie === 'granulometrie')
   if (!granulometry.length) return null
   const points = []
+  const several = granulometry.length > 1
   for (const series of granulometry) {
-    points.push(...(series.points || []))
+    const provenance = String(series?.original?.libelle || '').trim()
+    const owned = (series.points || []).map((point) => {
+      if (!several || !provenance) return point
+      const column = columnOf(point)
+      if (!column) return point
+      return {
+        ...point,
+        original: {
+          ...(point.original || {}),
+          coordonnees: { ...(point.original?.coordonnees || {}), colonne: `${provenance} · ${column}` },
+        },
+      }
+    })
+    points.push(...owned)
     const part = partKey(series?.original?.libelle)
     if (!part) continue
     for (const companion of seriesList) {

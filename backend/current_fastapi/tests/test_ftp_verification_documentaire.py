@@ -48,6 +48,13 @@ def test_une_composition_documentaire_reste_lisible_sans_devenir_parametre():
             "valeur": 17.1,
             "unite": "% int",
             "coordonnees": {},
+        }, {
+            "id": "documentaire-composition-1",
+            "libelle": "Absent",
+            "presence": "absente",
+            "valeur": None,
+            "unite": "",
+            "coordonnees": {},
         }],
     }]
 
@@ -266,4 +273,5 @@ def test_la_reinterpretation_conserve_le_json_et_les_corrections():
     assert fresh["resultats"][1]["corrige"]["valeur"] == "5,4"
     assert fresh["resultats"][1]["propositions"] == []
     assert fresh["resultats"][2]["propositions"][0]["code"] == "masse_volumique_apparente"
-    assert fresh["resultats"][2]["resolution"] == "attente"
+    assert fresh["resultats"][2]["resolution"] == "reconnue"
+    assert fresh["resultats"][2]["parametre_code"] == "masse_volumique_apparente"

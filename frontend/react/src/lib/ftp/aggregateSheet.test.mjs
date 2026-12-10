@@ -9,6 +9,8 @@ import {
   exportBaseName,
   cellText,
   matrixTable,
+  documentedBounds,
+  fuseauGroup,
   passingCurveRole,
   periodKind,
   suggestedAggregateType,
@@ -20,8 +22,10 @@ import {
   originalValue,
   granulometryLayout,
   groupSheet,
+  correspondenceOf,
   organisationRows,
   parameterSuggestion,
+  sampleDescriptions,
   sourceReport,
   unitRecognized,
 } from './verificationSheet.js'
@@ -509,4 +513,73 @@ test('l export restitue la date, le signataire, les periodes et la classificatio
   const html = verificationReportHtml(payload, contenu)
   assert.equal(html.includes('A. Martin'), true)
   assert.equal(html.includes('a'.repeat(64)), true)
+})
+
+test('M DE et LA +MDE sont reconnus sans confirmer le resultat', () => {
+  assert.equal(aggregateSymbol('M DE'), 'micro_deval')
+  assert.equal(aggregateSymbol('LA +MDE'), 'los_angeles_micro_deval')
+  const recognized = correspondenceOf({ original: { libelle: 'M DE', nature: 'mesure' }, resolution: 'inconnu' })
+  assert.equal(recognized.code, 'micro_deval')
+  assert.equal(recognized.correspondance, 'reconnue')
+  const confirmed = correspondenceOf({ original: { libelle: 'LA' }, resolution: 'connu', parametre_code: 'los_angeles' })
+  assert.equal(confirmed.correspondance, 'confirmee')
+  const documentary = correspondenceOf({ original: { libelle: 'Société', valeur_texte: 'P2R', nature: 'information' }, resolution: 'inconnu' })
+  assert.equal(documentary.code, '')
+})
+
+test('les bornes de periode sont lues sans le mot du', () => {
+  assert.deepEqual(documentedBounds('21/02/2024 au 04/04/2024'), { debut: '21/02/2024', fin: '04/04/2024' })
+})
+
+test('la classification et la codification sortent des lignes isolees', () => {
+  const contenu = {
+    famille: { categorie_code: 'agregats_enrobes', famille_code: 'bitumineux' },
+    resultats: [
+      { cle: 'tl', original: { libelle: 'Teneur en Liant (TL) - Catégorie', valeur_texte: 'TL0', nature: 'information' } },
+      { cle: 'div', original: { libelle: 'TL% - Catégorie', valeur_texte: 'T1', nature: 'information' } },
+      { cle: 'code', original: { libelle: 'Codification européenne', valeur_texte: '12.5 AE 0/10', nature: 'information' } },
+      { cle: 'soc', original: { libelle: 'Société', valeur_texte: 'P2R', nature: 'information' } },
+      { cle: 'stat', original: { libelle: 'TL moy', valeur_numerique: 5.1, nature: 'mesure', parametre_code: 'teneur_liant', resolution: 'connu' } },
+      { cle: 'mat', original: { libelle: 'Matrice', valeur_texte: 'noire', nature: 'information', conditions: [{ libelle: 'Échantillon', valeur: 'P2R240226/2' }] } },
+    ],
+    series: [],
+  }
+  const sheet = groupSheet(contenu)
+  assert.deepEqual(sheet.ftae.classification.map((item) => originalValue(item)), ['TL0', 'T1'])
+  assert.equal(sheet.ftae.identification[0].cle, 'code')
+  assert.equal(sheet.ftae.liant[0].cle, 'stat')
+  assert.equal(sheet.unassigned.some((item) => ['tl', 'code', 'stat', 'mat'].includes(item.cle)), false)
+  const samples = sampleDescriptions(sheet.ftae.echantillon)
+  assert.equal(samples[0].echantillon, 'P2R240226/2')
+  assert.equal(samples[0].matrice, 'noire')
+  const payload = buildVerificationExport({ contenu, mode: 'verification', dirty: false })
+  assert.equal(payload.identification.organisation, 'P2R')
+  assert.equal(payload.classification_documentaire.categories.map((item) => item.texte).join(','), 'TL0,T1')
+  assert.equal(payload.classification_documentaire.identification_stock.some((item) => item.texte === '12.5 AE 0/10'), true)
+  assert.equal(payload.echantillons[0].echantillon, 'P2R240226/2')
+})
+
+test('deux populations granulometriques restent distinctes et V.S.S est un marqueur', () => {
+  assert.equal(fuseauGroup('V.S.S'), 'specification')
+  assert.equal(fuseauGroup('V.S.I'), 'specification')
+  assert.equal(fuseauGroup('Moy.'), 'moyenne')
+  const layout = combinedAggregateLayout([
+    { original: { libelle: 'Partie normative', famille_serie: 'granulometrie' }, points: [point('tamis', '10', 'colonne', 'V.S.S', 80), point('tamis', '2', 'colonne', 'V.S.S', 70)] },
+    { original: { libelle: 'Synthèse FTAE', famille_serie: 'granulometrie' }, points: [point('tamis', '10', 'colonne', 'V.S.S', 90), point('tamis', '2', 'colonne', 'V.S.S', 60)] },
+  ], granulometryLayout)
+  assert.equal(layout.curves.map((curve) => curve.label).join('|'), 'Partie normative · V.S.S|Synthèse FTAE · V.S.S')
+  assert.equal(layout.curves.every((curve) => curve.trace === 'marqueur'), true)
+})
+
+test('un tableau chimique trop large est scinde en conservant l echantillon', () => {
+  const columns = Array.from({ length: 8 }, (_, index) => `A${index}`)
+  const series = {
+    original: { libelle: 'Analyses', axes: [{ nom: 'echantillon' }, { nom: 'analyte' }] },
+    points: columns.map((column, index) => point('echantillon', 'E1', 'analyte', column, index, { unite: index % 2 ? 'mg/kg MS' : 'mg/kg MB' })),
+  }
+  const html = verificationReportHtml({ identification: {}, export: { publication: false, enregistrement: false } }, { series: [series], resultats: [], famille: {} })
+  assert.equal(html.includes('>A0<') && html.includes('>A6<'), true)
+  assert.equal((html.match(/>E1</g) || []).length >= 2, true)
+  assert.equal(html.includes('mg/kg MB'), true)
+  assert.equal(html.includes('mg/kg MS'), true)
 })

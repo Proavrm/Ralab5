@@ -39,6 +39,18 @@ _DOCUMENTARY = (
     re.compile(r"^engagement du producteur$"),
     re.compile(r"^controle de fabrication$"),
     re.compile(r"^version\b"),
+    re.compile(r"^societe$"),
+    re.compile(r"^producteur$"),
+    re.compile(r"^client$"),
+    re.compile(r"^codification"),
+    re.compile(r"^periode\b"),
+    re.compile(r"categorie$"),
+    re.compile(r"^(matrice|apparence|couleur)$"),
+    re.compile(r"^type de stock$"),
+    re.compile(r"^nombre de resultats$"),
+    re.compile(r"^mode d elaboration$"),
+    re.compile(r"^protection$"),
+    re.compile(r"^quantite"),
 )
 _TEMPERATURE = re.compile(r"\s+a\s+\d+(?:\s+\d+)?\s+c$")
 _SUPERSCRIPTS = str.maketrans({"²": "2", "³": "3", "µ": "u", "μ": "u"})
@@ -189,11 +201,11 @@ def aggregate_symbol(label: str) -> str:
         return "masse_volumique_presechee"
     if re.search(r"\bmvrg\b|\bmva\b|masse volumique reelle|masse volumique apparente", folded):
         return ""
-    if re.search(r"la\s*\+\s*mde|lamde|los angeles\s*\+\s*micro", folded) or re.search(r"LA\s*\+\s*MDE", raw):
+    if re.search(r"la\s*\+\s*mde|la\s+mde|lamde|los angeles\s*\+\s*micro", folded) or re.search(r"LA\s*\+\s*MDE", raw):
         return "los_angeles_micro_deval"
     if re.search(r"los angeles", folded) or folded == "la" or re.search(r"\bLA\b", raw):
         return "los_angeles"
-    if re.search(r"micro[-\s]?deval", folded) or folded == "mde" or re.search(r"\bMDE\b", raw):
+    if re.search(r"micro[-\s]?deval", folded) or folded in {"mde", "m de"} or re.search(r"\bMDE\b|\bM\s+DE\b", raw):
         return "micro_deval"
     if re.search(r"polished stone|polissage accelere", folded) or folded == "psv" or re.search(r"\bPSV\b", raw):
         return "psv"

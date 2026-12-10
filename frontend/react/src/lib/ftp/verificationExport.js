@@ -1,5 +1,5 @@
 import { characteristicTable, combinedAggregateLayout, documentaryClassification, documentedBounds, matrixTable, PERIOD_LABEL, periodKind } from './aggregateSheet.js'
-import { granulometryLayout, groupSheet, organisationRows, originalValue, parameterSuggestion, sourceReport } from './verificationSheet.js'
+import { correspondenceOf, granulometryLayout, groupSheet, organisationRows, originalValue, parameterSuggestion, sampleDescriptions, sourceReport } from './verificationSheet.js'
 
 const SECRET = /token|jeton|authorization|password|secret|cookie|api[_-]?key|prompt/i
 
@@ -13,6 +13,12 @@ export const EXPORT_LABEL = {
   brouillon: 'Brouillon de vérification',
   version_publiee: 'Version publiée',
   modifications_non_enregistrees: 'Modifications non enregistrées',
+}
+
+function documentedName(contenu, label) {
+  const wanted = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const found = (contenu?.resultats || []).find((item) => String(item?.original?.libelle || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() === wanted)
+  return found ? originalValue(found) : ''
 }
 
 function scrub(value) {
@@ -87,7 +93,8 @@ function seriesPayload(series, resultats) {
       methode: point.original?.methode || '',
       norme: point.original?.norme || '',
       resolution: point.resolution || 'attente',
-      parametre_code: parameterSuggestion(point).code || point.parametre_code || '',
+      parametre_code: correspondenceOf(point).code,
+      correspondance: correspondenceOf(point).correspondance,
       correspondance_stockee: parameterSuggestion(point).stocke || '',
     })),
   }
@@ -123,7 +130,7 @@ export function buildVerificationExport({
       extraction_id: extractionId || null,
       reference: product.reference || contenu?.identification?.reference || '',
       designation: contenu?.produit?.nom || product.designation || '',
-      organisation: catalogueContext?.organisation || '',
+      organisation: catalogueContext?.organisation || documentedName(contenu, 'Société') || documentedName(contenu, 'Producteur') || '',
       site: organisationRows(contenu, catalogueContext).filter((item) => /site/i.test(item.role)).map((item) => item.name),
       date_emission: (sheet.periods || []).filter((item) => periodKind(item) === 'emission').map((item) => originalValue(item)).filter(Boolean),
       signataire: (sheet.signatories || []).map((item) => originalValue(item)).filter(Boolean),
@@ -148,6 +155,10 @@ export function buildVerificationExport({
         libelle: item.original?.libelle || '',
         texte: originalValue(item),
       })),
+      identification_stock: (sheet.ftae?.identification || []).map((item) => ({
+        libelle: item.original?.libelle || '',
+        texte: originalValue(item),
+      })),
     },
     granulometrie: chartSummary(combinedAggregateLayout([...(sheet.composition || []), ...(sheet.autres || [])], granulometryLayout)),
     periodes: (sheet.periods || []).map((item) => ({
@@ -157,12 +168,13 @@ export function buildVerificationExport({
       ...documentedBounds(originalValue(item)),
     })),
     organisations: organisationRows(contenu, catalogueContext),
+    echantillons: sampleDescriptions(sheet.ftae?.echantillon || []),
     documentaire: (sheet.documentary || []).map((item) => rowValue(item, parameters)),
-    resultats: (contenu?.resultats || []).map((item) => rowValue(item, parameters)),
+    resultats: (contenu?.resultats || []).map((item) => ({ ...rowValue(item, parameters), ...correspondenceOf(item) })),
     series: (contenu?.series || []).map((series) => seriesPayload(series, contenu?.resultats || [])),
     non_rattachees: (sheet.unassigned || []).map((item) => rowValue(item, parameters)),
     problemes: report.bloquants || [],
-    avertissements: report.historiques || [],
+    avertissements: (report.historiques || []).filter((item) => !/Paramètre hors famille : (los_angeles|micro_deval|psv|surfaces_cassees|coefficient_aplatissement|angularite|friabilite_sable)\b/.test(String(item?.message || item || ''))),
     contradictions: report.contradictions || [],
     relations: scrub({
       type: situation.type || '',
@@ -269,6 +281,18 @@ function chartSvg(series) {
   return layoutSvg(layout)
 }
 
+function wideTables(rowAxis, columns, rows) {
+  const list = columns || []
+  const chunks = []
+  const size = 6
+  if (list.length <= size) chunks.push(list)
+  else for (let index = 0; index < list.length; index += size) chunks.push(list.slice(index, index + size))
+  return chunks.map((chunk) => table(
+    [rowAxis, ...chunk],
+    (rows || []).map((row) => [row.label, ...chunk.map((column) => row.cells[column] || '')]),
+  )).join('')
+}
+
 function messageOf(item) {
   if (typeof item === 'string') return item
   return item?.message || item?.sujet || ''
@@ -299,6 +323,9 @@ export function verificationReportHtml(payload, contenu = {}, title = 'Export de
   sections.push(`<h2>Domaine d'emploi</h2>${(payload.domaines_emploi || []).length ? (payload.domaines_emploi || []).map((item) => `<p>${escapeHtml(item)}</p>`).join('') : '<p>Non indiqué</p>'}`)
   sections.push(`<h2>Périodes documentaires</h2>${table(['Rôle', 'Texte du document'], (payload.periodes || []).map((item) => [item.libelle, item.texte]))}`)
   sections.push(`<h2>Organisations</h2>${table(['Rôle', 'Nom', 'Provenance'], (payload.organisations || []).map((item) => [item.role, item.name, item.provenance]))}`)
+  const stock = payload.classification_documentaire?.identification_stock || []
+  if (stock.length) sections.push(`<h2>Identification du stock</h2>${table(['Libellé', 'Texte'], stock.map((item) => [item.libelle, item.texte]))}`)
+  if ((payload.echantillons || []).length) sections.push(`<h2>Description des échantillons</h2>${table(['Échantillon', 'Rapport', 'Laboratoire', 'Matrice', 'Apparence', 'Couleur'], payload.echantillons.map((item) => [item.echantillon, item.rapport, item.laboratoire, item.matrice, item.apparence, item.couleur]))}`)
   sections.push(`<h2>Informations documentaires</h2>${table(['Libellé', 'Affichage'], (payload.documentaire || []).map((item) => [item.libelle, item.affichage || item.valeur]))}`)
   if (aggregate) sections.push(`<h2>Granulométrie</h2>${layoutSvg(aggregate)}`)
   const seriesHtml = (contenu?.series || []).map((series) => {
@@ -313,7 +340,7 @@ export function verificationReportHtml(payload, contenu = {}, title = 'Export de
       )
     } else if (matrix) {
       const groups = matrix.groupes?.length ? matrix.groupes : [matrix]
-      body += groups.map((group) => `${group.titre ? `<p>${escapeHtml(group.titre)}</p>` : ''}${table([group.rowAxis || matrix.rowAxis, ...group.columns], group.rows.map((row) => [row.label, ...group.columns.map((column) => row.cells[column] || '')]))}`).join('')
+      body += groups.map((group) => `${group.titre ? `<p>${escapeHtml(group.titre)}</p>` : ''}${wideTables(group.rowAxis || matrix.rowAxis, group.columns, group.rows)}`).join('')
     }
     return `<h2>${escapeHtml(heading)}</h2>${body}`
   }).join('')

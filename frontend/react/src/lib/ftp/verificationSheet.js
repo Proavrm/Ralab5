@@ -1,4 +1,4 @@
-import { aggregateSuggestion, dedupeOrganisations, documentaryPlacement, passingCurveRole, periodKind } from './aggregateSheet.js'
+import { aggregateSuggestion, aggregateSymbol, dedupeOrganisations, documentaryPlacement, passingCurveRole, periodKind } from './aggregateSheet.js'
 
 const PERFORMANCE_GROUPS = [
   { id: 'pcg', label: 'PCG', pattern: /pcg|12697 31/ },
@@ -131,6 +131,22 @@ export function parameterSuggestion(item, parameters = []) {
   const matches = parameters.filter((parameter) => namesOf(parameter).some((name) => keys.includes(name)))
   if (matches.length === 1) return { code: matches[0].code, libelle: matches[0].libelle, ambiguous: false }
   return { code: '', libelle: '', ambiguous: matches.length > 1 }
+}
+
+export function correspondenceOf(item) {
+  const resolution = item?.resolution || 'attente'
+  const suggestion = parameterSuggestion(item)
+  if (['connu', 'associe', 'synonyme', 'cree'].includes(resolution)) {
+    return { code: item?.parametre_code || suggestion.code || '', correspondance: 'confirmee' }
+  }
+  if (['documentaire', 'ecarte'].includes(resolution)) return { code: '', correspondance: '' }
+  const technical = aggregateSymbol([
+    item?.original?.libelle || item?.libelle || '',
+    item?.original?.coordonnees?.essai || '',
+    item?.original?.coordonnees?.caracteristique || '',
+  ].filter(Boolean).join(' '))
+  if (!technical) return { code: '', correspondance: '' }
+  return { code: technical, correspondance: 'reconnue' }
 }
 
 export const NATURE_LABEL = {
@@ -822,6 +838,17 @@ export function organisationRows(contenu, context = null) {
     if (!String(actor?.nom || '').trim() || actor.action === 'ecarter') continue
     rows.push({ role: actor.role || 'Acteur', name: actor.nom, provenance: 'FTP originale', coded: true })
   }
+  const documentedRole = {
+    societe: 'Société du stock',
+    producteur: 'Producteur',
+    client: 'Client',
+  }
+  for (const item of contenu?.resultats || []) {
+    const key = fold(item?.original?.libelle || item?.libelle)
+    const role = documentedRole[key]
+    const name = originalValue(item)
+    if (role && name) rows.push({ role, name, provenance: 'FTP originale' })
+  }
   return dedupeOrganisations(rows)
 }
 
@@ -911,7 +938,7 @@ export function groupSheet(contenu) {
   const unassigned = []
   const ftae = {
     identification: [], constitution: [], emploi: [], classification: [], etrangers: [],
-    liant: [], liantCaracteristiques: [], granulats: [], masses: [], environnement: [], mesures: [],
+    liant: [], liantCaracteristiques: [], granulats: [], masses: [], environnement: [], mesures: [], echantillon: [],
   }
   for (const item of contenu?.resultats || []) {
     const placement = documentaryPlacement(item)
@@ -942,6 +969,13 @@ export function groupSheet(contenu) {
     if (placement === 'documentaire') {
       documentary.push(item)
       continue
+    }
+    if (contenu?.famille?.categorie_code === 'agregats_enrobes') {
+      const placed = ftaePlace(item)
+      if (placed) {
+        ftae[placed].push(item)
+        continue
+      }
     }
     const role = technicalRole(item)
     if (role === 'formulation') {
@@ -1005,11 +1039,6 @@ export function groupSheet(contenu) {
       else bucket.rows.push(item)
       continue
     }
-    const ftaeKey = contenu?.famille?.categorie_code === 'agregats_enrobes' ? ftaePlace(item) : ''
-    if (ftaeKey) {
-      ftae[ftaeKey].push(item)
-      continue
-    }
     unassigned.push(item)
   }
   const constituents = []
@@ -1048,20 +1077,45 @@ export function groupSheet(contenu) {
   return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions, classification, identification, employment, normative, periods, signatories, contacts, constituentRows, techniques, ftae, unassigned: remaining }
 }
 
+function sampleCondition(item) {
+  return ((item?.original || item)?.conditions || []).find((condition) => fold(condition?.libelle) === 'echantillon')
+}
+
+export function sampleDescriptions(items = []) {
+  const groups = new Map()
+  for (const item of items || []) {
+    const label = fold(item?.original?.libelle || item?.libelle)
+    if (!['matrice', 'apparence', 'couleur'].includes(label)) continue
+    const sample = sampleCondition(item)
+    const identifier = String(sample?.valeur || '').trim()
+    if (!identifier) continue
+    const current = groups.get(identifier) || { echantillon: identifier, rapport: '', laboratoire: '', matrice: '', apparence: '', couleur: '' }
+    const report = (item.original?.conditions || []).find((condition) => fold(condition?.libelle) === 'date du rapport')
+    const laboratory = (item.original?.conditions || []).find((condition) => /laboratoire/.test(fold(condition?.libelle)))
+    if (report?.valeur) current.rapport = String(report.valeur)
+    if (laboratory?.valeur) current.laboratoire = String(laboratory.valeur)
+    current[label] = originalValue(item)
+    groups.set(identifier, current)
+  }
+  return [...groups.values()]
+}
+
 function ftaePlace(item) {
   const label = fold(item?.original?.libelle || item?.libelle || '')
+  const value = fold(item?.original?.valeur_texte || '')
   if (!label) return ''
+  if (['matrice', 'apparence', 'couleur'].includes(label) && sampleCondition(item)) return 'echantillon'
   if (/amiante|hap\b|hydrocarbure/.test(label)) return 'environnement'
   if (/element etranger|elements etrangers/.test(label)) return 'etrangers'
-  if (/penetrabil|bille et anneau|\btba\b/.test(label)) return 'liantCaracteristiques'
-  if (/^f\d|^tl\d|^b\d|^g\d|^r\d|code a\b|code b\b|ang \d|granularite/.test(label)) return 'classification'
-  if (/teneur en liant/.test(label)) return 'liant'
+  if (/penetrabil|bille et anneau|\btba\b|^pene\b/.test(label)) return 'liantCaracteristiques'
+  if (/categorie/.test(label) || /^f\d|^tl\d|^b\d|^g\d|^r\d|code a\b|code b\b|ang \d|granularite/.test(label) || /^(f|tl|b|g|r)\d/.test(value)) return 'classification'
+  if (/teneur en liant|^tl\b|^tl%/.test(label)) return 'liant'
   if (/masse volumique|\bmvr|\bmva\b|\brhop\b/.test(label)) return 'masses'
-  if (/\bla\b|\bmde\b|\bpsv\b|angularit|surfaces casse|ecoulement des sables|\becs\b/.test(label)) return 'granulats'
+  if (/\bla\b|\bmde\b|\bm de\b|\bpsv\b|angularit|aplatissement|surfaces casse|ecoulement des sables|\becs\b/.test(label)) return 'granulats'
   if (/couche de roulement|couche de liaison|couche d.assise|taux d.incorporation/.test(label)) return 'emploi'
   if (/periode de constitution|periode de prelevement|mode d.elaboration|presence de polymere|presence d.additif|^protection\b/.test(label)) return 'constitution'
-  if (/codification|societe|site de stockage|quantite|type de stock|caractere recycle/.test(label)) return 'identification'
-  if (/prelevement|echantillon|tonnage/.test(label)) return 'mesures'
+  if (/codification|societe|^producteur$|^client$|site de stockage|quantite|type de stock|caractere recycle/.test(label)) return 'identification'
+  if (/^prelevement$|^echantillon$|tonnage/.test(label)) return 'mesures'
   return ''
 }
 

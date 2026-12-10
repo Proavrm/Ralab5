@@ -43,6 +43,7 @@ import {
   retainedConditions,
   rowEditors,
   retainedValue,
+  sampleDescriptions,
   sourceReport,
   validateRow,
   visibleClassification,
@@ -959,6 +960,14 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                 {sheet.ftae[key].map((item) => <p key={item.cle} className="text-sm">{item.original?.libelle} · {originalValue(item)}</p>)}
               </div>
             ) : null)}
+            {sampleDescriptions(sheet.ftae.echantillon).length ? (
+              <div className="mt-2">
+                <p className="text-xs text-text-muted">Description des échantillons</p>
+                {sampleDescriptions(sheet.ftae.echantillon).map((sample) => (
+                  <p key={sample.echantillon} className="text-sm">{sample.echantillon} · {sample.rapport} · {sample.laboratoire} · {sample.matrice} · {sample.apparence} · {sample.couleur}</p>
+                ))}
+              </div>
+            ) : null}
           </SectionCard>
         ) : null}
         {(sheet.unassigned || []).length ? (
