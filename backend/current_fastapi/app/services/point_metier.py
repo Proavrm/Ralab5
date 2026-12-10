@@ -25,6 +25,31 @@ def short_intervention_reference(reference: object) -> str:
     return ""
 
 
+def stored_business_number(point: object, method: object = None) -> int | None:
+    """Numéro déjà porté par un libellé, y compris SC12, DE3 ou SP4.
+
+    Le préfixe doit être celui de la méthodologie. Une localisation comme
+    PK12 n'est pas un numéro métier.
+    """
+    number = permanent_point_number(point)
+    if number is not None:
+        return number
+    raw = str(point if point is not None else "").strip().upper()
+    code = str(method or "").strip().upper()
+    prefixes = []
+    if code:
+        prefixes.append(code)
+        if len(code) >= 2:
+            prefixes.append(code[:2])
+    if code == "SO":
+        prefixes.append("SP")
+    for prefix in prefixes:
+        if raw.startswith(prefix) and raw[len(prefix):].isdigit():
+            value = int(raw[len(prefix):])
+            return value if value >= 1 else None
+    return None
+
+
 def permanent_point_number(point: object) -> int | None:
     raw = str(point if point is not None else "").strip()
     complete = _COMPLETE.match(raw)
@@ -60,7 +85,11 @@ def business_point_label(method: object, intervention_reference: object, point: 
     return raw
 
 
-PERMANENT_METHODS = frozenset({"PMT", "PL", "PLD", "WES"})
+def _method_code(method: object) -> str:
+    code = str(method or "").strip().upper()
+    if not code:
+        raise ValueError("La méthodologie du point métier est requise.")
+    return code
 
 
 def permanent_numbering_ready(conn) -> bool:
@@ -83,7 +112,7 @@ def assign_pending_business_numbers(conn, affaire_id: int | None, method: object
     if not isinstance(payload, dict) or affaire_id is None:
         return payload
     code = str(method or "").strip().upper()
-    if code not in PERMANENT_METHODS or not permanent_numbering_ready(conn):
+    if not code or not permanent_numbering_ready(conn):
         return payload
     for key in ("points", "points_rows"):
         rows = payload.get(key)
@@ -95,14 +124,22 @@ def assign_pending_business_numbers(conn, affaire_id: int | None, method: object
             number = _stored_permanent(row.get("numero_permanent"))
             if number is None:
                 number = allocate_permanent_number(conn, int(affaire_id), code)
-            label = f"P{number:02d}"
             row["numero_permanent"] = number
             row.pop("allocation", None)
-            if key == "points_rows" or "point" in row:
-                row["point"] = label
-            if key == "points" or "point_no" in row:
-                row["point_no"] = label
+            _write_business_label(row, key, number)
     return payload
+
+
+def _write_business_label(row: dict, key: str, number: int) -> None:
+    label = f"P{number:02d}"
+    if "essai_no" in row:
+        row["essai_no"] = str(number)
+    if "point_code" in row:
+        row["point_code"] = label
+    if key == "points_rows" or "point" in row:
+        row["point"] = label
+    if key == "points" or "point_no" in row:
+        row["point_no"] = label
 
 
 def _stored_permanent(value: object) -> int | None:
@@ -115,15 +152,46 @@ def _stored_permanent(value: object) -> int | None:
     return number if number >= 1 else None
 
 
+def remember_business_number(conn, affaire_id: int, method: object, number: int) -> None:
+    """Retient un numéro importé. Le compteur ne recule pas et le libellé n'est pas réécrit."""
+    kept = int(number)
+    if kept < 1:
+        return
+    if not permanent_numbering_ready(conn):
+        return
+    code = _method_code(method)
+    conn.execute(
+        """
+        INSERT INTO core.numerotation_point_metier (affaire_id, methode, dernier_numero)
+        VALUES (?, ?, ?)
+        ON CONFLICT (affaire_id, methode)
+        DO UPDATE SET
+            dernier_numero = GREATEST(core.numerotation_point_metier.dernier_numero, EXCLUDED.dernier_numero),
+            updated_at = now()
+        """,
+        (int(affaire_id), code, kept),
+    )
+
+
+def remember_business_labels(conn, affaire_id: int, method: object, labels) -> None:
+    for label in labels or []:
+        if isinstance(label, dict):
+            raw = label.get("point") or label.get("point_no") or label.get("point_code") or label.get("essai_no")
+        else:
+            raw = label
+        number = stored_business_number(raw, method)
+        if number is not None:
+            remember_business_number(conn, affaire_id, method, number)
+
+
 def allocate_permanent_number(conn, affaire_id: int, method: object) -> int:
     """Avance le compteur de l'affaire et de la méthodologie.
 
     L'incrément est atomique. Un numéro rendu n'est pas réattribué :
-    aucune fonction ne fait reculer le compteur.
+    aucune fonction ne fait reculer le compteur, même après suppression
+    ou annulation du point.
     """
-    code = str(method or "").strip().upper()
-    if not code:
-        raise ValueError("La méthodologie du point métier est requise.")
+    code = _method_code(method)
     row = conn.execute(
         """
         INSERT INTO core.numerotation_point_metier (affaire_id, methode, dernier_numero)

@@ -90,6 +90,70 @@ BEGIN
             END IF;
         END LOOP;
     END LOOP;
+    IF to_regclass('core.points_terrain') IS NOT NULL THEN
+        FOR feuille IN
+            SELECT
+                pt.point_code AS code_point,
+                upper(f.code_feuille) AS methode,
+                COALESCE(df.affaire_rst_id, di.affaire_rst_id) AS affaire_id
+            FROM core.points_terrain AS pt
+            JOIN core.feuilles_terrain AS f ON f.serie_id = pt.serie_id
+            LEFT JOIN core.demandes AS df ON df.id = f.demande_id
+            LEFT JOIN core.interventions AS i ON i.id = f.intervention_id
+            LEFT JOIN core.demandes AS di ON di.id = i.demande_id
+            WHERE pt.serie_id IS NOT NULL
+              AND (
+                SELECT count(DISTINCT upper(f2.code_feuille))
+                FROM core.feuilles_terrain AS f2
+                WHERE f2.serie_id = pt.serie_id
+              ) = 1
+            UNION ALL
+            SELECT
+                pt.point_code AS code_point,
+                upper(f.code_feuille) AS methode,
+                COALESCE(df.affaire_rst_id, di.affaire_rst_id) AS affaire_id
+            FROM core.points_terrain AS pt
+            JOIN core.feuilles_terrain AS f ON f.intervention_id = pt.intervention_id
+            LEFT JOIN core.demandes AS df ON df.id = f.demande_id
+            LEFT JOIN core.interventions AS i ON i.id = f.intervention_id
+            LEFT JOIN core.demandes AS di ON di.id = i.demande_id
+            WHERE pt.serie_id IS NULL
+              AND pt.intervention_id IS NOT NULL
+              AND (
+                SELECT count(DISTINCT upper(f2.code_feuille))
+                FROM core.feuilles_terrain AS f2
+                WHERE f2.intervention_id = pt.intervention_id
+              ) = 1
+        LOOP
+            affaire := feuille.affaire_id;
+            methode := feuille.methode;
+            libelle := COALESCE(feuille.code_point, '');
+            IF affaire IS NULL OR methode IS NULL OR methode !~ '^[A-Z0-9]+$' THEN
+                CONTINUE;
+            END IF;
+            numero := CASE
+                WHEN libelle ~* '^[A-Z]+-[A-Z]+[0-9]+-P[0-9]+$'
+                    THEN substring(libelle from '([0-9]+)$')::integer
+                WHEN libelle ~* '^[A-Z]*[0-9]+$'
+                    THEN substring(libelle from '([0-9]+)$')::integer
+                ELSE NULL
+            END;
+            IF numero IS NULL OR numero < 1 THEN
+                CONTINUE;
+            END IF;
+            SELECT dernier_numero INTO courant
+            FROM core.numerotation_point_metier
+            WHERE affaire_id = affaire AND core.numerotation_point_metier.methode = feuille.methode;
+            IF NOT FOUND THEN
+                INSERT INTO core.numerotation_point_metier (affaire_id, methode, dernier_numero)
+                VALUES (affaire, methode, numero);
+            ELSIF numero > courant THEN
+                UPDATE core.numerotation_point_metier
+                SET dernier_numero = numero, updated_at = now()
+                WHERE affaire_id = affaire AND core.numerotation_point_metier.methode = feuille.methode;
+            END IF;
+        END LOOP;
+    END IF;
 END $$
 """
 

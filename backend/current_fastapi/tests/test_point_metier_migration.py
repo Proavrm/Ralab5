@@ -92,6 +92,8 @@ def test_0028_sapplique_sans_renumeroter_et_reste_unique(monkeypatch):
         cwd=BACKEND,
         env=env,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
     )

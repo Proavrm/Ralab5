@@ -746,12 +746,29 @@ def _affaire_id_for_feuille(conn: sqlite3.Connection, feuille_row: sqlite3.Row) 
     return int(row['affaire_id'])
 
 
+def _remember_supplied_code(conn: sqlite3.Connection, feuille_row: sqlite3.Row, point_code: str) -> None:
+    from app.services.point_metier import (
+        permanent_numbering_ready,
+        remember_business_number,
+        stored_business_number,
+    )
+
+    if not permanent_numbering_ready(conn):
+        return
+    affaire_id = _affaire_id_for_feuille(conn, feuille_row)
+    method = _normalize_feuille_code(feuille_row['code_feuille'])
+    number = stored_business_number(point_code, method)
+    if affaire_id is None or not method or number is None:
+        return
+    remember_business_number(conn, affaire_id, method, number)
+
+
 def _next_point_code(conn: sqlite3.Connection, feuille_row: sqlite3.Row) -> str:
-    from app.services.point_metier import PERMANENT_METHODS, allocate_permanent_number, permanent_numbering_ready
+    from app.services.point_metier import allocate_permanent_number, permanent_numbering_ready
 
     method = _normalize_feuille_code(feuille_row['code_feuille'])
     affaire_id = _affaire_id_for_feuille(conn, feuille_row)
-    if method in PERMANENT_METHODS and affaire_id is not None and permanent_numbering_ready(conn):
+    if method and affaire_id is not None and permanent_numbering_ready(conn):
         number = allocate_permanent_number(conn, affaire_id, method)
         return f'{_default_point_prefix(feuille_row)}{number}'
     return allocate_next_point_code_for_scope(
@@ -1520,14 +1537,14 @@ def delete_feuille_terrain(uid: int):
 
 @router.post('/{uid}/numero-metier')
 def allocate_feuille_business_number(uid: int):
-    from app.services.point_metier import PERMANENT_METHODS, allocate_permanent_number, permanent_numbering_ready
+    from app.services.point_metier import allocate_permanent_number, permanent_numbering_ready
 
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
         assert_subject_writable(conn, KIND_FEUILLE, uid, action='attribuer un numéro de point')
         method = _normalize_feuille_code(feuille_row['code_feuille'])
-        if method not in PERMANENT_METHODS:
-            raise HTTPException(status_code=400, detail='Cette feuille n’utilise pas la numérotation permanente.')
+        if not method:
+            raise HTTPException(status_code=400, detail='La méthodologie du point métier est requise.')
         if not permanent_numbering_ready(conn):
             raise HTTPException(status_code=409, detail='Le compteur des points métier n’est pas installé.')
         affaire_id = _affaire_id_for_feuille(conn, feuille_row)
@@ -1555,7 +1572,10 @@ def create_point_terrain(uid: int, body: PointTerrainPayload):
         ).fetchone()
         next_order = int(next_order_row['next_ordre'] or 1)
         point_reference = _next_point_reference(conn, feuille_row)
-        point_code = body.point_code.strip() or _next_point_code(conn, feuille_row)
+        explicit_code = body.point_code.strip()
+        point_code = explicit_code or _next_point_code(conn, feuille_row)
+        if explicit_code:
+            _remember_supplied_code(conn, feuille_row, explicit_code)
         if _point_code_exists_in_scope(conn, feuille_row, point_code):
             raise HTTPException(status_code=409, detail=f'Le point {point_code} existe déjà dans cette intervention')
         payload_json = {

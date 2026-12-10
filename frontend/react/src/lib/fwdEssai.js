@@ -49,7 +49,9 @@ function normalizePoint(row, index) {
   return {
     ...source,
     id: source.id ?? index + 1,
-    point_code: text(source.point_code || source.point || source.point_no) || `P${index + 1}`,
+    point_code: source.allocation === 'pending'
+      ? text(source.point_code || '')
+      : (text(source.point_code || source.point || source.point_no) || `P${index + 1}`),
     pk: text(source.pk || source.localisation),
     deflexion_mm: source.deflexion_mm ?? source.d_mm ?? '',
     temperature_c: source.temperature_c ?? source.t_c ?? '',
@@ -118,7 +120,7 @@ export function serializeFwdPayload(raw) {
     ...computed,
     points: computed.points.map((row, index) => ({
       ...row,
-      point_code: text(row.point_code) || `P${index + 1}`,
+      point_code: row.allocation === 'pending' ? text(row.point_code) : (text(row.point_code) || `P${index + 1}`),
       deflexion_mm: num(row.deflexion_mm) ?? row.deflexion_mm,
       temperature_c: num(row.temperature_c) ?? row.temperature_c,
       observations: text(row.observations),

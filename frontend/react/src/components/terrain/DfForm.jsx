@@ -9,8 +9,9 @@ import {
   unwrapDfPayload,
 } from '@/lib/dfEssai'
 import { presentStoredCalculations } from '@/lib/storedResults'
+import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 
-export default function DfForm({ res = {}, onChange, readOnly = false, norme = 'NF P 98-200-2' }) {
+export default function DfForm({ res = {}, onChange, readOnly = false, norme = 'NF P 98-200-2', feuille = null }) {
   const computed = presentStoredCalculations(res, computeDfResultats(unwrapDfPayload(res)), [
     'moyenne_gauche',
     'moyenne_axe',
@@ -37,8 +38,9 @@ export default function DfForm({ res = {}, onChange, readOnly = false, norme = '
     emit({ ...computed, points })
   }
 
-  function addPoint() {
-    emit({ ...computed, points: [...computed.points, emptyDfPoint(computed.points.length)] })
+  async function addPoint() {
+    const point = await allocateBusinessPoint(feuille, emptyDfPoint(computed.points.length), { field: 'essai_no' })
+    emit({ ...computed, points: [...computed.points, point] })
   }
 
   function removePoint(index) {

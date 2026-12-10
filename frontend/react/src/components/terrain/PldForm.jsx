@@ -23,7 +23,7 @@ import {
 } from '@/lib/pldEssai'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
 import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
-import { feuillesTerrainApi } from '@/services/api'
+import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 import { presentStoredCalculations } from '@/lib/storedResults'
 import {
   combineOperatorEntries,
@@ -141,21 +141,9 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
   }
 
   async function addPoint() {
-    const point = markPendingPoint(emptyPldPoint(0))
+    const point = await allocateBusinessPoint(feuille, markPendingPoint(emptyPldPoint(0)))
     point.id = nextPortancePointId(computed.points)
     point.statut_point = 'supplementaire'
-    const uid = feuille?.uid || feuille?.id
-    if (uid) {
-      try {
-        const allocated = await feuillesTerrainApi.allocateBusinessNumber(uid)
-        point.point_no = allocated.point
-        point.point = allocated.point
-        point.numero_permanent = allocated.numero
-        delete point.allocation
-      } catch {
-        point.allocation = 'pending'
-      }
-    }
     emit({ ...computed, points: [...computed.points, point] })
   }
 

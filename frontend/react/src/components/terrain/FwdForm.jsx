@@ -8,8 +8,9 @@ import {
   serializeFwdPayload,
 } from '@/lib/fwdEssai'
 import { presentStoredCalculations } from '@/lib/storedResults'
+import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 
-export default function FwdForm({ res = {}, onChange, readOnly = false, norme = '' }) {
+export default function FwdForm({ res = {}, onChange, readOnly = false, norme = '', feuille = null }) {
   const computed = presentStoredCalculations(res, computeFwdResultats(hydrateFwdPayload(res)), [
     'moyenne_deflexion_mm',
     'taux_conformes_percent',
@@ -38,8 +39,9 @@ export default function FwdForm({ res = {}, onChange, readOnly = false, norme = 
     emit({ ...computed, points })
   }
 
-  function addPoint() {
-    emit({ ...computed, points: [...computed.points, emptyFwdPoint(computed.points.length)] })
+  async function addPoint() {
+    const point = await allocateBusinessPoint(feuille, emptyFwdPoint(computed.points.length), { field: 'point_code' })
+    emit({ ...computed, points: [...computed.points, point] })
   }
 
   function removePoint(index) {

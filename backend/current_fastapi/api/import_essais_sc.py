@@ -41,6 +41,29 @@ from app.services.feuille_rapport_validation_service import (
 )
 from app.core.wbs import build_sc_wbs_short, join_wbs_display
 from api.point_code_logic import allocate_next_point_code_for_scope
+
+
+def _sc_point_code(conn, affaire_id, intervention_id, sc_number, reserved_numbers=None) -> str:
+    """Garde le numéro du fichier importé. Un numéro absent vient du compteur permanent."""
+    from app.services.point_metier import (
+        allocate_permanent_number,
+        permanent_numbering_ready,
+        remember_business_number,
+    )
+
+    preserved = int(sc_number) if isinstance(sc_number, int) and sc_number >= 1 else None
+    if affaire_id and permanent_numbering_ready(conn):
+        if preserved is not None:
+            remember_business_number(conn, int(affaire_id), "SC", preserved)
+            return f"SC{preserved}"
+        return f"SC{allocate_permanent_number(conn, int(affaire_id), 'SC')}"
+    return allocate_next_point_code_for_scope(
+        conn,
+        "SC",
+        intervention_id=int(intervention_id) if intervention_id is not None else None,
+        preferred_number=preserved,
+        reserved_numbers=reserved_numbers,
+    )
 from api.import_essais_base import (
     group_rows_by_temporal_gap,
     ensure_hierarchy,
@@ -1235,11 +1258,11 @@ def _materialize_sc_sheet(
         # 4. Create point_terrain (1 sheet => 1 point), schema-compatible
         points_cols = table_columns(conn, "points_terrain")
         point_reference = _next_sc_point_reference(conn, year_ref, labo_ref)
-        point_code = allocate_next_point_code_for_scope(
+        point_code = _sc_point_code(
             conn,
-            'SC',
-            intervention_id=int(terrain_point_intervention_id),
-            preferred_number=sc_number,
+            selected_affaire.get("id"),
+            terrain_point_intervention_id,
+            sc_number,
         )
         photo_number = _clean((payload.get("meta") or {}).get("photo_number"))
         sc_wbs_short = build_sc_wbs_short(
@@ -1539,12 +1562,12 @@ def _materialize_sc_payloads(
             else:
                 sc_number = None
 
-            point_code = allocate_next_point_code_for_scope(
+            point_code = _sc_point_code(
                 conn,
-                'SC',
-                intervention_id=int(terrain_point_intervention_id),
-                preferred_number=sc_number,
-                reserved_numbers=reserved_sc_numbers,
+                selected_affaire.get("id"),
+                terrain_point_intervention_id,
+                sc_number,
+                reserved_sc_numbers,
             )
             point_reference = _next_sc_point_reference(conn, year_ref, labo_ref)
 

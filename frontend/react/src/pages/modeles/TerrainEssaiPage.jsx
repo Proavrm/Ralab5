@@ -13,6 +13,7 @@ import {
 import { getTerrainEssaiConfig, getTerrainRapportRoute } from '@/lib/terrainEssaiConfigs'
 import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
+import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 
 function emptyPoint(columns, index) {
   return Object.fromEntries((columns || []).map((col) => [col.key, col.key === 'point_code' ? `P${index + 1}` : '']))
@@ -70,11 +71,16 @@ export default function TerrainEssaiPage() {
     })
   }
 
-  function addPoint() {
+  async function addPoint() {
     setFormDirty(true)
+    const hasCode = (config.pointColumns || []).some((column) => column.key === 'point_code')
+    const base = emptyPoint(config.pointColumns, (draft.points || []).length)
+    const point = hasCode
+      ? await allocateBusinessPoint(/^\d+$/.test(essaiId) ? essaiId : '', base, { field: 'point_code' })
+      : base
     setDraft((current) => ({
       ...current,
-      points: [...(current.points || []), emptyPoint(config.pointColumns, (current.points || []).length)],
+      points: [...(current.points || []), point],
     }))
   }
 

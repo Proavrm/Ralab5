@@ -18,6 +18,7 @@ import { buildImplantationAtelierPath } from '@/lib/implantation/atelierNavigati
 import { pmtImplantationContext, prepareImplantationRestitution } from '@/services/implantationApi'
 import { persistTerrainFeuille } from '@/lib/terrainFeuilleFromIntervention'
 import { feuillesTerrainApi } from '../../services/api'
+import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 import {
   competenceLines,
   evaluationContext,
@@ -543,25 +544,17 @@ export default function ModelePMTPage() {
   }
 
   async function handleAddRow() {
-    let allocated = null
     const id = String(feuilleUid || selectedEssaiId || '').trim()
-    if (id && id !== 'new') {
-      try {
-        allocated = await feuillesTerrainApi.allocateBusinessNumber(id)
-      } catch {
-        allocated = null
-      }
-    }
+    const numbered = await allocateBusinessPoint(id && id !== 'new' ? id : '', { point: '' }, { field: 'point' })
     setDraft((prev) => {
       const rows = Array.isArray(prev?.points_rows) ? prev.points_rows : []
       const row = {
         ...emptyForecastPmtRow(rows.length),
         id: Date.now(),
-        point: allocated?.point || '',
-        numero_permanent: allocated?.numero ?? null,
-        allocation: allocated ? undefined : 'pending',
+        point: numbered.point || '',
+        numero_permanent: numbered.numero_permanent ?? null,
       }
-      if (allocated) delete row.allocation
+      if (numbered.allocation) row.allocation = 'pending'
       return normalizePmtRuntimeValues({
         ...prev,
         points_rows: [...rows, row],

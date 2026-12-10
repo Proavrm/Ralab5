@@ -1188,8 +1188,27 @@ def _next_de_point_reference(conn: sqlite3.Connection, year: int, labo_code: str
     return f"{prefix}{max(numbers, default=0) + 1:04d}"
 
 
-def _next_de_point_code_for_intervention(conn: sqlite3.Connection, intervention_id: int) -> str:
-    """Generate next DE{n} point code within one intervention scope."""
+def _next_de_point_code_for_intervention(conn: sqlite3.Connection, intervention_id: int, labels=None) -> str:
+    """Nouveau code DE continu. Les libellés déjà lus dans la feuille restent inchangés."""
+    from app.services.point_metier import (
+        allocate_permanent_number,
+        permanent_numbering_ready,
+        remember_business_labels,
+    )
+
+    row = conn.execute(
+        """
+        SELECT d.affaire_rst_id
+        FROM interventions AS i
+        JOIN demandes AS d ON d.id = i.demande_id
+        WHERE i.id = ?
+        """,
+        (int(intervention_id),),
+    ).fetchone()
+    affaire_id = int(row["affaire_rst_id"]) if row and row["affaire_rst_id"] else None
+    if affaire_id and permanent_numbering_ready(conn):
+        remember_business_labels(conn, affaire_id, "DE", labels or [])
+        return f"DE{allocate_permanent_number(conn, affaire_id, 'DE')}"
     return allocate_next_point_code_for_scope(
         conn,
         'DE',
@@ -1358,7 +1377,7 @@ def _find_or_create_de_terrain_point(
 
     # 3. points_terrain (one point per sheet = one DE test location)
     point_reference = _next_de_point_reference(conn, year_ref, labo_ref)
-    point_code = _next_de_point_code_for_intervention(conn, point_int_id)
+    point_code = _next_de_point_code_for_intervention(conn, point_int_id, sheet_row.get("points_rows"))
     points_columns = _de_table_columns(conn, "points_terrain")
     point_values: dict[str, Any] = {
         "serie_id": int(serie_id),

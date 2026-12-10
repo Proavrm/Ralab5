@@ -100,7 +100,9 @@ function normalizePoint(row, index) {
   return {
     ...source,
     id: source.id ?? index + 1,
-    essai_no: text(source.essai_no || source.point_no || source.point || '') || String(index + 1),
+    essai_no: source.allocation === 'pending'
+      ? text(source.essai_no || '')
+      : (text(source.essai_no || source.point_no || source.point || '') || String(index + 1)),
     profil: text(source.profil || source.profileNumber || ''),
     gauche: source.gauche ?? '',
     axe: source.axe ?? '',
@@ -166,7 +168,7 @@ export function serializeDfPayload(raw) {
     ...computed,
     points: computed.points.map((row, index) => ({
       ...row,
-      essai_no: text(row.essai_no) || String(index + 1),
+      essai_no: row.allocation === 'pending' ? text(row.essai_no) : (text(row.essai_no) || String(index + 1)),
       gauche: num(row.gauche) ?? row.gauche,
       axe: num(row.axe) ?? row.axe,
       droite: num(row.droite) ?? row.droite,
