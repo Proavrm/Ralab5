@@ -30,17 +30,17 @@ Illustrations générées provisoires — remplacement progressif par photos aut
 | `/assets/logos/ralab-nge.png` | Logo couleur — carte d’accès / fonds clairs (**conservé**) |
 | `/assets/logos/ralab-nge-reserve.webp` | Réserve blanc+jaune transparent — **grande identité** fond bleu |
 
-## Paysages bas (manquants V03)
+## Paysages bas (intégrés V03 finalisation)
 
-Continuité paysagère sous la colonne droite — ne pas utiliser la composition complète comme fond interactif.
+Continuité paysagère immersive — 1920×640, ratio 3:1, opaques.
 
-| Édition | Chemin attendu |
-|---------|----------------|
-| Default | `default/paysage-bas.webp` |
-| Noël | `noel/paysage-bas.webp` |
-| Nouvel An | `nouvel-an/paysage-bas.webp` |
+| Édition | Fichier | Focal |
+|---------|---------|-------|
+| Default | `default/paysage-bas.webp` | 50% 65% |
+| Noël | `noel/paysage-bas.webp` | 50% 70% |
+| Nouvel An | `nouvel-an/paysage-bas.webp` | 50% 68% |
 
-Specs : voir Project store `docs/accueil-v03-ressources-manquantes.md`.
+Illustrations générées provisoires. Ne pas utiliser une composition complète comme fond interactif.
 
 ## Process
 

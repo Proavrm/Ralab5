@@ -201,20 +201,31 @@ export default function AccueilPage() {
     return () => { active = false }
   }, [edition?.assets?.paysageBas])
 
-  const paysageStyle = paysageReady
-    ? { ['--accueil-paysage-url']: `url("${edition.assets.paysageBas}")` }
-    : undefined
+  const stageStyle = {
+    ...(paysageReady
+      ? {
+          ['--accueil-paysage-url']: `url("${edition.assets.paysageBas}")`,
+          ['--accueil-paysage-focal']: edition.paysageObjectPosition || '50% 65%',
+        }
+      : {}),
+  }
 
   return (
     <div className="accueil-root" data-edition={edition.id}>
       <RuntimeIdentity placement="corner" />
-      <div className="accueil-stage">
-        <AccueilVisual edition={edition} />
-        <section
-          className={`accueil-access-column${paysageReady ? ' has-paysage' : ''}`}
-          style={paysageStyle}
-          aria-label="Accueil RaLab"
-        >
+      <div
+        className={`accueil-stage${paysageReady ? ' has-paysage' : ''}`}
+        style={stageStyle}
+      >
+        {/* Couches immersives indépendantes — une seule composition, pas deux panneaux. */}
+        <div className="accueil-immersive-stack" aria-hidden="true">
+          <div className="accueil-paysage-layer" />
+          <AccueilVisual edition={edition} />
+          <div className="accueil-depth-wash" />
+          <div className="accueil-atmosphere" />
+        </div>
+
+        <section className="accueil-access-column" aria-label="Accueil RaLab">
           <AccueilContent
             edition={edition}
             authMode={authMode}

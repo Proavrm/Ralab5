@@ -27,24 +27,88 @@
   font-family: var(--accueil-font);
 }
 
+/* Composition immersive unique — couches indépendantes, pas deux panneaux coupés. */
 .accueil-stage {
   position: relative;
   z-index: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 0.38fr) minmax(0, 0.62fr);
-  height: 100%;
-  min-height: 0;
-}
-
-/* ——— Panneau immersif gauche ——— */
-
-.accueil-visual {
-  position: relative;
+  display: block;
   height: 100%;
   min-height: 0;
   overflow: hidden;
+  background: var(--accueil-blue-deep);
+}
+
+.accueil-immersive-stack {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* Couche paysage bas — pleine largeur, fondu haut progressif */
+.accueil-paysage-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 42%;
+  z-index: 0;
+  background-color: transparent;
+  background-image: none;
+  background-size: cover;
+  background-position: var(--accueil-paysage-focal, 50% 65%);
+  background-repeat: no-repeat;
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.35) 22%,
+    #000 48%,
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.35) 22%,
+    #000 48%,
+    #000 100%
+  );
+}
+
+.accueil-stage.has-paysage .accueil-paysage-layer {
+  background-image: var(--accueil-paysage-url);
+}
+
+/* Couche hero — déborde sous le contenu ; masque non rectiligne (pas de trait vertical) */
+.accueil-visual {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: min(58vw, 62%);
+  z-index: 1;
+  overflow: hidden;
   isolation: isolate;
-  background: #0a1224;
+  background: transparent;
+  /* Masque progressif non rectiligne — dissolve vers la droite (pas de trait vertical) */
+  -webkit-mask-image: linear-gradient(
+    100deg,
+    #000 0%,
+    #000 38%,
+    rgba(0, 0, 0, 0.92) 52%,
+    rgba(0, 0, 0, 0.55) 68%,
+    rgba(0, 0, 0, 0.18) 82%,
+    transparent 96%
+  );
+  mask-image: linear-gradient(
+    100deg,
+    #000 0%,
+    #000 38%,
+    rgba(0, 0, 0, 0.92) 52%,
+    rgba(0, 0, 0, 0.55) 68%,
+    rgba(0, 0, 0, 0.18) 82%,
+    transparent 96%
+  );
 }
 
 .accueil-hero-img {
@@ -56,31 +120,8 @@
   display: block;
   pointer-events: none;
   user-select: none;
-}
-
-.accueil-visual-edge {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(9rem, 22%);
-  pointer-events: none;
-  z-index: 2;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(0, 18, 40, 0.2) 28%,
-    rgba(0, 18, 40, 0.65) 68%,
-    var(--accueil-blue-deep) 100%
-  );
-}
-
-.accueil-visual-veil {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, rgba(0, 26, 74, 0.2), rgba(0, 26, 74, 0.08) 60%, rgba(0, 26, 74, 0.25));
-  pointer-events: none;
-  z-index: 1;
+  transform: scale(1.04);
+  transform-origin: 35% 48%;
 }
 
 .accueil-fallback-layers { position: absolute; inset: 0; z-index: 0; }
@@ -89,15 +130,41 @@
   inset: 0;
   background: linear-gradient(145deg, #003a8f 0%, var(--accueil-blue) 42%, var(--accueil-blue-deep) 100%);
 }
-.accueil-fallback-site,
-.accueil-fallback-interior,
-.accueil-fallback-glow { display: none; }
+
+/* Voile bleu nuit — profondeur + transition organique (pas une colonne opaque) */
+.accueil-depth-wash {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background:
+    radial-gradient(ellipse 68% 78% at 82% 28%, rgba(0, 44, 119, 0.42), transparent 68%),
+    radial-gradient(ellipse 55% 50% at 62% 78%, rgba(0, 18, 40, 0.35), transparent 70%),
+    linear-gradient(
+      108deg,
+      transparent 0%,
+      transparent 26%,
+      rgba(0, 22, 55, 0.28) 42%,
+      rgba(0, 18, 40, 0.62) 58%,
+      rgba(0, 14, 32, 0.86) 74%,
+      rgba(0, 10, 24, 0.94) 100%
+    );
+}
+
+.accueil-atmosphere {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background:
+    linear-gradient(180deg, rgba(0, 12, 32, 0.22) 0%, transparent 18%, transparent 58%, rgba(0, 8, 22, 0.55) 100%);
+  mix-blend-mode: multiply;
+  opacity: 0.85;
+}
 
 .accueil-effects {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 3;
+  z-index: 4;
   overflow: hidden;
 }
 
@@ -124,29 +191,19 @@
   opacity: 0;
 }
 
-/* ——— Colonne contenu ——— */
-
+/* Surface UI — transparente ; flotte sur les couches immersives */
 .accueil-access-column {
   position: relative;
-  z-index: 2;
+  z-index: 4;
   display: flex;
   flex-direction: column;
+  margin-left: auto;
+  width: min(64%, 100%);
   min-width: 0;
   min-height: 0;
   height: 100%;
   overflow: hidden;
-  background:
-    linear-gradient(180deg, rgba(0, 20, 55, 0.15) 0%, transparent 42%, rgba(0, 10, 30, 0.55) 100%),
-    linear-gradient(165deg, #003a8f 0%, var(--accueil-blue) 40%, var(--accueil-blue-deep) 100%);
-}
-
-.accueil-access-column.has-paysage {
-  background-image:
-    linear-gradient(180deg, rgba(0, 26, 74, 0.55) 0%, rgba(0, 18, 40, 0.35) 48%, rgba(0, 10, 28, 0.55) 72%, rgba(0, 8, 22, 0.72) 100%),
-    var(--accueil-paysage-url);
-  background-size: cover, cover;
-  background-position: center, center bottom;
-  background-repeat: no-repeat;
+  background: transparent;
 }
 
 .accueil-content {
@@ -161,7 +218,7 @@
   min-height: 0;
   width: 100%;
   max-width: none;
-  padding: 0 clamp(0.9rem, 1.8vw, 1.75rem);
+  padding: 0 clamp(0.9rem, 1.8vw, 1.75rem) 0 clamp(0.35rem, 1vw, 0.9rem);
   box-sizing: border-box;
   gap: 0;
 }
@@ -557,12 +614,16 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  width: 100%;
+  /* Superposition partielle sur la scène immersive */
+  width: calc(100% + min(7.5vw, 5.5rem));
+  margin-left: calc(-1 * min(7.5vw, 5.5rem));
   border-radius: 14px;
   border: 1px solid rgba(246, 190, 0, 0.55);
-  background: rgba(0, 12, 36, 0.4);
+  background: rgba(0, 12, 36, 0.48);
+  backdrop-filter: blur(2px);
   padding: 0.7vh 0.7rem 0.55vh;
   box-sizing: border-box;
+  box-shadow: -18px 12px 40px rgba(0, 0, 0, 0.28);
 }
 
 .accueil-carousel-head {
@@ -871,27 +932,35 @@
   }
 
   .accueil-stage {
-    grid-template-columns: 1fr;
     height: auto;
+    min-height: 100dvh;
+  }
+
+  .accueil-immersive-stack {
+    position: absolute;
+    inset: 0;
+    min-height: 100%;
   }
 
   .accueil-visual {
-    height: min(40vh, 360px);
+    width: 100%;
+    height: min(46vh, 400px);
+    bottom: auto;
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
+    mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
   }
 
-  .accueil-visual-edge {
-    width: 100%;
-    height: 18%;
-    top: auto;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: linear-gradient(180deg, transparent, var(--accueil-blue-deep));
+  .accueil-paysage-layer {
+    height: 36%;
   }
 
   .accueil-access-column {
+    position: relative;
+    width: 100%;
+    margin-left: 0;
     height: auto;
     overflow: visible;
+    padding-top: min(38vh, 340px);
   }
 
   .accueil-content {
@@ -900,6 +969,11 @@
     height: auto;
     gap: 0.85rem;
     padding: 0.75rem 1rem 1.25rem;
+  }
+
+  .accueil-carousel-panel {
+    width: 100%;
+    margin-left: 0;
   }
 
   .accueil-topnav,

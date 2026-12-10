@@ -136,7 +136,7 @@ function baseEdition(id, label) {
     label,
     assets: {
       hero: ASSET(id, 'hero.webp'),
-      /** Continuité paysagère bas de colonne droite — à fournir (V03). */
+      /** Continuité paysagère — bas immersif (1920×640). */
       paysageBas: ASSET(id, 'paysage-bas.webp'),
       interior: ASSET(id, 'interior.webp'),
       ouvrages: ASSET(id, 'ouvrages.webp'),
@@ -152,6 +152,8 @@ function baseEdition(id, label) {
     seasonalSub: null,
     /** object-position du hero : valoriser chantier + fenêtre + cheminée */
     heroObjectPosition: '38% 52%',
+    /** Focal paysage-bas (docs/accueil-v03-ressources-manquantes.md) */
+    paysageObjectPosition: '50% 65%',
   }
 }
 
@@ -169,6 +171,7 @@ export function getAccueilEditionConfig(editionId, now = new Date()) {
       seasonalMessage: 'Joyeuses fêtes',
       seasonalSub: 'à toutes les équipes NGE DST',
       heroObjectPosition: '36% 55%',
+      paysageObjectPosition: '50% 70%',
     }
   }
   if (id === 'nouvel-an') {
@@ -184,6 +187,7 @@ export function getAccueilEditionConfig(editionId, now = new Date()) {
       seasonalMessage: `Bonne Année ${year} !`,
       seasonalSub: 'À toutes les équipes NGE DST',
       heroObjectPosition: '40% 50%',
+      paysageObjectPosition: '50% 68%',
     }
   }
   return {
