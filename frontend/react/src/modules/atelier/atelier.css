@@ -18,7 +18,7 @@
 .app-main:has(.atelier-root)>*,.app-main:has(.atelier-root) .atelier-root{min-height:0;flex:1;height:100%}
 .atelier-root.fullscreen{position:fixed;inset:0;z-index:1200;height:100%;background:#edf1f5}
 .atelier-root .menu{z-index:40}
-.atelier-root .modal-backdrop{z-index:41}
+.atelier-root .modal-backdrop{z-index:50}
 .atelier-root .toast{z-index:42}
 .atelier-root button.affaire-value{cursor:pointer;width:100%;text-align:left;font:inherit}
 .atelier-root button.affaire-value:hover{background:#f3f7fc}
@@ -33,3 +33,10 @@
 .atelier-root .layer.tree-drop{box-shadow:inset 0 2px 0 #003170}
 .atelier-root .layer.selected{background:#e7eef8}
 .atelier-root button.iconbtn.active,.atelier-root button.tool.active{background:#d9e6f5;color:#003170}
+
+.atelier-root .modal-backdrop{z-index:50}
+.atelier-root .modal-backdrop.dialog-modal{z-index:55}
+.atelier-root .modal-backdrop.modal-stack-top{z-index:60}
+.atelier-root .field-error{color:#b42318;font-size:12px;margin:6px 0 0}
+.atelier-root .field.has-error input{border-color:#b42318}
+.atelier-root .consult-banner{background:#eef5fb;border:1px solid #c5d7ea;border-radius:8px;padding:10px 12px}
