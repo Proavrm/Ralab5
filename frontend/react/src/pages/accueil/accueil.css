@@ -1,8 +1,8 @@
-/* Accueil RaLab — Identité visuelle V03
-   Page institutionnelle immersive (pas une page login classique).
-   Proportions desktop (viewport height) :
+/* Accueil RaLab — Identité visuelle V04 (MASTER structurel figé)
+   Scène intérieure et paysage bas = couches indépendantes (continuité graphique, pas physique).
+   Proportions desktop (vh) :
    nav 0–5 % · identité+accès 6–33 % · carrousel 36–73 % · expertises 74–80 % · signatures 81–91 %
-   Pas de zoom CSS global. Dimensionnement en vh / % de surface. */
+   Refs figées : Default img17 · Noël img19 · Nouvel An img10 — ne pas inventer une nouvelle composition. */
 
 .accueil-root {
   --accueil-blue: #002c77;
@@ -12,6 +12,8 @@
   --accueil-ink: #0f1c33;
   --accueil-font: 'Segoe UI Variable', 'Segoe UI', 'Avenir Next', 'Helvetica Neue', sans-serif;
   --accueil-script: Georgia, 'Palatino Linotype', 'Book Antiqua', Palatino, serif;
+  /* Scène immersive gauche ~40–44 % (MASTER) */
+  --accueil-scene-w: 42%;
   --accueil-nav-h: 5vh;
   --accueil-hero-h: 27vh;
   --accueil-carousel-h: 37vh;
@@ -27,7 +29,7 @@
   font-family: var(--accueil-font);
 }
 
-/* Composition immersive unique — couches indépendantes, pas deux panneaux coupés. */
+/* Stage : fond institutionnel bleu nuit propre (pas prolongement du sol de la pièce). */
 .accueil-stage {
   position: relative;
   z-index: 1;
@@ -35,7 +37,10 @@
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--accueil-blue-deep);
+  background:
+    radial-gradient(ellipse 70% 55% at 78% 18%, rgba(0, 58, 143, 0.45), transparent 62%),
+    radial-gradient(ellipse 50% 40% at 92% 72%, rgba(0, 44, 119, 0.28), transparent 70%),
+    linear-gradient(165deg, #001a44 0%, var(--accueil-blue-deep) 42%, #000814 100%);
 }
 
 .accueil-immersive-stack {
@@ -46,31 +51,33 @@
   overflow: hidden;
 }
 
-/* Couche paysage bas — pleine largeur, fondu haut progressif */
+/* Paysage bas — UNIQUEMENT sous le fond institutionnel (droite), horizon bas, fondu haut */
 .accueil-paysage-layer {
   position: absolute;
-  left: 0;
+  left: var(--accueil-scene-w);
   right: 0;
   bottom: 0;
-  height: 42%;
+  height: 32%;
   z-index: 0;
   background-color: transparent;
   background-image: none;
   background-size: cover;
-  background-position: var(--accueil-paysage-focal, 50% 65%);
+  background-position: var(--accueil-paysage-focal, 50% 78%);
   background-repeat: no-repeat;
   -webkit-mask-image: linear-gradient(
     180deg,
     transparent 0%,
-    rgba(0, 0, 0, 0.35) 22%,
-    #000 48%,
+    rgba(0, 0, 0, 0.25) 18%,
+    rgba(0, 0, 0, 0.75) 42%,
+    #000 62%,
     #000 100%
   );
   mask-image: linear-gradient(
     180deg,
     transparent 0%,
-    rgba(0, 0, 0, 0.35) 22%,
-    #000 48%,
+    rgba(0, 0, 0, 0.25) 18%,
+    rgba(0, 0, 0, 0.75) 42%,
+    #000 62%,
     #000 100%
   );
 }
@@ -79,35 +86,33 @@
   background-image: var(--accueil-paysage-url);
 }
 
-/* Couche hero — déborde sous le contenu ; masque non rectiligne (pas de trait vertical) */
+/* Scène immersive gauche — baie, chantier, cheminée, canapé, table : pas de zoom excessif */
 .accueil-visual {
   position: absolute;
   left: 0;
   top: 0;
   bottom: 0;
-  width: min(58vw, 62%);
+  width: var(--accueil-scene-w);
   z-index: 1;
   overflow: hidden;
   isolation: isolate;
   background: transparent;
-  /* Masque progressif non rectiligne — dissolve vers la droite (pas de trait vertical) */
+  /* Dissolve douce en bord droit seulement — cheminée reste lisible, pas de trait vertical */
   -webkit-mask-image: linear-gradient(
-    100deg,
+    90deg,
     #000 0%,
-    #000 38%,
-    rgba(0, 0, 0, 0.92) 52%,
-    rgba(0, 0, 0, 0.55) 68%,
-    rgba(0, 0, 0, 0.18) 82%,
-    transparent 96%
+    #000 82%,
+    rgba(0, 0, 0, 0.78) 90%,
+    rgba(0, 0, 0, 0.28) 96%,
+    transparent 100%
   );
   mask-image: linear-gradient(
-    100deg,
+    90deg,
     #000 0%,
-    #000 38%,
-    rgba(0, 0, 0, 0.92) 52%,
-    rgba(0, 0, 0, 0.55) 68%,
-    rgba(0, 0, 0, 0.18) 82%,
-    transparent 96%
+    #000 82%,
+    rgba(0, 0, 0, 0.78) 90%,
+    rgba(0, 0, 0, 0.28) 96%,
+    transparent 100%
   );
 }
 
@@ -120,8 +125,8 @@
   display: block;
   pointer-events: none;
   user-select: none;
-  transform: scale(1.04);
-  transform-origin: 35% 48%;
+  /* Pas de scale V03 — cadrage via object-position édition */
+  transform: none;
 }
 
 .accueil-fallback-layers { position: absolute; inset: 0; z-index: 0; }
@@ -131,33 +136,40 @@
   background: linear-gradient(145deg, #003a8f 0%, var(--accueil-blue) 42%, var(--accueil-blue-deep) 100%);
 }
 
-/* Voile bleu nuit — profondeur + transition organique (pas une colonne opaque) */
+/* Voile / profondeur — confiné au fond institutionnel (ne masque pas la cheminée) */
 .accueil-depth-wash {
   position: absolute;
-  inset: 0;
+  left: calc(var(--accueil-scene-w) - 4%);
+  right: 0;
+  top: 0;
+  bottom: 0;
   z-index: 2;
   background:
-    radial-gradient(ellipse 68% 78% at 82% 28%, rgba(0, 44, 119, 0.42), transparent 68%),
-    radial-gradient(ellipse 55% 50% at 62% 78%, rgba(0, 18, 40, 0.35), transparent 70%),
+    radial-gradient(ellipse 60% 50% at 70% 22%, rgba(0, 58, 143, 0.38), transparent 65%),
+    radial-gradient(ellipse 45% 40% at 88% 68%, rgba(0, 26, 70, 0.22), transparent 70%),
     linear-gradient(
-      108deg,
+      95deg,
       transparent 0%,
-      transparent 26%,
-      rgba(0, 22, 55, 0.28) 42%,
-      rgba(0, 18, 40, 0.62) 58%,
-      rgba(0, 14, 32, 0.86) 74%,
-      rgba(0, 10, 24, 0.94) 100%
+      rgba(0, 18, 44, 0.22) 12%,
+      rgba(0, 14, 36, 0.55) 28%,
+      rgba(0, 12, 30, 0.78) 55%,
+      rgba(0, 10, 24, 0.88) 100%
     );
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 14%, #000 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 14%, #000 100%);
 }
 
 .accueil-atmosphere {
   position: absolute;
-  inset: 0;
+  left: var(--accueil-scene-w);
+  right: 0;
+  top: 0;
+  bottom: 0;
   z-index: 3;
   background:
-    linear-gradient(180deg, rgba(0, 12, 32, 0.22) 0%, transparent 18%, transparent 58%, rgba(0, 8, 22, 0.55) 100%);
-  mix-blend-mode: multiply;
-  opacity: 0.85;
+    linear-gradient(180deg, rgba(0, 12, 32, 0.18) 0%, transparent 16%, transparent 62%, rgba(0, 8, 22, 0.28) 100%);
+  opacity: 0.9;
+  /* Pas de multiply sombre sur la scène — profondeur institutionnelle légère */
 }
 
 .accueil-effects {
@@ -191,14 +203,15 @@
   opacity: 0;
 }
 
-/* Surface UI — transparente ; flotte sur les couches immersives */
+/* Surface UI — colonne institutionnelle (~58 %) ; carrousel déborde vers la scène */
 .accueil-access-column {
   position: relative;
   z-index: 4;
   display: flex;
   flex-direction: column;
   margin-left: auto;
-  width: min(64%, 100%);
+  width: calc(100% - var(--accueil-scene-w) + 2%);
+  max-width: 100%;
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -303,6 +316,7 @@
 
 .accueil-brand-mark,
 .accueil-brand-mark--reserve {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -318,6 +332,25 @@
   height: auto;
   max-height: 12.5vh;
   object-fit: contain;
+}
+
+/* Emplacement bonnet Noël — superposé au logo, logo original intact */
+.accueil-logo-hat-slot {
+  position: absolute;
+  left: 4%;
+  top: -18%;
+  width: 28%;
+  height: 42%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.accueil-logo-hat-slot img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+  object-position: left top;
 }
 
 .accueil-nge-line {
@@ -610,20 +643,26 @@
 /* ——— Carrousel 36–73 % ——— */
 
 .accueil-carousel-panel {
+  --accueil-carousel-frame-lean: 2.6%;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  /* Superposition partielle sur la scène immersive */
-  width: calc(100% + min(7.5vw, 5.5rem));
-  margin-left: calc(-1 * min(7.5vw, 5.5rem));
-  border-radius: 14px;
-  border: 1px solid rgba(246, 190, 0, 0.55);
-  background: rgba(0, 12, 36, 0.48);
+  /* Pont graphique : débordement vers la scène immersive */
+  width: calc(100% + min(9vw, 6.5rem));
+  margin-left: calc(-1 * min(9vw, 6.5rem));
+  /* Cadre extérieur bord gauche incliné (MASTER) */
+  clip-path: polygon(var(--accueil-carousel-frame-lean) 0, 100% 0, 100% 100%, 0 100%);
+  border-radius: 0 14px 14px 0;
+  border: 1px solid rgba(246, 190, 0, 0.62);
+  border-left-width: 0;
+  background: rgba(0, 12, 36, 0.52);
   backdrop-filter: blur(2px);
-  padding: 0.7vh 0.7rem 0.55vh;
+  padding: 0.7vh 0.75rem 0.55vh calc(0.55rem + var(--accueil-carousel-frame-lean));
   box-sizing: border-box;
-  box-shadow: -18px 12px 40px rgba(0, 0, 0, 0.28);
+  box-shadow:
+    -14px 10px 36px rgba(0, 0, 0, 0.3),
+    inset 1px 0 0 rgba(246, 190, 0, 0.55);
 }
 
 .accueil-carousel-head {
@@ -751,14 +790,23 @@
   z-index: 2;
   display: flex;
   align-items: flex-end;
-  gap: 0.35rem;
-  min-height: 3.1rem;
-  padding: 1.35rem calc(var(--accueil-carousel-lean) + 0.35rem) 0.55rem calc(var(--accueil-carousel-lean) + 0.2rem);
+  gap: 0.45rem;
+  min-height: 3.4rem;
+  padding: 1.45rem calc(var(--accueil-carousel-lean) + 0.4rem) 0.6rem calc(var(--accueil-carousel-lean) + 0.25rem);
   background: linear-gradient(180deg, transparent 0%, rgba(0, 8, 24, 0.94) 48%);
   color: #fff;
-  font-size: clamp(0.62rem, 0.8vw, 0.76rem);
+  font-size: clamp(0.68rem, 0.88vw, 0.82rem);
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.25;
+  /* Textes / icônes hors clip : pas d’inclinaison */
+  transform: none;
+}
+
+.accueil-carousel-card-footer svg {
+  flex: 0 0 auto;
+  width: 1.15rem;
+  height: 1.15rem;
+  color: var(--accueil-yellow);
 }
 
 .accueil-carousel-card-footer span {
@@ -768,6 +816,7 @@
   overflow: hidden;
   overflow-wrap: anywhere;
   word-break: break-word;
+  transform: none;
 }
 
 .accueil-carousel-note {
@@ -834,10 +883,13 @@
 
 .accueil-teams-line {
   margin: 0;
-  font-size: clamp(1.25rem, 2.2vw, 1.85rem);
-  font-weight: 750;
+  font-family: var(--accueil-script);
+  font-size: clamp(1.55rem, 2.8vw, 2.55rem);
+  font-style: italic;
+  font-weight: 600;
   letter-spacing: -0.01em;
   color: #fff;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
 }
 
 .accueil-signature-pill {
@@ -970,7 +1022,13 @@
   }
 
   .accueil-paysage-layer {
-    height: 36%;
+    left: 0;
+    height: 28%;
+  }
+
+  .accueil-depth-wash,
+  .accueil-atmosphere {
+    left: 0;
   }
 
   .accueil-access-column {

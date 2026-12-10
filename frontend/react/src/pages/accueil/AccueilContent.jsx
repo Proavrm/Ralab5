@@ -100,7 +100,7 @@ function CarouselCard({ item }) {
           </div>
         )}
         <div className="accueil-carousel-card-footer">
-          <Icon size={15} strokeWidth={2} />
+          <Icon size={20} strokeWidth={2} aria-hidden="true" />
           <span>{item.title}</span>
         </div>
       </div>
@@ -229,6 +229,20 @@ export default function AccueilContent({
               height={160}
               draggable={false}
             />
+            {edition?.id === 'noel' ? (
+              <span className="accueil-logo-hat-slot" aria-hidden="true">
+                {edition?.assets?.logoHat ? (
+                  <img
+                    src={edition.assets.logoHat}
+                    alt=""
+                    draggable={false}
+                    onError={(event) => {
+                      event.currentTarget.style.display = 'none'
+                    }}
+                  />
+                ) : null}
+              </span>
+            ) : null}
           </div>
           <p className="accueil-nge-line">{ACCUEIL_IDENTITY.nge.expansion}</p>
           <div className="accueil-dst-rule">

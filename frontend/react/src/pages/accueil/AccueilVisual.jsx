@@ -1,6 +1,6 @@
 /**
- * Couche immersive hero — s’étend sous le contenu avec masque progressif.
- * Pas de frontière verticale opaque sur toute la hauteur.
+ * Scène intérieure gauche (indépendante du paysage-bas institutionnel).
+ * Masque soft en bord droit uniquement — pas de voile bleu sur la cheminée.
  */
 
 import { useEffect, useState } from 'react'
@@ -38,7 +38,7 @@ export default function AccueilVisual({ edition }) {
     fireplace: Boolean(edition.effects?.fireplace) && !heroReady,
   }
 
-  const objectPosition = edition?.heroObjectPosition || '38% 52%'
+  const objectPosition = edition?.heroObjectPosition || '46% 48%'
 
   return (
     <aside

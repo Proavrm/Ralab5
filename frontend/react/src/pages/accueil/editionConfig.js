@@ -1,7 +1,8 @@
 /**
  * Configuration centralisée des éditions de la page d’accueil RaLab.
- * Composition cible = références graphiques (references/.../composition.webp).
- * hero.webp = panneau immersif gauche uniquement — ne pas étirer full-page.
+ * Refs graphiques V04 figées : Default img17 (MASTER) · Noël img19 · Nouvel An img10.
+ * Structure / proportions identiques — seules varient : hero, paysage-bas, messages, effets.
+ * hero.webp = scène intérieure gauche (~40–44 %) — indépendante du paysage-bas institutionnel.
  */
 
 import { resolveNewYearLabel } from '@/lib/seasonalEdition'
@@ -137,8 +138,10 @@ function baseEdition(id, label) {
     label,
     assets: {
       hero: ASSET(id, 'hero.webp'),
-      /** Continuité paysagère — bas immersif (1920×640). */
+      /** Bas du fond institutionnel uniquement (1920×640) — pas un prolongement du sol. */
       paysageBas: ASSET(id, 'paysage-bas.webp'),
+      /** Optionnel Noël : bonnet transparent (ne modifie pas le logo). */
+      logoHat: null,
       interior: ASSET(id, 'interior.webp'),
       ouvrages: ASSET(id, 'ouvrages.webp'),
       equipes: ASSET(id, 'equipes.webp'),
@@ -151,18 +154,24 @@ function baseEdition(id, label) {
     },
     seasonalMessage: null,
     seasonalSub: null,
-    /** object-position du hero : valoriser chantier + fenêtre + cheminée */
-    heroObjectPosition: '38% 52%',
-    /** Focal paysage-bas (docs/accueil-v03-ressources-manquantes.md) */
-    paysageObjectPosition: '50% 65%',
+    /** Cadrage hero : baie + chantier + cheminée + canapé + table (sans zoom excessif). */
+    heroObjectPosition: '46% 48%',
+    /** Horizon bas — viaduc / route visibles */
+    paysageObjectPosition: '50% 78%',
   }
 }
 
 export function getAccueilEditionConfig(editionId, now = new Date()) {
   const id = String(editionId || 'default')
   if (id === 'noel') {
+    const noel = baseEdition('noel', 'Noël')
     return {
-      ...baseEdition('noel', 'Noël'),
+      ...noel,
+      assets: {
+        ...noel.assets,
+        /** Déposer `logo-bonnet.webp` pour activer le slot ; absent = emplacement vide. */
+        logoHat: ASSET('noel', 'logo-bonnet.webp'),
+      },
       effects: {
         snow: true,
         fireplace: false,
@@ -171,8 +180,8 @@ export function getAccueilEditionConfig(editionId, now = new Date()) {
       },
       seasonalMessage: 'Joyeuses fêtes',
       seasonalSub: 'à toutes les équipes NGE DST',
-      heroObjectPosition: '36% 55%',
-      paysageObjectPosition: '50% 70%',
+      heroObjectPosition: '44% 50%',
+      paysageObjectPosition: '50% 80%',
     }
   }
   if (id === 'nouvel-an') {
@@ -187,8 +196,8 @@ export function getAccueilEditionConfig(editionId, now = new Date()) {
       },
       seasonalMessage: `Bonne Année ${year} !`,
       seasonalSub: 'À toutes les équipes NGE DST',
-      heroObjectPosition: '40% 50%',
-      paysageObjectPosition: '50% 68%',
+      heroObjectPosition: '48% 46%',
+      paysageObjectPosition: '50% 76%',
     }
   }
   return {

@@ -205,7 +205,7 @@ export default function AccueilPage() {
     ...(paysageReady
       ? {
           ['--accueil-paysage-url']: `url("${edition.assets.paysageBas}")`,
-          ['--accueil-paysage-focal']: edition.paysageObjectPosition || '50% 65%',
+          ['--accueil-paysage-focal']: edition.paysageObjectPosition || '50% 78%',
         }
       : {}),
   }
@@ -217,7 +217,7 @@ export default function AccueilPage() {
         className={`accueil-stage${paysageReady ? ' has-paysage' : ''}`}
         style={stageStyle}
       >
-        {/* Couches immersives indépendantes — une seule composition, pas deux panneaux. */}
+        {/* Couches indépendantes : scène intérieure ≠ paysage institutionnel (continuité graphique). */}
         <div className="accueil-immersive-stack" aria-hidden="true">
           <div className="accueil-paysage-layer" />
           <AccueilVisual edition={edition} />
