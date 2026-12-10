@@ -3,6 +3,7 @@ import { useAuth } from '@/hooks/useAuth'
 import AppLayout from '@/components/layout/AppLayout'
 import LoginPage from '@/pages/LoginPage'
 import { lazy, Suspense } from 'react'
+import RaLabLoader from '@/components/common/RaLabLoader'
 import { getUserHomeRoute } from '@/lib/userHome'
 import PreparationPage from '@/pages/PreparationPage'
 import PreparationPageCard from '@/pages/PreparationPageCard'
@@ -170,7 +171,20 @@ function ProtectedRoute({ children }) {
 }
 
 function P({ children }) {
-    return <Suspense fallback={<div className="text-xs text-text-muted text-center py-12">Chargement…</div>}>{children}</Suspense>
+    return (
+        <Suspense
+            fallback={
+                <RaLabLoader
+                    open
+                    blocking
+                    variant="brand"
+                    message="Chargement du module…"
+                />
+            }
+        >
+            {children}
+        </Suspense>
+    )
 }
 
 function HomeRoute() {

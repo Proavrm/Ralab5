@@ -1,11 +1,15 @@
 /**
  * Identité visuelle RaLab NGE — référence unique.
  *
- * Fichier source : frontend/react/public/assets/logos/ralab-nge.png
- * Remplacer ce fichier suffit pour mettre à jour logo, loader et chrome.
- * Ne pas recopier le PNG dans les modules.
+ * Fichiers :
+ * - ralab-nge.png — couleur (fonds clairs / panel loader)
+ * - ralab-nge-reserve.webp — réserve blanc+jaune (fond bleu / brand loader)
+ * Ne pas recopier les fichiers dans les modules.
  */
 
 export const RALAB_LOGO_SRC = '/assets/logos/ralab-nge.png'
+export const RALAB_LOGO_RESERVE_SRC = '/assets/logos/ralab-nge-reserve.webp'
 export const RALAB_LOGO_ALT = 'RaLab NGE'
 export const RALAB_BRAND_NAME = 'RaLab NGE'
+export const RALAB_DST_EXPANSION = 'Direction Scientifique et Technique'
+export const RALAB_DST_MOTTO = 'Design Solutions Together'

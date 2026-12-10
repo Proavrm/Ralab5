@@ -22,3 +22,102 @@
 .ralab-loader-summary strong{display:block;color:#003170;font-size:13px;margin-bottom:6px}
 .ralab-loader-summary ul{margin:0;padding-left:18px}
 @keyframes ralab-loader-sweep{0%{width:8%}50%{width:92%}100%{width:8%}}
+
+/* ——— Variante brand (identité nuit) — ne remplace pas le panel Atelier/FTP ——— */
+.ralab-loader-brand.ralab-loader-blocking{
+  background:#001228f2;
+}
+.ralab-loader-brand.ralab-loader-inline{
+  position:fixed;
+  inset:0;
+  transform:none;
+  left:0;
+  top:0;
+  background:#001228;
+  z-index:90;
+}
+.ralab-loader-brand-inner{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:0.65rem;
+  padding:1.5rem 1.75rem;
+  max-width:min(92vw,28rem);
+  text-align:center;
+}
+.ralab-loader-brand-logo{
+  line-height:0;
+  margin-bottom:0.35rem;
+}
+.ralab-loader-brand-logo-img{
+  width:min(72vw,18rem);
+  height:auto;
+  max-height:4.5rem;
+  object-fit:contain;
+  display:block;
+}
+.ralab-loader-fallback-brand{
+  color:#f6be00;
+  background:transparent;
+  width:auto;
+  height:auto;
+}
+.ralab-loader-brand-dst{
+  margin:0;
+  font:700 0.92rem/1.35 'Segoe UI','Avenir Next',sans-serif;
+  letter-spacing:0.04em;
+  color:#f6be00;
+}
+.ralab-loader-brand-motto{
+  margin:0;
+  font:italic 600 1.15rem/1.3 Georgia,'Palatino Linotype',serif;
+  color:rgba(255,255,255,0.94);
+}
+.ralab-loader-brand-bar{
+  position:relative;
+  width:min(14rem,70vw);
+  height:2px;
+  margin-top:0.85rem;
+  border-radius:999px;
+  background:rgba(255,255,255,0.14);
+  overflow:hidden;
+}
+.ralab-loader-brand-bar-glow{
+  position:absolute;
+  inset:0 auto 0 0;
+  width:36%;
+  border-radius:inherit;
+  background:linear-gradient(90deg,transparent,rgba(246,190,0,0.95),transparent);
+  animation:ralab-loader-brand-slide 1.6s ease-in-out infinite;
+}
+.ralab-loader-brand-bar.is-pending .ralab-loader-brand-bar-glow{
+  opacity:0.55;
+}
+.ralab-loader-brand-message{
+  margin:0.35rem 0 0;
+  font:600 0.82rem/1.4 'Segoe UI',sans-serif;
+  color:rgba(255,255,255,0.72);
+}
+.ralab-loader-summary-brand{
+  color:rgba(255,255,255,0.82);
+  text-align:left;
+}
+.ralab-loader-summary-brand strong{
+  color:#fff;
+}
+@keyframes ralab-loader-brand-slide{
+  0%{transform:translateX(-120%)}
+  100%{transform:translateX(320%)}
+}
+@media (prefers-reduced-motion:reduce){
+  .ralab-loader-logo-color.ralab-loader-indeterminate,
+  .ralab-loader-brand-bar-glow{
+    animation:none !important;
+  }
+  .ralab-loader-brand-bar-glow{
+    width:100%;
+    transform:none;
+    opacity:0.55;
+    background:rgba(246,190,0,0.55);
+  }
+}
