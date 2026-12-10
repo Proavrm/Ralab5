@@ -41,6 +41,7 @@ import {
 import {
   experimentalStdev,
   portanceDateHint,
+  portanceMetaVisibility,
   portanceZoneStats,
   provenanceCaption,
   repeatedValidity,
@@ -66,6 +67,7 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
   ])
   const preparation = computed.preparation && typeof computed.preparation === 'object' ? computed.preparation : {}
   const zones = Array.isArray(preparation.zones) ? preparation.zones : []
+  const pointMeta = portanceMetaVisibility(computed.points, zones)
   const identities = Array.isArray(computed.operateur_identites) ? computed.operateur_identites : []
   const operatorRows = combineOperatorEntries(String(computed.operateur || '').split(','), identities)
     .map((item) => ({ ...item, display_name: item.label }))
@@ -236,28 +238,6 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
         onChange={(key, value) => setField(key, value)}
       />
 
-      <PortanceStructureCard title="Acquisition Dynaplaque" description="Particularités de saisie. Les deux modes restent distincts et ne convertissent aucune grandeur.">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <PortanceField label="Mode d'acquisition">
-            <select
-              className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-              value={computed.mode_acquisition || 'resultats_mesures'}
-              disabled={readOnly}
-              onChange={(event) => emit(switchPortanceMode(computed, 'PLD', event.target.value))}
-            >
-              <option value="resultats_mesures">Résultats saisis</option>
-              <option value="mesures_brutes">Mesures brutes</option>
-            </select>
-          </PortanceField>
-          <PortanceField label="Diamètre plaque (mm)" hint="Paramètre descriptif de l’essai. Aucune conversion n’est dérivée.">
-            <Input value={computed.diametre_plaque_mm || ''} disabled={readOnly} onChange={(event) => setField('diametre_plaque_mm', event.target.value)} />
-          </PortanceField>
-          <PortanceField label="Validité technique (feuille)">
-            <span className="text-sm text-text">{labelOf(PLD_VALIDITE_LABELS, computed.validite) || '—'}</span>
-          </PortanceField>
-        </div>
-      </PortanceStructureCard>
-
       <PortancePointsFrame
         title={rawMode ? 'Mesures brutes' : 'Points de mesure'}
         description={rawMode
@@ -268,6 +248,27 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
         note={provenanceCaption(computed.mode_acquisition)}
         alerts={alerts}
         stats={statsItems}
+        toolbar={(
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <PortanceField label="Mode d'acquisition">
+              <select
+                className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+                value={computed.mode_acquisition || 'resultats_mesures'}
+                disabled={readOnly}
+                onChange={(event) => emit(switchPortanceMode(computed, 'PLD', event.target.value))}
+              >
+                <option value="resultats_mesures">Résultats saisis</option>
+                <option value="mesures_brutes">Mesures brutes</option>
+              </select>
+            </PortanceField>
+            <PortanceField label="Diamètre plaque (mm)" hint="Paramètre descriptif de l’essai. Aucune conversion n’est dérivée.">
+              <Input value={computed.diametre_plaque_mm || ''} disabled={readOnly} onChange={(event) => setField('diametre_plaque_mm', event.target.value)} />
+            </PortanceField>
+            <PortanceField label="Validité technique (feuille)">
+              <span className="text-sm text-text">{labelOf(PLD_VALIDITE_LABELS, computed.validite) || '—'}</span>
+            </PortanceField>
+          </div>
+        )}
       >
         <table className="w-full min-w-[720px] text-sm">
           <thead>
@@ -281,8 +282,8 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
                 {rawMode ? 'Résultat retenu (MPa)' : 'Module Dynaplaque (MPa)'}
               </th>
               <th className="px-2 py-2 text-left font-medium">Conformité</th>
-              <th className="px-2 py-2 text-left font-medium">Zone</th>
-              <th className="px-2 py-2 text-left font-medium">Statut</th>
+              {pointMeta.showZone ? <th className="px-2 py-2 text-left font-medium">Zone</th> : null}
+              {pointMeta.showStatut ? <th className="px-2 py-2 text-left font-medium">Statut</th> : null}
               <th className="px-2 py-2 text-left font-medium">Observations</th>
               <th className="w-10 px-2 py-2" />
             </tr>
@@ -316,6 +317,8 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
                     row={row}
                     zones={zones}
                     readOnly={readOnly}
+                    showZone={pointMeta.showZone}
+                    showStatut={pointMeta.showStatut}
                     onChange={(patch) => patchPoint(index, patch)}
                   />
                   <td className="px-2 py-1.5 align-middle">

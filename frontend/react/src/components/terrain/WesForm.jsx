@@ -16,6 +16,7 @@ import { PORTANCE_POINT_STATUTS } from '@/lib/portancePreparation'
 import {
   experimentalStdev,
   portanceDateHint,
+  portanceMetaVisibility,
   portanceZoneStats,
   provenanceCaption,
   repeatedValidity,
@@ -58,11 +59,14 @@ function formatStat(value, digits = 1) {
   return Number(value).toLocaleString('fr-FR', { maximumFractionDigits: digits })
 }
 
-function WesPointAttachment({ row, zones, readOnly, onChange }) {
+function WesPointAttachment({ row, zones, readOnly, onChange, showZone, showStatut }) {
   const [open, setOpen] = useState(false)
   const zone = zones.find((item) => item.id === row.zone_id)
   const statut = PORTANCE_POINT_STATUTS.find((item) => item.id === (row.statut_point || 'previsionnel'))
-  const summary = [zone?.identification || zone?.id, statut?.label].filter(Boolean).join(' · ') || 'Non rattaché'
+  const summary = [
+    showZone ? (zone?.identification || zone?.id) : '',
+    showStatut ? statut?.label : '',
+  ].filter(Boolean).join(' · ') || 'Non rattaché'
   return (
     <td className="px-2 py-1.5 align-middle text-[11px] text-text-muted">
       <button type="button" className="text-left font-medium text-nge disabled:opacity-60" disabled={readOnly && !summary} onClick={() => setOpen((value) => !value)}>
@@ -70,7 +74,7 @@ function WesPointAttachment({ row, zones, readOnly, onChange }) {
       </button>
       {open ? (
         <div className="mt-2 flex min-w-[12rem] flex-col gap-2">
-          <select
+          {showZone ? <select
             className="w-full rounded border border-border bg-bg px-2 py-1 text-[12px]"
             value={row.zone_id || ''}
             disabled={readOnly || !zones.length}
@@ -88,8 +92,8 @@ function WesPointAttachment({ row, zones, readOnly, onChange }) {
             {zones.map((item) => (
               <option key={item.id} value={item.id}>{item.identification || item.id}</option>
             ))}
-          </select>
-          <select
+          </select> : null}
+          {showStatut ? <select
             className="w-full rounded border border-border bg-bg px-2 py-1 text-[12px]"
             value={row.statut_point || 'previsionnel'}
             disabled={readOnly}
@@ -98,7 +102,7 @@ function WesPointAttachment({ row, zones, readOnly, onChange }) {
             {PORTANCE_POINT_STATUTS.map((item) => (
               <option key={item.id} value={item.id}>{item.label}</option>
             ))}
-          </select>
+          </select> : null}
         </div>
       ) : null}
     </td>
@@ -114,6 +118,7 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
   ])
   const preparation = computed.preparation && typeof computed.preparation === 'object' ? computed.preparation : {}
   const zones = Array.isArray(preparation.zones) ? preparation.zones : []
+  const pointMeta = portanceMetaVisibility(computed.points, zones)
   const identities = Array.isArray(computed.operateur_identites) ? computed.operateur_identites : []
   const operatorRows = combineOperatorEntries(String(computed.operateur || '').split(','), identities)
     .map((item) => ({ ...item, display_name: item.label }))
@@ -272,26 +277,6 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
         ftpHint="La FTP enregistrée n’est pas convertie en critère de réception de plateforme."
       />
 
-      <PortanceStructureCard title="Préparation technique" description="Particularités Westergaard. Les deux modes de saisie restent distincts.">
-        <p className="mb-3 text-[12px] text-text-muted">
-          Seules les conversions entre MPa/m, MN/m³, kN/m³ et N/mm³ sont appliquées. Kw n’est ni l’EV2 statique, ni le module Dynaplaque, ni un module de Young.
-          {validatedBy ? ` Validation technique : ${validatedBy}.` : ''}
-        </p>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <PortanceField label="Mode d'acquisition">
-            <select
-              className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-              value={computed.mode_acquisition || 'resultats_mesures'}
-              disabled={readOnly}
-              onChange={(event) => emit(switchPortanceMode(computed, 'WES', event.target.value))}
-            >
-              <option value="resultats_mesures">Résultats saisis</option>
-              <option value="mesures_brutes">Mesures brutes</option>
-            </select>
-          </PortanceField>
-        </div>
-      </PortanceStructureCard>
-
       <PortancePointsFrame
         title={rawMode ? 'Mesures brutes' : 'Points de mesure'}
         description={rawMode
@@ -302,6 +287,27 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
         note={provenanceCaption(computed.mode_acquisition)}
         alerts={[...new Set(alerts)].slice(0, 6)}
         stats={statsItems}
+        toolbar={(
+          <>
+            <p className="mb-3 text-[12px] text-text-muted">
+              Seules les conversions entre MPa/m, MN/m³, kN/m³ et N/mm³ sont appliquées. Kw n’est ni l’EV2 statique, ni le module Dynaplaque, ni un module de Young.
+              {validatedBy ? ` Validation technique : ${validatedBy}.` : ''}
+            </p>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <PortanceField label="Mode d'acquisition">
+                <select
+                  className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+                  value={computed.mode_acquisition || 'resultats_mesures'}
+                  disabled={readOnly}
+                  onChange={(event) => emit(switchPortanceMode(computed, 'WES', event.target.value))}
+                >
+                  <option value="resultats_mesures">Résultats saisis</option>
+                  <option value="mesures_brutes">Mesures brutes</option>
+                </select>
+              </PortanceField>
+            </div>
+          </>
+        )}
       >
         <table className="w-full min-w-[720px] text-sm">
           <thead>
@@ -315,7 +321,7 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                 </>
               )}
               <th className="px-2 py-2 text-right font-medium">Kw (MPa/m)</th>
-              <th className="px-2 py-2 text-left font-medium">Rattachement</th>
+              {pointMeta.showZone || pointMeta.showStatut ? <th className="px-2 py-2 text-left font-medium">Rattachement</th> : null}
               <th className="px-2 py-2 text-left font-medium">Observations</th>
               <th className="w-10 px-2 py-2" />
             </tr>
@@ -347,12 +353,16 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                     </>
                   )}
                   <td className="px-3 py-1.5 text-right font-bold text-text">{row.kw_mpa_m === '' || row.kw_mpa_m == null ? '—' : row.kw_mpa_m}</td>
-                  <WesPointAttachment
-                    row={row}
-                    zones={zones}
-                    readOnly={readOnly}
-                    onChange={(patch) => patchPoint(index, patch)}
-                  />
+                  {pointMeta.showZone || pointMeta.showStatut ? (
+                    <WesPointAttachment
+                      row={row}
+                      zones={zones}
+                      readOnly={readOnly}
+                      showZone={pointMeta.showZone}
+                      showStatut={pointMeta.showStatut}
+                      onChange={(patch) => patchPoint(index, patch)}
+                    />
+                  ) : null}
                   <td className="px-2 py-1.5 align-middle">
                     <Input value={row.observation} disabled={readOnly} onChange={(event) => setPoint(index, 'observation', event.target.value)} />
                   </td>

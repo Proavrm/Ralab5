@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { concept03ReportPageHtml } from '../concept03Document.js'
-import { experimentalStdev } from './commonSheet.js'
+import { experimentalStdev, portanceMetaVisibility } from './commonSheet.js'
 import { portanceConcept03Model } from './concept03Model.js'
 
 const values = [103, 109, 99, 100, 94, 95, 97, 101, 148]
@@ -77,4 +77,13 @@ test('PL, PLD, WES et la PMT appellent le même générateur Concept03', () => {
   assert.match(pages.PLD, /148 MPa/)
   assert.doesNotMatch(pages.PLD, /pages d’implantation seront ajoutées/)
   assert.doesNotMatch(pages.PLD, /\{/)
+})
+
+test('la zone et le statut restent masqués tant qu’ils ne portent pas une valeur', () => {
+  assert.deepEqual(portanceMetaVisibility([{ statut_point: 'previsionnel' }], []), { showZone: false, showStatut: false })
+  assert.deepEqual(
+    portanceMetaVisibility([{ zone_id: 'z1', statut_point: 'supplementaire' }], []),
+    { showZone: true, showStatut: true },
+  )
+  assert.equal(portanceMetaVisibility([], [{ id: 'z1' }]).showZone, true)
 })

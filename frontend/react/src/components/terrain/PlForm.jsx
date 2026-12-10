@@ -14,6 +14,7 @@ import {
 } from '@/lib/plEssai'
 import { PORTANCE_FAMILY, PORTANCE_METHODS } from '@/lib/portanceFamily'
 import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
+import { portanceMetaVisibility } from '@/lib/portance/commonSheet'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 import { presentStoredCalculations } from '@/lib/storedResults'
 import {
@@ -67,6 +68,7 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
   const criteria = plContractCriteria(computed)
   const preparation = computed.preparation && typeof computed.preparation === 'object' ? computed.preparation : {}
   const zones = Array.isArray(preparation.zones) ? preparation.zones : []
+  const pointMeta = portanceMetaVisibility(computed.points, zones)
   const identities = Array.isArray(computed.operateur_identites) ? computed.operateur_identites : []
   const operatorRows = combineOperatorEntries(String(computed.operateur || '').split(','), identities)
     .map((item) => ({ ...item, display_name: item.label }))
@@ -215,45 +217,6 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
         </div>
       </StructureCard>
 
-      <StructureCard title="Préparation technique" description="Conditions propres à la plaque statique. Les deux modes de saisie restent distincts.">
-        <p className="mb-3 text-[12px] text-text-muted">
-          Le calcul du second chargement n’est appliqué que pour une plaque de {PL_ENGINE.diameterMm} mm et une pression de {PL_ENGINE.pressureMpa} MPa. z2 est l’enfoncement de la plaque, en mm. Une lecture de comparateur n’est pas convertie sans coefficient saisi. EV1 n’est pas calculé. L’édition {PL_ENGINE.edition2026} n’est pas appliquée.
-        </p>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <FieldBox label="Partie d'ouvrage">
-            <Input value={computed.partie_ouvrage || ''} disabled={readOnly} onChange={(event) => setField('partie_ouvrage', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="Nature du matériau">
-            <Input value={computed.nature_materiau || ''} disabled={readOnly} onChange={(event) => setField('nature_materiau', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="Diamètre plaque (mm)">
-            <Input value={computed.diametre_plaque_mm || ''} disabled={readOnly} onChange={(event) => setField('diametre_plaque_mm', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="Heure">
-            <Input type="time" value={computed.heure_essai || ''} disabled={readOnly} onChange={(event) => setField('heure_essai', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="État du support">
-            <Input value={computed.etat_support || ''} disabled={readOnly} onChange={(event) => setField('etat_support', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="Mode d'acquisition">
-            <select
-              className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-              value={computed.mode_acquisition || 'resultats_mesures'}
-              disabled={readOnly}
-              onChange={(event) => emit(switchPortanceMode(computed, 'PL', event.target.value))}
-            >
-              <option value="resultats_mesures">Résultats saisis</option>
-              <option value="mesures_brutes">Mesures brutes</option>
-            </select>
-          </FieldBox>
-        </div>
-        {computed.avertissement_mode ? (
-          <p className="mt-3 rounded-lg border border-[#e7c98a] bg-[#fff8e6] px-3 py-2 text-[12px] text-[#6b4e16]">
-            {computed.avertissement_mode}
-          </p>
-        ) : null}
-      </StructureCard>
-
       <StructureCard title="Critères contractuels" description="Seuils transmis par la préparation. Un seuil vide n’entraîne aucune conformité.">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <FieldBox label="Source des critères">
@@ -300,6 +263,42 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
           : 'EV1 et EV2 sont saisis. Le rapport EV2/EV1 est calculé seulement lorsque les deux valeurs sont présentes.'}
         right={<button type="button" className="text-xs font-semibold text-nge disabled:opacity-40" onClick={addPoint} disabled={readOnly}>+ Point</button>}
       >
+        <p className="mb-3 text-[12px] text-text-muted">
+          Le calcul du second chargement n’est appliqué que pour une plaque de {PL_ENGINE.diameterMm} mm et une pression de {PL_ENGINE.pressureMpa} MPa. z2 est l’enfoncement de la plaque, en mm. Une lecture de comparateur n’est pas convertie sans coefficient saisi. EV1 n’est pas calculé. L’édition {PL_ENGINE.edition2026} n’est pas appliquée.
+        </p>
+        <div className="mb-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+          <FieldBox label="Partie d'ouvrage">
+            <Input value={computed.partie_ouvrage || ''} disabled={readOnly} onChange={(event) => setField('partie_ouvrage', event.target.value)} />
+          </FieldBox>
+          <FieldBox label="Nature du matériau">
+            <Input value={computed.nature_materiau || ''} disabled={readOnly} onChange={(event) => setField('nature_materiau', event.target.value)} />
+          </FieldBox>
+          <FieldBox label="Diamètre plaque (mm)">
+            <Input value={computed.diametre_plaque_mm || ''} disabled={readOnly} onChange={(event) => setField('diametre_plaque_mm', event.target.value)} />
+          </FieldBox>
+          <FieldBox label="Heure">
+            <Input type="time" value={computed.heure_essai || ''} disabled={readOnly} onChange={(event) => setField('heure_essai', event.target.value)} />
+          </FieldBox>
+          <FieldBox label="État du support">
+            <Input value={computed.etat_support || ''} disabled={readOnly} onChange={(event) => setField('etat_support', event.target.value)} />
+          </FieldBox>
+          <FieldBox label="Mode d'acquisition">
+            <select
+              className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+              value={computed.mode_acquisition || 'resultats_mesures'}
+              disabled={readOnly}
+              onChange={(event) => emit(switchPortanceMode(computed, 'PL', event.target.value))}
+            >
+              <option value="resultats_mesures">Résultats saisis</option>
+              <option value="mesures_brutes">Mesures brutes</option>
+            </select>
+          </FieldBox>
+        </div>
+        {computed.avertissement_mode ? (
+          <p className="mb-4 rounded-lg border border-[#e7c98a] bg-[#fff8e6] px-3 py-2 text-[12px] text-[#6b4e16]">
+            {computed.avertissement_mode}
+          </p>
+        ) : null}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[720px] text-sm">
             <thead>
@@ -313,8 +312,6 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                     <th className="px-2 py-2 text-right font-medium">Pression 2 (MPa)</th>
                     <th className="px-2 py-2 text-right font-medium">Lecture</th>
                     <th className="px-2 py-2 text-right font-medium">Coef.</th>
-                  <th className="px-2 py-2 text-left font-medium">Stabilisation</th>
-                  <th className="px-2 py-2 text-left font-medium">Écart</th>
                     <th className="px-2 py-2 text-left font-medium">Stabilisation</th>
                     <th className="px-2 py-2 text-left font-medium">Écart</th>
                   </>
@@ -324,8 +321,8 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                 <th className="px-2 py-2 text-left font-medium">Provenance</th>
                 <th className="px-2 py-2 text-left font-medium">Validité</th>
                 <th className="px-2 py-2 text-left font-medium">Conformité</th>
-                <th className="px-2 py-2 text-left font-medium">Zone</th>
-                <th className="px-2 py-2 text-left font-medium">Statut</th>
+                {pointMeta.showZone ? <th className="px-2 py-2 text-left font-medium">Zone</th> : null}
+                {pointMeta.showStatut ? <th className="px-2 py-2 text-left font-medium">Statut</th> : null}
                 <th className="px-2 py-2 text-left font-medium">Observations</th>
                 <th className="w-10 px-2 py-2" />
               </tr>
@@ -381,6 +378,8 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                       row={row}
                       zones={zones}
                       readOnly={readOnly}
+                      showZone={pointMeta.showZone}
+                      showStatut={pointMeta.showStatut}
                       onChange={(patch) => patchPoint(index, patch)}
                     />
                     <td className="px-2 py-1.5 align-middle">

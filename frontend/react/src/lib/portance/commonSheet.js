@@ -155,3 +155,13 @@ export function activeThreshold(payload, id, value) {
 }
 
 export const IMPLANTATION_PORTANCE_NOTE = 'Aucune implantation n’est associée à cette feuille.'
+
+export function portanceMetaVisibility(points, zones) {
+  const rows = Array.isArray(points) ? points : []
+  const showZone = (zones || []).length > 0 || rows.some((row) => String(row?.zone_id || '').trim())
+  const showStatut = rows.some((row) => {
+    const statut = String(row?.statut_point || '').trim()
+    return Boolean(statut) && statut !== 'previsionnel'
+  })
+  return { showZone, showStatut }
+}

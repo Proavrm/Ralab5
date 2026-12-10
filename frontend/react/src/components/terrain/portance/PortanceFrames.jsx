@@ -135,6 +135,7 @@ export function PortancePointsFrame({
   stats,
   note,
   alerts,
+  toolbar,
 }) {
   const count = Array.isArray(points) ? points.length : 0
   return (
@@ -145,6 +146,7 @@ export function PortancePointsFrame({
           {alerts.map((alert) => <p key={alert}>{alert}</p>)}
         </div>
       ) : null}
+      {toolbar ? <div className="mb-4">{toolbar}</div> : null}
       <div className="overflow-x-auto">
         {count ? children : (
           <p className="px-3 py-6 text-center text-sm text-text-muted">Aucun point.</p>
