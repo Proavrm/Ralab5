@@ -55,12 +55,29 @@ def method_role(code: Any) -> str:
     return "essai"
 
 
+def _readable_result(value: Any) -> Optional[str]:
+    if isinstance(value, (dict, list)):
+        return None
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text[:1] in "{[":
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            return _display_number(value)
+        if isinstance(parsed, (dict, list)):
+            return None
+    return _display_number(value)
+
+
 def stored_synthese(principal: Any, label: Any, unit: Any, payload: Any) -> Optional[str]:
-    if principal is not None and str(principal).strip() != "":
+    readable = _readable_result(principal)
+    if readable:
         bits = []
         if str(label or "").strip():
             bits.append(str(label).strip())
-        bits.append(_display_number(principal))
+        bits.append(readable)
         if str(unit or "").strip():
             bits.append(str(unit).strip())
         return " ".join(bits)
