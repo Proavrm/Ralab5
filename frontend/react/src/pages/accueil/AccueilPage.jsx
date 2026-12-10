@@ -13,6 +13,19 @@ import AccueilVisual from './AccueilVisual'
 import { getAccueilEditionConfig } from './editionConfig'
 import './accueil.css'
 
+function probeAsset(src) {
+  return new Promise((resolve) => {
+    if (!src) {
+      resolve(false)
+      return
+    }
+    const img = new Image()
+    img.onload = () => resolve(true)
+    img.onerror = () => resolve(false)
+    img.src = src
+  })
+}
+
 function normalizeValue(value) {
   return String(value || '')
     .trim()
@@ -177,13 +190,31 @@ export default function AccueilPage() {
   }
 
   const showDevEditionBar = import.meta.env.DEV || searchParams.get('editionPreview') === '1'
+  const [paysageReady, setPaysageReady] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    setPaysageReady(false)
+    probeAsset(edition?.assets?.paysageBas).then((ok) => {
+      if (active) setPaysageReady(Boolean(ok))
+    })
+    return () => { active = false }
+  }, [edition?.assets?.paysageBas])
+
+  const paysageStyle = paysageReady
+    ? { ['--accueil-paysage-url']: `url("${edition.assets.paysageBas}")` }
+    : undefined
 
   return (
     <div className="accueil-root" data-edition={edition.id}>
       <RuntimeIdentity placement="corner" />
       <div className="accueil-stage">
         <AccueilVisual edition={edition} />
-        <section className="accueil-access-column" aria-label="Accueil RaLab">
+        <section
+          className={`accueil-access-column${paysageReady ? ' has-paysage' : ''}`}
+          style={paysageStyle}
+          aria-label="Accueil RaLab"
+        >
           <AccueilContent
             edition={edition}
             authMode={authMode}

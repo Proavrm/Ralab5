@@ -30,6 +30,18 @@ Illustrations générées provisoires — remplacement progressif par photos aut
 | `/assets/logos/ralab-nge.png` | Logo couleur — carte d’accès / fonds clairs (**conservé**) |
 | `/assets/logos/ralab-nge-reserve.webp` | Réserve blanc+jaune transparent — **grande identité** fond bleu |
 
+## Paysages bas (manquants V03)
+
+Continuité paysagère sous la colonne droite — ne pas utiliser la composition complète comme fond interactif.
+
+| Édition | Chemin attendu |
+|---------|----------------|
+| Default | `default/paysage-bas.webp` |
+| Noël | `noel/paysage-bas.webp` |
+| Nouvel An | `nouvel-an/paysage-bas.webp` |
+
+Specs : voir Project store `docs/accueil-v03-ressources-manquantes.md`.
+
 ## Process
 
-Aucun build / start / restart / commit sans synchronisation Marco / session PL.
+Aucun build / start / restart sans synchronisation Marco / session PL.

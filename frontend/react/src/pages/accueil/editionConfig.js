@@ -136,6 +136,8 @@ function baseEdition(id, label) {
     label,
     assets: {
       hero: ASSET(id, 'hero.webp'),
+      /** Continuité paysagère bas de colonne droite — à fournir (V03). */
+      paysageBas: ASSET(id, 'paysage-bas.webp'),
       interior: ASSET(id, 'interior.webp'),
       ouvrages: ASSET(id, 'ouvrages.webp'),
       equipes: ASSET(id, 'equipes.webp'),

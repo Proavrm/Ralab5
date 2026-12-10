@@ -26,7 +26,7 @@ function roleSummary(roleCode) {
 function IdentityButton({ user, onSelect }) {
   return (
     <button type="button" className="accueil-user-btn" onClick={() => onSelect(user.email)}>
-      <UserRound size={16} className="mt-0.5 shrink-0 text-[#002C77]" />
+      <UserRound size={16} className="mt-0.5 shrink-0 text-[#F6BE00]" />
       <span className="min-w-0">
         <strong className="truncate">{user.display_name}</strong>
         <span className="truncate">{user.email}</span>
@@ -72,10 +72,10 @@ export default function AccueilAccessCard({
       <div className="accueil-access-card">
         <div className="accueil-access-card-logo">
           <img
-            src={ACCUEIL_IDENTITY.logoColor}
+            src={ACCUEIL_IDENTITY.logoReserve}
             alt=""
-            width={140}
-            height={36}
+            width={160}
+            height={40}
             draggable={false}
           />
         </div>

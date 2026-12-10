@@ -83,32 +83,33 @@ function CarouselCard({ item }) {
       className={`accueil-carousel-card${ready ? ' has-photo' : ' is-placeholder'}`}
       data-asset={item.file}
     >
-      {ready ? (
-        <img
-          src={item.src}
-          alt=""
-          width={item.width}
-          height={item.height}
-          style={{ objectPosition: item.focal }}
-          decoding="async"
-          draggable={false}
-        />
-      ) : (
-        <div className="accueil-carousel-ph" aria-hidden="true">
-          <Icon size={28} strokeWidth={1.5} />
+      <div className="accueil-carousel-card-media">
+        {ready ? (
+          <img
+            src={item.src}
+            alt=""
+            width={item.width}
+            height={item.height}
+            style={{ objectPosition: item.focal }}
+            decoding="async"
+            draggable={false}
+          />
+        ) : (
+          <div className="accueil-carousel-ph" aria-hidden="true">
+            <Icon size={32} strokeWidth={1.5} />
+          </div>
+        )}
+        <div className="accueil-carousel-card-footer">
+          <Icon size={15} strokeWidth={2} />
+          <span>{item.title}</span>
         </div>
-      )}
-      <div className="accueil-carousel-card-footer">
-        <Icon size={14} strokeWidth={2} />
-        <span>{item.title}</span>
       </div>
     </article>
   )
 }
 
 /**
- * Surface de contenu droite (~62 %) — composition référence.
- * Pas de max-width global : seule la carte d’accès a une largeur propre.
+ * Surface contenu V03 — proportions viewport, carrousel plein largeur.
  */
 export default function AccueilContent({
   edition,
@@ -139,12 +140,12 @@ export default function AccueilContent({
     <div className="accueil-content">
       <nav className="accueil-topnav" aria-label="Sections RaLab">
         <ul>
-          {ACCUEIL_NAV_ITEMS.map((item) => {
+          {ACCUEIL_NAV_ITEMS.map((item, index) => {
             const Icon = NAV_ICONS[item.id] || Home
             return (
               <li key={item.id}>
-                <a href={item.href}>
-                  <Icon size={14} strokeWidth={2} />
+                <a href={item.href} aria-current={index === 0 ? 'true' : undefined}>
+                  <Icon size={16} strokeWidth={2} />
                   <span>{item.label}</span>
                 </a>
               </li>
@@ -159,8 +160,8 @@ export default function AccueilContent({
             <img
               src={ACCUEIL_IDENTITY.logoReserve}
               alt="RaLab / NGE"
-              width={420}
-              height={105}
+              width={640}
+              height={160}
               draggable={false}
             />
           </div>
@@ -206,7 +207,7 @@ export default function AccueilContent({
       >
         <div className="accueil-carousel-head">
           <h2>
-            <HardHat size={18} className="accueil-carousel-icon" aria-hidden="true" />
+            <HardHat size={20} className="accueil-carousel-icon" aria-hidden="true" />
             Nos ouvrages et nos expertises
           </h2>
           <div className="accueil-carousel-controls">
@@ -237,7 +238,7 @@ export default function AccueilContent({
           const Icon = BAND_ICONS[item.id] || Leaf
           return (
             <div key={item.id} className="accueil-expertise-item">
-              <Icon size={18} strokeWidth={1.75} />
+              <Icon size={22} strokeWidth={1.75} />
               <span>{item.title}</span>
             </div>
           )
