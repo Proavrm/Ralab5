@@ -19,5 +19,8 @@ assert.equal(filterEssaiFiches(rows, { query: '2026-SP-E0012' })[0].code, 'IPI')
 assert.equal(filterEssaiFiches(rows, { query: 'brouillon' })[0].identity, 'essai:1009')
 assert.equal(filterEssaiFiches(rows, { laboCode: 'LY' })[0].identity, 'feuille:85')
 assert.equal(filterEssaiFiches(rows, { scope: 'chantier', chantier: '' }).length, 0)
+assert.equal(filterEssaiFiches(rows, { scope: 'all', laboCode: 'SP' }).length, 3)
+assert.equal(filterEssaiFiches(rows, { scope: 'all', laboCode: 'SP' }).some((row) => row.code === 'PLD'), true)
+assert.equal(filterEssaiFiches(rows, { scope: 'all', laboCode: 'SP' }).some((row) => row.code === 'IPI'), true)
 
 console.log('essai quick search ok')

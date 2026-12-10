@@ -13,6 +13,7 @@ import { consultationApi } from '@/services/api'
 const SCOPES = [
   { id: 'method', label: 'Même méthode' },
   { id: 'chantier', label: 'Même chantier' },
+  { id: 'all', label: 'Tous les essais' },
 ]
 
 function accessibleLaboCode(user) {
