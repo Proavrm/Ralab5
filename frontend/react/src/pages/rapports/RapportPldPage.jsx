@@ -1,7 +1,7 @@
 import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
 import RapportConcept03Portance from '@/components/rapports/RapportConcept03Portance'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
-import { PLD_CONFORMITE_LABELS, PLD_ENGINE, PLD_VALIDITE_LABELS, computePldResultats, unwrapPldPayload } from '@/lib/pldEssai'
+import { PLD_CONFORMITE_LABELS, PLD_VALIDITE_LABELS, computePldResultats, unwrapPldPayload } from '@/lib/pldEssai'
 import { pldContractCriteria, pldCriteriaRecords } from '@/lib/pldSheetAlignment'
 import { portanceConclusionLabel, portanceReportStats } from '@/lib/portance/commonSheet'
 import { reportModelChoices } from '@/lib/reportModels'
@@ -150,7 +150,7 @@ export default function RapportPldPage() {
                 </tbody>
               </table>
               <p className="mt-1 text-[11px] text-text-muted">
-                Moteur {payload.moteur_pld || PLD_ENGINE.id}. Aucune formule de module Dynaplaque n’est appliquée.
+                Le module Dynaplaque saisi n’est pas converti en EV2 ni en Kw.
               </p>
             </section>
           </>

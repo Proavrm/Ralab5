@@ -13,7 +13,6 @@ import {
 } from '@/components/terrain/portance/PortanceFrames'
 import {
   PLD_CONFORMITE_LABELS,
-  PLD_ENGINE,
   PLD_VALIDITE_LABELS,
   computePldResultats,
   emptyPldMeasure,
@@ -22,7 +21,7 @@ import {
   serializePldPayload,
   unwrapPldPayload,
 } from '@/lib/pldEssai'
-import { PORTANCE_FAMILY, PORTANCE_METHODS } from '@/lib/portanceFamily'
+import { PORTANCE_METHODS } from '@/lib/portanceFamily'
 import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
 import { feuillesTerrainApi } from '@/services/api'
 import { presentStoredCalculations } from '@/lib/storedResults'
@@ -47,7 +46,6 @@ import {
   repeatedValidity,
 } from '@/lib/portance/commonSheet'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
-import { businessPointLabel } from '@/lib/pointMetier'
 import { qualiteApi } from '@/services/api'
 
 function labelOf(labels, value) {
@@ -198,7 +196,7 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
       ) : null}
 
       <p className="text-[12px] text-text-muted">
-        {PORTANCE_FAMILY}. Grandeur principale : {method.grandeurLabel} ({method.unit}). Ce n’est pas l’EV2 statique, ni Kw. Moteur {computed.moteur_pld || PLD_ENGINE.id} — aucune formule de module n’est appliquée.
+        Grandeur : {method.grandeurLabel} ({method.unit}). Ce n’est pas l’EV2 statique, ni Kw.
       </p>
 
       <PortanceIdentification
@@ -304,17 +302,9 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
           <tbody>
             {computed.points.map((row, index) => {
               const storedPoint = row.point_no || ''
-              const pointLabel = businessPointLabel({
-                method: 'PLD',
-                interventionReference: feuille?.intervention_reference || preparation.intervention_reference,
-                point: storedPoint,
-              })
               return (
                 <tr key={row.id ?? index} className={`border-t border-border ${portanceRowTone(row)}`}>
                   <td className="px-2 py-1.5 align-middle">
-                    {pointLabel && pointLabel !== storedPoint ? (
-                      <div className="whitespace-nowrap text-[12px] font-semibold text-[#172033]">{pointLabel}</div>
-                    ) : null}
                     <Input value={storedPoint} disabled={readOnly} onChange={(event) => setPoint(index, 'point_no', event.target.value)} className="min-w-[4.5rem]" />
                   </td>
                   <td className="px-2 py-1.5 align-middle">
@@ -342,7 +332,7 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
                   />
                   <td className="px-2 py-1.5 align-middle">
                     <Input value={row.observation} disabled={readOnly} onChange={(event) => setPoint(index, 'observation', event.target.value)} />
-                    {!rawMode ? (
+                    {!rawMode && String(row.validite_indiquee || '').trim() ? (
                       <Input
                         className="mt-1"
                         value={row.validite_indiquee || ''}
@@ -366,7 +356,7 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
       </PortancePointsFrame>
 
       {rawMode ? (
-        <PortanceStructureCard title="Sollicitations" description="Particularité Dynaplaque : une seule sollicitation retenue peut porter le module déjà déterminé. Aucune formule n’est appliquée.">
+        <PortanceStructureCard title="Sollicitations" description="Une seule sollicitation retenue peut porter le module déjà déterminé.">
           {computed.points.length ? computed.points.map((row, pointIndex) => (
             <div key={row.id ?? pointIndex} className="mb-4 border-b border-border pb-3 last:mb-0 last:border-0 last:pb-0">
               <div className="mb-2 flex items-center justify-between">

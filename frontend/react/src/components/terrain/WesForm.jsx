@@ -24,7 +24,6 @@ import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portance
 import { feuillesTerrainApi } from '@/services/api'
 import {
   WES_CONFORMITE_LABELS,
-  WES_ENGINE,
   WES_KW_UNITS,
   WES_VALIDITE_LABELS,
   computeWesResultats,
@@ -48,7 +47,6 @@ import {
   wesSignedRealisation,
 } from '@/lib/wesSheetAlignment'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
-import { businessPointLabel } from '@/lib/pointMetier'
 import { qualiteApi } from '@/services/api'
 
 function labelOf(labels, value) {
@@ -286,9 +284,9 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
         ftpHint="La FTP enregistrée n’est pas convertie en critère de réception de plateforme."
       />
 
-      <PortanceStructureCard title="Préparation technique" description="Particularités Westergaard. Les deux modes de saisie restent distincts. Aucune formule Kw n’est appliquée.">
+      <PortanceStructureCard title="Préparation technique" description="Particularités Westergaard. Les deux modes de saisie restent distincts.">
         <p className="mb-3 text-[12px] text-text-muted">
-          Moteur {computed.moteur_wes || WES_ENGINE.id}. Seules les conversions entre MPa/m, MN/m³, kN/m³ et N/mm³ sont appliquées. Aucune formule Westergaard n’est appliquée. Kw n’est ni l’EV2 statique, ni le module Dynaplaque, ni un module de Young.
+          Seules les conversions entre MPa/m, MN/m³, kN/m³ et N/mm³ sont appliquées. Kw n’est ni l’EV2 statique, ni le module Dynaplaque, ni un module de Young.
           {validatedBy ? ` Validation technique : ${validatedBy}.` : ''}
         </p>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -337,17 +335,9 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
           <tbody>
             {computed.points.map((row, index) => {
               const storedPoint = row.point_no || ''
-              const pointLabel = businessPointLabel({
-                method: 'WES',
-                interventionReference: feuille?.intervention_reference || preparation.intervention_reference,
-                point: storedPoint,
-              })
               return (
                 <tr key={row.id ?? index} className={`border-t border-border ${portanceRowTone(row)}`} title={labelOf(WES_CONFORMITE_LABELS, row.conformite) || undefined}>
                   <td className="px-2 py-1.5 align-middle">
-                    {pointLabel && pointLabel !== storedPoint ? (
-                      <div className="whitespace-nowrap text-[12px] font-semibold text-[#172033]">{pointLabel}</div>
-                    ) : null}
                     <Input value={storedPoint} disabled={readOnly} onChange={(event) => setPoint(index, 'point_no', event.target.value)} className="min-w-[4.5rem]" />
                   </td>
                   <td className="px-2 py-1.5 align-middle">

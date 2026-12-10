@@ -152,7 +152,7 @@ export default function RapportPlPage() {
               </table>
               <p className="mt-2 text-[11px] italic">(*) {PL_EV2_EV1_NOTE}</p>
               <p className="mt-1 text-[11px] text-text-muted">
-                Moteur {payload.moteur_pl || PL_ENGINE.id}. L’édition {PL_ENGINE.edition2026} n’est pas appliquée. EV1, EV2 et EV2/EV1 ne sont pas présentés comme validés selon cette édition.
+                L’édition {PL_ENGINE.edition2026} n’est pas appliquée. EV1 n’est pas calculé. Le rapport EV2/EV1 reste indicatif.
               </p>
             </section>
           </>

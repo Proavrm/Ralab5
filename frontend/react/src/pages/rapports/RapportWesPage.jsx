@@ -5,7 +5,6 @@ import { portanceConclusionLabel, portanceReportStats } from '@/lib/portance/com
 import { reportModelChoices } from '@/lib/reportModels'
 import {
   WES_CONFORMITE_LABELS,
-  WES_ENGINE,
   WES_VALIDITE_LABELS,
   computeWesResultats,
   unwrapWesPayload,
@@ -156,7 +155,7 @@ export default function RapportWesPage() {
                 </tbody>
               </table>
               <p className="mt-1 text-[11px] text-text-muted">
-                Moteur {payload.moteur_wes || WES_ENGINE.id}. Aucune formule Westergaard n’est appliquée. Seules les conversions d’unités connues sont utilisées.
+                Seules les conversions entre MPa/m, MN/m³, kN/m³ et N/mm³ sont utilisées. Kw n’est ni l’EV2 statique, ni le module Dynaplaque.
               </p>
             </section>
           </>

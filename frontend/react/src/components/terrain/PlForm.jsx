@@ -23,7 +23,6 @@ import {
 } from '@/lib/equipmentSelection'
 import { plContractCriteria, plEquipmentPatch, plEquipmentValue, plSignedRealisation } from '@/lib/plSheetAlignment'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
-import { businessPointLabel } from '@/lib/pointMetier'
 import { qualiteApi } from '@/services/api'
 
 function StructureCard({ title, description, right, children }) {
@@ -230,7 +229,7 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
 
       <StructureCard title="Préparation technique" description="Conditions propres à la plaque statique. Les deux modes de saisie restent distincts.">
         <p className="mb-3 text-[12px] text-text-muted">
-          Moteur {computed.moteur_pl || PL_ENGINE.id}. Le calcul du second chargement n’est appliqué que pour une plaque de {PL_ENGINE.diameterMm} mm et une pression de {PL_ENGINE.pressureMpa} MPa. z2 est l’enfoncement de la plaque, en mm. Une lecture de comparateur n’est pas convertie sans coefficient saisi. EV1 n’est pas calculé. L’édition {PL_ENGINE.edition2026} n’est pas codée : son texte n’est pas disponible ici. Les résultats ne sont pas présentés comme validés selon cette édition.
+          Le calcul du second chargement n’est appliqué que pour une plaque de {PL_ENGINE.diameterMm} mm et une pression de {PL_ENGINE.pressureMpa} MPa. z2 est l’enfoncement de la plaque, en mm. Une lecture de comparateur n’est pas convertie sans coefficient saisi. EV1 n’est pas calculé. L’édition {PL_ENGINE.edition2026} n’est pas appliquée.
         </p>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <FieldBox label="Partie d'ouvrage">
@@ -346,17 +345,9 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
             <tbody>
               {computed.points.map((row, index) => {
                 const storedPoint = row.point_no || ''
-                const pointLabel = businessPointLabel({
-                  method: 'PL',
-                  interventionReference: feuille?.intervention_reference || preparation.intervention_reference,
-                  point: storedPoint,
-                })
                 return (
                   <tr key={row.id ?? index} className={`border-t border-border ${portanceRowTone(row)}`}>
                     <td className="px-2 py-1.5 align-middle">
-                      {pointLabel && pointLabel !== storedPoint ? (
-                        <div className="whitespace-nowrap text-[12px] font-semibold text-[#172033]">{pointLabel}</div>
-                      ) : null}
                       <Input value={storedPoint} disabled={readOnly} onChange={(event) => setPoint(index, 'point_no', event.target.value)} className="min-w-[4.5rem]" />
                     </td>
                     <td className="px-2 py-1.5 align-middle">

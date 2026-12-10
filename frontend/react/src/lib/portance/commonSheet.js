@@ -85,8 +85,8 @@ export function portanceZoneStats(points, readValue) {
 }
 
 export function provenanceCaption(mode) {
-  if (mode === 'mesures_brutes') return 'Mode mesures brutes : la provenance du résultat calculé est celle du moteur, sans colonne répétée.'
-  return 'Mode résultats saisis : les valeurs de résultat sont saisies, sans colonne de provenance répétée.'
+  if (mode === 'mesures_brutes') return 'Mode mesures brutes : le résultat retenu est celui de la sollicitation désignée.'
+  return 'Mode résultats saisis : les valeurs de résultat sont saisies.'
 }
 
 export function repeatedValidity(points, readValidity) {
@@ -154,4 +154,4 @@ export function activeThreshold(payload, id, value) {
   return value
 }
 
-export const IMPLANTATION_PORTANCE_NOTE = 'Raccordement en attente de l’implantation validée sur la PMT. Aucune liaison n’est simulée.'
+export const IMPLANTATION_PORTANCE_NOTE = 'Aucune implantation n’est associée à cette feuille.'
