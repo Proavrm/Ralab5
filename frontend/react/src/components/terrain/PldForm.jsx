@@ -232,10 +232,12 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
       />
 
       <PortanceProduitChantier
+        profile="pld"
         values={pldProduitValues(computed)}
         readOnly={readOnly}
         ftpHint="Un essai peut être réalisé sans FTP. La référence enregistrée n’est pas un critère de réception Dynaplaque."
         onChange={(key, value) => setField(key, value)}
+        onApply={(patch) => emit({ ...computed, ...patch })}
       />
 
       <PortancePointsFrame

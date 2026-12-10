@@ -91,6 +91,8 @@ export function pldProduitValues(payload) {
   const source = payload && typeof payload === 'object' ? payload : {}
   return {
     lieu_production: text(source.lieu_production),
+    ftp_lien: source.ftp_lien && typeof source.ftp_lien === 'object' ? source.ftp_lien : null,
+    ftp_caracteristiques: Array.isArray(source.ftp_caracteristiques) ? source.ftp_caracteristiques : [],
     ftp_identifiant: text(source.ftp_identifiant),
     ftp_version: text(source.ftp_version),
     ftp_designation: text(source.ftp_designation),

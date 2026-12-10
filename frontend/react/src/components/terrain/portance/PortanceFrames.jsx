@@ -1,3 +1,4 @@
+import FtpTrialAssociation from '@/components/ftp/FtpTrialAssociation'
 import Input from '@/components/ui/Input'
 import { IMPLANTATION_PORTANCE_NOTE, portanceConclusionLabel } from '@/lib/portance/commonSheet'
 
@@ -77,7 +78,7 @@ export function PortanceImplantationPlaceholder() {
   )
 }
 
-export function PortanceProduitChantier({ values, onChange, readOnly, ftpAction, ftpHint }) {
+export function PortanceProduitChantier({ values, onChange, readOnly, ftpAction, ftpHint, profile = 'pl', onApply }) {
   const field = (key, label, extra = {}) => (
     <PortanceField label={label} hint={extra.hint || ''}>
       <Input
@@ -91,6 +92,15 @@ export function PortanceProduitChantier({ values, onChange, readOnly, ftpAction,
   return (
     <PortanceStructureCard title="Produit / chantier" description="Informations utiles pour relier l’essai au produit contrôlé et à la mise en œuvre.">
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <FtpTrialAssociation
+          profile={profile}
+          values={values}
+          readOnly={readOnly}
+          onApply={(patch) => {
+            if (onApply) onApply(patch)
+            else Object.entries(patch).forEach(([key, value]) => onChange?.(key, value))
+          }}
+        />
         {field('lieu_production', 'Lieu de production ou carrière')}
         <PortanceField label="FTP applicable" hint={ftpHint || 'Un essai peut être réalisé sans FTP. La référence affichée est celle enregistrée.'}>
           <div className="flex flex-col gap-2">

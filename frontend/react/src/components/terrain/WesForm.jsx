@@ -271,9 +271,11 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
       />
 
       <PortanceProduitChantier
+        profile="wes"
         values={wesProduitValues(computed)}
         readOnly={readOnly}
         onChange={(key, value) => setField(key, value)}
+        onApply={(patch) => emit({ ...computed, ...patch })}
         ftpHint="La FTP enregistrée n’est pas convertie en critère de réception de plateforme."
       />
 

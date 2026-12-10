@@ -8,6 +8,7 @@ import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
 import { getPmtValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
+import FtpTrialAssociation from '@/components/ftp/FtpTrialAssociation'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
@@ -50,12 +51,6 @@ function hydratePmtDraft(values) {
 }
 import { individualPmtForDisplay, sanitizePmtNumberFieldInput, summarizePmtRows } from '../../lib/pmt/compute'
 import { pmtConstatTargets, writeConstat } from '@/lib/constatVisuel'
-import {
-  TERRAIN_FABRICATION_SITE_SELECT_OPTIONS,
-  TERRAIN_FORMULA_SELECT_OPTIONS,
-  TERRAIN_PRODUCT_SELECT_OPTIONS,
-  renderTerrainSelectOptionExtras,
-} from '../../lib/terrainEssaiSelectOptions'
 import { normalizePositionCodes } from '../../lib/positionCodes'
 
 function cleanModelReference(value) {
@@ -816,35 +811,43 @@ export default function ModelePMTPage() {
 
           <StructureCard title="Produit / chantier" description="Informations utiles pour relier l’essai au produit contrôlé et à la mise en œuvre.">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <FtpTrialAssociation
+                profile="pmt"
+                values={{
+                  ...(draft?.meta || {}),
+                  numero_formule: formuleAffiche,
+                  produit_controle: produitAffiche,
+                }}
+                readOnly={isModelLocked}
+                onApply={(patch) => setDraft((prev) => normalizePmtRuntimeValues({
+                  ...prev,
+                  meta: {
+                    ...(prev?.meta || {}),
+                    ...patch,
+                    valeurs_heritees: (Array.isArray(prev?.meta?.valeurs_heritees) ? prev.meta.valeurs_heritees : []).filter((item) => !Object.prototype.hasOwnProperty.call(patch, item)),
+                  },
+                }))}
+              />
               <FieldBox plain label="Lieu de fabrication">
-                <Select
-                  value={draft?.meta?.lieu_fabrication || ''}
-                  onChange={(value) => handleMetaChange('lieu_fabrication', value)}
-                  readOnly={isModelLocked}
-                >
-                  <option value="">Sélectionner une centrale</option>
-                  {renderTerrainSelectOptionExtras(TERRAIN_FABRICATION_SITE_SELECT_OPTIONS, draft?.meta?.lieu_fabrication)}
-                </Select>
+                <Input value={draft?.meta?.lieu_fabrication || ''} onChange={(event) => handleMetaChange('lieu_fabrication', event.target.value)} readOnly={isModelLocked} />
               </FieldBox>
               <FieldBox plain label="Numéro formule" hint={proposedHint(draft?.meta, 'numero_formule')}>
-                <Select
-                  value={formuleAffiche}
-                  onChange={(value) => handleMetaChange('numero_formule', value)}
-                  readOnly={isModelLocked}
-                >
-                  <option value="">Sélectionner une formule</option>
-                  {renderTerrainSelectOptionExtras(TERRAIN_FORMULA_SELECT_OPTIONS, formuleAffiche)}
-                </Select>
+                <Input value={formuleAffiche} onChange={(event) => handleMetaChange('numero_formule', event.target.value)} readOnly={isModelLocked} />
               </FieldBox>
               <FieldBox plain label="Produit contrôlé" hint={proposedHint(draft?.meta, 'produit_controle')}>
-                <Select
-                  value={produitAffiche}
-                  onChange={(value) => handleMetaChange('produit_controle', value)}
-                  readOnly={isModelLocked}
-                >
-                  <option value="">Sélectionner une FTP</option>
-                  {renderTerrainSelectOptionExtras(TERRAIN_PRODUCT_SELECT_OPTIONS, produitAffiche)}
-                </Select>
+                <Input value={produitAffiche} onChange={(event) => handleMetaChange('produit_controle', event.target.value)} readOnly={isModelLocked} />
+              </FieldBox>
+              <FieldBox plain label="Désignation de l’enrobé">
+                <Input value={String(draft?.meta?.designation_enrobe || '')} onChange={(event) => handleMetaChange('designation_enrobe', event.target.value)} readOnly={isModelLocked} />
+              </FieldBox>
+              <FieldBox plain label="Granularité">
+                <Input value={String(draft?.meta?.granularite || '')} onChange={(event) => handleMetaChange('granularite', event.target.value)} readOnly={isModelLocked} />
+              </FieldBox>
+              <FieldBox plain label="Référence FTP">
+                <Input value={String(draft?.meta?.ftp_identifiant || '')} onChange={(event) => handleMetaChange('ftp_identifiant', event.target.value)} readOnly={isModelLocked} />
+              </FieldBox>
+              <FieldBox plain label="Version publiée">
+                <Input value={String(draft?.meta?.ftp_version || '')} onChange={(event) => handleMetaChange('ftp_version', event.target.value)} readOnly={isModelLocked} />
               </FieldBox>
               <FieldBox plain label="Couche" hint={proposedHint(draft?.meta, 'couche')}><Input value={coucheAffiche} onChange={(event) => handleMetaChange('couche', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Épaisseur couche (cm)"><Input value={String(draft?.meta?.epaisseur_couche_cm || '')} onChange={(event) => handleMetaChange('epaisseur_couche_cm', event.target.value)} readOnly={isModelLocked} /></FieldBox>

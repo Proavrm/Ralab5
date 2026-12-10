@@ -3,6 +3,7 @@ import Input from '@/components/ui/Input'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
 import PortancePointMeta from '@/components/terrain/PortancePointMeta'
+import { PortanceProduitChantier } from '@/components/terrain/portance/PortanceFrames'
 import {
   PL_ENGINE,
   PL_EV2_EV1_NOTE,
@@ -256,6 +257,15 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
         </div>
       </StructureCard>
 
+      <PortanceProduitChantier
+        profile="pl"
+        values={computed}
+        readOnly={readOnly}
+        ftpHint="Un essai peut être réalisé sans FTP. La référence enregistrée n’est pas un critère de réception."
+        onChange={(key, value) => setField(key, value)}
+        onApply={(patch) => emit({ ...computed, ...patch })}
+      />
+
       <StructureCard
         title={rawMode ? 'Mesures brutes' : 'Résultats saisis'}
         description={rawMode
@@ -267,12 +277,6 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
           Le calcul du second chargement n’est appliqué que pour une plaque de {PL_ENGINE.diameterMm} mm et une pression de {PL_ENGINE.pressureMpa} MPa. z2 est l’enfoncement de la plaque, en mm. Une lecture de comparateur n’est pas convertie sans coefficient saisi. EV1 n’est pas calculé. L’édition {PL_ENGINE.edition2026} n’est pas appliquée.
         </p>
         <div className="mb-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-          <FieldBox label="Partie d'ouvrage">
-            <Input value={computed.partie_ouvrage || ''} disabled={readOnly} onChange={(event) => setField('partie_ouvrage', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="Nature du matériau">
-            <Input value={computed.nature_materiau || ''} disabled={readOnly} onChange={(event) => setField('nature_materiau', event.target.value)} />
-          </FieldBox>
           <FieldBox label="Diamètre plaque (mm)">
             <Input value={computed.diametre_plaque_mm || ''} disabled={readOnly} onChange={(event) => setField('diametre_plaque_mm', event.target.value)} />
           </FieldBox>
