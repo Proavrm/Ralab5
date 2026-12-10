@@ -2,7 +2,7 @@ import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/ra
 import RapportConcept03Portance from '@/components/rapports/RapportConcept03Portance'
 import { PL_ENGINE, PL_EV2_EV1_NOTE, PL_VALIDITE_LABELS, computePlResultats, unwrapPlPayload } from '@/lib/plEssai'
 import { plContractCriteria } from '@/lib/plSheetAlignment'
-import { plCriteriaRecords, portanceConclusionLabel, portanceZoneStats } from '@/lib/portance/commonSheet'
+import { plCriteriaRecords, portanceConclusionLabel, portanceReportStats } from '@/lib/portance/commonSheet'
 import { reportModelChoices } from '@/lib/reportModels'
 
 export default function RapportPlPage() {
@@ -18,10 +18,10 @@ export default function RapportPlPage() {
     >
       {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated }) => {
         if (presentationModel === 'concept03') {
-          const stats = portanceZoneStats(payload.points || [], (row) => {
+          const stats = portanceReportStats(payload.points || [], (row) => {
             const value = Number(row?.ev2_mpa)
             return Number.isFinite(value) ? value : null
-          })
+          }, 'MPa')
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
             ? String(Number(revisionNo)).padStart(2, '0')
             : ''
@@ -48,6 +48,8 @@ export default function RapportPlPage() {
                 affaireRst: feuille?.affaire_rst || feuille?.affaire_reference || '',
                 demande: feuille?.demande_reference || '',
                 chantier: feuille?.chantier || '',
+                laboCode: feuille?.labo_code || '',
+                equipment: payload.materiel || '',
                 testDate: payload.date_essai || '',
                 operators: payload.operateur || '',
                 weather: payload.conditions_meteo || '',
@@ -65,7 +67,6 @@ export default function RapportPlPage() {
                 actualThickness: payload.epaisseur_reelle || '',
                 implementationDate: payload.date_mise_en_oeuvre || '',
                 criteria: plCriteriaRecords(payload),
-                ftpNotice: 'La FTP enregistrée n’est pas convertie en critère de réception.',
                 conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
                 comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
                 documentSignatures: payload.document_signatures || null,
@@ -77,9 +78,8 @@ export default function RapportPlPage() {
                   { key: 'ratio', label: 'EV2/EV1', align: 'center' },
                   { key: 'observation', label: 'Observation' },
                 ],
-                stats: stats.rows.length
-                  ? stats.rows.map((row) => `${row.zone ? `Zone ${row.zone}` : 'Population'} · ${row.count} mesures · moyenne ${row.mean.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} MPa`)
-                  : ['Aucune mesure exploitable.'],
+                summary: stats.summary,
+                surfaceStats: stats.surfaceStats,
               }}
             />
           )

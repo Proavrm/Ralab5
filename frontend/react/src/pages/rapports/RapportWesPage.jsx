@@ -1,7 +1,7 @@
 import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
 import RapportConcept03Portance from '@/components/rapports/RapportConcept03Portance'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
-import { portanceConclusionLabel, portanceZoneStats } from '@/lib/portance/commonSheet'
+import { portanceConclusionLabel, portanceReportStats } from '@/lib/portance/commonSheet'
 import { reportModelChoices } from '@/lib/reportModels'
 import {
   WES_CONFORMITE_LABELS,
@@ -27,10 +27,10 @@ export default function RapportWesPage() {
     >
       {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated }) => {
         if (presentationModel === 'concept03') {
-          const stats = portanceZoneStats(payload.points || [], (row) => {
+          const stats = portanceReportStats(payload.points || [], (row) => {
             const value = Number(row?.kw_mpa_m)
             return Number.isFinite(value) ? value : null
-          })
+          }, 'MPa/m')
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
             ? String(Number(revisionNo)).padStart(2, '0')
             : ''
@@ -55,6 +55,8 @@ export default function RapportWesPage() {
                 affaireRst: feuille?.affaire_rst || feuille?.affaire_reference || '',
                 demande: feuille?.demande_reference || '',
                 chantier: feuille?.chantier || '',
+                laboCode: feuille?.labo_code || '',
+                equipment: payload.materiel || '',
                 testDate: payload.date_essai || '',
                 operators: payload.operateur || '',
                 weather: payload.conditions_meteo || '',
@@ -72,7 +74,6 @@ export default function RapportWesPage() {
                 actualThickness: payload.epaisseur_reelle || '',
                 implementationDate: payload.date_mise_en_oeuvre || '',
                 criteria: wesCriteriaRecords(payload),
-                ftpNotice: 'La FTP enregistrée n’est pas convertie en critère de réception.',
                 conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
                 comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
                 documentSignatures: payload.document_signatures || null,
@@ -82,9 +83,8 @@ export default function RapportWesPage() {
                   { key: 'kw', label: 'Kw (MPa/m)', align: 'center' },
                   { key: 'observation', label: 'Observation' },
                 ],
-                stats: stats.rows.length
-                  ? stats.rows.map((row) => `${row.zone ? `Zone ${row.zone}` : 'Population'} · ${row.count} mesures · moyenne ${row.mean.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} MPa/m`)
-                  : ['Aucune mesure exploitable.'],
+                summary: stats.summary,
+                surfaceStats: stats.surfaceStats,
               }}
             />
           )

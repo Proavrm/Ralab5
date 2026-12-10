@@ -35,7 +35,25 @@ function evaluationLabel(value) {
   return ''
 }
 
+function formatMeasuredNumber(value, digits) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return ''
+  return number.toLocaleString('fr-FR', { maximumFractionDigits: digits, minimumFractionDigits: 0 })
+}
+
 function statCells(summary) {
+  if (summary && shown(summary.unit) && summary.unit !== 'mm' && summary.meanMm == null) {
+    const digits = Number.isInteger(summary.digits) ? summary.digits : 1
+    const unit = ` ${summary.unit}`
+    const cell = (value) => (shown(value) ? `${formatMeasuredNumber(value, digits)}${unit}` : '')
+    return [
+      shown(summary.count) ? formatStoredNumber(summary.count) : '',
+      cell(summary.mean),
+      cell(summary.min),
+      cell(summary.max),
+      cell(summary.stdev),
+    ]
+  }
   return [
     shown(summary?.count) ? formatStoredNumber(summary.count) : '',
     shown(summary?.meanMm) ? `${formatPmtReportNumber(summary.meanMm)} mm` : '',
@@ -83,7 +101,7 @@ function visualSection(visuals) {
   }).join('')
 }
 
-function intro(model) {
+function criteriaBlock(model) {
   const criteria = model.criteria || []
   const criteriaRows = criteria.length
     ? criteria.map((item) => {
@@ -91,7 +109,18 @@ function intro(model) {
       return `<tr><td>${escapeHtml(item.label || '')}</td><td>${escapeHtml(item.requirement || '')}</td><td>${escapeHtml([item.source, item.reference].filter(shown).join(' · '))}</td><td${label === 'Conforme' ? ' class="ok"' : ''}>${escapeHtml(label)}</td></tr>`
     }).join('')
     : manualCells(4)
-  return `<h2>RENSEIGNEMENTS GÉNÉRAUX</h2><div class="fields paired">${field(CONCEPT03_GENERAL_LABELS[0], model.affaire)}${field(CONCEPT03_GENERAL_LABELS[1], model.chantier)}${field(CONCEPT03_GENERAL_LABELS[2], model.testDate)}${field(CONCEPT03_GENERAL_LABELS[3], model.operators)}${field(CONCEPT03_GENERAL_LABELS[4], model.weather)}</div><h2>SURFACE ET PRODUIT CONTRÔLÉS</h2><div class="fields paired">${field(CONCEPT03_SURFACE_LABELS[0], model.section)}${field(CONCEPT03_SURFACE_LABELS[1], model.layer)}${field(CONCEPT03_SURFACE_LABELS[2], shown(model.thickness) ? `${model.thickness} cm` : '')}${field(CONCEPT03_SURFACE_LABELS[3], model.product)}${field(CONCEPT03_SURFACE_LABELS[4], model.formula)}${field(CONCEPT03_SURFACE_LABELS[5], model.manufacturing)}</div><div class="fields paired">${field(CONCEPT03_SURFACE_LABELS[6], model.implementationDate)}${field(CONCEPT03_SURFACE_LABELS[7], model.workshop)}</div>${visualSection(model.visuals)}<h2>CRITÈRES DE RÉCEPTION</h2><table><thead><tr><th>Critère</th><th>Exigence</th><th>Référence</th><th>Évaluation</th></tr></thead><tbody>${criteriaRows}</tbody></table><div class="fields two">${field(CONCEPT03_CRITERIA_FIELDS[0], model.criteriaDefinition)}${field(CONCEPT03_CRITERIA_FIELDS[1], model.criteriaStandard)}</div>`
+  return `<h2>CRITÈRES DE RÉCEPTION</h2><table><thead><tr><th>Critère</th><th>Exigence</th><th>Référence</th><th>Évaluation</th></tr></thead><tbody>${criteriaRows}</tbody></table><div class="fields two">${field(CONCEPT03_CRITERIA_FIELDS[0], model.criteriaDefinition)}${field(CONCEPT03_CRITERIA_FIELDS[1], model.criteriaStandard)}</div>`
+}
+
+function intro(model) {
+  if (Array.isArray(model.sections)) {
+    const sections = model.sections.map((section) => {
+      const fields = (section.fields || []).map((item) => field(item.label, item.value)).join('')
+      return `<h2>${escapeHtml(section.title || '')}</h2><div class="fields paired">${fields}</div>`
+    }).join('')
+    return `${sections}${criteriaBlock(model)}`
+  }
+  return `<h2>RENSEIGNEMENTS GÉNÉRAUX</h2><div class="fields paired">${field(CONCEPT03_GENERAL_LABELS[0], model.affaire)}${field(CONCEPT03_GENERAL_LABELS[1], model.chantier)}${field(CONCEPT03_GENERAL_LABELS[2], model.testDate)}${field(CONCEPT03_GENERAL_LABELS[3], model.operators)}${field(CONCEPT03_GENERAL_LABELS[4], model.weather)}</div><h2>SURFACE ET PRODUIT CONTRÔLÉS</h2><div class="fields paired">${field(CONCEPT03_SURFACE_LABELS[0], model.section)}${field(CONCEPT03_SURFACE_LABELS[1], model.layer)}${field(CONCEPT03_SURFACE_LABELS[2], shown(model.thickness) ? `${model.thickness} cm` : '')}${field(CONCEPT03_SURFACE_LABELS[3], model.product)}${field(CONCEPT03_SURFACE_LABELS[4], model.formula)}${field(CONCEPT03_SURFACE_LABELS[5], model.manufacturing)}</div><div class="fields paired">${field(CONCEPT03_SURFACE_LABELS[6], model.implementationDate)}${field(CONCEPT03_SURFACE_LABELS[7], model.workshop)}</div>${visualSection(model.visuals)}${criteriaBlock(model)}`
 }
 
 function formatSignatureDate(value) {
@@ -162,11 +191,14 @@ export function concept03ReportPageHtml(model, chunk, index, final, total, next,
   const suite = index && rows.length
     ? `<div class="muted" style="margin-bottom:1mm">Suite de la page ${index} · ${escapeHtml(rows[0]?.point || '')} à ${escapeHtml(rows.at(-1)?.point || '')}</div>`
     : ''
-  const volumeNote = showResults && !model.showPointVolumes && shown(model.commonVolume)
+  const volumeNote = !model.renderRows && showResults && !model.showPointVolumes && shown(model.commonVolume)
     ? `<span class="volume-inline">Volume de matériau utilisé : ${escapeHtml(formatStoredNumber(model.commonVolume))} mm³</span>`
     : ''
+  const recordedTable = typeof model.renderRows === 'function'
+    ? model.renderRows(rows)
+    : table(rows, Boolean(model.showPointVolumes))
   const results = showResults
-    ? `<h2>RÉSULTATS${surface}${index ? ' (SUITE)' : ''}${volumeNote}</h2>${suite}${table(rows, Boolean(model.showPointVolumes))}`
+    ? `<h2>RÉSULTATS${surface}${index ? ' (SUITE)' : ''}${volumeNote}</h2>${suite}${recordedTable}`
     : ''
   const content = `<div class="sections">${index === 0 ? intro(model) : ''}${results}${endingHtml(model, mode)}</div>`
   const validator = signerText(model.documentSignatures?.applicable?.validation, model.validatorName, model.validatedAt)
@@ -179,7 +211,9 @@ export function concept03ReportPageHtml(model, chunk, index, final, total, next,
   const warning = model.unvalidated && index === 0
     ? '<div class="unvalidated"><strong>Document non validé</strong> — prévisualisation. Ce rapport n’est pas un document techniquement approuvé.</div>'
     : ''
-  return `<div class="head"><img alt="NGE" class="logo" src="/assets/logos/nge-logo.png"><div class="heading"><div class="head-ref">${escapeHtml(model.reference)}<span>Indice ${escapeHtml(model.revisionLabel)}</span></div><strong>RAPPORT D’ESSAI • PMT</strong><span>${escapeHtml(model.norm)}</span><span class="norm-title">Mesurage de la profondeur de macrotexture par technique volumétrique à la tache</span></div></div><div class="identity"><div><strong>${escapeHtml(model.laboratoryName)}</strong><div class="muted lab-address">${escapeHtml(model.laboratoryAddress)}</div></div></div>${warning}${content}${close}${footer(model, index + 1, total)}`
+  const documentTitle = model.documentTitle || 'RAPPORT D’ESSAI • PMT'
+  const normTitle = model.normTitle || 'Mesurage de la profondeur de macrotexture par technique volumétrique à la tache'
+  return `<div class="head"><img alt="NGE" class="logo" src="/assets/logos/nge-logo.png"><div class="heading"><div class="head-ref">${escapeHtml(model.reference)}<span>Indice ${escapeHtml(model.revisionLabel)}</span></div><strong>${escapeHtml(documentTitle)}</strong><span>${escapeHtml(model.norm)}</span><span class="norm-title">${escapeHtml(normTitle)}</span></div></div><div class="identity"><div><strong>${escapeHtml(model.laboratoryName)}</strong><div class="muted lab-address">${escapeHtml(model.laboratoryAddress)}</div></div></div>${warning}${content}${close}${footer(model, index + 1, total)}`
 }
 
 function maxThatFits(rows, index, mode, fits) {

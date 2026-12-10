@@ -37,6 +37,28 @@ function zoneKey(row) {
   return text(row?.zone_id) || ''
 }
 
+export function portanceReportStats(points, readValue, unit) {
+  const grouped = portanceZoneStats(points, readValue)
+  const asSummary = (row) => ({
+    count: row.count,
+    mean: row.mean,
+    min: row.min,
+    max: row.max,
+    stdev: row.stdev,
+    unit,
+    digits: 1,
+  })
+  if (grouped.rows.length === 1) return { summary: asSummary(grouped.rows[0]), surfaceStats: [] }
+  if (!grouped.rows.length) return { summary: { count: 0, unit, digits: 1 }, surfaceStats: [] }
+  return {
+    summary: null,
+    surfaceStats: grouped.rows.map((row) => ({
+      ...asSummary(row),
+      title: row.zone ? `ZONE ${row.zone}` : 'POPULATION',
+    })),
+  }
+}
+
 export function portanceZoneStats(points, readValue) {
   const groups = new Map()
   ;(Array.isArray(points) ? points : []).forEach((row) => {

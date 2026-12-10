@@ -69,7 +69,9 @@ test('Concept 03 shows the frozen signature and not a live profile', () => {
 test('pagination follows the measured fit and does not invent an annex page', () => {
   const rows = Array.from({ length: 10 }, (_, index) => ({ point: `P${index + 1}` }))
   const pages = splitRowsByFit(rows, (chunk, _index, final) => chunk.length + (final ? 4 : 0) <= 6)
-  assert.equal(pages.flat().length, 10)
-  assert.ok(pages.every((page) => page.length <= 6))
+  const kept = pages.flatMap((page) => page.rows || [])
+  assert.equal(kept.length, 10)
+  assert.ok(pages.every((page) => (page.rows || []).length <= 6))
   assert.ok(pages.length < 11)
+  assert.equal(pages.some((page) => page.mode === 'annex'), false)
 })

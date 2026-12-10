@@ -1,0 +1,106 @@
+/** Données Portance pour le générateur Concept03 unique. Aucun HTML de coquille. */
+
+function shown(value) {
+  return value != null && String(value).trim() !== ''
+}
+
+function frenchDate(value) {
+  const match = String(value || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/)
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : String(value || '').trim()
+}
+
+function withUnit(value, unit) {
+  const raw = String(value || '').trim()
+  if (!raw) return ''
+  if (raw.toLowerCase().includes(String(unit).toLowerCase())) return raw
+  return `${raw} ${unit}`
+}
+
+function escapeCell(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[char]))
+}
+
+function resultsTable(columns, rows) {
+  const head = (columns || []).map((column) => `<th${column.align === 'center' ? ' class="center"' : ''}>${escapeCell(column.label)}</th>`).join('')
+  const body = (rows || []).map((row) => `<tr>${(columns || []).map((column) => {
+    const value = row?.[column.key]
+    return `<td${column.align === 'center' ? ' class="center"' : ''}>${escapeCell(value == null ? '' : value)}</td>`
+  }).join('')}</tr>`).join('')
+  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`
+}
+
+export function portanceConcept03Model(input = {}) {
+  const criteria = (Array.isArray(input.criteria) ? input.criteria : [])
+    .filter((row) => row && row.actif !== false)
+    .map((row) => ({
+      label: row.label || row.designation || '',
+      requirement: row.requirement || [row.seuil, row.unite].filter(shown).join(' '),
+      source: row.source || '',
+      reference: row.reference || '',
+      state: row.state || 'non_evaluee',
+    }))
+    .filter((row) => row.label || row.requirement)
+  return {
+    reference: input.reference || '',
+    revisionLabel: input.revisionLabel || '',
+    affaire: input.affaire || '',
+    affaireRst: input.affaireRst || '',
+    demande: input.demande || '',
+    chantier: input.chantier || '',
+    documentTitle: `RAPPORT D’ESSAI • ${input.method || ''}`,
+    norm: input.norm || '',
+    normTitle: input.methodTitle || '',
+    laboratoryName: input.laboratoryName || '',
+    laboratoryAddress: input.laboratoryAddress || '',
+    sections: [
+      {
+        title: 'RENSEIGNEMENTS GÉNÉRAUX',
+        fields: [
+          { label: 'AFFAIRE', value: input.affaire },
+          { label: 'CHANTIER', value: input.chantier },
+          { label: 'DATE D’ESSAI', value: frenchDate(input.testDate) },
+          { label: 'OPÉRATEUR', value: input.operators },
+          { label: 'MÉTÉO', value: input.weather },
+          { label: 'MATÉRIEL UTILISÉ', value: input.equipment },
+          { label: 'SECTION CONTRÔLÉE', value: input.section },
+        ],
+      },
+      {
+        title: 'MATÉRIAU ET COUCHE',
+        fields: [
+          { label: 'LIEU DE PRODUCTION', value: input.productionSite },
+          { label: 'PRODUIT', value: input.product },
+          { label: 'FORMULATION', value: input.formula },
+          { label: 'NATURE', value: input.material },
+          { label: 'GRANULARITÉ', value: input.grading },
+          { label: 'RÉFÉRENCE FTP', value: input.ftp },
+          { label: 'VERSION DOCUMENTAIRE', value: input.ftpVersion },
+          { label: 'PARTIE D’OUVRAGE', value: input.structurePart },
+          { label: 'COUCHE CONTRÔLÉE', value: input.layer },
+          { label: 'ÉPAISSEUR PRÉVUE', value: withUnit(input.plannedThickness, 'cm') },
+          { label: 'ÉPAISSEUR RÉELLE', value: withUnit(input.actualThickness, 'cm') },
+          { label: 'DATE DE MISE EN ŒUVRE', value: frenchDate(input.implementationDate) },
+        ],
+      },
+    ],
+    criteria,
+    criteriaDefinition: input.criteriaDefinition || '',
+    criteriaStandard: input.criteriaStandard || '',
+    summary: input.summary || null,
+    surfaceStats: input.surfaceStats || [],
+    conclusionLabel: input.conclusionLabel || '',
+    complement: input.complement || '',
+    comments: input.comments || '',
+    documentSignatures: input.documentSignatures || null,
+    validatorName: input.validatorName || '',
+    validatedAt: input.validatedAt || '',
+    unvalidated: Boolean(input.unvalidated),
+    renderRows: (rows) => resultsTable(input.columns || [], rows),
+  }
+}

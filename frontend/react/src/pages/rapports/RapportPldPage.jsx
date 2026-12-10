@@ -3,7 +3,7 @@ import RapportConcept03Portance from '@/components/rapports/RapportConcept03Port
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
 import { PLD_CONFORMITE_LABELS, PLD_ENGINE, PLD_VALIDITE_LABELS, computePldResultats, unwrapPldPayload } from '@/lib/pldEssai'
 import { pldContractCriteria, pldCriteriaRecords } from '@/lib/pldSheetAlignment'
-import { portanceConclusionLabel, portanceZoneStats } from '@/lib/portance/commonSheet'
+import { portanceConclusionLabel, portanceReportStats } from '@/lib/portance/commonSheet'
 import { reportModelChoices } from '@/lib/reportModels'
 
 const method = PORTANCE_METHODS.PLD
@@ -21,10 +21,10 @@ export default function RapportPldPage() {
     >
       {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated }) => {
         if (presentationModel === 'concept03') {
-          const stats = portanceZoneStats(payload.points || [], (row) => {
+          const stats = portanceReportStats(payload.points || [], (row) => {
             const value = Number(row?.module_dyn_mpa)
             return Number.isFinite(value) ? value : null
-          })
+          }, 'MPa')
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
             ? String(Number(revisionNo)).padStart(2, '0')
             : ''
@@ -49,6 +49,8 @@ export default function RapportPldPage() {
                 affaireRst: feuille?.affaire_rst || feuille?.affaire_reference || '',
                 demande: feuille?.demande_reference || '',
                 chantier: feuille?.chantier || '',
+                laboCode: feuille?.labo_code || '',
+                equipment: payload.materiel || '',
                 testDate: payload.date_essai || '',
                 operators: payload.operateur || '',
                 weather: payload.conditions_meteo || '',
@@ -66,7 +68,6 @@ export default function RapportPldPage() {
                 actualThickness: payload.epaisseur_reelle || '',
                 implementationDate: payload.date_mise_en_oeuvre || '',
                 criteria: pldCriteriaRecords(payload),
-                ftpNotice: 'La FTP enregistrée n’est pas convertie en critère de réception Dynaplaque.',
                 conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
                 comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
                 documentSignatures: payload.document_signatures || null,
@@ -76,9 +77,8 @@ export default function RapportPldPage() {
                   { key: 'module', label: 'Module Dynaplaque (MPa)', align: 'center' },
                   { key: 'observation', label: 'Observation' },
                 ],
-                stats: stats.rows.length
-                  ? stats.rows.map((row) => `${row.zone ? `Zone ${row.zone}` : 'Population'} · ${row.count} mesures · moyenne ${row.mean.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} MPa`)
-                  : ['Aucune mesure exploitable.'],
+                summary: stats.summary,
+                surfaceStats: stats.surfaceStats,
               }}
             />
           )
