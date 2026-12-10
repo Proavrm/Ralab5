@@ -42,8 +42,9 @@ export const ACCUEIL_NAV_ITEMS = [
 ]
 
 /**
- * Carrousel panoramique — cartes grandes (référence).
- * Specs assets pour Marco / ChatGPT : docs/accueil-carousel-assets-manquants.md
+ * Carrousel panoramique — liste ordonnée extensible (ajouter une entrée suffit).
+ * Navigation : overflow horizontal + boutons prev/next selon scrollWidth.
+ * Specs assets : docs/accueil-carousel-assets-manquants.md
  */
 export const ACCUEIL_CAROUSEL_ITEMS = [
   {

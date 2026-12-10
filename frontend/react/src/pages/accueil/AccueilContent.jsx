@@ -109,7 +109,8 @@ function CarouselCard({ item }) {
 }
 
 /**
- * Surface contenu V03 — proportions viewport, carrousel plein largeur.
+ * Surface contenu — carrousel navigable (overflow réel + commandes d’état).
+ * Les items viennent de ACCUEIL_CAROUSEL_ITEMS (extensible sans changer la structure).
  */
 export default function AccueilContent({
   edition,
@@ -128,12 +129,76 @@ export default function AccueilContent({
   onApplyIdentifier,
 }) {
   const trackRef = useRef(null)
+  const [canPrev, setCanPrev] = useState(false)
+  const [canNext, setCanNext] = useState(false)
+
+  function syncCarouselControls() {
+    const node = trackRef.current
+    if (!node) {
+      setCanPrev(false)
+      setCanNext(false)
+      return
+    }
+    const maxScroll = node.scrollWidth - node.clientWidth
+    const hasOverflow = maxScroll > 4
+    setCanPrev(hasOverflow && node.scrollLeft > 2)
+    setCanNext(hasOverflow && node.scrollLeft < maxScroll - 2)
+  }
+
+  useEffect(() => {
+    const node = trackRef.current
+    if (!node) return undefined
+
+    syncCarouselControls()
+    const onScroll = () => syncCarouselControls()
+    node.addEventListener('scroll', onScroll, { passive: true })
+
+    const resizeObserver = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => syncCarouselControls())
+      : null
+    resizeObserver?.observe(node)
+
+    const onWindowResize = () => syncCarouselControls()
+    window.addEventListener('resize', onWindowResize)
+
+    const onKeyDown = (event) => {
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        scrollCarousel(-1)
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        scrollCarousel(1)
+      }
+    }
+    node.addEventListener('keydown', onKeyDown)
+
+    // Images async : recalculer après chargement des cartes.
+    const frame = window.requestAnimationFrame(() => syncCarouselControls())
+    const timer = window.setTimeout(() => syncCarouselControls(), 400)
+
+    return () => {
+      node.removeEventListener('scroll', onScroll)
+      node.removeEventListener('keydown', onKeyDown)
+      resizeObserver?.disconnect()
+      window.removeEventListener('resize', onWindowResize)
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+    }
+  }, [ACCUEIL_CAROUSEL_ITEMS.length])
 
   function scrollCarousel(direction) {
     const node = trackRef.current
     if (!node) return
-    const delta = Math.round(node.clientWidth * 0.55) * direction
-    node.scrollBy({ left: delta, behavior: 'smooth' })
+    const maxScroll = node.scrollWidth - node.clientWidth
+    if (maxScroll <= 4) return
+    const card = node.querySelector('.accueil-carousel-card')
+    const step = card
+      ? Math.max(card.getBoundingClientRect().width * 0.92, 120)
+      : Math.round(node.clientWidth * 0.4)
+    const reduceMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    node.scrollBy({ left: step * direction, behavior: reduceMotion ? 'auto' : 'smooth' })
+    window.setTimeout(() => syncCarouselControls(), reduceMotion ? 40 : 280)
   }
 
   return (
@@ -211,15 +276,33 @@ export default function AccueilContent({
             Nos ouvrages et nos expertises
           </h2>
           <div className="accueil-carousel-controls">
-            <button type="button" aria-label="Précédent" onClick={() => scrollCarousel(-1)}>
+            <button
+              type="button"
+              aria-label="Précédent"
+              disabled={!canPrev}
+              aria-disabled={!canPrev}
+              onClick={() => scrollCarousel(-1)}
+            >
               <ChevronLeft size={18} />
             </button>
-            <button type="button" aria-label="Suivant" onClick={() => scrollCarousel(1)}>
+            <button
+              type="button"
+              aria-label="Suivant"
+              disabled={!canNext}
+              aria-disabled={!canNext}
+              onClick={() => scrollCarousel(1)}
+            >
               <ChevronRight size={18} />
             </button>
           </div>
         </div>
-        <div className="accueil-carousel-track" ref={trackRef}>
+        <div
+          className="accueil-carousel-track"
+          ref={trackRef}
+          tabIndex={0}
+          role="region"
+          aria-label="Galerie ouvrages et expertises"
+        >
           {ACCUEIL_CAROUSEL_ITEMS.map((item) => (
             <CarouselCard key={item.id} item={item} />
           ))}
