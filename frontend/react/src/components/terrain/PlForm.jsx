@@ -3,7 +3,7 @@ import Input from '@/components/ui/Input'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
 import PortancePointMeta from '@/components/terrain/PortancePointMeta'
-import { PortanceProduitChantier } from '@/components/terrain/portance/PortanceFrames'
+import { PortanceCriteriaConclusion, PortancePointsFrame, PortanceProduitChantier } from '@/components/terrain/portance/PortanceFrames'
 import {
   PL_ENGINE,
   PL_EV2_EV1_NOTE,
@@ -15,7 +15,7 @@ import {
 } from '@/lib/plEssai'
 import { PORTANCE_FAMILY, PORTANCE_METHODS } from '@/lib/portanceFamily'
 import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
-import { portanceMetaVisibility } from '@/lib/portance/commonSheet'
+import { applyPlCriterion, experimentalStdev, plCriteriaRecords, portanceMetaVisibility, portanceZoneStats, provenanceCaption, repeatedValidity } from '@/lib/portance/commonSheet'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 import { presentStoredCalculations } from '@/lib/storedResults'
 import {
@@ -23,7 +23,7 @@ import {
   competenceLines,
   evaluationContext,
 } from '@/lib/equipmentSelection'
-import { plContractCriteria, plEquipmentPatch, plEquipmentValue, plSignedRealisation } from '@/lib/plSheetAlignment'
+import { plEquipmentPatch, plEquipmentValue, plSignedRealisation } from '@/lib/plSheetAlignment'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
 import { qualiteApi } from '@/services/api'
 
@@ -66,10 +66,34 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
     'valeur_min_mpa',
     'valeur_max_mpa',
   ])
-  const criteria = plContractCriteria(computed)
   const preparation = computed.preparation && typeof computed.preparation === 'object' ? computed.preparation : {}
   const zones = Array.isArray(preparation.zones) ? preparation.zones : []
   const pointMeta = portanceMetaVisibility(computed.points, zones)
+  const criteriaRecords = plCriteriaRecords(computed)
+  const validitySummary = repeatedValidity(computed.points, (row) => PL_VALIDITE_LABELS[row.validite] || '')
+  const ev2Values = (computed.points || []).map((row) => Number(row?.ev2_mpa)).filter((value) => Number.isFinite(value))
+  const zoneStats = portanceZoneStats(computed.points, (row) => {
+    const value = Number(row?.ev2_mpa)
+    return Number.isFinite(value) ? value : null
+  })
+  const statsItems = [
+    { label: 'Mesures EV2', value: String(ev2Values.length || 0) },
+    { label: 'EV1 moy.', value: shown(computed.moyenne_ev1_mpa) },
+    { label: 'EV2 moy.', value: shown(computed.moyenne_ev2_mpa) },
+    { label: 'Mini', value: shown(computed.valeur_min_mpa) },
+    { label: 'Maxi', value: shown(computed.valeur_max_mpa) },
+    { label: 'Écart-type', value: ev2Values.length < 2 ? '—' : experimentalStdev(ev2Values).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) },
+    { label: 'EV2/EV1 moy.', value: shown(computed.moyenne_rapport_ev2_ev1) },
+    { label: 'Conformes %', value: shown(computed.taux_conformes_percent) },
+  ]
+  if (zoneStats.mixed) {
+    statsItems.push({ label: 'Zones', value: zoneStats.rows.map((row) => `${row.zone || 'sans zone'}: ${row.count}`).join(' · ') })
+  }
+  const alerts = []
+  if (validitySummary.uniform) alerts.push(`Validité technique : ${validitySummary.uniform}.`)
+  ;(computed.points || []).forEach((row) => {
+    if (row.validite === 'essai_non_valide') alerts.push(`Point ${row.point_no || ''} : essai non valide.`)
+  })
   const identities = Array.isArray(computed.operateur_identites) ? computed.operateur_identites : []
   const operatorRows = combineOperatorEntries(String(computed.operateur || '').split(','), identities)
     .map((item) => ({ ...item, display_name: item.label }))
@@ -218,45 +242,6 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
         </div>
       </StructureCard>
 
-      <StructureCard title="Critères contractuels" description="Seuils transmis par la préparation. Un seuil vide n’entraîne aucune conformité.">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <FieldBox label="Source des critères">
-            <Input value={criteria.source} disabled={readOnly} onChange={(event) => setField('source_criteres', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="EV2 mini (MPa)" hint={preparation.criteres?.objectif_ev2 ? `Préparation : ${preparation.criteres.objectif_ev2}` : ''}>
-            <Input value={criteria.ev2Min} disabled={readOnly} onChange={(event) => setField('critere_ev2_min_mpa', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="EV2/EV1 max" hint={preparation.criteres?.rapport_ev2_ev1_max ? `Préparation : ${preparation.criteres.rapport_ev2_ev1_max}` : 'Restitué seulement s’il a été prescrit.'}>
-            <Input value={criteria.ratioMax} disabled={readOnly} onChange={(event) => setField('critere_rapport_ev2_ev1_max', event.target.value)} />
-          </FieldBox>
-        </div>
-      </StructureCard>
-
-      <StructureCard title="Résultats calculés et validité technique" description="Moyennes et validité produites par le moteur actuel. Elles ne valident pas l’édition 2026.">
-        <div className="flex flex-wrap gap-3">
-          <div className="rounded-lg border border-border bg-white px-5 py-3 text-center">
-            <div className="text-[22px] font-bold leading-none">{computed.moyenne_ev1_mpa ?? '—'}</div>
-            <div className="mt-1 text-[11px] text-text-muted">EV1 moy. (MPa)</div>
-          </div>
-          <div className="rounded-lg border border-border bg-white px-5 py-3 text-center">
-            <div className="text-[26px] font-bold leading-none text-text">{computed.moyenne_ev2_mpa ?? '—'}</div>
-            <div className="mt-1 text-[11px] font-medium text-text-muted">EV2 moy. (MPa)</div>
-          </div>
-          <div className="rounded-lg border border-border bg-white px-5 py-3 text-center">
-            <div className="text-[22px] font-bold leading-none text-text">{computed.moyenne_rapport_ev2_ev1 ?? '—'}</div>
-            <div className="mt-1 text-[11px] font-medium text-text-muted">EV2/EV1 moy. (indicatif)</div>
-          </div>
-          <div className="rounded-lg border border-border bg-white px-5 py-3 text-center">
-            <div className="text-[22px] font-bold leading-none text-text">{computed.taux_conformes_percent ?? '—'}</div>
-            <div className="mt-1 text-[11px] font-medium text-text-muted">Conformes %</div>
-          </div>
-          <div className="rounded-lg border border-border bg-white px-5 py-3 text-center">
-            <div className="text-[13px] font-bold leading-tight">{PL_VALIDITE_LABELS[computed.validite] || '—'}</div>
-            <div className="mt-1 text-[11px] text-text-muted">Validité technique</div>
-          </div>
-        </div>
-      </StructureCard>
-
       <PortanceProduitChantier
         profile="pl"
         values={computed}
@@ -266,43 +251,44 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
         onApply={(patch) => emit({ ...computed, ...patch })}
       />
 
-      <StructureCard
+      <PortancePointsFrame
         title={rawMode ? 'Mesures brutes' : 'Résultats saisis'}
         description={rawMode
           ? 'z2, pression, lecture et coefficient restent les mesures. EV2 affiché est le résultat calculé du moteur actuel.'
           : 'EV1 et EV2 sont saisis. Le rapport EV2/EV1 est calculé seulement lorsque les deux valeurs sont présentes.'}
         right={<button type="button" className="text-xs font-semibold text-nge disabled:opacity-40" onClick={addPoint} disabled={readOnly}>+ Point</button>}
+        points={computed.points}
+        note={`Le calcul du second chargement n’est appliqué que pour une plaque de ${PL_ENGINE.diameterMm} mm et une pression de ${PL_ENGINE.pressureMpa} MPa. ${provenanceCaption(computed.mode_acquisition)}`}
+        alerts={[...(computed.avertissement_mode ? [computed.avertissement_mode] : []), ...alerts]}
+        stats={statsItems}
+        toolbar={(
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <FieldBox label="Diamètre plaque (mm)">
+              <Input value={computed.diametre_plaque_mm || ''} disabled={readOnly} onChange={(event) => setField('diametre_plaque_mm', event.target.value)} />
+            </FieldBox>
+            <FieldBox label="Heure">
+              <Input type="time" value={computed.heure_essai || ''} disabled={readOnly} onChange={(event) => setField('heure_essai', event.target.value)} />
+            </FieldBox>
+            <FieldBox label="État du support">
+              <Input value={computed.etat_support || ''} disabled={readOnly} onChange={(event) => setField('etat_support', event.target.value)} />
+            </FieldBox>
+            <FieldBox label="Mode d'acquisition">
+              <select
+                className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+                value={computed.mode_acquisition || 'resultats_mesures'}
+                disabled={readOnly}
+                onChange={(event) => emit(switchPortanceMode(computed, 'PL', event.target.value))}
+              >
+                <option value="resultats_mesures">Résultats saisis</option>
+                <option value="mesures_brutes">Mesures brutes</option>
+              </select>
+            </FieldBox>
+            <FieldBox label="Validité technique">
+              <span className="text-sm text-text">{PL_VALIDITE_LABELS[computed.validite] || '—'}</span>
+            </FieldBox>
+          </div>
+        )}
       >
-        <p className="mb-3 text-[12px] text-text-muted">
-          Le calcul du second chargement n’est appliqué que pour une plaque de {PL_ENGINE.diameterMm} mm et une pression de {PL_ENGINE.pressureMpa} MPa. z2 est l’enfoncement de la plaque, en mm. Une lecture de comparateur n’est pas convertie sans coefficient saisi. EV1 n’est pas calculé. L’édition {PL_ENGINE.edition2026} n’est pas appliquée.
-        </p>
-        <div className="mb-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-          <FieldBox label="Diamètre plaque (mm)">
-            <Input value={computed.diametre_plaque_mm || ''} disabled={readOnly} onChange={(event) => setField('diametre_plaque_mm', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="Heure">
-            <Input type="time" value={computed.heure_essai || ''} disabled={readOnly} onChange={(event) => setField('heure_essai', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="État du support">
-            <Input value={computed.etat_support || ''} disabled={readOnly} onChange={(event) => setField('etat_support', event.target.value)} />
-          </FieldBox>
-          <FieldBox label="Mode d'acquisition">
-            <select
-              className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-              value={computed.mode_acquisition || 'resultats_mesures'}
-              disabled={readOnly}
-              onChange={(event) => emit(switchPortanceMode(computed, 'PL', event.target.value))}
-            >
-              <option value="resultats_mesures">Résultats saisis</option>
-              <option value="mesures_brutes">Mesures brutes</option>
-            </select>
-          </FieldBox>
-        </div>
-        {computed.avertissement_mode ? (
-          <p className="mb-4 rounded-lg border border-[#e7c98a] bg-[#fff8e6] px-3 py-2 text-[12px] text-[#6b4e16]">
-            {computed.avertissement_mode}
-          </p>
-        ) : null}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[720px] text-sm">
             <thead>
@@ -322,8 +308,6 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                 ) : null}
                 <th className="px-2 py-2 text-right font-medium">{rawMode ? 'EV2 calculé (MPa)' : 'EV2 saisi (MPa)'}</th>
                 <th className="px-2 py-2 text-right font-medium">EV2/EV1 (*)</th>
-                <th className="px-2 py-2 text-left font-medium">Provenance</th>
-                <th className="px-2 py-2 text-left font-medium">Validité</th>
                 <th className="px-2 py-2 text-left font-medium">Conformité</th>
                 {pointMeta.showZone ? <th className="px-2 py-2 text-left font-medium">Zone</th> : null}
                 {pointMeta.showStatut ? <th className="px-2 py-2 text-left font-medium">Statut</th> : null}
@@ -375,8 +359,6 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                       <Input value={row.ev2_mpa ?? ''} inputMode="decimal" disabled={readOnly || rawMode} onChange={(event) => setPoint(index, 'ev2_mpa', event.target.value)} />
                     </td>
                     <td className="px-3 py-1.5 text-right font-bold text-text">{row.rapport_ev2_ev1 ?? '—'}</td>
-                    <td className="px-2 py-1.5 text-[11px] text-text-muted">{row.provenance_ev2 === 'calcule_ralab' ? 'Calculé' : row.provenance_ev2 === 'saisi' ? 'Saisi' : '—'}</td>
-                    <td className="px-2 py-1.5 text-[11px] text-text-muted">{PL_VALIDITE_LABELS[row.validite] || (row.validite ? '' : 'Sans mesure')}</td>
                     <td className="px-2 py-1.5 text-[11px] text-text-muted">{row.conformite === 'conforme' ? 'Conforme' : row.conformite === 'non_conforme' ? 'Non conforme' : row.conformite === 'non_evaluee' ? 'Non évaluée' : '—'}</td>
                     <PortancePointMeta
                       row={row}
@@ -388,6 +370,9 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                     />
                     <td className="px-2 py-1.5 align-middle">
                       <Input value={row.observation} disabled={readOnly} onChange={(event) => setPoint(index, 'observation', event.target.value)} />
+                      {!validitySummary.uniform && row.validite ? (
+                        <div className="mt-1 text-[11px] text-text-muted">{PL_VALIDITE_LABELS[row.validite] || ''}</div>
+                      ) : null}
                     </td>
                     <td className="px-2 py-1.5 text-center align-middle">
                       <button type="button" className="text-[12px] font-bold text-[#a32d2d] disabled:opacity-40" disabled={readOnly} onClick={() => removePoint(index)} aria-label="Retirer le point">Retirer</button>
@@ -399,17 +384,19 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
           </table>
         </div>
         <p className="mt-2 text-[11px] italic text-text-muted">(*) {PL_EV2_EV1_NOTE}</p>
-      </StructureCard>
+      </PortancePointsFrame>
 
-      <StructureCard title="Observations et conclusion">
-        <textarea
-          rows={3}
-          disabled={readOnly}
-          value={computed.conclusion || ''}
-          onChange={(event) => setField('conclusion', event.target.value)}
-          className="w-full resize-y rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge"
-        />
-      </StructureCard>
+      <PortanceCriteriaConclusion
+        records={criteriaRecords}
+        onPatch={(id, patch) => emit(applyPlCriterion(computed, id, patch))}
+        readOnly={readOnly}
+        conclusion={computed.conformite_contractuelle || 'non_evaluee'}
+        conclusionText={computed.conclusion_courte || ''}
+        onConclusionText={(value) => setField('conclusion_courte', value)}
+        comments={computed.conclusion || ''}
+        onComments={(value) => setField('conclusion', value)}
+        details={preparation.criteres?.objectif_ev2 ? [`Préparation : EV2 ${preparation.criteres.objectif_ev2}`] : []}
+      />
     </div>
   )
 }
