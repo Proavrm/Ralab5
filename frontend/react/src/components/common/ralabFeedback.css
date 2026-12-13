@@ -6,22 +6,24 @@
 .ralab-tooltip-right{left:calc(100% + 6px);top:50%;transform:translateY(-50%)}
 
 .ralab-loader{z-index:70;display:flex;align-items:center;justify-content:center;pointer-events:none}
-.ralab-loader-blocking{position:absolute;inset:0;background:#edf1f5cc;pointer-events:auto}
+.ralab-loader-blocking{position:absolute;inset:0;background:#001228e6;pointer-events:auto}
 .ralab-loader-inline{position:absolute;left:50%;top:58px;transform:translateX(-50%)}
-.ralab-loader-card{min-width:220px;max-width:360px;padding:16px 18px;border-radius:8px;background:#fffffff2;border:1px solid #d5dee8;box-shadow:0 8px 28px #203c6018;display:flex;flex-direction:column;align-items:center;gap:12px}
+.ralab-loader-card{min-width:220px;max-width:360px;padding:16px 18px;border-radius:10px;background:#001a44f2;border:1px solid rgba(246,190,0,.45);box-shadow:0 8px 28px #00122866;display:flex;flex-direction:column;align-items:center;gap:12px}
 .ralab-loader-logo-wrap{position:relative;width:180px;height:45px;overflow:hidden}
-.ralab-loader-logo{width:180px;height:45px;object-fit:contain;object-position:left center;display:block}
-.ralab-loader-logo-gray{filter:grayscale(1) brightness(1.05);opacity:.9}
-.ralab-loader-logo-color{position:absolute;inset:0 auto 0 0;overflow:hidden;width:0}
-.ralab-loader-logo-color.ralab-loader-indeterminate{animation:ralab-loader-sweep 1.4s ease-in-out infinite}
-.ralab-loader-logo-color img{filter:none}
-.ralab-loader-fallback{width:180px;height:45px;display:flex;align-items:center;justify-content:center;font:800 18px Inter,'Segoe UI',sans-serif;color:#003170;letter-spacing:-.03em}
-.ralab-loader-message{display:flex;flex-direction:column;align-items:center;gap:4px;font:600 12px/1.4 Inter,'Segoe UI',sans-serif;color:#45617f;text-align:center}
-.ralab-loader-pct{font-variant-numeric:tabular-nums;color:#003170}
+.ralab-loader-logo{width:180px;height:45px;object-fit:contain;object-position:center;display:block}
+.ralab-loader-fallback{width:180px;height:45px;display:flex;align-items:center;justify-content:center;font:800 18px Inter,'Segoe UI',sans-serif;color:#f6be00;letter-spacing:-.03em;background:transparent}
+.ralab-loader-message{display:flex;flex-direction:column;align-items:center;gap:4px;font:600 12px/1.4 Inter,'Segoe UI',sans-serif;color:rgba(255,255,255,.78);text-align:center}
+.ralab-loader-pct{font-variant-numeric:tabular-nums;color:#f6be00}
 .ralab-loader-summary{width:100%;font:12px/1.45 Inter,'Segoe UI',sans-serif;color:#36516e}
 .ralab-loader-summary strong{display:block;color:#003170;font-size:13px;margin-bottom:6px}
 .ralab-loader-summary ul{margin:0;padding-left:18px}
-@keyframes ralab-loader-sweep{0%{width:8%}50%{width:92%}100%{width:8%}}
+.ralab-loader-summary-on-navy{color:rgba(255,255,255,.82);text-align:left}
+.ralab-loader-summary-on-navy strong{color:#fff}
+.ralab-loader-bar{position:relative;width:min(14rem,70vw);height:2px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden}
+.ralab-loader-bar-fill{position:absolute;inset:0 auto 0 0;width:36%;border-radius:inherit;background:linear-gradient(90deg,transparent,#f6be00,transparent)}
+.ralab-loader-bar.is-indeterminate .ralab-loader-bar-fill{animation:ralab-loader-brand-slide 1.6s ease-in-out infinite}
+.ralab-loader-bar.is-determinate .ralab-loader-bar-fill{width:0;background:#f6be00;animation:none}
+.ralab-loader-bar.is-pending .ralab-loader-bar-fill{opacity:.55}
 
 /* ——— Variante brand (identité nuit) — ne remplace pas le panel Atelier/FTP ——— */
 .ralab-loader-brand.ralab-loader-blocking{
@@ -98,21 +100,46 @@
   font:600 0.82rem/1.4 'Segoe UI',sans-serif;
   color:rgba(255,255,255,0.72);
 }
-.ralab-loader-summary-brand{
-  color:rgba(255,255,255,0.82);
-  text-align:left;
+.ralab-loader-brand-inner .ralab-loader-bar{
+  margin-top:0.85rem;
 }
-.ralab-loader-summary-brand strong{
-  color:#fff;
+.ralab-loader-inline-tone.ralab-loader-blocking{
+  background:#001228cc;
+}
+.ralab-loader-inline-inner{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:0.45rem;
+  min-width:10rem;
+  padding:0.55rem 0.85rem;
+  border-radius:8px;
+  border:1px solid rgba(246,190,0,.35);
+  background:#001a44f0;
+}
+.ralab-loader-inline-inner .ralab-loader-bar{
+  width:min(8.5rem,62vw);
+}
+.ralab-loader-inline-message{
+  margin:0;
+  font:600 11px/1.35 Inter,'Segoe UI',sans-serif;
+  color:rgba(255,255,255,.82);
+  text-align:center;
 }
 @keyframes ralab-loader-brand-slide{
   0%{transform:translateX(-120%)}
   100%{transform:translateX(320%)}
 }
 @media (prefers-reduced-motion:reduce){
-  .ralab-loader-logo-color.ralab-loader-indeterminate,
+  .ralab-loader-bar.is-indeterminate .ralab-loader-bar-fill,
   .ralab-loader-brand-bar-glow{
     animation:none !important;
+  }
+  .ralab-loader-bar.is-indeterminate .ralab-loader-bar-fill{
+    width:100%;
+    transform:none;
+    opacity:0.55;
+    background:#f6be00;
   }
   .ralab-loader-brand-bar-glow{
     width:100%;

@@ -2,8 +2,8 @@
  * Identité visuelle RaLab NGE — référence unique.
  *
  * Fichiers :
- * - ralab-nge.png — couleur (fonds clairs / panel loader)
- * - ralab-nge-reserve.webp — réserve blanc+jaune (fond bleu / brand loader)
+ * - ralab-nge.png — couleur (fonds clairs / chrome)
+ * - ralab-nge-reserve.webp — réserve blanc+jaune (fond bleu / loaders brand et panel)
  * Ne pas recopier les fichiers dans les modules.
  */
 
