@@ -179,7 +179,7 @@ export function getAccueilEditionConfig(editionId, now = new Date()) {
         goldLights: true,
       },
       seasonalMessage: 'Joyeuses fêtes',
-      seasonalSub: 'à toutes les équipes NGE DST',
+      seasonalSub: 'À toutes les équipes NGE DST',
       heroObjectPosition: '44% 50%',
       paysageObjectPosition: '50% 80%',
     }
