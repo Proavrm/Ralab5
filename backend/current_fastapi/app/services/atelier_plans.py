@@ -2203,86 +2203,128 @@ def definir_niveau_sources(source_ids: list[int], niveau: int) -> dict:
 
 
 def exporter_projet(espace_id: int) -> dict:
-    """Export JSON d'un espace libre (format ralab5-implantation)."""
+    """Export JSON d'un espace libre (format ralab5-implantation).
+
+    Une seule transaction : pas d'appel `lire()` ni de `chemin_source` par document
+    (chacun ouvrait une connexion supplémentaire). Les originaux sont lus une fois.
+    """
     import base64
 
-    document = lire(int(espace_id))
-    if document["espace"]["kind"] != "libre":
-        raise AtelierError(422, "L'exportation JSON concerne l'implantation libre.")
-    plan = document["plans"][0] if document["plans"] else None
-    if plan is None or plan.get("brouillon") is None:
-        raise AtelierError(422, "Plan libre vide.")
-    assets = {}
-    for source in document["sources"]:
-        path = chemin_source(int(source["id"]), 100)
-        raw = path.read_bytes()
-        media = source.get("media_type") or "png"
-        mime = "image/jpeg" if media == "jpeg" else f"image/{media}"
-        key = f"s{source['id']}"
-        niveau = int((source.get("representation") or {}).get("niveau") or 100)
-        assets[key] = {
-            "name": source["nom"],
-            "w": source["largeur"],
-            "h": source["hauteur"],
-            "representation": niveau,
-            "uri": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}",
-        }
-    layers = []
-    for layer in plan["brouillon"]["calques"]:
-        source_key = f"s{layer['source_id']}"
-        entry = {
-            "id": f"l{layer['id']}",
-            "name": layer["nom"],
-            "source": source_key,
-            "x": layer["x"],
-            "y": layer["y"],
-            "rotation": layer["rotation"],
-            "scale": layer["scale"],
-            "opacity": layer["opacity"],
-            "visible": layer["visible"],
-            "locked": layer["locked"],
-            "validated": layer["validated"],
-            "origin": layer["origin"],
-            "ancre": layer.get("ancre"),
-            "reprise": layer.get("reprise"),
-            "component": layer.get("composante"),
-        }
-        if layer.get("crop"):
-            entry["crop"] = layer["crop"]
-        layers.append(entry)
-    calages = []
-    for item in plan["brouillon"].get("calages") or []:
-        calages.append(
-            {
-                "mobile_id": f"l{item['mobile_id']}",
-                "reference_id": None if item.get("reference_id") is None else f"l{item['reference_id']}",
-                "reference_plan_general": bool(item.get("reference_plan_general")),
-                "pairs": item.get("pairs") or [],
-                "x": item["x"],
-                "y": item["y"],
-                "rotation": item["rotation"],
-                "scale": item["scale"],
-                "rms": item["rms"],
-            }
+    def work(connection):
+        espace = _one(
+            connection,
+            "SELECT id, kind, nom FROM atelier.espace WHERE id = ?",
+            (int(espace_id),),
         )
-    return {
-        "schema": "ralab5-implantation",
-        "current": {
-            "workspaceName": document["espace"]["nom"],
-            "assets": assets,
-            "vue": plan.get("vue"),
-            "plans": [
+        if espace["kind"] != "libre":
+            raise AtelierError(422, "L'exportation JSON concerne l'implantation libre.")
+        plan = connection.execute(
+            "SELECT id, nom FROM atelier.plan WHERE espace_id = ? ORDER BY kind, id",
+            (int(espace_id),),
+        ).fetchone()
+        if plan is None:
+            raise AtelierError(422, "Plan libre vide.")
+        draft = connection.execute(
+            """
+            SELECT id, referentiel_fixe FROM atelier.plan_revision
+            WHERE plan_id = ? AND etat = 'brouillon'
+            """,
+            (int(plan["id"]),),
+        ).fetchone()
+        if draft is None:
+            raise AtelierError(422, "Plan libre vide.")
+        vue = connection.execute(
+            "SELECT zoom, centre_x, centre_y, rotation_deg FROM atelier.vue_travail WHERE plan_id = ? AND utilisateur = ?",
+            (int(plan["id"]), utilisateur_courant()),
+        ).fetchone()
+        vue_payload = {
+            "zoom": float(vue["zoom"]) if vue else 1,
+            "cx": float(vue["centre_x"]) if vue else 0,
+            "cy": float(vue["centre_y"]) if vue else 0,
+            "rotation": float(vue["rotation_deg"]) if vue else 0,
+        }
+        sources = connection.execute(
+            """
+            SELECT id, nom, media_type, largeur_native, hauteur_native, empreinte_sha256, stockage_chemin
+            FROM atelier.source_image WHERE espace_id = ? ORDER BY id
+            """,
+            (int(espace_id),),
+        ).fetchall()
+        assets = {}
+        for source in sources:
+            original = _absolute_storage(source["stockage_chemin"])
+            if not original.is_file():
+                raise AtelierError(404, "Fichier introuvable.")
+            raw = original.read_bytes()
+            media = source["media_type"] or "png"
+            mime = "image/jpeg" if media == "jpeg" else f"image/{media}"
+            niveau = int(_read_pref(source["empreinte_sha256"]).get("niveau") or 100)
+            if niveau not in {100, 75, 50, 25}:
+                niveau = 100
+            assets[f"s{source['id']}"] = {
+                "name": source["nom"],
+                "w": int(source["largeur_native"]),
+                "h": int(source["hauteur_native"]),
+                "representation": niveau,
+                "uri": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}",
+            }
+        layers = []
+        for layer in _layers(connection, int(draft["id"])):
+            entry = {
+                "id": f"l{layer['id']}",
+                "name": layer["nom"],
+                "source": f"s{layer['source_id']}",
+                "x": layer["x"],
+                "y": layer["y"],
+                "rotation": layer["rotation"],
+                "scale": layer["scale"],
+                "opacity": layer["opacity"],
+                "visible": layer["visible"],
+                "locked": layer["locked"],
+                "validated": layer["validated"],
+                "origin": layer["origin"],
+                "ancre": layer.get("ancre"),
+                "reprise": layer.get("reprise"),
+                "component": layer.get("composante"),
+            }
+            if layer.get("crop"):
+                entry["crop"] = layer["crop"]
+            layers.append(entry)
+        calages = []
+        for item in _calages(connection, int(draft["id"])):
+            calages.append(
                 {
-                    "id": "general",
-                    "name": plan["nom"] or "Plan général",
-                    "layers": layers,
-                    "calages": calages,
-                    "fixed": bool(plan["brouillon"].get("referentiel_fixe")),
-                    "vue": plan.get("vue"),
+                    "mobile_id": f"l{item['mobile_id']}",
+                    "reference_id": None if item.get("reference_id") is None else f"l{item['reference_id']}",
+                    "reference_plan_general": bool(item.get("reference_plan_general")),
+                    "pairs": item.get("pairs") or [],
+                    "x": item["x"],
+                    "y": item["y"],
+                    "rotation": item["rotation"],
+                    "scale": item["scale"],
+                    "rms": item["rms"],
                 }
-            ],
-        },
-    }
+            )
+        return {
+            "schema": "ralab5-implantation",
+            "current": {
+                "workspaceName": espace["nom"],
+                "assets": assets,
+                "vue": vue_payload,
+                "plans": [
+                    {
+                        "id": "general",
+                        "name": plan["nom"] or "Plan général",
+                        "layers": layers,
+                        "calages": calages,
+                        "fixed": bool(draft["referentiel_fixe"]),
+                        "vue": vue_payload,
+                    }
+                ],
+            },
+        }
+
+    return _run(work)
 
 
 def renommer_espace_libre(espace_id: int, nom: str) -> dict:

@@ -880,7 +880,6 @@ export default function AtelierPlansPage() {
       if (doc?.espace?.kind === 'libre') snapshotLibreSession(doc.espace.id)
       clearActiveDocumentView()
       setLibreMode(false)
-      setOpenLibreIds([])
       writeSession(null)
       affaireState.select('')
       const metier = metierDocRef.current
@@ -906,32 +905,9 @@ export default function AtelierPlansPage() {
     setLibreMode(true)
     affaireState.select('')
     writeSession({ libreMode: true, openLibreIds: [...openLibreIds], espaceId: null, planId: null, kind: 'libre' })
-    const libres = espaces.filter((item) => item.kind === 'libre')
     if (openLibreIds.length) {
-      await activateLibreEspace(openLibreIds[0])
-      return
+      await activateLibreEspace(openLibreIds[openLibreIds.length - 1])
     }
-    if (libres.length === 1) {
-      await activateLibreEspace(libres[0].id)
-      notify(`Plan libre : ${libres[0].nom}`)
-      return
-    }
-    if (libres.length > 1) {
-      setLibreCatalogOpen(true)
-      return
-    }
-    ask('Nouveau plan libre', [{ name: 'nom', label: 'Nom du plan libre', autoComplete: 'off' }], async (values) => {
-      const next = await apply(() => atelierPlansApi.create(values.nom), {
-        preserveView: false,
-        track: { message: 'Ouverture du plan…' },
-        markPersisted: true,
-        silent: true,
-      })
-      setDirty(false)
-      setSaved(true)
-      await refreshList()
-      notify(`Plan libre créé : ${next.espace.nom}`)
-    }, { deferClose: true })
   }
 
   async function createLibrePlan() {
@@ -2152,6 +2128,12 @@ export default function AtelierPlansPage() {
     setLoading({ message: 'Ouverture de la publication…', progress: null, blocking: true })
     try {
       const payload = await atelierPlansApi.readPublication(targetPlanId, revisionId)
+      const publishedPlanId = Number(payload.plan_id || targetPlanId)
+      setPlanId(publishedPlanId)
+      setExpanded((current) => ({
+        ...current,
+        [`${doc?.espace?.id || ''}:${publishedPlanId}`]: true,
+      }))
       setMode('select')
       setCalage(emptyCalage())
       setOverride(null)
@@ -2282,8 +2264,7 @@ export default function AtelierPlansPage() {
     }
     setLoading({ message: 'Exportation du plan en cours…', progress: null, blocking: true })
     try {
-      const payload = await atelierPlansApi.exportProject(doc.espace.id)
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+      const blob = await atelierPlansApi.exportProjectBlob(doc.espace.id)
       if (handle) {
         const writable = await handle.createWritable()
         await writable.write(blob)
@@ -2403,7 +2384,7 @@ export default function AtelierPlansPage() {
           ...conflicts.map((field) => ({ ...field, autoComplete: 'off' })),
         ]
         ask(
-          errorText || (conflicts.length ? 'Corriger les conflits du fichier JSON' : 'Importer un plan libre'),
+          conflicts.length ? 'Corriger les conflits du fichier JSON' : 'Importer un plan libre',
           fields,
           async (values) => {
             const nextName = String(values.nom || '').trim()
@@ -2443,8 +2424,8 @@ export default function AtelierPlansPage() {
             current
               ? {
                   ...current,
-                  error: errorText,
-                  fieldErrors: focus === 'nom' ? { nom: errorText } : {},
+                  error: '',
+                  fieldErrors: focus === 'nom' ? { nom: errorText } : { [focus]: errorText },
                 }
               : current
           ))
@@ -2479,9 +2460,12 @@ export default function AtelierPlansPage() {
 
   const tree = treePlans.length ? treePlans.map(({ item, workspace }) => {
     const open = expanded[`${workspace.espace.id}:${item.id}`] !== false
-    const active = workspace.espace.id === doc?.espace?.id && item.id === plan?.id
+    const consultingThis = readingPublication && Number(consultRevision.plan_id) === Number(item.id)
+    const active = workspace.espace.id === doc?.espace?.id && (
+      consultingThis || (!readingPublication && item.id === plan?.id)
+    )
     const own = visualLayers(
-      active && readingPublication
+      consultingThis
         ? (consultRevision.calques || [])
         : (item.brouillon?.calques || []),
     )
@@ -2505,7 +2489,7 @@ export default function AtelierPlansPage() {
             {workspace.espace.kind !== 'libre' && item.kind !== 'general' && (
               <div className={`layer ref${active && layerId === 'reference' ? ' selected' : ''}${(!readingPublication && item.brouillon?.ref_visible === false) ? ' hidden' : ''}`} onClick={() => { if (!active) selectPlan(item); setLayerId('reference'); setMode('select') }}>
                 <button type="button" className="iconbtn" title="Afficher / masquer la référence" disabled={readingPublication} onClick={(event) => { event.stopPropagation(); if (!readingPublication) commit(() => atelierPlansApi.referenceView(item.id, { visible: item.brouillon?.ref_visible === false, opacite: item.brouillon?.ref_opacite ?? 1 })) }}><Icon name={(!readingPublication && item.brouillon?.ref_visible === false) ? 'eye-off' : 'eye'} /></button>
-                <span className="layer-details"><div className="layer-name">Plan général — Référence liée</div><div className="layer-sub"><Icon name="link" /> {readingPublication ? (`Publication · Rév. ${consultRevision.plan_general_numero ?? '—'}`) : 'Présentation locale'}</div></span>
+                <span className="layer-details"><div className="layer-name">Plan général — Référence liée</div><div className="layer-sub"><Icon name="link" /> {consultingThis && consultRevision.plan_general_numero != null ? (`Publication · Rév. ${consultRevision.plan_general_numero}`) : 'Présentation locale'}</div></span>
                 <span title="Géométrie protégée" className="muted"><Icon name="lock" /></span>
               </div>
             )}
@@ -3083,7 +3067,9 @@ export default function AtelierPlansPage() {
       fullscreen={fullscreen}
       isLibre={isLibre}
       affaireSlot={affaireSlot}
-      planName={(isLibre ? (doc?.espace?.nom || '') : (plan?.nom || '')) || ''}
+      planName={readingPublication
+        ? (consultRevision.plan_nom || plan?.nom || '')
+        : ((isLibre ? (doc?.espace?.nom || '') : (plan?.nom || '')) || '')}
       dirty={dirty}
       saved={saved}
       stateNote={stateNote}
@@ -3101,11 +3087,15 @@ export default function AtelierPlansPage() {
       rightCollapsed={rightCollapsed}
       panelTitle={panelMeta[0]}
       panelIcon={panelMeta[1]}
-      canvasIcon={plan?.kind === 'general' ? 'map' : 'folder'}
-      canvasTitle={(isLibre ? (doc?.espace?.nom || plan?.nom) : plan?.nom) || 'Aucun plan'}
-      canvasTag={plan ? (isLibre
+      canvasIcon={(readingPublication ? consultRevision.kind : plan?.kind) === 'general' ? 'map' : 'folder'}
+      canvasTitle={readingPublication
+        ? (consultRevision.plan_nom || plan?.nom || 'Consultation')
+        : ((isLibre ? (doc?.espace?.nom || plan?.nom) : plan?.nom) || 'Aucun plan')}
+      canvasTag={readingPublication
+        ? <span className="tag warn">Lecture seule · rév. {consultRevision.numero}</span>
+        : (plan ? (isLibre
         ? <span className={`tag${planFixed ? ' ok' : ''}`}>{planFixed ? 'Référentiel fixé' : 'Référentiel ouvert'}</span>
-        : <span className={`tag${planFixed || plan.publications?.length ? ' ok' : ''}`}>{planFixed ? 'Référentiel fixé' : (plan.publications?.length ? `Rév. ${plan.publications.at(-1).numero} publiée` : 'Brouillon')}</span>) : null}
+        : <span className={`tag${planFixed || plan.publications?.length ? ' ok' : ''}`}>{planFixed ? 'Référentiel fixé' : (plan.publications?.length ? `Rév. ${plan.publications.at(-1).numero} publiée` : 'Brouillon')}</span>) : null)}
       canvasHint={readingPublication
         ? (`Consultation — Révision ${consultRevision.numero} — Lecture seule`)
         : (mode === 'calage' ? (calage.split ? 'Placer les repères homologues dans les deux vues.' : 'Placer un point sur chaque document. Deux paires au minimum.') : mode === 'crop' ? (cropPan ? 'Glisser pour déplacer la vue. Reprendre le recadrage quand le cadrage convient.' : 'Tracer le rectangle. Poignées aux coins. Espace + glisser pour déplacer la vue.') : '')}
@@ -3283,7 +3273,7 @@ export default function AtelierPlansPage() {
                           ...current,
                           busy: false,
                           fields,
-                          error: message,
+                          error: '',
                           fieldErrors: { nom: message },
                         }
                       : current
@@ -3292,7 +3282,7 @@ export default function AtelierPlansPage() {
               }}>
                 <div className="modal-head"><h2>{dialog.title}</h2><span className="spacer" /><button type="button" className="iconbtn" onClick={() => setDialog(null)}><Icon name="x" /></button></div>
                 <div className="modal-body">
-                  {dialog.error ? <p className="field-error">{dialog.error}</p> : null}
+                  {dialog.error && !Object.keys(dialog.fieldErrors || {}).length ? <p className="field-error">{dialog.error}</p> : null}
                   {dialog.fields.map((field) => (
                     <div className={`field${dialog.fieldErrors?.[field.name] ? ' has-error' : ''}`} key={field.name}>
                       <label>{field.label}</label>

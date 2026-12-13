@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict
 
 from api.auth import get_current_user
@@ -333,7 +333,11 @@ def publication_restore(plan_id: int, revision_id: int, body: RestorePublication
 
 @router.get("/espaces/{espace_id}/export")
 def export_espace(espace_id: int, _user: dict = Depends(get_current_user)):
-    return _call(lambda: exporter_projet(espace_id), _user)
+    import json as json_lib
+
+    payload = _call(lambda: exporter_projet(espace_id), _user)
+    body = json_lib.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return Response(content=body.encode("utf-8"), media_type="application/json")
 
 
 @router.post("/espaces/{espace_id}/renommer")

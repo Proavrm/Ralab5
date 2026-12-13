@@ -1450,6 +1450,25 @@ export const atelierPlansApi = {
   readPublication: (planId, revisionId) => api.get(`/atelier/plans/${planId}/publications/${revisionId}`),
   restorePublication: (planId, revisionId, confirm = true) => api.post(`/atelier/plans/${planId}/publications/${revisionId}/restaurer`, { confirm }),
   exportProject: (espaceId) => api.get(`/atelier/espaces/${espaceId}/export`),
+  exportProjectBlob: async (espaceId) => {
+    const headers = {}
+    const token = getToken()
+    if (token) headers.Authorization = `Bearer ${token}`
+    const res = await fetch(`${BASE_URL}/atelier/espaces/${espaceId}/export`, {
+      method: 'GET',
+      headers,
+      credentials: 'same-origin',
+      redirect: 'manual',
+    })
+    if (res.status === 401) {
+      handleUnauthorized()
+    }
+    if (!res.ok) {
+      const error = await parseResponse(res).catch((parseError) => ({ detail: parseError.message || res.statusText }))
+      throw apiFailure(error, res.status)
+    }
+    return res.blob()
+  },
   importProject: (document, renames) => api.post('/atelier/importer', { document, renames }),
   renameEspace: (espaceId, nom) => api.post(`/atelier/espaces/${espaceId}/renommer`, { nom }),
   deleteEspace: (espaceId, confirm = true) => api.post(`/atelier/espaces/${espaceId}/supprimer`, { confirm }),
