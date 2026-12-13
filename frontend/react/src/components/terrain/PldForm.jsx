@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import Concept03EvaluationMark from '@/components/rapports/Concept03EvaluationMark'
 import Input from '@/components/ui/Input'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
@@ -41,7 +42,6 @@ import {
 import {
   availableRequirement,
   experimentalStdev,
-  portanceConclusionLabel,
   portanceDateHint,
   portanceMetaVisibility,
   portancePointCaption,
@@ -312,7 +312,7 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
                       onChange={(event) => setPoint(index, 'module_dyn_mpa', event.target.value)}
                     />
                   </td>
-                  <td className="px-2 py-1.5 text-sm">{portanceConclusionLabel(row.conformite)}</td>
+                  <td className="px-2 py-1.5 text-sm"><Concept03EvaluationMark state={row.conformite} /></td>
                   <PortancePointMeta
                     row={row}
                     zones={zones}

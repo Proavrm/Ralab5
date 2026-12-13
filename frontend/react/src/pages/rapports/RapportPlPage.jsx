@@ -2,8 +2,8 @@ import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/ra
 import RapportConcept03Portance from '@/components/rapports/RapportConcept03Portance'
 import { PL_ENGINE, PL_EV2_EV1_NOTE, PL_VALIDITE_LABELS, computePlResultats, unwrapPlPayload } from '@/lib/plEssai'
 import { plContractCriteria } from '@/lib/plSheetAlignment'
-import { conformityShareText, criterionEvaluationState, plCriteriaRecords, portanceConclusionLabel, portanceReportStats, shownTechnicalValidity } from '@/lib/portance/commonSheet'
-import { portanceSheetIdentity } from '@/lib/portance/concept03Model'
+import { criterionEvaluationState, plCriteriaRecords, portanceConclusionLabel, portanceReportStats, reportedConformityShare, shownTechnicalValidity } from '@/lib/portance/commonSheet'
+import { portanceCatalogPresentation, portanceSheetIdentity } from '@/lib/portance/concept03Model'
 import { reportModelChoices } from '@/lib/reportModels'
 
 export default function RapportPlPage() {
@@ -28,7 +28,7 @@ export default function RapportPlPage() {
             : ''
           const identity = portanceSheetIdentity(feuille, payload)
           const validity = shownTechnicalValidity(payload, PL_VALIDITE_LABELS)
-          const share = conformityShareText(payload.points)
+          const share = reportedConformityShare(plCriteriaRecords(payload), payload.points)
           return (
             <RapportConcept03Portance
               signature={signature}
@@ -42,6 +42,7 @@ export default function RapportPlPage() {
                 ev1: row.ev1_mpa ?? '',
                 ev2: row.ev2_mpa ?? '',
                 ratio: row.rapport_ev2_ev1 ?? '',
+                conformity: row.conformite || '',
                 observation: row.observation || '',
               }))}
               model={{
@@ -56,13 +57,7 @@ export default function RapportPlPage() {
                 operators: payload.operateur || '',
                 weather: payload.conditions_meteo || '',
                 section: payload.section_controlee || '',
-                productionSite: payload.lieu_production || '',
-                ftp: payload.ftp_identifiant || '',
-                ftpVersion: payload.ftp_version || '',
-                product: payload.produit_controle || '',
-                formula: payload.formulation_produit || '',
-                material: payload.nature_materiau || '',
-                grading: payload.granularite || '',
+                ...portanceCatalogPresentation(payload),
                 structurePart: payload.partie_ouvrage || '',
                 layer: payload.couche || '',
                 plannedThickness: payload.epaisseur_prevue || '',
@@ -73,7 +68,7 @@ export default function RapportPlPage() {
                   ...row,
                   state: criterionEvaluationState(row, payload.points),
                 })),
-                conformityShare: share ? `Proportion de résultats conformes : ${share}` : '',
+                conformityShare: share || '',
                 technicalValidity: validity ? `Validité technique : ${validity}` : '',
                 conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
                 comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
@@ -85,6 +80,7 @@ export default function RapportPlPage() {
                   { key: 'ev1', label: 'EV1 (MPa)', align: 'center' },
                   { key: 'ev2', label: 'EV2 (MPa)', align: 'center' },
                   { key: 'ratio', label: 'EV2/EV1', align: 'center' },
+                  { key: 'conformity', label: 'Conformité', evaluation: true },
                   { key: 'observation', label: 'Observation' },
                 ],
                 summary: stats.summary,

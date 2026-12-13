@@ -197,6 +197,14 @@ export function criterionEvaluationState(record, points) {
   return judged.includes('non_conforme') ? 'non_conforme' : 'conforme'
 }
 
+export function reportedConformityShare(records, points) {
+  const applicable = (records || []).some((row) => {
+    const state = row?.state || criterionEvaluationState(row, points)
+    return state === 'conforme' || state === 'non_conforme'
+  })
+  return applicable ? conformityShareText(points) : ''
+}
+
 export function conformityShareText(points) {
   const rows = (Array.isArray(points) ? points : [])
     .filter((row) => row?.conformite === 'conforme' || row?.conformite === 'non_conforme')

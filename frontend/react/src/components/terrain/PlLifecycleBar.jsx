@@ -3,9 +3,11 @@ import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
 import {
   combineOperatorEntries,
   evaluationContext,
+  commitSignedEquipment,
+  signedEquipmentRecord,
   submissionWarnings,
 } from '@/lib/equipmentSelection'
-import { plEquipmentValue, plSignedRealisation } from '@/lib/plSheetAlignment'
+import { plEquipmentPatch, plEquipmentValue, plSignedRealisation } from '@/lib/plSheetAlignment'
 import { qualiteApi } from '@/services/api'
 
 function operatorRows(payload) {
@@ -19,6 +21,7 @@ export default function PlLifecycleBar({
   feuille,
   validation,
   hasUnsavedChanges = false,
+  persistPayload,
   reload,
   reportId = '',
 }) {
@@ -61,10 +64,32 @@ export default function PlLifecycleBar({
       onReload={reload}
       enableDocumentSignatures
       dirty={hasUnsavedChanges}
+      prepareSignature={async () => {
+        const outcome = await commitSignedEquipment(
+          plEquipmentValue(payload),
+          candidates,
+          evaluation,
+          (next) => persistPayload({ ...payload, ...plEquipmentPatch(next) }),
+        )
+        if (outcome === false) return false
+        if (outcome === 'saved') return 'clean'
+        return hasUnsavedChanges ? true : 'clean'
+      }}
       designatedRedacteur={payload?.document_signatures?.redacteur?.email || payload?.redacteur?.email || ''}
       signedRealisation={plSignedRealisation(payload)}
       beforeSubmit={async () => {
-        const warnings = submissionWarnings(plEquipmentValue(payload), candidates, competence, rows)
+        const stored = plEquipmentValue(payload)
+        const outcome = await commitSignedEquipment(
+          stored,
+          candidates,
+          evaluation,
+          (next) => persistPayload({ ...payload, ...plEquipmentPatch(next) }),
+        )
+        if (outcome === false) {
+          window.alert("L'instantané métrologique de la date d'essai n'a pas pu être enregistré.")
+          return false
+        }
+        const warnings = submissionWarnings(signedEquipmentRecord(stored, candidates, evaluation), candidates, competence, rows)
         if (!warnings.length) return true
         return window.confirm(`${warnings.join('\n')}\n\nSoumettre quand même à validation ?`)
       }}

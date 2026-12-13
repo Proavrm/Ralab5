@@ -3,8 +3,8 @@ import RapportConcept03Portance from '@/components/rapports/RapportConcept03Port
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
 import { PLD_CONFORMITE_LABELS, PLD_VALIDITE_LABELS, computePldResultats, unwrapPldPayload } from '@/lib/pldEssai'
 import { pldContractCriteria, pldCriteriaRecords } from '@/lib/pldSheetAlignment'
-import { conformityShareText, criterionEvaluationState, portanceConclusionLabel, portanceReportStats, shownTechnicalValidity } from '@/lib/portance/commonSheet'
-import { portanceSheetIdentity } from '@/lib/portance/concept03Model'
+import { criterionEvaluationState, portanceConclusionLabel, portanceReportStats, reportedConformityShare, shownTechnicalValidity } from '@/lib/portance/commonSheet'
+import { portanceCatalogPresentation, portanceSheetIdentity } from '@/lib/portance/concept03Model'
 import { reportModelChoices } from '@/lib/reportModels'
 
 const method = PORTANCE_METHODS.PLD
@@ -31,7 +31,7 @@ export default function RapportPldPage() {
             : ''
           const identity = portanceSheetIdentity(feuille, payload)
           const validity = shownTechnicalValidity(payload, PLD_VALIDITE_LABELS)
-          const share = conformityShareText(payload.points)
+          const share = reportedConformityShare(pldCriteriaRecords(payload), payload.points)
           return (
             <RapportConcept03Portance
               signature={signature}
@@ -43,6 +43,7 @@ export default function RapportPldPage() {
                 point: row.point_no || row.point || '',
                 place: row.localisation || '',
                 module: row.module_dyn_mpa ?? '',
+                conformity: row.conformite || '',
                 observation: row.observation || '',
               }))}
               model={{
@@ -57,13 +58,7 @@ export default function RapportPldPage() {
                 operators: payload.operateur || '',
                 weather: payload.conditions_meteo || '',
                 section: payload.section_controlee || '',
-                productionSite: payload.lieu_production || '',
-                ftp: payload.ftp_identifiant || '',
-                ftpVersion: payload.ftp_version || '',
-                product: payload.produit_controle || '',
-                formula: payload.formulation_produit || '',
-                material: payload.nature_materiau || '',
-                grading: payload.granularite || '',
+                ...portanceCatalogPresentation(payload),
                 structurePart: payload.partie_ouvrage || '',
                 layer: payload.couche || '',
                 plannedThickness: payload.epaisseur_prevue || '',
@@ -74,7 +69,7 @@ export default function RapportPldPage() {
                   ...row,
                   state: criterionEvaluationState(row, payload.points),
                 })),
-                conformityShare: share ? `Proportion de résultats conformes : ${share}` : '',
+                conformityShare: share || '',
                 technicalValidity: validity ? `Validité technique : ${validity}` : '',
                 conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
                 comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
@@ -84,6 +79,7 @@ export default function RapportPldPage() {
                   { key: 'point', label: 'Point' },
                   { key: 'place', label: 'Localisation' },
                   { key: 'module', label: 'Module Dynaplaque (MPa)', align: 'center' },
+                  { key: 'conformity', label: 'Conformité', evaluation: true },
                   { key: 'observation', label: 'Observation' },
                 ],
                 summary: stats.summary,

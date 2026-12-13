@@ -1,5 +1,7 @@
 /** Données Portance pour le générateur Concept03 unique. Aucun HTML de coquille. */
 
+import { concept03Evaluation } from '../concept03Document.js'
+
 function shown(value) {
   return value != null && String(value).trim() !== ''
 }
@@ -29,14 +31,32 @@ function escapeCell(value) {
 function resultsTable(columns, rows) {
   const head = (columns || []).map((column) => `<th${column.align === 'center' ? ' class="center"' : ''}>${escapeCell(column.label)}</th>`).join('')
   const body = (rows || []).map((row) => `<tr>${(columns || []).map((column) => {
-    const value = row?.[column.key]
-    return `<td${column.align === 'center' ? ' class="center"' : ''}>${escapeCell(value == null ? '' : value)}</td>`
+    const raw = row?.[column.key]
+    if (column.evaluation) {
+      const mark = concept03Evaluation(raw)
+      const classes = ['center', mark.className].filter(Boolean).join(' ')
+      return `<td class="${classes}">${escapeCell(mark.label)}</td>`
+    }
+    return `<td${column.align === 'center' ? ' class="center"' : ''}>${escapeCell(raw == null ? '' : raw)}</td>`
   }).join('')}</tr>`).join('')
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`
 }
 
 function identityText(value) {
   return value == null ? '' : String(value).trim()
+}
+
+export function portanceCatalogPresentation(payload = {}) {
+  const body = payload && typeof payload === 'object' ? payload : {}
+  return {
+    productionSite: identityText(body.lieu_production) || identityText(body.lieu_fabrication),
+    ftp: identityText(body.ftp_identifiant),
+    ftpVersion: identityText(body.ftp_version),
+    product: identityText(body.produit_controle) || identityText(body.ftp_designation),
+    formula: identityText(body.formulation_produit) || identityText(body.numero_formule),
+    material: identityText(body.nature_materiau),
+    grading: identityText(body.granularite),
+  }
 }
 
 export function portanceSheetIdentity(feuille = {}, payload = {}) {

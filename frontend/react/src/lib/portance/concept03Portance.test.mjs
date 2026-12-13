@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { concept03ReportPageHtml } from '../concept03Document.js'
 import { conformityShareText, criterionEvaluationState, experimentalStdev, portanceMetaVisibility, portancePointCaption } from './commonSheet.js'
-import { portanceConcept03Model, portanceSheetIdentity } from './concept03Model.js'
+import { portanceCatalogPresentation, portanceConcept03Model, portanceSheetIdentity } from './concept03Model.js'
 import { storedPointLabel } from '../portanceModeSwitch.js'
+import { applyFtpTrial, ftpTrialSnapshot } from '../ftp/trialLink.js'
 
 const values = [103, 109, 99, 100, 94, 95, 97, 101, 148]
 
@@ -126,7 +127,7 @@ test('PLD0002 restitue les identifiants enregistrés, le chantier et le critère
     actualThickness: '11',
     plateDiameter: '600',
     criteria: [{ ...criterion, state: criterionEvaluationState(criterion, points) }],
-    conformityShare: 'Proportion de résultats conformes : 9/9, soit 100 %',
+    conformityShare: '9/9, soit 100 %',
     technicalValidity: 'Validité technique : Validité non vérifiée',
     conclusionLabel: 'Conforme',
     summary: {
@@ -149,9 +150,88 @@ test('PLD0002 restitue les identifiants enregistrés, le chantier et le critère
   assert.match(html, /600 mm/)
   assert.match(html, />1</)
   assert.doesNotMatch(html, /PLD-I0014-P01/)
-  assert.match(html, /9\/9, soit 100 %/)
+  assert.match(html, /stats-with-conformity/)
+  assert.match(html, /<b>CONFORMITÉ<\/b><span>9\/9, soit 100 %<\/span>/)
+  assert.equal(html.split('9/9, soit 100 %').length, 2)
+  const conclusion = html.slice(html.indexOf('CONCLUSION ET OBSERVATIONS'))
+  assert.equal(conclusion.includes('9/9, soit 100 %'), false)
   assert.match(html, /Validité technique : Validité non vérifiée/)
   assert.equal(html.includes('Validité non vérifiée'), true)
   assert.equal(html.split('Validité non vérifiée').length, 2)
   assert.match(html, /<td class="ok">Conforme<\/td>/)
+})
+
+test('la conformite individuelle reprend la marque graphique Concept03', () => {
+  const html = concept03ReportPageHtml(portanceConcept03Model({
+    method: 'PLD',
+    methodTitle: 'Portance Dynaplaque',
+    reference: '2026-SP-PLD0002',
+    columns: [{ key: 'conformity', label: 'Conformité', evaluation: true }],
+    criteria: [],
+    summary: { count: 2, mean: 100, min: 94, max: 148, stdev: 1, unit: 'MPa', digits: 1 },
+  }), [{ conformity: 'conforme' }, { conformity: 'non_conforme' }], 0, 'final', 1, [])
+  assert.match(html, /<td class="center ok">Conforme<\/td>/)
+  assert.match(html, /<td class="center">Non conforme<\/td>/)
+  assert.equal(html.includes('stats-with-conformity'), false)
+})
+
+test('Concept03 restitue le catalogue FTP et conserve la saisie manuelle', () => {
+  const snapshot = ftpTrialSnapshot({
+    id: 42,
+    nom: 'BBSG 0/10',
+    famille_libelle: 'Enrobes',
+    categorie_libelle: 'Beton bitumineux semi-grenu',
+    reference: 'FTP-BBSG-010',
+    identifiant: 'FTP-0042-03',
+    version: { id: 7, numero: 3, statut: 'publiee' },
+    sites: [{ id: 1, nom: 'Centrale de Saint-Priest' }],
+    formulations: [{ id: 9, nom: 'F12' }],
+    representation: { identification: { appellation_europeenne: 'BBSG 0/10', granularite: '0/10' } },
+    resultats: [],
+    series: [],
+  })
+  const linked = { ...applyFtpTrial('pld', {}, snapshot) }
+  const catalog = portanceCatalogPresentation(linked)
+  assert.equal(catalog.ftp, 'FTP-0042-03')
+  assert.equal(catalog.ftpVersion, '3')
+  assert.equal(catalog.product, 'BBSG 0/10')
+  assert.equal(catalog.formula, 'F12')
+  assert.equal(catalog.productionSite, 'Centrale de Saint-Priest')
+  assert.equal(catalog.grading, '0/10')
+  const linkedHtml = concept03ReportPageHtml(portanceConcept03Model({
+    method: 'PLD',
+    methodTitle: 'Portance Dynaplaque',
+    reference: '2026-SP-PLD0002',
+    ...catalog,
+    columns: [{ key: 'point', label: 'Point' }],
+    criteria: [],
+    summary: { count: 1, unit: 'MPa', digits: 1 },
+  }), [{ point: '1' }], 0, 'final', 1, [])
+  assert.match(linkedHtml, /FTP-0042-03/)
+  assert.match(linkedHtml, />3</)
+  assert.match(linkedHtml, /BBSG 0\/10/)
+  assert.match(linkedHtml, /F12/)
+  assert.match(linkedHtml, /Centrale de Saint-Priest/)
+  assert.match(linkedHtml, /0\/10/)
+  const manual = portanceCatalogPresentation({
+    lieu_production: 'Carriere du site',
+    produit_controle: 'Grave non traitee',
+    formulation_produit: 'Saisie manuelle',
+  })
+  assert.equal(manual.ftp, '')
+  assert.equal(manual.ftpVersion, '')
+  const manualHtml = concept03ReportPageHtml(portanceConcept03Model({
+    method: 'PL',
+    methodTitle: 'Portance à la plaque',
+    reference: '2026-SP-PL0001',
+    ...manual,
+    columns: [{ key: 'point', label: 'Point' }],
+    criteria: [],
+    summary: { count: 1, unit: 'MPa', digits: 1 },
+  }), [{ point: '1' }], 0, 'final', 1, [])
+  assert.match(manualHtml, /Carriere du site/)
+  assert.match(manualHtml, /Grave non traitee/)
+  assert.match(manualHtml, /Saisie manuelle/)
+  assert.equal(manualHtml.includes('FTP-0042-03'), false)
+  assert.equal(manualHtml.includes('BBSG 0/10'), false)
 })

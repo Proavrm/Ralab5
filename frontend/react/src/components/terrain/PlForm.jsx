@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import Concept03EvaluationMark from '@/components/rapports/Concept03EvaluationMark'
 import Input from '@/components/ui/Input'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
@@ -15,7 +16,7 @@ import {
 } from '@/lib/plEssai'
 import { PORTANCE_FAMILY, PORTANCE_METHODS } from '@/lib/portanceFamily'
 import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
-import { applyPlCriterion, availableRequirement, experimentalStdev, plCriteriaRecords, portanceConclusionLabel, portanceMetaVisibility, portancePointCaption, portanceZoneStats, repeatedValidity, shownTechnicalValidity } from '@/lib/portance/commonSheet'
+import { applyPlCriterion, availableRequirement, experimentalStdev, plCriteriaRecords, portanceMetaVisibility, portancePointCaption, portanceZoneStats, repeatedValidity, shownTechnicalValidity } from '@/lib/portance/commonSheet'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 import { presentStoredCalculations } from '@/lib/storedResults'
 import {
@@ -364,7 +365,7 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                       <Input value={row.ev2_mpa ?? ''} inputMode="decimal" disabled={readOnly || rawMode} onChange={(event) => setPoint(index, 'ev2_mpa', event.target.value)} />
                     </td>
                     <td className="px-3 py-1.5 text-right font-bold text-text">{row.rapport_ev2_ev1 ?? '—'}</td>
-                    <td className="px-2 py-1.5 text-sm">{portanceConclusionLabel(row.conformite)}</td>
+                    <td className="px-2 py-1.5 text-sm"><Concept03EvaluationMark state={row.conformite} /></td>
                     <PortancePointMeta
                       row={row}
                       zones={zones}

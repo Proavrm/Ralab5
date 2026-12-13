@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import Concept03EvaluationMark from '@/components/rapports/Concept03EvaluationMark'
 import Input from '@/components/ui/Input'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
@@ -17,7 +18,6 @@ import { PORTANCE_POINT_STATUTS } from '@/lib/portancePreparation'
 import {
   availableRequirement,
   experimentalStdev,
-  portanceConclusionLabel,
   portanceDateHint,
   portanceMetaVisibility,
   portancePointCaption,
@@ -357,7 +357,7 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                     </>
                   )}
                   <td className="px-3 py-1.5 text-right font-bold text-text">{row.kw_mpa_m === '' || row.kw_mpa_m == null ? '—' : row.kw_mpa_m}</td>
-                  <td className="px-2 py-1.5 text-sm">{portanceConclusionLabel(row.conformite)}</td>
+                  <td className="px-2 py-1.5 text-sm"><Concept03EvaluationMark state={row.conformite} /></td>
                   {pointMeta.showZone || pointMeta.showStatut ? (
                     <WesPointAttachment
                       row={row}

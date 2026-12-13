@@ -170,3 +170,58 @@ def test_toute_methode_utilise_le_compteur_et_un_numero_supprime_nest_pas_repris
             assert int(seeded["dernier_numero"]) == 17
             conn.execute("DELETE FROM points_terrain WHERE point_code = 'SC17'")
             assert allocate_permanent_number(conn, affaire, "SC") == 18
+
+
+def test_le_compteur_est_commun_aux_feuilles_demandes_et_interventions(db_path):
+    with connect_db() as conn:
+        install_point_metier_schema(conn)
+        affaire = _affaire(conn, "2026-RA-MULTI")
+        other = _affaire(conn, "2026-RA-AUTRE")
+        demandes = []
+        interventions = []
+        for index, reference in enumerate(("2026-SP-D100", "2026-SP-D101"), start=1):
+            conn.execute(
+                "INSERT INTO demandes (reference, affaire_rst_id, date_reception) VALUES (?, ?, '2026-04-01')",
+                (reference, affaire),
+            )
+            demande = int(conn.execute("SELECT id FROM demandes WHERE reference = ?", (reference,)).fetchone()[0])
+            demandes.append(demande)
+            intervention_reference = f"2026-SP-I010{index}"
+            conn.execute(
+                "INSERT INTO interventions (reference, demande_id, date_intervention) VALUES (?, ?, '2026-04-02')",
+                (intervention_reference, demande),
+            )
+            interventions.append(int(conn.execute(
+                "SELECT id FROM interventions WHERE reference = ?",
+                (intervention_reference,),
+            ).fetchone()[0]))
+        historical = {"points": [{"id": 1, "point_no": "1"}, {"id": 2, "point_no": "2"}]}
+        conn.execute(
+            """
+            INSERT INTO feuilles_terrain (reference, demande_id, intervention_id, code_feuille, resultats_json)
+            VALUES ('2026-SP-PLD0100', ?, ?, 'PLD', ?)
+            """,
+            (demandes[0], interventions[0], json.dumps(historical)),
+        )
+        remember_business_labels(conn, affaire, "PLD", historical["points"])
+        first = assign_pending_business_numbers(
+            conn, affaire, "PLD", {"points": [{"point_no": "", "allocation": "pending"}]}
+        )
+        second = assign_pending_business_numbers(
+            conn, affaire, "PLD", {"points": [{"point_no": "", "allocation": "pending"}]}
+        )
+        kept = json.loads(conn.execute(
+            "SELECT resultats_json FROM feuilles_terrain WHERE reference = '2026-SP-PLD0100'"
+        ).fetchone()[0])
+        assert [row["point_no"] for row in kept["points"]] == ["1", "2"]
+        assert first["points"][0]["numero_permanent"] == 3
+        assert second["points"][0]["numero_permanent"] == 4
+        assert first["points"][0]["point_no"] == "P03"
+        other_sheet = assign_pending_business_numbers(
+            conn, other, "PLD", {"points": [{"point_no": "", "allocation": "pending"}]}
+        )
+        assert other_sheet["points"][0]["numero_permanent"] == 1
+        other_method = assign_pending_business_numbers(
+            conn, affaire, "PL", {"points": [{"point_no": "", "allocation": "pending"}]}
+        )
+        assert other_method["points"][0]["numero_permanent"] == 1

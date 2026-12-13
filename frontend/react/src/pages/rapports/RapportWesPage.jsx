@@ -1,8 +1,8 @@
 import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
 import RapportConcept03Portance from '@/components/rapports/RapportConcept03Portance'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
-import { conformityShareText, criterionEvaluationState, portanceConclusionLabel, portanceReportStats, shownTechnicalValidity } from '@/lib/portance/commonSheet'
-import { portanceSheetIdentity } from '@/lib/portance/concept03Model'
+import { criterionEvaluationState, portanceConclusionLabel, portanceReportStats, reportedConformityShare, shownTechnicalValidity } from '@/lib/portance/commonSheet'
+import { portanceCatalogPresentation, portanceSheetIdentity } from '@/lib/portance/concept03Model'
 import { reportModelChoices } from '@/lib/reportModels'
 import {
   WES_CONFORMITE_LABELS,
@@ -36,7 +36,7 @@ export default function RapportWesPage() {
             : ''
           const identity = portanceSheetIdentity(feuille, payload)
           const validity = shownTechnicalValidity(payload, WES_VALIDITE_LABELS)
-          const share = conformityShareText(payload.points)
+          const share = reportedConformityShare(wesCriteriaRecords(payload), payload.points)
           return (
             <RapportConcept03Portance
               signature={signature}
@@ -48,6 +48,7 @@ export default function RapportWesPage() {
                 point: row.point_no || row.point || '',
                 place: row.localisation || '',
                 kw: row.kw_mpa_m ?? '',
+                conformity: row.conformite || '',
                 observation: row.observation || '',
               }))}
               model={{
@@ -62,13 +63,7 @@ export default function RapportWesPage() {
                 operators: payload.operateur || '',
                 weather: payload.conditions_meteo || '',
                 section: payload.section_controlee || '',
-                productionSite: payload.lieu_production || '',
-                ftp: payload.ftp_identifiant || '',
-                ftpVersion: payload.ftp_version || '',
-                product: payload.produit_controle || '',
-                formula: payload.formulation_produit || '',
-                material: payload.nature_materiau || '',
-                grading: payload.granularite || '',
+                ...portanceCatalogPresentation(payload),
                 structurePart: payload.partie_ouvrage || '',
                 layer: payload.couche || '',
                 plannedThickness: payload.epaisseur_prevue || '',
@@ -78,7 +73,7 @@ export default function RapportWesPage() {
                   ...row,
                   state: criterionEvaluationState(row, payload.points),
                 })),
-                conformityShare: share ? `Proportion de résultats conformes : ${share}` : '',
+                conformityShare: share || '',
                 technicalValidity: validity ? `Validité technique : ${validity}` : '',
                 conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
                 comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
@@ -88,6 +83,7 @@ export default function RapportWesPage() {
                   { key: 'point', label: 'Point' },
                   { key: 'place', label: 'Localisation' },
                   { key: 'kw', label: 'Kw (MPa/m)', align: 'center' },
+                  { key: 'conformity', label: 'Conformité', evaluation: true },
                   { key: 'observation', label: 'Observation' },
                 ],
                 summary: stats.summary,

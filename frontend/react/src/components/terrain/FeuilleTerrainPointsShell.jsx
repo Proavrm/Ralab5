@@ -99,27 +99,23 @@ export default function FeuilleTerrainPointsShell({
     return () => { cancelled = true }
   }, [uid, hasIntervention, interventionId, normalizedCode])
 
-  async function handleSave() {
+  async function persistPayload(nextPayload) {
     if (saving) return false
     if (!uid && !hasIntervention) {
       setResult({ type: 'err', msg: 'Créez cette feuille depuis une intervention pour l’enregistrer.' })
       return false
     }
-    if (uid && !hasUnsavedChanges) {
-      setResult({ type: 'ok', msg: `Feuille ${normalizedCode} inchangée. Le résultat historique est conservé.` })
-      return true
-    }
     setSaving(true)
     try {
-      const nextPayload = serializePayload(payload)
+      const serialized = serializePayload(nextPayload)
       const persisted = await persistTerrainFeuille({
         uid,
         interventionId,
         code: normalizedCode,
         label: title,
-        payload: nextPayload,
-        dateFeuille: nextPayload.date_essai || nextPayload.header?.test_date || feuilleData?.date_feuille || searchParams.get('date_feuille') || '',
-        operateur: nextPayload.operateur || nextPayload.header?.operator || feuilleData?.operateur || searchParams.get('operateur') || '',
+        payload: serialized,
+        dateFeuille: serialized.date_essai || serialized.header?.test_date || feuilleData?.date_feuille || searchParams.get('date_feuille') || '',
+        operateur: serialized.operateur || serialized.header?.operator || feuilleData?.operateur || searchParams.get('operateur') || '',
       })
       if (persisted.created) {
         const query = new URLSearchParams()
@@ -129,7 +125,7 @@ export default function FeuilleTerrainPointsShell({
       const returned = persisted.saved?.payload
       const stored = returned && typeof returned === 'object'
         ? serializePayload(unwrapPayload(returned))
-        : nextPayload
+        : serialized
       setPayload(stored)
       setSavedSnapshot(JSON.stringify(stored || {}))
       setResult({ type: 'ok', msg: `Feuille ${normalizedCode} enregistrée.` })
@@ -140,6 +136,14 @@ export default function FeuilleTerrainPointsShell({
     } finally {
       setSaving(false)
     }
+  }
+
+  async function handleSave() {
+    if (uid && !hasUnsavedChanges) {
+      setResult({ type: 'ok', msg: `Feuille ${normalizedCode} inchangée. Le résultat historique est conservé.` })
+      return true
+    }
+    return persistPayload(payload)
   }
 
   function openReport() {
@@ -240,6 +244,7 @@ export default function FeuilleTerrainPointsShell({
               feuille: feuilleData,
               validation: validationInfo,
               hasUnsavedChanges,
+              persistPayload,
               reportId: `${normalizedCode}:${uid}`,
               reload: async () => {
                 const data = await feuillesTerrainApi.get(uid)

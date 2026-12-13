@@ -3,9 +3,11 @@ import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
 import {
   combineOperatorEntries,
   evaluationContext,
+  commitSignedEquipment,
+  signedEquipmentRecord,
   submissionWarnings,
 } from '@/lib/equipmentSelection'
-import { wesEquipmentValue, wesSignedRealisation } from '@/lib/wesSheetAlignment'
+import { wesEquipmentPatch, wesEquipmentValue, wesSignedRealisation } from '@/lib/wesSheetAlignment'
 import { qualiteApi } from '@/services/api'
 
 function operatorRows(payload) {
@@ -19,6 +21,7 @@ export default function WesLifecycleBar({
   feuille,
   validation,
   hasUnsavedChanges = false,
+  persistPayload,
   reload,
   reportId = '',
 }) {
@@ -61,10 +64,32 @@ export default function WesLifecycleBar({
       onReload={reload}
       enableDocumentSignatures
       dirty={hasUnsavedChanges}
+      prepareSignature={async () => {
+        const outcome = await commitSignedEquipment(
+          wesEquipmentValue(payload),
+          candidates,
+          evaluation,
+          (next) => persistPayload({ ...payload, ...wesEquipmentPatch(next) }),
+        )
+        if (outcome === false) return false
+        if (outcome === 'saved') return 'clean'
+        return hasUnsavedChanges ? true : 'clean'
+      }}
       designatedRedacteur={payload?.document_signatures?.redacteur?.email || payload?.redacteur?.email || ''}
       signedRealisation={wesSignedRealisation(payload)}
       beforeSubmit={async () => {
-        const warnings = submissionWarnings(wesEquipmentValue(payload), candidates, competence, rows)
+        const stored = wesEquipmentValue(payload)
+        const outcome = await commitSignedEquipment(
+          stored,
+          candidates,
+          evaluation,
+          (next) => persistPayload({ ...payload, ...wesEquipmentPatch(next) }),
+        )
+        if (outcome === false) {
+          window.alert("L'instantané métrologique de la date d'essai n'a pas pu être enregistré.")
+          return false
+        }
+        const warnings = submissionWarnings(signedEquipmentRecord(stored, candidates, evaluation), candidates, competence, rows)
         if (!warnings.length) return true
         return window.confirm(`${warnings.join('\n')}\n\nSoumettre quand même à validation ?`)
       }}

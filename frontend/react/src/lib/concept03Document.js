@@ -35,6 +35,11 @@ function evaluationLabel(value) {
   return ''
 }
 
+export function concept03Evaluation(state) {
+  const label = evaluationLabel(state || 'non_evaluee')
+  return { label, className: label === 'Conforme' ? 'ok' : '' }
+}
+
 function formatMeasuredNumber(value, digits) {
   const number = Number(value)
   if (!Number.isFinite(number)) return ''
@@ -64,7 +69,15 @@ function statCells(summary) {
 }
 
 function stats(summary) {
-  return `<div class="stats">${CONCEPT03_STAT_LABELS.map((label, index) => `<div class="stat"><b>${label}</b><span>${escapeHtml(statCells(summary)[index])}</span></div>`).join('')}</div>`
+  const source = summary && typeof summary === 'object' ? summary : {}
+  const cells = statCells(source)
+  const labels = CONCEPT03_STAT_LABELS.slice()
+  if (shown(source.conformityShare)) {
+    labels.push('CONFORMITÉ')
+    cells.push(source.conformityShare)
+  }
+  const variant = labels.length > CONCEPT03_STAT_LABELS.length ? ' stats-with-conformity' : ''
+  return `<div class="stats${variant}">${labels.map((label, index) => `<div class="stat"><b>${label}</b><span>${escapeHtml(cells[index] || '')}</span></div>`).join('')}</div>`
 }
 
 function manualCells(count) {
@@ -105,8 +118,8 @@ function criteriaBlock(model) {
   const criteria = model.criteria || []
   const criteriaRows = criteria.length
     ? criteria.map((item) => {
-      const label = evaluationLabel(item.state)
-      return `<tr><td>${escapeHtml(item.label || '')}</td><td>${escapeHtml(item.requirement || '')}</td><td>${escapeHtml([item.source, item.reference].filter(shown).join(' · '))}</td><td${label === 'Conforme' ? ' class="ok"' : ''}>${escapeHtml(label)}</td></tr>`
+      const mark = concept03Evaluation(item.state)
+      return `<tr><td>${escapeHtml(item.label || '')}</td><td>${escapeHtml(item.requirement || '')}</td><td>${escapeHtml([item.source, item.reference].filter(shown).join(' · '))}</td><td${mark.className ? ` class="${mark.className}"` : ''}>${escapeHtml(item.state ? mark.label : '')}</td></tr>`
     }).join('')
     : manualCells(4)
   return `<h2>CRITÈRES DE RÉCEPTION</h2><table><thead><tr><th>Critère</th><th>Exigence</th><th>Référence</th><th>Évaluation</th></tr></thead><tbody>${criteriaRows}</tbody></table><div class="fields two">${field(CONCEPT03_CRITERIA_FIELDS[0], model.criteriaDefinition)}${field(CONCEPT03_CRITERIA_FIELDS[1], model.criteriaStandard)}</div>`
@@ -174,10 +187,16 @@ function endingHtml(model, mode) {
   const withStats = mode === 'stats' || mode === 'conclusion' || mode === 'final' || mode === 'rest'
   const withConclusion = mode === 'conclusion' || mode === 'final' || mode === 'rest' || mode === 'afterStats'
   if (!withStats && !withConclusion) return ''
+  const summary = model.summary && typeof model.summary === 'object'
+    ? { ...model.summary }
+    : (shown(model.conformityShare) ? {} : null)
+  if (summary && shown(model.conformityShare) && !shown(summary.conformityShare)) {
+    summary.conformityShare = model.conformityShare
+  }
   const statsHtml = withStats
-    ? `${stats(model.summary)}${(model.surfaceStats || []).map((item) => `<h2>${escapeHtml(item.title || 'SURFACE')}</h2>${stats(item)}`).join('')}${model.historicalNote ? `<div class="muted">${escapeHtml(model.historicalNote)}</div>` : ''}`
+    ? `${stats(summary)}${(model.surfaceStats || []).map((item) => `<h2>${escapeHtml(item.title || 'SURFACE')}</h2>${stats(item)}`).join('')}${model.historicalNote ? `<div class="muted">${escapeHtml(model.historicalNote)}</div>` : ''}`
     : ''
-  const followUp = [model.conformityShare, model.technicalValidity].filter(shown)
+  const followUp = [model.technicalValidity].filter(shown)
   const conclusionHtml = withConclusion
     ? `<h2>CONCLUSION ET OBSERVATIONS</h2><div class="${concept03ConclusionClass(model)}"><strong>${escapeHtml(model.conclusionLabel)}</strong><div>${escapeHtml(model.complement)}</div>${followUp.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}</div><div class="obs">${escapeHtml(model.comments)}</div>`
     : ''

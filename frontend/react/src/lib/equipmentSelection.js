@@ -211,6 +211,27 @@ export function refreshEquipmentSnapshots(stored, candidates, { onDate = '', eva
   return equipmentRecord(next, { exterieur: stored?.exterieur || '' })
 }
 
+export function signedEquipmentRecord(stored, candidates, { onDate = '', evaluationScope = '' } = {}) {
+  if (evaluationScope !== 'reelle' || !String(onDate || '').trim()) return stored
+  return refreshEquipmentSnapshots(stored, candidates, { onDate, evaluationScope })
+}
+
+export function signedEquipmentReady(stored, { onDate = '', evaluationScope = '' } = {}) {
+  if (evaluationScope !== 'reelle' || !String(onDate || '').trim()) return true
+  return recordedEquipment(stored).every((item) => (
+    String(item.evaluation_scope || '') === 'reelle'
+    && String(item.assessed_on || '') === String(onDate)
+  ))
+}
+
+export async function commitSignedEquipment(stored, candidates, context, write) {
+  const next = signedEquipmentRecord(stored, candidates, context)
+  if (!signedEquipmentReady(next, context)) return false
+  if (next === stored) return 'unchanged'
+  if (typeof write !== 'function') return false
+  return (await write(next)) ? 'saved' : false
+}
+
 export function equipmentSituationLines(snapshot) {
   if (!snapshot || typeof snapshot !== 'object') return []
   if (!snapshot.evaluation_scope || snapshot.evaluation_scope === 'non_datee') {
