@@ -279,8 +279,8 @@ export default function RapportTerrainShell({
           modelLocked={!modelChoiceAllowed}
           context={embeddedValidation ? 'validation' : 'consultation'}
           hideValidate={String(approvalContext.status || '').trim() === 'Émis'}
-          planOrientation={normalizedCode === 'PMT' ? planOrientation : ''}
-          onPlanOrientationChange={normalizedCode === 'PMT' ? changePlanOrientation : null}
+          planOrientation={['PMT', 'PL', 'PLD', 'WES'].includes(normalizedCode) ? planOrientation : ''}
+          onPlanOrientationChange={['PMT', 'PL', 'PLD', 'WES'].includes(normalizedCode) ? changePlanOrientation : null}
           returnTarget={returnTarget}
           feuilleTarget={feuilleTarget}
           distributionAllowed={distributionAllowed}

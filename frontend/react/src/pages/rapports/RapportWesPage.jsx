@@ -25,7 +25,7 @@ export default function RapportWesPage() {
       computePayload={computeWesResultats}
       modelChoices={reportModelChoices('WES')}
     >
-      {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated }) => {
+      {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation }) => {
         if (presentationModel === 'concept03') {
           const stats = portanceReportStats(payload.points || [], (row) => {
             const value = Number(row?.kw_mpa_m)
@@ -43,6 +43,7 @@ export default function RapportWesPage() {
               revisionLabel={indice}
               validatedAt={validatedAt}
               unvalidated={unvalidated}
+              planOrientation={planOrientation}
               rows={(payload.points || []).map((row) => ({
                 point: row.point_no || row.point || '',
                 place: row.localisation || '',
@@ -82,6 +83,7 @@ export default function RapportWesPage() {
                 conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
                 comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
                 documentSignatures: payload.document_signatures || null,
+                implantationPages: payload.implantation_pages || payload.implantationPages || [],
                 columns: [
                   { key: 'point', label: 'Point' },
                   { key: 'place', label: 'Localisation' },

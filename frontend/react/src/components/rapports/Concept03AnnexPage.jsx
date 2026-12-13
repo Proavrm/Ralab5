@@ -1,4 +1,4 @@
-import { ANNEX_CARTOUCHE_LABELS, annexPageClass } from '@/lib/concept03Annex'
+import { ANNEX_CARTOUCHE_LABELS, annexDocumentClass } from '@/lib/concept03Annex'
 import '@/styles/rapport-concept03.css'
 
 function shown(value) {
@@ -27,6 +27,7 @@ export default function Concept03AnnexPage({
   planSrc = '',
   validatorName = '',
   validatorRole = '',
+  official = true,
   children = null,
 }) {
   const reportValue = [reference, shown(revisionLabel) ? `Indice ${revisionLabel}` : ''].filter(Boolean).join(' · ')
@@ -34,7 +35,7 @@ export default function Concept03AnnexPage({
   const methodLine = shown(essaiCode) ? `Rapport d’essai • ${essaiCode}` : 'Rapport d’essai'
 
   return (
-    <section className={annexPageClass(orientation)} data-report-sheet="">
+    <section className={annexDocumentClass(orientation, official)} {...(official ? { 'data-report-sheet': '' } : { 'data-annex-preview': '' })}>
       <div className="head">
         <img className="logo" alt="NGE" src="/assets/logos/nge-logo.png" />
         <div className="heading">

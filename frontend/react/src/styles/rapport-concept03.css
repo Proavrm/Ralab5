@@ -14,7 +14,8 @@
 .concept03-measure{position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;width:210mm}
 @media print {
   body:has(.concept03) { min-height: 0 !important; width: auto !important; }
-  body:has(.concept03 .annex.landscape:last-child) { page: planLandscape; }
+  body:has(.concept03 .annex.landscape:last-child:not(.annex-preview)) { page: planLandscape; }
+  .concept03 .annex-preview { display: none !important; }
   .concept03-measure { display: none !important; }
   .concept03-annex-host { display: contents !important; }
   .app-shell:has(.concept03),

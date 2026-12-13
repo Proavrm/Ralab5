@@ -17,7 +17,7 @@ export default function RapportPlPage() {
       computePayload={computePlResultats}
       modelChoices={reportModelChoices('PL')}
     >
-      {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated }) => {
+      {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation }) => {
         if (presentationModel === 'concept03') {
           const stats = portanceReportStats(payload.points || [], (row) => {
             const value = Number(row?.ev2_mpa)
@@ -35,6 +35,7 @@ export default function RapportPlPage() {
               revisionLabel={indice}
               validatedAt={validatedAt}
               unvalidated={unvalidated}
+              planOrientation={planOrientation}
               rows={(payload.points || []).map((row) => ({
                 point: row.point_no || row.point || '',
                 place: row.localisation || '',
@@ -77,6 +78,7 @@ export default function RapportPlPage() {
                 conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
                 comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
                 documentSignatures: payload.document_signatures || null,
+                implantationPages: payload.implantation_pages || payload.implantationPages || [],
                 columns: [
                   { key: 'point', label: 'Point' },
                   { key: 'place', label: 'Localisation' },

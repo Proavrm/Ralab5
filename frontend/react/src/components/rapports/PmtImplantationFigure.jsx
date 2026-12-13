@@ -24,6 +24,7 @@ export default function PmtImplantationFigure({
   restitution = null,
   onFrameOrientation = null,
   onPlanReference = null,
+  reserveFrame = false,
 }) {
   const frozen = restitution && typeof restitution === 'object'
   const absent = frozen && restitution.absent === true
@@ -37,7 +38,7 @@ export default function PmtImplantationFigure({
         throw error
       }
     },
-    enabled: Boolean(feuilleId) && !frozen,
+    enabled: Boolean(feuilleId) && !frozen && !reserveFrame,
     retry: false,
   })
   const document = absent ? null : (frozen ? restitution : query.data)
@@ -63,6 +64,18 @@ export default function PmtImplantationFigure({
     identification: point.identification_metier || point.identification,
   }))
   if (!assembly || !points.length) {
+    if (reserveFrame) {
+      return (
+        <div className="implantation-figure">
+          <div style={{ display: 'flex', gap: '3mm', flex: 1, minHeight: 0 }}>
+            <div style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0 }} />
+            <aside className="implantation-legend">
+              <strong>Légende</strong>
+            </aside>
+          </div>
+        </div>
+      )
+    }
     return (
       <p style={{ margin: '4mm', fontSize: '9pt' }}>
         {absent

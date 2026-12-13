@@ -13,6 +13,26 @@ export function annexPageClass(orientation) {
   return orientation === 'landscape' ? 'page annex landscape' : 'page annex'
 }
 
+export function annexDocumentClass(orientation, official = true) {
+  const base = annexPageClass(orientation)
+  return official ? base : `${base} annex-preview`
+}
+
+/** Pages réellement associées. Aucune page n’est inventée. */
+export function officialImplantationPages(pages) {
+  const supplied = Array.isArray(pages) ? pages.filter((page) => page && typeof page === 'object') : []
+  return supplied.filter((page) => page.preview !== true && page.official !== false)
+}
+
+/** Cadre de prévisualisation, absent du décompte officiel tant qu’aucun plan n’est associé. */
+export function implantationPreviewPage(pages, orientation = 'portrait') {
+  if (officialImplantationPages(pages).length) return null
+  return {
+    orientation: orientation === 'landscape' ? 'landscape' : 'portrait',
+    preview: true,
+  }
+}
+
 export function annexPreviewChangesDocument() {
   return false
 }
