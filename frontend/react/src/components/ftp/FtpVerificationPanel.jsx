@@ -1774,11 +1774,14 @@ function EngagementLine({ contenu }) {
 function DivergenceCard({ contenu, readOnly, author, onChange }) {
   const records = divergenceRecords(contenu)
   if (!records.length) return null
-  function decide(record, etat, decision) {
+  function decide(record, etat, decision, valeur = '') {
+    const comment = document.getElementById(`divergence-${record.cle}`)?.value || ''
     onChange((current) => recordDivergenceDecision(current, {
       cle: record.cle,
       etat,
       decision,
+      commentaire: comment,
+      valeur,
       auteur: author,
       quand: new Date().toISOString(),
     }))
@@ -1797,12 +1800,19 @@ function DivergenceCard({ contenu, readOnly, author, onChange }) {
             {` · ${DIVERGENCE_STATE[item.etat]}`}
           </p>
           {item.decision?.auteur ? <p className="text-xs text-text-muted">{item.decision.auteur} · {item.decision.date || ''}</p> : null}
+          {item.decision?.commentaire ? <p className="text-xs text-text-muted">{item.decision.commentaire}</p> : null}
           {readOnly ? null : (
-            <div className="mt-2 flex flex-wrap gap-2">
-              <Button size="sm" type="button" onClick={() => decide(item, 'resolue', 'retenir')}>Retenir une valeur</Button>
-              <Button size="sm" type="button" onClick={() => decide(item, 'resolue', 'conserver')}>Conserver les valeurs</Button>
-              <Button size="sm" type="button" onClick={() => decide(item, 'acceptee', 'accepter')}>Accepter</Button>
-              <Button size="sm" type="button" onClick={() => decide(item, 'ignoree', 'ignorer')}>Ignorer</Button>
+            <div className="mt-2 flex flex-col gap-2">
+              <Input id={`divergence-${item.cle}`} aria-label={`Commentaire ${item.sujet || 'divergence'}`} placeholder="Commentaire, facultatif" defaultValue={item.decision?.commentaire || ''} />
+              <div className="flex flex-wrap gap-2">
+                {(item.valeurs || []).map((value) => (
+                  <Button key={value} size="sm" type="button" onClick={() => decide(item, 'resolue', 'retenir', value)}>Retenir {value}</Button>
+                ))}
+                <Button size="sm" type="button" onClick={() => decide(item, 'resolue', 'corriger')}>Corriger manuellement</Button>
+                <Button size="sm" type="button" onClick={() => decide(item, 'resolue', 'conserver')}>Conserver les valeurs</Button>
+                <Button size="sm" type="button" onClick={() => decide(item, 'acceptee', 'accepter')}>Accepter</Button>
+                <Button size="sm" type="button" onClick={() => decide(item, 'ignoree', 'ignorer')}>Ignorer</Button>
+              </div>
             </div>
           )}
         </article>

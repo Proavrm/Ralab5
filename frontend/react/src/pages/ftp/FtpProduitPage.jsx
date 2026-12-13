@@ -193,6 +193,9 @@ export default function FtpProduitPage() {
       </FicheTopbar>
       <FicheMain className={fill ? 'min-h-0 flex-1 overflow-hidden py-2' : ''}>
         {error ? <p className="text-sm text-red-700">{error}</p> : null}
+        {payload.engagement?.etat && payload.engagement.etat !== 'non_renseignee' ? (
+          <p className="text-sm">{payload.engagement.etat === 'expiree' ? 'Engagement expiré' : payload.engagement.etat === 'echeance_proche' ? 'Échéance proche' : payload.engagement.etat === 'valide' ? 'Engagement valide' : 'Non applicable'}{payload.engagement.texte ? ` · ${payload.engagement.texte}` : ''}. La fiche publiée reste consultable.</p>
+        ) : null}
         {notice ? <p className="text-sm">{notice}</p> : null}
         {payload.base ? null : (
         <SectionCard title="Opérations sur la FTP publiée" collapsible defaultOpen={false} bodyClassName={cardBody}>

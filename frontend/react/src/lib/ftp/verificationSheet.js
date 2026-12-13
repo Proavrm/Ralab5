@@ -1214,6 +1214,14 @@ export function granulometryModel(points, axis = 'tamis', chosen = '') {
   return { columns, valued, principalId, uncertain, aggregate }
 }
 
+function curveSemanticRole(column, principalId) {
+  if (column.curveRole === 'hors_courbe') return 'hors_courbe'
+  if (column.curveRole === 'limite') return 'limite'
+  if (column.curveRole === 'statistique') return 'statistique'
+  if (column.id === principalId) return 'principale'
+  return 'constituant'
+}
+
 function markerIncludesMean(label) {
   return passingCurveRole(label) === 'statistique' && /moyenne/i.test(String(label || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
 }
@@ -1253,7 +1261,7 @@ export function granulometryLayout(points, axis = 'tamis', chosen = '') {
   const curves = model.valued.map((column) => ({
     id: column.id,
     label: column.label,
-    role: column.id === model.principalId ? 'principale' : 'constituant',
+    role: curveSemanticRole(column, model.principalId),
     family: column.curveRole === 'limite' || column.curveRole === 'statistique' ? column.curveRole : '',
     samples: place(column.cells),
   }))
@@ -1274,7 +1282,7 @@ export function granulometryLayout(points, axis = 'tamis', chosen = '') {
       columns: model.columns.map((column) => ({
         id: column.id,
         label: column.label,
-        role: column.curveRole === 'hors_courbe' ? 'hors_courbe' : (column.id === model.principalId ? 'principale' : 'constituant'),
+        role: curveSemanticRole(column, model.principalId),
         family: column.curveRole === 'limite' || column.curveRole === 'statistique' ? column.curveRole : '',
       })),
       rows: sieves.map((sieve) => ({

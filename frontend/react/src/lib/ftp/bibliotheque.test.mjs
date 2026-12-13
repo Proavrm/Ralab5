@@ -28,6 +28,7 @@ test('la sélection n’accepte que la FTP en vigueur', () => {
   assert.equal(confirmAllowed({ statut: 'pending', selectable: false }), false)
   assert.equal(confirmAllowed({ statut: 'catalogue', selectable: false }), false)
   assert.equal(confirmAllowed({ statut: 'archived', selectable: false }), false)
+  assert.equal(confirmAllowed({ statut: 'published', selectable: true, validite: 'expiree' }), false)
   assert.equal(confirmAllowed(null), false)
 })
 

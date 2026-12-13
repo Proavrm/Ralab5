@@ -92,6 +92,7 @@ export function nextKey(route, path, scopeAll) {
 }
 
 export function confirmAllowed(entry) {
+  if (entry?.validite === 'expiree') return false
   return Boolean(entry && entry.selectable && (entry.statut === 'published' || entry.statut === 'revision'))
 }
 

@@ -7,7 +7,10 @@ source technique publiée.
 """
 from __future__ import annotations
 
+from datetime import date
+
 from app.services.ftp_document_depot import FtpDocumentError
+from app.services.ftp_documentary_validity import documented_interval, validity_state
 
 _FROM = "àâäáéèêëïîôöùûüçñÀÂÄÁÉÈÊËÏÎÔÖÙÛÜÇÑ"
 _TO = "aaaaeeeeiioouuucn" * 2
@@ -623,7 +626,50 @@ def _entry(row) -> dict:
         else:
             item[name] = "" if value is None else value
     item["selectable"] = item["statut"] in {"published", "revision"} and item["selectable"]
+    item["traitement"] = {
+        "published": "publiee",
+        "revision": "verification",
+        "pending": "verification",
+        "archived": "retiree",
+    }.get(item["statut"], "brouillon")
+    item["disponibilite"] = {
+        "archived": "retiree",
+        "suspended": "suspendue",
+    }.get(item["statut"], "disponible")
+    item["validite"] = "non_renseignee"
     return item
+
+
+def _attach_validity(connection, entries: list[dict]) -> None:
+    """Calcule l'engagement sur la page affichée. Une fiche expirée reste visible."""
+    revisions = [int(item["revision_id"]) for item in entries if item.get("revision_id")]
+    texts = {}
+    if revisions:
+        try:
+            found = connection.execute(
+                """
+                SELECT DISTINCT ON (brouillon.revision_id)
+                       brouillon.revision_id,
+                       COALESCE(item->'original'->>'valeur_texte', item->'original'->>'valeur', '')
+                FROM referentiel.verification_brouillon brouillon
+                CROSS JOIN LATERAL jsonb_array_elements(COALESCE(brouillon.contenu->'resultats', '[]'::jsonb)) item
+                WHERE brouillon.revision_id = ANY(%s)
+                  AND lower(COALESCE(item->'original'->>'libelle', '')) LIKE '%%engagement du producteur%%'
+                ORDER BY brouillon.revision_id, brouillon.id DESC
+                """,
+                (revisions,),
+            ).fetchall()
+        except Exception:
+            found = []
+        texts = {int(item[0]): item[1] for item in found}
+    today = date.today().isoformat()
+    for item in entries:
+        text = texts.get(int(item["revision_id"])) if item.get("revision_id") else ""
+        bounds = documented_interval(text or "")
+        item["engagement_texte"] = text or ""
+        item["validite"] = validity_state(fin=bounds["fin"], today=today) if text else "non_renseignee"
+        if item["validite"] == "expiree":
+            item["selectable"] = False
 
 
 def library_entries(connection, raw: dict | None = None) -> dict:
@@ -655,8 +701,10 @@ def library_entries(connection, raw: dict | None = None) -> dict:
             params,
         ).fetchone()
         total = int(counted[0] if counted else 0)
+    entries = [_entry(row) for row in rows]
+    _attach_validity(connection, entries)
     return {
-        "entrees": [_entry(row) for row in rows],
+        "entrees": entries,
         "total": total,
         "limit": limit,
         "offset": offset,

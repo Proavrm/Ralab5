@@ -85,6 +85,9 @@ function EntryRow({ entry, selected, onClick }) {
         <small>
           {joinFilled([entry.designation_documentaire, entry.categorie, entry.libelle_source || entry.type_libelle, entry.famille]) || 'Référence'}
           {entry.statut === 'revision' ? ' · Nouvelle révision en cours' : ''}
+          {entry.validite === 'expiree' ? ' · Engagement expiré' : ''}
+          {entry.validite === 'echeance_proche' ? ' · Échéance proche' : ''}
+          {entry.validite === 'valide' ? ' · Engagement valide' : ''}
         </small>
       </span>
       <span className="site">{entry.organisation || 'Organisation non renseignée'}<small>{entry.site || ''}</small></span>
@@ -115,6 +118,7 @@ export default function FtpBibliotheque({
   const [query, setQuery] = useState('')
   const [debounced, setDebounced] = useState('')
   const [filter, setFilter] = useState('all')
+  const [validite, setValidite] = useState('all')
   const [selectedId, setSelectedId] = useState(null)
   const [siteId, setSiteId] = useState('')
   const [organisationId, setOrganisationId] = useState('')
@@ -146,6 +150,13 @@ export default function FtpBibliotheque({
     ['pending', 'En vérification'],
     ['catalogue', 'FTP à déposer'],
     ...(mode === 'referentiel' ? [['archived', 'Retirées']] : []),
+  ]
+  const validityFilters = [
+    ['all', 'Toute validité'],
+    ['valide', 'Engagement valide'],
+    ['echeance_proche', 'Échéance proche'],
+    ['expiree', 'Engagement expiré'],
+    ['non_renseignee', 'Non renseignée'],
   ]
 
   useEffect(() => {
@@ -563,10 +574,15 @@ export default function FtpBibliotheque({
                       <button type="button" key={id} className={filter === id ? 'active' : ''} onClick={() => { setFilter(id); setSelectedId(null) }}>{label}</button>
                     ))}
                   </div>
+                  <div className="strip">
+                    {validityFilters.map(([id, label]) => (
+                      <button type="button" key={id} className={validite === id ? 'active' : ''} onClick={() => { setValidite(id); setSelectedId(null) }}>{label}</button>
+                    ))}
+                  </div>
                   <div className={selected ? 'detail' : ''}>
                     <div>
                       <div className="rows">
-                        {!error ? entries.map((entry) => (
+                        {!error ? entries.filter((entry) => validite === 'all' || entry.validite === validite).map((entry) => (
                           <EntryRow key={entry.id} entry={entry} selected={selectedId === entry.id} onClick={() => setSelectedId(entry.id)} />
                         )) : null}
                         {!loading && !error && entries.length === 0 ? <div className="empty">Aucun résultat.</div> : null}
