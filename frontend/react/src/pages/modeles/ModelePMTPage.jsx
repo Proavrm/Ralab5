@@ -21,9 +21,11 @@ import { persistTerrainFeuille } from '@/lib/terrainFeuilleFromIntervention'
 import { feuillesTerrainApi } from '../../services/api'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 import {
+  commitSignedEquipment,
   competenceLines,
   evaluationContext,
   combineOperatorEntries,
+  signedEquipmentRecord,
   submissionWarnings,
 } from '@/lib/equipmentSelection'
 import { createDefaultPmtDraft } from '../../lib/pmt/draft'
@@ -383,15 +385,11 @@ export default function ModelePMTPage() {
     return () => { cancelled = true }
   }, [feuilleUid])
 
-  async function handleSaveModel() {
+  async function persistPmtDraft(nextDraft) {
     if (saving) return false
     const id = String(feuilleUid || selectedEssaiId || '').trim()
-    const interventionId = searchParams.get('intervention_id') || draft?.meta?.intervention_id || ''
-    if (id && id !== 'new' && !hasUnsavedChanges) {
-      setResult({ type: 'ok', message: 'Feuille PMT inchangée. Le résultat historique est conservé.' })
-      return true
-    }
-    const normalized = normalizePmtRuntimeValues(draft)
+    const interventionId = searchParams.get('intervention_id') || nextDraft?.meta?.intervention_id || ''
+    const normalized = normalizePmtRuntimeValues(nextDraft)
     setSaving(true)
     try {
         const persisted = await persistTerrainFeuille({
@@ -435,6 +433,32 @@ export default function ModelePMTPage() {
     } finally {
       setSaving(false)
     }
+  }
+
+  async function handleSaveModel() {
+    if (saving) return false
+    const id = String(feuilleUid || selectedEssaiId || '').trim()
+    if (id && id !== 'new' && !hasUnsavedChanges) {
+      setResult({ type: 'ok', message: 'Feuille PMT inchangée. Le résultat historique est conservé.' })
+      return true
+    }
+    return persistPmtDraft(draft)
+  }
+
+  async function freezePmtEquipment() {
+    if (isModelLocked) return 'unchanged'
+    return commitSignedEquipment(
+      draft?.meta?.equipement_utilise,
+      equipmentCandidates,
+      evaluation,
+      (next) => persistPmtDraft({
+        ...draft,
+        meta: {
+          ...(draft?.meta || {}),
+          equipement_utilise: next,
+        },
+      }),
+    )
   }
 
   function patchCriterion(key, patch) {
@@ -714,10 +738,22 @@ export default function ModelePMTPage() {
             onReload={reloadPmt}
             enableDocumentSignatures
             dirty={hasUnsavedChanges}
+            prepareSignature={async () => {
+              const outcome = await freezePmtEquipment()
+              if (outcome === false) return false
+              if (outcome === 'saved') return 'clean'
+              return hasUnsavedChanges ? true : 'clean'
+            }}
             designatedRedacteur={draft?.document_signatures?.redacteur?.email || draft?.redacteur?.email || ''}
             signedRealisation={(draft?.document_signatures?.applicable?.realisation || []).map((item) => item.signature_display_name || item.email).filter(Boolean).join(', ')}
             beforeSubmit={async () => {
-              const warnings = submissionWarnings(draft?.meta?.equipement_utilise, equipmentCandidates, competence, operatorIdentityRows)
+              const outcome = await freezePmtEquipment()
+              if (outcome === false) {
+                window.alert("L'instantané métrologique de la date d'essai n'a pas pu être enregistré.")
+                return false
+              }
+              const equipment = signedEquipmentRecord(draft?.meta?.equipement_utilise, equipmentCandidates, evaluation)
+              const warnings = submissionWarnings(equipment, equipmentCandidates, competence, operatorIdentityRows)
               if (!warnings.length) return true
               return window.confirm(`${warnings.join('\n')}\n\nSoumettre quand même à validation ?`)
             }}
