@@ -222,9 +222,9 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
       user: author,
       revisionId: identity.revisionId,
       scope: 'extraction',
-      payload: { famille, prompt, raw, checked },
+      payload: { famille, prompt, raw, checked, method: method || 'copilot' },
     })
-  }, [author, checked, famille, identity?.revisionId, prompt, raw])
+  }, [author, checked, famille, identity?.revisionId, method, prompt, raw])
 
   useEffect(() => {
     if (!author || !identity?.revisionId) return
@@ -252,6 +252,8 @@ export default function FtpAnalysePanel({ dossier, families = [], catalogueConte
               setPrompt(recoveryOffer.payload?.prompt || '')
               setRaw(recoveryOffer.payload?.raw || '')
               setChecked(recoveryOffer.payload?.checked || null)
+              setMethod(recoveryOffer.payload?.method || 'copilot')
+              setShowPrompt(Boolean(recoveryOffer.payload?.prompt))
               setRecoveryOffer(null)
             }}>Reprendre le travail en cours</Button>
             <Button size="sm" type="button" onClick={() => { clearRecovery(window.localStorage, { user: author, revisionId: identity.revisionId, scope: 'extraction' }); setRecoveryOffer(null) }}>Abandonner le travail récupéré</Button>

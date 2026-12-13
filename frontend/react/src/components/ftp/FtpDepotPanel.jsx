@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { useFtpAccess } from '@/lib/ftp/access'
@@ -25,7 +25,8 @@ export default function FtpDepotPanel({
   const opening = depositOpening({ context, lockedKind, defaultKind })
   const contextual = opening.kind
   const locked = opening.locked
-  const [file, setFile] = useState(null)
+  const [file, setFile] = useState(initialFile || null)
+  const fileInput = useRef(null)
   const [targetId, setTargetId] = useState(documentId)
   const [kind, setKind] = useState(contextual)
   const [origine, setOrigine] = useState('inconnue')
@@ -46,8 +47,21 @@ export default function FtpDepotPanel({
     setKind(contextual)
   }, [contextual])
 
+  function assignFile(next) {
+    setFile(next || null)
+    const input = fileInput.current
+    if (!input) return
+    if (!next || typeof DataTransfer === 'undefined') {
+      input.value = ''
+      return
+    }
+    const transfer = new DataTransfer()
+    transfer.items.add(next)
+    input.files = transfer.files
+  }
+
   useEffect(() => {
-    if (initialFile) setFile(initialFile)
+    if (initialFile) assignFile(initialFile)
   }, [initialFile])
 
   async function submit(event) {
@@ -108,14 +122,16 @@ export default function FtpDepotPanel({
           accept="application/pdf,.pdf"
           aria-label="Fichier PDF"
           onDragOver={(event) => event.preventDefault()}
+          ref={fileInput}
           onDrop={(event) => {
             event.preventDefault()
             const dropped = event.dataTransfer?.files?.[0]
-            if (dropped) setFile(dropped)
+            if (dropped) assignFile(dropped)
           }}
           disabled={!access.canCreate || busy}
-          onChange={(event) => setFile(event.target.files?.[0] || null)}
+          onChange={(event) => assignFile(event.target.files?.[0] || null)}
         />
+        <span className="text-xs text-text-muted">{file ? file.name : 'Aucun fichier choisi'}</span>
       </label>
       <div className="grid gap-2 md:grid-cols-2">
         <label className="grid gap-1 text-sm">

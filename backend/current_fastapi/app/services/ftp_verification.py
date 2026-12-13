@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from app.services.ftp_catalogue import aggregate_symbol, surface_symbol
+from app.services.ftp_documentary_validity import engagement_status
 from app.services.ftp_catalogue_store import add_parameter, add_synonym, proposals_for
 from app.services.ftp_document_depot import FtpDocumentError
 from app.services.ftp_annuaire import _documentary_number, ftp_identifiant
@@ -1725,6 +1726,17 @@ def _measured_series(series: list) -> list:
     return kept
 
 
+def _latest_extraction_id(connection, revision_id):
+    if not revision_id:
+        return None
+    value = _one(
+        connection,
+        "SELECT id FROM referentiel.extraction WHERE revision_id = %s ORDER BY id DESC LIMIT 1",
+        (int(revision_id),),
+    )
+    return None if value is None else int(value)
+
+
 def _availability(connection, version_id: int) -> str:
     if not _column_ready(connection, "version_technique", "disponibilite"):
         return "disponible"
@@ -1975,8 +1987,10 @@ def product_sheet(connection, product_id: int) -> dict:
         """
         SELECT r.id, r.parametre_libelle_fige, r.nature_valeur, r.presence, r.statut,
                r.valeur_numerique, r.valeur_texte, r.unite_symbole_fige, r.methode_figee, r.norme_figee,
-               r.operateur, r.type_donnee, r.valeur_min, r.valeur_max
+               r.operateur, r.type_donnee, r.valeur_min, r.valeur_max,
+               COALESCE(r.parametre_code_fige, ''), COALESCE(parametre.code, '')
         FROM referentiel.resultat r
+        LEFT JOIN referentiel.parametre parametre ON parametre.id = r.parametre_id
         WHERE r.version_id = %s AND r.serie_id IS NULL
         ORDER BY r.id
         """,
@@ -2009,6 +2023,8 @@ def product_sheet(connection, product_id: int) -> dict:
             "type_donnee": item[11],
             "valeur_min": _stored_scalar(item[12]) if item[12] is not None else None,
             "valeur_max": _stored_scalar(item[13]) if item[13] is not None else None,
+            "parametre_code_fige": item[14] or "",
+            "parametre_code": item[15] or item[14] or "",
             "conditions": conditions,
         })
     known = {(item["libelle"], item["valeur"]) for item in results}
@@ -2042,11 +2058,14 @@ def product_sheet(connection, product_id: int) -> dict:
         for point in _execute(
             connection,
             """
-            SELECT id, parametre_libelle_fige, presence, valeur_numerique, valeur_texte, unite_symbole_fige,
-                   type_donnee, valeur_min, valeur_max, operateur
-            FROM referentiel.resultat
-            WHERE serie_id = %s
-            ORDER BY id
+            SELECT resultat.id, resultat.parametre_libelle_fige, resultat.presence, resultat.valeur_numerique,
+                   resultat.valeur_texte, resultat.unite_symbole_fige, resultat.type_donnee, resultat.valeur_min,
+                   resultat.valeur_max, resultat.operateur, COALESCE(resultat.parametre_code_fige, ''),
+                   COALESCE(parametre.code, '')
+            FROM referentiel.resultat resultat
+            LEFT JOIN referentiel.parametre parametre ON parametre.id = resultat.parametre_id
+            WHERE resultat.serie_id = %s
+            ORDER BY resultat.id
             """,
             (int(item[0]),),
         ).fetchall():
@@ -2073,6 +2092,8 @@ def product_sheet(connection, product_id: int) -> dict:
                 "valeur_min": _stored_scalar(point[7]) if point[7] is not None else None,
                 "valeur_max": _stored_scalar(point[8]) if point[8] is not None else None,
                 "operateur": point[9],
+                "parametre_code_fige": point[10] or "",
+                "parametre_code": point[11] or point[10] or "",
                 "coordonnees": coordinates,
             })
         series.append({
@@ -2109,7 +2130,7 @@ def product_sheet(connection, product_id: int) -> dict:
         document = _execute(
             connection,
             """
-            SELECT r.id, r.nom_original, r.numero, d.titre, COALESCE(r.indice_texte, '')
+            SELECT r.id, r.nom_original, r.numero, d.titre, COALESCE(r.indice_texte, ''), COALESCE(r.empreinte_sha256, '')
             FROM referentiel.revision_documentaire r
             JOIN referentiel.document d ON d.id = r.document_id
             WHERE r.id = %s
@@ -2123,6 +2144,7 @@ def product_sheet(connection, product_id: int) -> dict:
                 "numero": int(document[2]),
                 "titre": document[3],
                 "indice_texte": document[4] or "",
+                "empreinte_sha256": document[5] or "",
             })
     versions = [
         {
@@ -2182,6 +2204,9 @@ def product_sheet(connection, product_id: int) -> dict:
         "numero_ftp": int(row[11]),
         "identifiant": ftp_identifiant(row[11], row[9]),
         "revision_id": None if revision_id is None else int(revision_id),
+        "extraction_id": _latest_extraction_id(connection, revision_id),
+        "engagement": engagement_status(draft),
+        "empreinte_sha256": documents[0]["empreinte_sha256"] if documents else "",
         "representation": draft,
         "correction_en_cours": correction_en_cours,
         "disponibilite": _availability(connection, version_id),

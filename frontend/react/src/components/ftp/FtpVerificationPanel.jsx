@@ -55,6 +55,9 @@ import {
 import { catalogueContradictions, catalogueSuggestions, contradictionMessage } from '@/lib/ftp/catalogueDeposit'
 import { AGGREGATE_TYPES, characteristicTable, combinedAggregateLayout, documentaryClassification, exportBaseName, matrixTable, PERIOD_LABEL, periodKind, suggestedAggregateType } from '@/lib/ftp/aggregateSheet'
 import { buildVerificationExport, downloadJson, exportFileOrganisation, printVerificationReport, verificationReportHtml } from '@/lib/ftp/verificationExport'
+import { classificationProposal } from '@/lib/ftp/classificationProposal'
+import { DIVERGENCE_STATE, divergenceRecords, recordDivergenceDecision } from '@/lib/ftp/divergenceDecision'
+import { engagementStatus } from '@/lib/ftp/documentaryValidity'
 import RaLabLoader from '@/components/common/RaLabLoader'
 import Modal from '@/components/ui/Modal'
 import { clearRecovery, readRecovery, recoveryIsNewer, writeRecovery } from '@/lib/ftp/workRecovery'
@@ -607,6 +610,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             {active.length ? active.map((label, index) => <p key={`${label}-${index}`} className="text-sm">{label}</p>) : <p className="text-sm text-text-muted">Aucun problème actif.</p>}
           </SectionCard>
         ) : null}
+        <DivergenceCard contenu={contenu} readOnly={readOnly} author={author} onChange={patch} />
+        <EngagementLine contenu={contenu} />
 
         <SectionCard title="Identification documentaire">
           <SectionEdit hidden={readOnly} id="documentaire" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
@@ -741,6 +746,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <dt className="text-text-muted">Statut</dt>
             <dd>{contenu.famille?.statut === 'valide' ? 'Retenue' : 'À valider'}</dd>
           </dl>
+          <ClassificationHint contenu={contenu} fileName={dossier?.revision?.nom_original || ''} />
           {visibleClassification(sheet.classification, productTypes.find((item) => item.code === contenu.famille?.type_code)?.libelle, contenu.famille?.type_code).map((item) => (
             <p key={item.cle} className="mt-1 text-sm">{item.original?.libelle} · {originalValue(item)}</p>
           ))}
@@ -1037,7 +1043,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         ))}
         {mentionedGroups(sheet).length && !showAbsent ? (
           <details className="rounded-[18px] border border-[#dbe1ea] bg-white px-3 py-2">
-            <summary className="cursor-pointer text-sm">Essais cités sans valeur dans le document ({mentionedGroups(sheet).length})</summary>
+            <summary className="cursor-pointer text-sm">Aucun résultat renseigné ({mentionedGroups(sheet).length})</summary>
             {mentionedGroups(sheet).map((group) => {
               const conditions = (group.conditions || []).map((item) => item.original?.libelle).filter(Boolean)
               return <p key={group.id} className="mt-1 text-sm text-text-muted">Essai cité sans résultat · {group.label}{conditions.length ? ` · condition : ${conditions.join(', ')}` : ''}</p>
@@ -1739,5 +1745,68 @@ function ActorResolution({ actor, organisations = [], sites = [], onChange }) {
     </div>
     </Modal>
     </>
+  )
+}
+
+function ClassificationHint({ contenu, fileName }) {
+  const proposal = classificationProposal({
+    designation: contenu?.produit?.nom || contenu?.identification?.designation || '',
+    codification: (contenu?.resultats || []).find((item) => /codification/i.test(item?.original?.libelle || ''))?.original?.valeur_texte || '',
+    fileName,
+    manual: contenu?.famille,
+  })
+  if (!proposal.motif) return null
+  return (
+    <p className="mt-2 text-xs text-text-muted">
+      {proposal.motif}
+      {proposal.certaine && !proposal.retenue ? ` Proposition ${proposal.famille} / ${proposal.categorie}. Elle reste à retenir manuellement.` : ''}
+    </p>
+  )
+}
+
+function EngagementLine({ contenu }) {
+  const today = new Date().toISOString().slice(0, 10)
+  const status = engagementStatus(contenu, { today })
+  if (!status.echeance && status.etat === 'non_renseignee') return null
+  return <p className="text-sm">{status.libelle}{status.echeance?.texte ? ` · ${status.echeance.texte}` : ''}. La fiche reste consultable.</p>
+}
+
+function DivergenceCard({ contenu, readOnly, author, onChange }) {
+  const records = divergenceRecords(contenu)
+  if (!records.length) return null
+  function decide(record, etat, decision) {
+    onChange((current) => recordDivergenceDecision(current, {
+      cle: record.cle,
+      etat,
+      decision,
+      auteur: author,
+      quand: new Date().toISOString(),
+    }))
+  }
+  return (
+    <SectionCard title="Divergences documentaires">
+      <p className="text-xs text-text-muted">Ignorer une divergence ne confirme pas la conformité technique, sanitaire ou environnementale.</p>
+      {records.map((item) => (
+        <article key={item.cle} className="mt-2 rounded border border-border p-2 text-sm">
+          <p className="font-medium">{item.sujet || 'Divergence'}</p>
+          {item.detail ? <p>{item.detail}</p> : null}
+          {item.valeurs?.length ? <p>Valeurs : {item.valeurs.join(' · ')}</p> : null}
+          <p className="text-xs text-text-muted">
+            {[item.page ? `page ${item.page}` : '', item.emplacement || '', item.provenance || ''].filter(Boolean).join(' · ') || 'Provenance non indiquée'}
+            {` · ${item.nature === 'precision' ? 'Différence de précision' : item.nature === 'observation' ? 'Observation documentaire' : 'Contradiction'}`}
+            {` · ${DIVERGENCE_STATE[item.etat]}`}
+          </p>
+          {item.decision?.auteur ? <p className="text-xs text-text-muted">{item.decision.auteur} · {item.decision.date || ''}</p> : null}
+          {readOnly ? null : (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" type="button" onClick={() => decide(item, 'resolue', 'retenir')}>Retenir une valeur</Button>
+              <Button size="sm" type="button" onClick={() => decide(item, 'resolue', 'conserver')}>Conserver les valeurs</Button>
+              <Button size="sm" type="button" onClick={() => decide(item, 'acceptee', 'accepter')}>Accepter</Button>
+              <Button size="sm" type="button" onClick={() => decide(item, 'ignoree', 'ignorer')}>Ignorer</Button>
+            </div>
+          )}
+        </article>
+      ))}
+    </SectionCard>
   )
 }

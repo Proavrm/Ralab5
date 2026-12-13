@@ -1,5 +1,6 @@
 import { characteristicTable, combinedAggregateLayout, documentaryClassification, documentedBounds, matrixTable, PERIOD_LABEL, periodKind } from './aggregateSheet.js'
-import { correspondenceOf, granulometryLayout, groupSheet, organisationRows, originalValue, parameterSuggestion, sampleDescriptions, sourceReport } from './verificationSheet.js'
+import { documentaryIdentifiers } from './classificationProposal.js'
+import { correspondenceOf, compositionTable, granulometryLayout, groupSheet, organisationRows, originalValue, parameterSuggestion, sampleDescriptions, sourceReport } from './verificationSheet.js'
 
 const SECRET = /token|jeton|authorization|password|secret|cookie|api[_-]?key|prompt/i
 
@@ -15,8 +16,26 @@ export const EXPORT_LABEL = {
   modifications_non_enregistrees: 'Modifications non enregistrées',
 }
 
+function actorName(contenu, role) {
+  const actor = (contenu?.acteurs || []).find((item) => item?.role === role && item?.action !== 'ecarter' && String(item?.nom || '').trim())
+  return actor ? String(actor.nom).trim() : ''
+}
+
+export function exportOrganisationIdentity(contenu, catalogueContext) {
+  const societe = documentedName(contenu, 'Société')
+  const producteur = documentedName(contenu, 'Producteur')
+  const fabricant = actorName(contenu, 'fabricant')
+  const fournisseur = actorName(contenu, 'fournisseur')
+  if (catalogueContext?.organisation) return { nom: catalogueContext.organisation, role: 'Organisation' }
+  if (societe) return { nom: societe, role: 'Société' }
+  if (producteur) return { nom: producteur, role: 'Producteur' }
+  if (fabricant) return { nom: fabricant, role: 'Fabricant' }
+  if (fournisseur) return { nom: fournisseur, role: 'Fournisseur' }
+  return { nom: '', role: '' }
+}
+
 export function exportFileOrganisation(contenu, catalogueContext) {
-  return catalogueContext?.organisation || documentedName(contenu, 'Société') || documentedName(contenu, 'Producteur') || ''
+  return exportOrganisationIdentity(contenu, catalogueContext).nom
 }
 
 function documentedName(contenu, label) {
@@ -62,7 +81,10 @@ function rowValue(item, parameters = []) {
     emplacement: original.emplacement || '',
     resolution: item?.resolution || 'attente',
     parametre_code: suggestion.code || item?.parametre_code || '',
-    correspondance_stockee: suggestion.stocke || '',
+    correspondance_stockee: item?.parametre_code || suggestion.stocke || '',
+    code_documentaire: original.libelle || '',
+    code_stocke: item?.parametre_code || '',
+    code_anterieur: item?.code_anterieur || suggestion.stocke || '',
   }
 }
 
@@ -99,7 +121,10 @@ function seriesPayload(series, resultats) {
       resolution: point.resolution || 'attente',
       parametre_code: correspondenceOf(point, series).code,
       correspondance: correspondenceOf(point, series).correspondance,
-      correspondance_stockee: parameterSuggestion(point).stocke || '',
+      correspondance_stockee: point?.parametre_code || parameterSuggestion(point).stocke || '',
+      code_documentaire: point.original?.libelle || '',
+      code_stocke: point?.parametre_code || '',
+      code_anterieur: point?.code_anterieur || parameterSuggestion(point).stocke || '',
     })),
   }
 }
@@ -131,14 +156,16 @@ export function buildVerificationExport({
       revision_id: dossier?.revision?.id || null,
       revision_numero: dossier?.revision?.numero || null,
       document: dossier?.revision?.nom_original || dossier?.document?.nom_original || '',
-      extraction_id: extractionId || null,
+      extraction_id: extractionId || dossier?.extraction_id || dossier?.revision?.extraction_id || null,
       reference: product.reference || contenu?.identification?.reference || '',
       designation: contenu?.produit?.nom || product.designation || '',
       organisation: exportFileOrganisation(contenu, catalogueContext),
+      organisation_role: exportOrganisationIdentity(contenu, catalogueContext).role,
+      ...documentaryIdentifiers(contenu?.resultats || []),
       site: organisationRows(contenu, catalogueContext).filter((item) => /site/i.test(item.role)).map((item) => item.name),
       date_emission: (sheet.periods || []).filter((item) => periodKind(item) === 'emission').map((item) => originalValue(item)).filter(Boolean),
       signataire: (sheet.signatories || []).map((item) => originalValue(item)).filter(Boolean),
-      empreinte: dossier?.revision?.empreinte_sha256 || dossier?.revision?.empreinte || '',
+      empreinte: dossier?.revision?.empreinte_sha256 || dossier?.revision?.empreinte || dossier?.empreinte_sha256 || '',
       origine_geographique: (sheet.identification || []).filter((item) => /prelevement|origine du materiau/.test(String(item?.original?.libelle || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase())).map((item) => originalValue(item)),
       nature_petrographique: (sheet.identification || []).filter((item) => /petrographique/.test(String(item?.original?.libelle || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase())).map((item) => originalValue(item)),
     },
@@ -253,7 +280,7 @@ function bandPoints(curves, lowerTest, upperTest) {
 
 function layoutSvg(layout) {
   if (!layout?.width || !(layout.curves || []).length) return ''
-  const curves = (layout.curves || []).filter((curve) => curve.samples.length > 1)
+  const curves = (layout.curves || []).filter((curve) => curve.samples.length > 1 || curve.trace === 'marqueur')
   const bands = [
     ['fabrication', (curve) => curve.trace !== 'marqueur' && curve.groupe === 'fabrication' && /xf-/i.test(plainMark(curve.label)), (curve) => curve.trace !== 'marqueur' && curve.groupe === 'fabrication' && /xf\+/i.test(plainMark(curve.label))],
     ['enveloppe', (curve) => curve.trace !== 'marqueur' && curve.groupe === 'enveloppe' && /min/i.test(plainMark(curve.label)), (curve) => curve.trace !== 'marqueur' && curve.groupe === 'enveloppe' && /max/i.test(plainMark(curve.label))],
@@ -324,7 +351,18 @@ export function verificationReportHtml(payload, contenu = {}, title = 'Export de
   sections.push(`<h2>Classification interne</h2>${table(['Champ', 'Valeur'], Object.entries(payload.classification_interne || {}).map(([key, value]) => [key, value ?? '']))}`)
   const categories = Array.isArray(facts.categories) ? facts.categories : []
   sections.push(`<h2>Classification documentaire</h2>${table(['Champ', 'Valeur'], factRows)}${table(['Libellé', 'Affichage', 'Unité', 'Méthode', 'Norme'], factLines.map((item) => [item.libelle, item.affichage || item.valeur, item.unite, item.methode, item.norme]))}${categories.length ? table(['Catégorie documentaire', 'Texte'], categories.map((item) => [item.libelle, item.texte])) : ''}`)
+  const organisationLine = identity.organisation
+    ? `${identity.organisation}${identity.organisation_role ? ` · ${identity.organisation_role}` : ''}`
+    : 'Organisation non renseignée'
+  sections[0] = `<header><p class="brand">RaLab5 · Référentiel FTP</p><h1>${escapeHtml(identity.designation || 'Fiche technique produit')}</h1><p>${escapeHtml(identity.reference || 'Référence non indiquée')} · ${escapeHtml(organisationLine)}</p><p>${escapeHtml(nature)}. Représentation interprétée. Cet export n'enregistre pas et ne publie pas la fiche.</p><div class="mark"></div></header>`
   sections.push(`<h2>Domaine d'emploi</h2>${(payload.domaines_emploi || []).length ? (payload.domaines_emploi || []).map((item) => `<p>${escapeHtml(item)}</p>`).join('') : '<p>Non indiqué</p>'}`)
+  const restrictionRows = (sheet.restrictions || []).map((item) => [item.original?.libelle || '', originalValue(item), item.original?.emplacement || '', item.original?.page || ''])
+  if (restrictionRows.length) sections.push(`<h2>Restrictions et conditions d'emploi</h2>${table(['Intitulé', 'Texte', 'Emplacement', 'Page'], restrictionRows)}`)
+  const compositionRows = (sheet.constituents || []).flatMap((series) => compositionTable(series) || [])
+  if (compositionRows.length) sections.push(`<h2>Composition</h2>${table(['Constituant', 'Proportion', 'Unité', 'Origine'], compositionRows.map((row) => [row.name, row.value, row.unit, row.origin]))}`)
+  const formulationPattern = /mvrg|mvre|module de richesse|surface specifique|teneur minimale en liant|teneur totale en liant/
+  const formulationRows = (contenu?.resultats || []).filter((item) => formulationPattern.test(String(item?.original?.libelle || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()))
+  if (formulationRows.length) sections.push(`<h2>Caractéristiques générales de la formulation</h2>${table(['Libellé', 'Nature', 'Affichage', 'Unité'], formulationRows.map((item) => [item.original?.libelle || '', item.original?.nature || '', originalValue(item), item.original?.unite_originale || '']))}`)
   sections.push(`<h2>Périodes documentaires</h2>${table(['Rôle', 'Texte du document'], (payload.periodes || []).map((item) => [item.libelle, item.texte]))}`)
   sections.push(`<h2>Organisations</h2>${table(['Rôle', 'Nom', 'Provenance'], (payload.organisations || []).map((item) => [item.role, item.name, item.provenance]))}`)
   const stock = payload.classification_documentaire?.identification_stock || []

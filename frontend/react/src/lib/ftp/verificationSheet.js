@@ -1,4 +1,5 @@
 import { aggregateSuggestion, aggregateSymbol, characteristicSymbol, dedupeOrganisations, documentaryPlacement, passingCurveRole, periodKind, seriesParameter } from './aggregateSheet.js'
+import { untreatedContradictions } from './divergenceDecision.js'
 
 const PERFORMANCE_GROUPS = [
   { id: 'pcg', label: 'PCG', pattern: /pcg|12697 31/ },
@@ -61,6 +62,7 @@ export function technicalRole(item) {
   const method = fold(`${item?.original?.methode || ''} ${item?.original?.norme || ''} ${item?.original?.emplacement || ''}`)
   const nature = item?.original?.nature || item?.nature || ''
   if (/vides/.test(label) && /ornier/.test(`${method} ${label}`) && (nature === 'information' || nature === '')) return 'condition-ornierage'
+  if (/restriction/.test(label)) return 'restriction'
   if (/etude de formulation de niveau|niveau de formulation/.test(label)) return 'formulation'
   if (/^(type de produit|classe|codification europeenne)$/.test(label)) return 'classification'
   if (/^(tel|telephone|fax)$/.test(label)) return 'contact'
@@ -942,6 +944,7 @@ export function groupSheet(contenu) {
   const documentary = []
   const mixture = []
   const formulation = []
+  const restrictions = []
   const binder = []
   const binderIdentity = []
   const classification = []
@@ -995,6 +998,10 @@ export function groupSheet(contenu) {
       }
     }
     const role = technicalRole(item)
+    if (role === 'restriction') {
+      restrictions.push(item)
+      continue
+    }
     if (role === 'formulation') {
       formulation.push(item)
       continue
@@ -1091,7 +1098,7 @@ export function groupSheet(contenu) {
     if (symbol || tokens.some((token) => hosted.has(token))) techniques.push(item)
     else remaining.push(item)
   }
-  return { documentary, mixture, constituents, composition, performances, autres, formulation, binder, binderIdentity, fractions, classification, identification, employment, normative, periods, signatories, contacts, constituentRows, techniques, ftae, unassigned: remaining }
+  return { documentary, mixture, constituents, composition, performances, autres, formulation, restrictions, binder, binderIdentity, fractions, classification, identification, employment, normative, periods, signatories, contacts, constituentRows, techniques, ftae, unassigned: remaining }
 }
 
 function sampleCondition(item) {
@@ -1333,7 +1340,7 @@ export function sourceReport(contenu, parameters = []) {
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && (item.resolution || 'attente') !== 'attente')
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && parameterSuggestion(item, parameters).code)
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && (documentaryPlacement(item) || aggregateSuggestion(subject.label)))
-      || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && ['classification', 'contact', 'formulation', 'liant-grade'].includes(technicalRole(item)))
+      || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && ['classification', 'contact', 'formulation', 'liant-grade', 'restriction'].includes(technicalRole(item)))
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && item.section === 'documentaire')
       || !(contenu?.resultats || []).some((item) => item.original?.libelle === subject.label)
     )
@@ -1351,7 +1358,9 @@ export function sourceReport(contenu, parameters = []) {
   const confirmation = contenu?.produit?.confirmation || ''
   if (situation.type === 'identique' && confirmation !== 'identique') blocking.push('Document déjà publié à confirmer')
   if (situation.type === 'revision' && !['revision', 'distincte'].includes(confirmation)) blocking.push('Révision potentielle à confirmer')
-  if ((contenu?.contradictions || []).length) blocking.push(`${contenu.contradictions.length} contradiction(s) documentaire(s)`)
+  for (const item of untreatedContradictions(contenu)) {
+    blocking.push(item.sujet ? `${item.sujet}${item.detail ? ` — ${item.detail}` : ''}` : 'Divergence documentaire à traiter')
+  }
   return {
     correspondances,
     exigences,

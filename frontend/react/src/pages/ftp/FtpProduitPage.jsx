@@ -98,8 +98,12 @@ export default function FtpProduitPage() {
         id: payload.revision_id,
         numero: document?.numero || 1,
         nom_original: document?.nom_original || 'document.pdf',
+        empreinte_sha256: document?.empreinte_sha256 || payload?.empreinte_sha256 || '',
+        extraction_id: payload?.extraction_id || null,
         taille_octets: 1,
       },
+      extraction_id: payload?.extraction_id || null,
+      empreinte_sha256: document?.empreinte_sha256 || payload?.empreinte_sha256 || '',
     }
   }, [payload])
 

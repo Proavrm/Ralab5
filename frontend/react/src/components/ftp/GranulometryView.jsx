@@ -72,7 +72,7 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
 
   if (!layout) return null
   const principal = aggregate ? '' : (choice || layout.principalId)
-  const drawn = (layout.curves || []).filter((curve) => visible.has(curve.id) && curve.samples.length > 1)
+  const drawn = (layout.curves || []).filter((curve) => visible.has(curve.id) && (curve.samples.length > 1 || curve.trace === 'marqueur'))
   const bands = aggregate ? [
     ['fabrication', (curve) => curve.trace !== 'marqueur' && curve.groupe === 'fabrication' && /xf-/i.test(markerSafe(curve.label)), (curve) => curve.trace !== 'marqueur' && curve.groupe === 'fabrication' && /xf\+/i.test(markerSafe(curve.label))],
     ['enveloppe', (curve) => curve.trace !== 'marqueur' && curve.groupe === 'enveloppe' && /min/i.test(markerSafe(curve.label)), (curve) => curve.trace !== 'marqueur' && curve.groupe === 'enveloppe' && /max/i.test(markerSafe(curve.label))],
@@ -104,7 +104,7 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
         }) : (
           <>
             {layout.uncertain && !principal ? <span>Courbe principale à identifier.</span> : <span>Courbe principale : {layout.curves.find((curve) => curve.id === principal)?.label || '—'}</span>}
-            {(layout.curves || []).filter((curve) => curve.id !== principal).map((curve) => (
+            {(layout.curves || []).map((curve) => (
               <label key={curve.id} className="flex items-center gap-1">
                 <input
                   type="checkbox"

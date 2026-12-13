@@ -531,10 +531,16 @@ function isFines(point) {
   return characteristic === 'f' || label === 'fines' || label.startsWith('fines ')
 }
 
+function fractionLabel(label) {
+  return /^\d+\s*\/\s*\d+/.test(String(label || '').trim())
+}
+
 export function combinedAggregateLayout(seriesList = [], layoutOf) {
   if (typeof layoutOf !== 'function') return null
   const granulometry = (seriesList || []).filter((series) => series?.original?.famille_serie === 'granulometrie')
   if (!granulometry.length) return null
+  const columns = granulometry.flatMap((series) => (series.points || []).map((point) => columnOf(point)))
+  if (columns.some(fractionLabel)) return null
   const points = []
   const several = granulometry.length > 1
   for (const series of granulometry) {
@@ -552,14 +558,17 @@ export function combinedAggregateLayout(seriesList = [], layoutOf) {
       }
     })
     points.push(...owned)
-    const part = partKey(series?.original?.libelle)
-    if (!part) continue
     for (const companion of seriesList) {
-      if (companion === series || partKey(companion?.original?.libelle) !== part) continue
+      if (companion === series || companion?.original?.famille_serie === 'granulometrie') continue
+      const companionPart = partKey(companion?.original?.libelle)
+      const seriesPart = partKey(series?.original?.libelle)
+      if (seriesPart && companionPart && seriesPart !== companionPart) continue
       for (const point of companion.points || []) {
         if (!isFines(point) || point?.resolution === 'ecarte') continue
         const column = columnOf(point)
         if (!column || passingCurveRole(column) === 'hors_courbe' || !fuseauGroup(column)) continue
+        const owners = granulometry.filter((item) => (item.points || []).some((candidate) => columnOf(candidate) === column))
+        if (owners.length !== 1 || owners[0] !== series) continue
         const present = (series.points || []).some((item) => {
           const sieve = Number(String(item?.original?.coordonnees?.tamis ?? '').replace(',', '.'))
           return sieve === 0.063 && columnOf(item) === column
@@ -568,7 +577,7 @@ export function combinedAggregateLayout(seriesList = [], layoutOf) {
         const value = point?.original?.valeur
         if (value === null || value === undefined || value === '' || point?.original?.presence === 'absente') continue
         points.push({
-          cle: `fines-${part}-${column}`,
+          cle: `fines-${seriesPart || provenance}-${column}`,
           resolution: point.resolution || 'attente',
           original: {
             ...point.original,
