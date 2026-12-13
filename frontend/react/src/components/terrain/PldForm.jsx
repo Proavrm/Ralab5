@@ -10,9 +10,9 @@ import {
   PortancePointsFrame,
   PortanceProduitChantier,
   PortanceStructureCard,
+  PortanceTechnicalValidity,
 } from '@/components/terrain/portance/PortanceFrames'
 import {
-  PLD_CONFORMITE_LABELS,
   PLD_VALIDITE_LABELS,
   computePldResultats,
   emptyPldMeasure,
@@ -39,12 +39,15 @@ import {
   pldSignedRealisation,
 } from '@/lib/pldSheetAlignment'
 import {
+  availableRequirement,
   experimentalStdev,
+  portanceConclusionLabel,
   portanceDateHint,
   portanceMetaVisibility,
+  portancePointCaption,
   portanceZoneStats,
-  provenanceCaption,
   repeatedValidity,
+  shownTechnicalValidity,
 } from '@/lib/portance/commonSheet'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
 import { qualiteApi } from '@/services/api'
@@ -114,11 +117,11 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
     })
   }
   const alerts = []
-  if (validitySummary.uniform) {
-    alerts.push(`Validité technique : ${validitySummary.uniform}.`)
-  }
   if (computed.avertissement_mode) alerts.push(computed.avertissement_mode)
   if (validatedBy) alerts.push(`Validation technique : ${validatedBy}.`)
+  const requirement = availableRequirement(computed, ['objectif_module_dyn'])
+  const canRecover = Boolean(requirement.seuil || requirement.reference)
+    && (!String(computed.critere_module_dyn_min_mpa || '').trim() || !String(computed.critere_reference || '').trim())
 
   function emit(next) {
     onChange?.(serializePldPayload(next))
@@ -145,7 +148,6 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
   async function addPoint() {
     const point = await allocateBusinessPoint(feuille, markPendingPoint(emptyPldPoint(0)))
     point.id = nextPortancePointId(computed.points)
-    point.statut_point = 'supplementaire'
     emit({ ...computed, points: [...computed.points, point] })
   }
 
@@ -184,10 +186,6 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
           Préparation de la feuille. Les critères prévus ne sont pas encore évalués.
         </p>
       ) : null}
-
-      <p className="text-[12px] text-text-muted">
-        Grandeur : {method.grandeurLabel} ({method.unit}). Ce n’est pas l’EV2 statique, ni Kw.
-      </p>
 
       <PortanceIdentification
         norme={norme || method.norme}
@@ -235,19 +233,14 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
         profile="pld"
         values={pldProduitValues(computed)}
         readOnly={readOnly}
-        ftpHint="Un essai peut être réalisé sans FTP. La référence enregistrée n’est pas un critère de réception Dynaplaque."
         onChange={(key, value) => setField(key, value)}
         onApply={(patch) => emit({ ...computed, ...patch })}
       />
 
       <PortancePointsFrame
         title={rawMode ? 'Mesures brutes' : 'Points de mesure'}
-        description={rawMode
-          ? 'Les mesures restent dans leur unité d’origine. Le résultat retenu est celui de la seule sollicitation désignée, lorsqu’elle porte déjà un module saisi.'
-          : 'Le module Dynaplaque est saisi. Une valeur saisie ne rend pas l’essai valide.'}
         right={<button type="button" className="text-xs font-semibold text-nge disabled:opacity-40" onClick={addPoint} disabled={readOnly}>+ Point</button>}
         points={computed.points}
-        note={provenanceCaption(computed.mode_acquisition)}
         alerts={alerts}
         stats={statsItems}
         toolbar={(
@@ -263,12 +256,16 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
                 <option value="mesures_brutes">Mesures brutes</option>
               </select>
             </PortanceField>
-            <PortanceField label="Diamètre plaque (mm)" hint="Paramètre descriptif de l’essai. Aucune conversion n’est dérivée.">
+            <PortanceField label="Diamètre plaque (mm)">
               <Input value={computed.diametre_plaque_mm || ''} disabled={readOnly} onChange={(event) => setField('diametre_plaque_mm', event.target.value)} />
             </PortanceField>
-            <PortanceField label="Validité technique (feuille)">
-              <span className="text-sm text-text">{labelOf(PLD_VALIDITE_LABELS, computed.validite) || '—'}</span>
-            </PortanceField>
+            <PortanceTechnicalValidity
+              labels={PLD_VALIDITE_LABELS}
+              documented={computed.validite_documentee || ''}
+              computedLabel={shownTechnicalValidity({ validite: computed.validite }, PLD_VALIDITE_LABELS)}
+              readOnly={readOnly}
+              onDocument={(value) => setField('validite_documentee', value)}
+            />
           </div>
         )}
       >
@@ -277,9 +274,9 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
             <tr className="text-xs text-text-muted">
               <th className="px-2 py-2 text-left font-medium">N° essai</th>
               <th className="px-2 py-2 text-left font-medium">Localisation</th>
-              {rawMode ? null : (
+              {pointMeta.showIdentification ? (
                 <th className="px-2 py-2 text-left font-medium">Identification</th>
-              )}
+              ) : null}
               <th className="px-2 py-2 text-right font-medium">
                 {rawMode ? 'Résultat retenu (MPa)' : 'Module Dynaplaque (MPa)'}
               </th>
@@ -292,20 +289,21 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
           </thead>
           <tbody>
             {computed.points.map((row, index) => {
-              const storedPoint = row.point_no || ''
+              const storedPoint = portancePointCaption(row, {
+                method: 'PLD',
+                interventionReference: feuille?.intervention_reference || '',
+              })
               return (
                 <tr key={row.id ?? index} className={`border-t border-border ${portanceRowTone(row)}`}>
-                  <td className="px-2 py-1.5 align-middle">
-                    <Input value={storedPoint} disabled={readOnly} onChange={(event) => setPoint(index, 'point_no', event.target.value)} className="min-w-[4.5rem]" />
-                  </td>
+                  <td className="px-2 py-1.5 align-middle whitespace-nowrap text-[12px] font-semibold">{storedPoint || '—'}</td>
                   <td className="px-2 py-1.5 align-middle">
                     <Input value={row.localisation} disabled={readOnly} onChange={(event) => setPoint(index, 'localisation', event.target.value)} />
                   </td>
-                  {rawMode ? null : (
+                  {pointMeta.showIdentification ? (
                     <td className="px-2 py-1.5 align-middle">
                       <Input value={row.identification_mesure || ''} disabled={readOnly} onChange={(event) => setPoint(index, 'identification_mesure', event.target.value)} />
                     </td>
-                  )}
+                  ) : null}
                   <td className="px-2 py-1.5 align-middle">
                     <Input
                       value={row.module_dyn_mpa ?? ''}
@@ -314,7 +312,7 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
                       onChange={(event) => setPoint(index, 'module_dyn_mpa', event.target.value)}
                     />
                   </td>
-                  <td className="px-2 py-1.5 text-[11px] text-text-muted">{labelOf(PLD_CONFORMITE_LABELS, row.conformite) || '—'}</td>
+                  <td className="px-2 py-1.5 text-sm">{portanceConclusionLabel(row.conformite)}</td>
                   <PortancePointMeta
                     row={row}
                     zones={zones}
@@ -325,15 +323,6 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
                   />
                   <td className="px-2 py-1.5 align-middle">
                     <Input value={row.observation} disabled={readOnly} onChange={(event) => setPoint(index, 'observation', event.target.value)} />
-                    {!rawMode && String(row.validite_indiquee || '').trim() ? (
-                      <Input
-                        className="mt-1"
-                        value={row.validite_indiquee || ''}
-                        disabled={readOnly}
-                        placeholder="Indication de validité (facultatif)"
-                        onChange={(event) => setPoint(index, 'validite_indiquee', event.target.value)}
-                      />
-                    ) : null}
                     {!validitySummary.uniform && row.validite ? (
                       <div className="mt-1 text-[11px] text-text-muted">{labelOf(PLD_VALIDITE_LABELS, row.validite)}</div>
                     ) : null}
@@ -438,7 +427,11 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
         onConclusionText={(value) => setField('conclusion_courte', value)}
         comments={computed.conclusion || ''}
         onComments={(value) => setField('conclusion', value)}
-        details={preparation.criteres?.objectif_module_dyn ? [`Préparation : module Dynaplaque ${preparation.criteres.objectif_module_dyn}`] : []}
+        onRecover={canRecover ? () => emit(applyPldCriterion(computed, 'module_dyn', {
+          seuil: String(computed.critere_module_dyn_min_mpa || '').trim() || requirement.seuil,
+          reference: String(computed.critere_reference || '').trim() || requirement.reference,
+          actif: true,
+        })) : null}
       />
     </div>
   )

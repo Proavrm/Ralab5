@@ -51,9 +51,6 @@ export default function FtpTrialAssociation({ profile, values, readOnly = false,
           </button>
         ) : null}
       </div>
-      <p className="text-[11px] text-text-muted">
-        L’association reste facultative. Une caractéristique du produit n’est pas un critère de réception.
-      </p>
       {link?.identifiant || link?.reference ? (
         <p className="text-[12px] text-text">
           Référence retenue : {link.identifiant || link.reference}

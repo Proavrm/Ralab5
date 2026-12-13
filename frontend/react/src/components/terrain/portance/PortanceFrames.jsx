@@ -1,6 +1,7 @@
 import FtpTrialAssociation from '@/components/ftp/FtpTrialAssociation'
 import Input from '@/components/ui/Input'
-import { IMPLANTATION_PORTANCE_NOTE, portanceConclusionLabel } from '@/lib/portance/commonSheet'
+import { IMPLANTATION_PORTANCE_NOTE } from '@/lib/portance/commonSheet'
+import { PMT_CRITERION_SOURCES } from '@/lib/terrainPreparation'
 
 export function PortanceStructureCard({ title, description, right, children }) {
   return (
@@ -78,19 +79,20 @@ export function PortanceImplantationPlaceholder() {
   )
 }
 
-export function PortanceProduitChantier({ values, onChange, readOnly, ftpAction, ftpHint, profile = 'pl', onApply }) {
+export function PortanceProduitChantier({ values, onChange, readOnly, profile = 'pl', onApply }) {
+  const linked = Boolean(values?.ftp_lien && typeof values.ftp_lien === 'object' && (values.ftp_lien.identifiant || values.ftp_lien.reference || values.ftp_lien.version != null))
   const field = (key, label, extra = {}) => (
-    <PortanceField label={label} hint={extra.hint || ''}>
+    <PortanceField label={label}>
       <Input
         type={extra.type || 'text'}
         value={values?.[key] || ''}
-        disabled={readOnly}
+        disabled={readOnly || extra.locked}
         onChange={(event) => onChange?.(key, event.target.value)}
       />
     </PortanceField>
   )
   return (
-    <PortanceStructureCard title="Produit / chantier" description="Informations utiles pour relier l’essai au produit contrôlé et à la mise en œuvre.">
+    <PortanceStructureCard title="Produit / chantier">
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <FtpTrialAssociation
           profile={profile}
@@ -102,25 +104,52 @@ export function PortanceProduitChantier({ values, onChange, readOnly, ftpAction,
           }}
         />
         {field('lieu_production', 'Lieu de production ou carrière')}
-        <PortanceField label="FTP applicable" hint={ftpHint || 'Un essai peut être réalisé sans FTP. La référence affichée est celle enregistrée.'}>
-          <div className="flex flex-col gap-2">
-            <Input value={values?.ftp_identifiant || ''} disabled={readOnly} onChange={(event) => onChange?.('ftp_identifiant', event.target.value)} placeholder="Référence enregistrée" />
-            {ftpAction}
-          </div>
-        </PortanceField>
-        {field('ftp_version', 'Version de la FTP')}
+        {linked ? null : field('ftp_identifiant', 'Référence FTP')}
+        {field('ftp_version', 'Version documentaire', { locked: linked })}
         {field('produit_controle', 'Produit contrôlé')}
         {field('formulation_produit', 'Référence ou formulation')}
         {field('nature_materiau', 'Nature du matériau')}
         {field('granularite', 'Granularité')}
         {field('partie_ouvrage', 'Partie d’ouvrage')}
         {field('couche', 'Couche contrôlée')}
-        {field('epaisseur_prevue', 'Épaisseur prévue')}
-        {field('epaisseur_reelle', 'Épaisseur réelle')}
+        {field('epaisseur_prevue', 'Épaisseur prévue (cm)')}
+        {field('epaisseur_reelle', 'Épaisseur réelle (cm)')}
         {field('date_mise_en_oeuvre', 'Date de mise en œuvre', { type: 'date' })}
         <PortanceImplantationPlaceholder />
       </div>
     </PortanceStructureCard>
+  )
+}
+
+export function PortanceTechnicalValidity({ labels, documented = '', computedLabel = '', readOnly = false, onDocument }) {
+  const entries = Object.entries(labels || {})
+  return (
+    <PortanceField label="Validité technique">
+      <select
+        className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+        value={documented || ''}
+        disabled={readOnly}
+        onChange={(event) => onDocument?.(event.target.value)}
+      >
+        <option value="">{computedLabel || 'Non documentée'}</option>
+        {entries.map(([value, label]) => (
+          <option key={value} value={value}>{label}</option>
+        ))}
+      </select>
+    </PortanceField>
+  )
+}
+
+function criterionSourceOptions(current) {
+  const known = PMT_CRITERION_SOURCES.some((item) => item.value === current)
+  return (
+    <>
+      <option value="">À préciser</option>
+      {current && !known ? <option value={current}>{current}</option> : null}
+      {PMT_CRITERION_SOURCES.map((item) => (
+        <option key={item.value} value={item.value}>{item.label}</option>
+      ))}
+    </>
   )
 }
 
@@ -177,9 +206,17 @@ export function PortanceCriteriaConclusion({
   comments,
   onComments,
   details,
+  onRecover,
 }) {
   return (
-    <PortanceStructureCard title="Critères / conclusion" description="Objectifs et conclusion du contrôle.">
+    <PortanceStructureCard
+      title="Critères / conclusion"
+      right={onRecover ? (
+        <button type="button" className="text-xs font-semibold text-nge disabled:opacity-40" disabled={readOnly} onClick={onRecover}>
+          Reprendre l’exigence disponible
+        </button>
+      ) : null}
+    >
       <div className="overflow-x-auto">
         <table className="w-full min-w-[760px] text-sm">
           <thead>
@@ -204,7 +241,15 @@ export function PortanceCriteriaConclusion({
                 </td>
                 <td className="px-2 py-1.5 align-middle text-text-muted">{row.unite || '—'}</td>
                 <td className="px-2 py-1.5 align-middle">
-                  <Input value={row.source || ''} disabled={readOnly} onChange={(event) => onPatch?.(row.id, { source: event.target.value })} />
+                  <select
+                    className="w-full rounded-lg border border-border bg-white px-2 py-1.5 text-sm"
+                    value={row.source || ''}
+                    disabled={readOnly}
+                    aria-label={`Source de ${row.designation}`}
+                    onChange={(event) => onPatch?.(row.id, { source: event.target.value })}
+                  >
+                    {criterionSourceOptions(row.source || '')}
+                  </select>
                 </td>
                 <td className="px-2 py-1.5 align-middle">
                   <Input value={row.reference || ''} disabled={readOnly} onChange={(event) => onPatch?.(row.id, { reference: event.target.value })} />
@@ -232,7 +277,6 @@ export function PortanceCriteriaConclusion({
             <Input value={conclusionText || ''} disabled={readOnly} onChange={(event) => onConclusionText?.(event.target.value)} placeholder="Complément éventuel" />
           </div>
         </PortanceField>
-        <p className="text-[11px] text-text-muted">Conclusion contractuelle affichée : {portanceConclusionLabel(conclusion)}. Elle est distincte de la validité technique de l’essai.</p>
         <PortanceField label="Commentaires">
           <textarea
             rows={3}

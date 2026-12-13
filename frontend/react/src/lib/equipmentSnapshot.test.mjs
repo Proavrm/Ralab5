@@ -4,6 +4,7 @@ import {
   addEquipmentSnapshot,
   equipmentSituationLines,
   recordedEquipment,
+  equipmentContextChanged,
   refreshEquipmentSnapshots,
 } from './equipmentSelection.js'
 
@@ -40,6 +41,12 @@ test('la date reelle remplace l instantane non date, sans reecrire un document v
   assert.match(line[0], /2026-02-12/)
   assert.doesNotMatch(line[0], /Contrôle métrologique/)
   assert.equal(refreshEquipmentSnapshots(undated, [{ equipment_id: 36, snapshot: dated }], { locked: true }), undated)
+})
+
+test('ouvrir la feuille ne change pas le contexte déjà affiché', () => {
+  const opened = { onDate: '2026-02-12', evaluationScope: 'reelle' }
+  assert.equal(equipmentContextChanged(opened, { ...opened }), false)
+  assert.equal(equipmentContextChanged(opened, { onDate: '2026-02-13', evaluationScope: 'reelle' }), true)
 })
 
 test('PMT, PL, PLD et WES utilisent le meme recalcul d instantane', () => {

@@ -22,15 +22,14 @@ function clearedResult(key) {
   return ''
 }
 
-export function storedPointLabel(row, index) {
+export function storedPointLabel(row, _index) {
+  const stored = String(row?.point_no || row?.point || row?.essai_no || '').trim()
+  if (stored) return stored
   const permanent = Number(row?.numero_permanent)
   if (Number.isInteger(permanent) && permanent >= 1) {
     return `P${String(permanent).padStart(2, '0')}`
   }
-  const stored = String(row?.point_no || row?.point || row?.essai_no || '').trim()
-  if (stored) return stored
-  if (row?.allocation === 'pending') return ''
-  return String(index + 1)
+  return ''
 }
 
 export function markPendingPoint(point) {

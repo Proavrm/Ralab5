@@ -10,21 +10,24 @@ import {
   PortancePointsFrame,
   PortanceProduitChantier,
   PortanceStructureCard,
+  PortanceTechnicalValidity,
 } from '@/components/terrain/portance/PortanceFrames'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
 import { PORTANCE_POINT_STATUTS } from '@/lib/portancePreparation'
 import {
+  availableRequirement,
   experimentalStdev,
+  portanceConclusionLabel,
   portanceDateHint,
   portanceMetaVisibility,
+  portancePointCaption,
   portanceZoneStats,
-  provenanceCaption,
   repeatedValidity,
+  shownTechnicalValidity,
 } from '@/lib/portance/commonSheet'
 import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 import {
-  WES_CONFORMITE_LABELS,
   WES_KW_UNITS,
   WES_VALIDITE_LABELS,
   computeWesResultats,
@@ -62,7 +65,7 @@ function formatStat(value, digits = 1) {
 function WesPointAttachment({ row, zones, readOnly, onChange, showZone, showStatut }) {
   const [open, setOpen] = useState(false)
   const zone = zones.find((item) => item.id === row.zone_id)
-  const statut = PORTANCE_POINT_STATUTS.find((item) => item.id === (row.statut_point || 'previsionnel'))
+  const statut = PORTANCE_POINT_STATUTS.find((item) => item.id === row.statut_point)
   const summary = [
     showZone ? (zone?.identification || zone?.id) : '',
     showStatut ? statut?.label : '',
@@ -95,10 +98,11 @@ function WesPointAttachment({ row, zones, readOnly, onChange, showZone, showStat
           </select> : null}
           {showStatut ? <select
             className="w-full rounded border border-border bg-bg px-2 py-1 text-[12px]"
-            value={row.statut_point || 'previsionnel'}
+            value={row.statut_point || ''}
             disabled={readOnly}
             onChange={(event) => onChange?.({ statut_point: event.target.value })}
           >
+            <option value="">—</option>
             {PORTANCE_POINT_STATUTS.map((item) => (
               <option key={item.id} value={item.id}>{item.label}</option>
             ))}
@@ -148,7 +152,6 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
   })
   const validity = repeatedValidity(computed.points || [], (row) => labelOf(WES_VALIDITE_LABELS, row.validite))
   const alerts = []
-  if (validity.uniform) alerts.push(`Validité technique commune : ${validity.uniform}.`)
   if (computed.avertissement_mode) alerts.push(computed.avertissement_mode)
   ;(computed.points || []).forEach((row) => {
     if (row.validite === 'essai_non_valide') alerts.push(`Point ${row.point_no || ''} : essai non valide.`)
@@ -180,7 +183,6 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
   async function addPoint() {
     const point = await allocateBusinessPoint(feuille, markPendingPoint(emptyWesPoint(0)))
     point.id = nextPortancePointId(computed.points)
-    point.statut_point = 'supplementaire'
     emit({ ...computed, points: [...computed.points, point] })
   }
 
@@ -276,25 +278,16 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
         readOnly={readOnly}
         onChange={(key, value) => setField(key, value)}
         onApply={(patch) => emit({ ...computed, ...patch })}
-        ftpHint="La FTP enregistrée n’est pas convertie en critère de réception de plateforme."
       />
 
       <PortancePointsFrame
         title={rawMode ? 'Mesures brutes' : 'Points de mesure'}
-        description={rawMode
-          ? 'Charge, lecture, coefficient et enfoncement restent les mesures. Le Kw n’est jamais déduit : seule une valeur déjà déterminée peut être retenue.'
-          : 'Kw saisi avec son unité d’origine. Seules les conversions d’unités connues sont appliquées.'}
         right={<button type="button" className="text-xs font-semibold text-nge disabled:opacity-40" onClick={addPoint} disabled={readOnly}>+ Point</button>}
         points={computed.points}
-        note={provenanceCaption(computed.mode_acquisition)}
         alerts={[...new Set(alerts)].slice(0, 6)}
         stats={statsItems}
         toolbar={(
           <>
-            <p className="mb-3 text-[12px] text-text-muted">
-              Seules les conversions entre MPa/m, MN/m³, kN/m³ et N/mm³ sont appliquées. Kw n’est ni l’EV2 statique, ni le module Dynaplaque, ni un module de Young.
-              {validatedBy ? ` Validation technique : ${validatedBy}.` : ''}
-            </p>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               <PortanceField label="Mode d'acquisition">
                 <select
@@ -307,6 +300,13 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                   <option value="mesures_brutes">Mesures brutes</option>
                 </select>
               </PortanceField>
+              <PortanceTechnicalValidity
+                labels={WES_VALIDITE_LABELS}
+                documented={computed.validite_documentee || ''}
+                computedLabel={shownTechnicalValidity({ validite: computed.validite }, WES_VALIDITE_LABELS)}
+                readOnly={readOnly}
+                onDocument={(value) => setField('validite_documentee', value)}
+              />
             </div>
           </>
         )}
@@ -323,6 +323,7 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                 </>
               )}
               <th className="px-2 py-2 text-right font-medium">Kw (MPa/m)</th>
+              <th className="px-2 py-2 text-left font-medium">Conformité</th>
               {pointMeta.showZone || pointMeta.showStatut ? <th className="px-2 py-2 text-left font-medium">Rattachement</th> : null}
               <th className="px-2 py-2 text-left font-medium">Observations</th>
               <th className="w-10 px-2 py-2" />
@@ -330,12 +331,13 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
           </thead>
           <tbody>
             {computed.points.map((row, index) => {
-              const storedPoint = row.point_no || ''
+              const storedPoint = portancePointCaption(row, {
+                method: 'WES',
+                interventionReference: feuille?.intervention_reference || '',
+              })
               return (
-                <tr key={row.id ?? index} className={`border-t border-border ${portanceRowTone(row)}`} title={labelOf(WES_CONFORMITE_LABELS, row.conformite) || undefined}>
-                  <td className="px-2 py-1.5 align-middle">
-                    <Input value={storedPoint} disabled={readOnly} onChange={(event) => setPoint(index, 'point_no', event.target.value)} className="min-w-[4.5rem]" />
-                  </td>
+                <tr key={row.id ?? index} className={`border-t border-border ${portanceRowTone(row)}`}>
+                  <td className="px-2 py-1.5 align-middle whitespace-nowrap text-[12px] font-semibold">{storedPoint || '—'}</td>
                   <td className="px-2 py-1.5 align-middle">
                     <Input value={row.localisation} disabled={readOnly} onChange={(event) => setPoint(index, 'localisation', event.target.value)} />
                   </td>
@@ -355,6 +357,7 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                     </>
                   )}
                   <td className="px-3 py-1.5 text-right font-bold text-text">{row.kw_mpa_m === '' || row.kw_mpa_m == null ? '—' : row.kw_mpa_m}</td>
+                  <td className="px-2 py-1.5 text-sm">{portanceConclusionLabel(row.conformite)}</td>
                   {pointMeta.showZone || pointMeta.showStatut ? (
                     <WesPointAttachment
                       row={row}
@@ -491,10 +494,16 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
         onConclusionText={(value) => setField('conclusion_courte', value)}
         comments={computed.conclusion || ''}
         onComments={(value) => setField('conclusion', value)}
-        details={[
-          `Validité technique : ${labelOf(WES_VALIDITE_LABELS, computed.validite) || '—'}`,
-          'La conformité contractuelle reste distincte de la validité technique.',
-        ]}
+        onRecover={(() => {
+          const requirement = availableRequirement(computed, ['objectif_kw'])
+          const missing = !String(computed.critere_kw_min || '').trim() || !String(computed.critere_reference || '').trim()
+          if (!(requirement.seuil || requirement.reference) || !missing) return null
+          return () => emit(applyWesCriterion(computed, 'kw', {
+            seuil: String(computed.critere_kw_min || '').trim() || requirement.seuil,
+            reference: String(computed.critere_reference || '').trim() || requirement.reference,
+            actif: true,
+          }))
+        })()}
       />
     </div>
   )

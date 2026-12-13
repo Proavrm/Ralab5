@@ -3,7 +3,8 @@ import RapportConcept03Portance from '@/components/rapports/RapportConcept03Port
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
 import { PLD_CONFORMITE_LABELS, PLD_VALIDITE_LABELS, computePldResultats, unwrapPldPayload } from '@/lib/pldEssai'
 import { pldContractCriteria, pldCriteriaRecords } from '@/lib/pldSheetAlignment'
-import { portanceConclusionLabel, portanceReportStats } from '@/lib/portance/commonSheet'
+import { conformityShareText, criterionEvaluationState, portanceConclusionLabel, portanceReportStats, shownTechnicalValidity } from '@/lib/portance/commonSheet'
+import { portanceSheetIdentity } from '@/lib/portance/concept03Model'
 import { reportModelChoices } from '@/lib/reportModels'
 
 const method = PORTANCE_METHODS.PLD
@@ -28,6 +29,9 @@ export default function RapportPldPage() {
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
             ? String(Number(revisionNo)).padStart(2, '0')
             : ''
+          const identity = portanceSheetIdentity(feuille, payload)
+          const validity = shownTechnicalValidity(payload, PLD_VALIDITE_LABELS)
+          const share = conformityShareText(payload.points)
           return (
             <RapportConcept03Portance
               signature={signature}
@@ -45,10 +49,7 @@ export default function RapportPldPage() {
                 methodTitle: 'Portance Dynaplaque',
                 norm: payload.norme || method.norme,
                 reference: feuille?.reference || '',
-                affaire: feuille?.affaire_reference || '',
-                affaireRst: feuille?.affaire_rst || feuille?.affaire_reference || '',
-                demande: feuille?.demande_reference || '',
-                chantier: feuille?.chantier || '',
+                ...identity,
                 laboCode: feuille?.labo_code || '',
                 equipment: payload.materiel || '',
                 testDate: payload.date_essai || '',
@@ -66,8 +67,14 @@ export default function RapportPldPage() {
                 layer: payload.couche || '',
                 plannedThickness: payload.epaisseur_prevue || '',
                 actualThickness: payload.epaisseur_reelle || '',
+                plateDiameter: payload.diametre_plaque_mm || '',
                 implementationDate: payload.date_mise_en_oeuvre || '',
-                criteria: pldCriteriaRecords(payload),
+                criteria: pldCriteriaRecords(payload).map((row) => ({
+                  ...row,
+                  state: criterionEvaluationState(row, payload.points),
+                })),
+                conformityShare: share ? `Proportion de résultats conformes : ${share}` : '',
+                technicalValidity: validity ? `Validité technique : ${validity}` : '',
                 conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
                 comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
                 documentSignatures: payload.document_signatures || null,

@@ -177,8 +177,9 @@ function endingHtml(model, mode) {
   const statsHtml = withStats
     ? `${stats(model.summary)}${(model.surfaceStats || []).map((item) => `<h2>${escapeHtml(item.title || 'SURFACE')}</h2>${stats(item)}`).join('')}${model.historicalNote ? `<div class="muted">${escapeHtml(model.historicalNote)}</div>` : ''}`
     : ''
+  const followUp = [model.conformityShare, model.technicalValidity].filter(shown)
   const conclusionHtml = withConclusion
-    ? `<h2>CONCLUSION ET OBSERVATIONS</h2><div class="${concept03ConclusionClass(model)}"><strong>${escapeHtml(model.conclusionLabel)}</strong><div>${escapeHtml(model.complement)}</div></div><div class="obs">${escapeHtml(model.comments)}</div>`
+    ? `<h2>CONCLUSION ET OBSERVATIONS</h2><div class="${concept03ConclusionClass(model)}"><strong>${escapeHtml(model.conclusionLabel)}</strong><div>${escapeHtml(model.complement)}</div>${followUp.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}</div><div class="obs">${escapeHtml(model.comments)}</div>`
     : ''
   return `${statsHtml}${conclusionHtml}`
 }

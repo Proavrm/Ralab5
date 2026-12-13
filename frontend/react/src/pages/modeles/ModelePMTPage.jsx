@@ -809,7 +809,7 @@ export default function ModelePMTPage() {
             </div>
           </StructureCard>
 
-          <StructureCard title="Produit / chantier" description="Informations utiles pour relier l’essai au produit contrôlé et à la mise en œuvre.">
+          <StructureCard title="Produit / chantier">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               <FtpTrialAssociation
                 profile="pmt"
@@ -843,11 +843,13 @@ export default function ModelePMTPage() {
               <FieldBox plain label="Granularité">
                 <Input value={String(draft?.meta?.granularite || '')} onChange={(event) => handleMetaChange('granularite', event.target.value)} readOnly={isModelLocked} />
               </FieldBox>
-              <FieldBox plain label="Référence FTP">
-                <Input value={String(draft?.meta?.ftp_identifiant || '')} onChange={(event) => handleMetaChange('ftp_identifiant', event.target.value)} readOnly={isModelLocked} />
-              </FieldBox>
+              {draft?.meta?.ftp_lien ? null : (
+                <FieldBox plain label="Référence FTP">
+                  <Input value={String(draft?.meta?.ftp_identifiant || '')} onChange={(event) => handleMetaChange('ftp_identifiant', event.target.value)} readOnly={isModelLocked} />
+                </FieldBox>
+              )}
               <FieldBox plain label="Version publiée">
-                <Input value={String(draft?.meta?.ftp_version || '')} onChange={(event) => handleMetaChange('ftp_version', event.target.value)} readOnly={isModelLocked} />
+                <Input value={String(draft?.meta?.ftp_version || '')} onChange={(event) => handleMetaChange('ftp_version', event.target.value)} readOnly={isModelLocked || Boolean(draft?.meta?.ftp_lien)} />
               </FieldBox>
               <FieldBox plain label="Couche" hint={proposedHint(draft?.meta, 'couche')}><Input value={coucheAffiche} onChange={(event) => handleMetaChange('couche', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Épaisseur couche (cm)"><Input value={String(draft?.meta?.epaisseur_couche_cm || '')} onChange={(event) => handleMetaChange('epaisseur_couche_cm', event.target.value)} readOnly={isModelLocked} /></FieldBox>
@@ -1034,7 +1036,7 @@ export default function ModelePMTPage() {
                             aria-label={pointLabel !== storedPoint ? `Numéro enregistré de ${pointLabel}` : 'Numéro du point'}
                             value={storedPoint}
                             onChange={(event) => handleRowChange(index, 'point', event.target.value)}
-                            readOnly={isModelLocked}
+                            readOnly
                             className="min-w-[4.5rem]"
                           />
                         </td>

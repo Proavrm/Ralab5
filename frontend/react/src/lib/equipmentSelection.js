@@ -187,6 +187,11 @@ export function competenceLines(situation, identities) {
   return lines
 }
 
+export function equipmentContextChanged(previous = {}, next = {}) {
+  return String(previous?.onDate || '') !== String(next?.onDate || '')
+    || String(previous?.evaluationScope || '') !== String(next?.evaluationScope || '')
+}
+
 export function refreshEquipmentSnapshots(stored, candidates, { onDate = '', evaluationScope = '', locked = false } = {}) {
   if (locked || !stored) return stored
   const items = recordedEquipment(stored)

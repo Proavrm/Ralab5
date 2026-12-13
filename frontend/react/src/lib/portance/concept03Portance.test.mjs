@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { concept03ReportPageHtml } from '../concept03Document.js'
-import { experimentalStdev, portanceMetaVisibility } from './commonSheet.js'
-import { portanceConcept03Model } from './concept03Model.js'
+import { conformityShareText, criterionEvaluationState, experimentalStdev, portanceMetaVisibility, portancePointCaption } from './commonSheet.js'
+import { portanceConcept03Model, portanceSheetIdentity } from './concept03Model.js'
+import { storedPointLabel } from '../portanceModeSwitch.js'
 
 const values = [103, 109, 99, 100, 94, 95, 97, 101, 148]
 
@@ -80,10 +81,77 @@ test('PL, PLD, WES et la PMT appellent le même générateur Concept03', () => {
 })
 
 test('la zone et le statut restent masqués tant qu’ils ne portent pas une valeur', () => {
-  assert.deepEqual(portanceMetaVisibility([{ statut_point: 'previsionnel' }], []), { showZone: false, showStatut: false })
+  assert.deepEqual(portanceMetaVisibility([{ statut_point: 'previsionnel' }], []), {
+    showZone: false,
+    showIdentification: false,
+    showStatut: false,
+  })
   assert.deepEqual(
     portanceMetaVisibility([{ zone_id: 'z1', statut_point: 'supplementaire' }], []),
-    { showZone: true, showStatut: true },
+    { showZone: true, showIdentification: false, showStatut: false },
   )
+  assert.equal(portanceMetaVisibility([{ statut_point: 'non_realise' }], []).showStatut, true)
   assert.equal(portanceMetaVisibility([], [{ id: 'z1' }]).showZone, true)
+})
+
+test('PLD0002 restitue les identifiants enregistrés, le chantier et le critère effectif', () => {
+  const points = [103, 109, 99, 100, 94, 95, 97, 101, 148].map((value, index) => ({
+    point_no: String(index + 1),
+    module_dyn_mpa: value,
+    conformite: 'conforme',
+    validite: 'validite_non_verifiee',
+    statut_point: index < 2 ? null : 'supplementaire',
+  }))
+  assert.deepEqual(points.map((row) => storedPointLabel(row, 0)), ['1', '2', '3', '4', '5', '6', '7', '8', '9'])
+  assert.equal(portancePointCaption(points[0], { method: 'PLD', interventionReference: '2026-SP-I0014' }), '1')
+  assert.equal(portancePointCaption({ numero_permanent: 4, point_no: 'P04' }, { method: 'PLD', interventionReference: '2026-SP-I0014' }), 'PLD-I0014-P04')
+  const identity = portanceSheetIdentity(
+    { affaire_nge: 'RAP09A', affaire_reference: '2026-RA-005', affaire_chantier: 'EDF_ NUC Démolition bassins', demande_reference: 'D1' },
+    {},
+  )
+  assert.equal(identity.affaire, 'RAP09A')
+  assert.equal(identity.affaireRst, '2026-RA-005')
+  assert.equal(identity.chantier, 'EDF_ NUC Démolition bassins')
+  const criterion = { actif: true, designation: 'Module Dynaplaque minimal', seuil: '80', unite: 'MPa', source: 'CCTP', reference: '' }
+  assert.equal(criterionEvaluationState(criterion, points), 'conforme')
+  assert.equal(conformityShareText(points), '9/9, soit 100 %')
+  const html = concept03ReportPageHtml(portanceConcept03Model({
+    method: 'PLD',
+    methodTitle: 'Portance Dynaplaque',
+    reference: '2026-SP-PLD0002',
+    revisionLabel: '01',
+    ...identity,
+    demande: identity.demande,
+    plannedThickness: '12',
+    actualThickness: '11',
+    plateDiameter: '600',
+    criteria: [{ ...criterion, state: criterionEvaluationState(criterion, points) }],
+    conformityShare: 'Proportion de résultats conformes : 9/9, soit 100 %',
+    technicalValidity: 'Validité technique : Validité non vérifiée',
+    conclusionLabel: 'Conforme',
+    summary: {
+      count: 9,
+      mean: 105.111,
+      min: 94,
+      max: 148,
+      stdev: experimentalStdev(values),
+      unit: 'MPa',
+      digits: 1,
+    },
+    columns: [{ key: 'point', label: 'Point' }],
+  }), points.map((row) => ({ point: row.point_no })), 0, 'final', 1, [])
+  assert.match(html, /EDF_ NUC Démolition bassins/)
+  assert.match(html, /RAP09A/)
+  assert.match(html, /Affaire RST : 2026-RA-005/)
+  assert.match(html, /ÉPAISSEUR PRÉVUE \(cm\)/)
+  assert.match(html, /12 cm/)
+  assert.match(html, /11 cm/)
+  assert.match(html, /600 mm/)
+  assert.match(html, />1</)
+  assert.doesNotMatch(html, /PLD-I0014-P01/)
+  assert.match(html, /9\/9, soit 100 %/)
+  assert.match(html, /Validité technique : Validité non vérifiée/)
+  assert.equal(html.includes('Validité non vérifiée'), true)
+  assert.equal(html.split('Validité non vérifiée').length, 2)
+  assert.match(html, /<td class="ok">Conforme<\/td>/)
 })

@@ -35,6 +35,21 @@ function resultsTable(columns, rows) {
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`
 }
 
+function identityText(value) {
+  return value == null ? '' : String(value).trim()
+}
+
+export function portanceSheetIdentity(feuille = {}, payload = {}) {
+  const sheet = feuille && typeof feuille === 'object' ? feuille : {}
+  const body = payload && typeof payload === 'object' ? payload : {}
+  return {
+    affaire: identityText(sheet.affaire_nge) || identityText(body.affaire_nge),
+    affaireRst: identityText(sheet.affaire_reference) || identityText(body.affaire_rst),
+    chantier: identityText(sheet.affaire_chantier) || identityText(sheet.chantier) || identityText(body.chantier),
+    demande: identityText(sheet.demande_reference) || identityText(body.demande_reference),
+  }
+}
+
 export function portanceConcept03Model(input = {}) {
   const criteria = (Array.isArray(input.criteria) ? input.criteria : [])
     .filter((row) => row && row.actif !== false)
@@ -83,8 +98,9 @@ export function portanceConcept03Model(input = {}) {
           { label: 'VERSION DOCUMENTAIRE', value: input.ftpVersion },
           { label: 'PARTIE D’OUVRAGE', value: input.structurePart },
           { label: 'COUCHE CONTRÔLÉE', value: input.layer },
-          { label: 'ÉPAISSEUR PRÉVUE', value: withUnit(input.plannedThickness, 'cm') },
-          { label: 'ÉPAISSEUR RÉELLE', value: withUnit(input.actualThickness, 'cm') },
+          { label: 'ÉPAISSEUR PRÉVUE (cm)', value: withUnit(input.plannedThickness, 'cm') },
+          { label: 'ÉPAISSEUR RÉELLE (cm)', value: withUnit(input.actualThickness, 'cm') },
+          { label: 'DIAMÈTRE DE PLAQUE', value: withUnit(input.plateDiameter, 'mm') },
           { label: 'DATE DE MISE EN ŒUVRE', value: frenchDate(input.implementationDate) },
         ],
       },
@@ -95,6 +111,8 @@ export function portanceConcept03Model(input = {}) {
     summary: input.summary || null,
     surfaceStats: input.surfaceStats || [],
     conclusionLabel: input.conclusionLabel || '',
+    conformityShare: input.conformityShare || '',
+    technicalValidity: input.technicalValidity || '',
     complement: input.complement || '',
     comments: input.comments || '',
     documentSignatures: input.documentSignatures || null,

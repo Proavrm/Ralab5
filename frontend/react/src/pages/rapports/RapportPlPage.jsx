@@ -2,7 +2,8 @@ import RapportTerrainShell, { formatNumber, valueOrEmpty } from '@/components/ra
 import RapportConcept03Portance from '@/components/rapports/RapportConcept03Portance'
 import { PL_ENGINE, PL_EV2_EV1_NOTE, PL_VALIDITE_LABELS, computePlResultats, unwrapPlPayload } from '@/lib/plEssai'
 import { plContractCriteria } from '@/lib/plSheetAlignment'
-import { plCriteriaRecords, portanceConclusionLabel, portanceReportStats } from '@/lib/portance/commonSheet'
+import { conformityShareText, criterionEvaluationState, plCriteriaRecords, portanceConclusionLabel, portanceReportStats, shownTechnicalValidity } from '@/lib/portance/commonSheet'
+import { portanceSheetIdentity } from '@/lib/portance/concept03Model'
 import { reportModelChoices } from '@/lib/reportModels'
 
 export default function RapportPlPage() {
@@ -25,6 +26,9 @@ export default function RapportPlPage() {
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
             ? String(Number(revisionNo)).padStart(2, '0')
             : ''
+          const identity = portanceSheetIdentity(feuille, payload)
+          const validity = shownTechnicalValidity(payload, PL_VALIDITE_LABELS)
+          const share = conformityShareText(payload.points)
           return (
             <RapportConcept03Portance
               signature={signature}
@@ -44,10 +48,7 @@ export default function RapportPlPage() {
                 methodTitle: 'Portance à la plaque',
                 norm: payload.norme || 'NF P 94-117-1',
                 reference: feuille?.reference || '',
-                affaire: feuille?.affaire_reference || '',
-                affaireRst: feuille?.affaire_rst || feuille?.affaire_reference || '',
-                demande: feuille?.demande_reference || '',
-                chantier: feuille?.chantier || '',
+                ...identity,
                 laboCode: feuille?.labo_code || '',
                 equipment: payload.materiel || '',
                 testDate: payload.date_essai || '',
@@ -65,8 +66,14 @@ export default function RapportPlPage() {
                 layer: payload.couche || '',
                 plannedThickness: payload.epaisseur_prevue || '',
                 actualThickness: payload.epaisseur_reelle || '',
+                plateDiameter: payload.diametre_plaque_mm || '',
                 implementationDate: payload.date_mise_en_oeuvre || '',
-                criteria: plCriteriaRecords(payload),
+                criteria: plCriteriaRecords(payload).map((row) => ({
+                  ...row,
+                  state: criterionEvaluationState(row, payload.points),
+                })),
+                conformityShare: share ? `Proportion de résultats conformes : ${share}` : '',
+                technicalValidity: validity ? `Validité technique : ${validity}` : '',
                 conclusionLabel: portanceConclusionLabel(payload.conformite_contractuelle),
                 comments: [payload.conclusion_courte, payload.conclusion].filter(Boolean).join(' — '),
                 documentSignatures: payload.document_signatures || null,

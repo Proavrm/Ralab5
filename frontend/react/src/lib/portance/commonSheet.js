@@ -1,5 +1,7 @@
 /** Présentation commune Portance. Aucune formule de plaque, Dynaplaque ou Westergaard. */
 
+import { businessPointLabel } from '../pointMetier.js'
+
 function text(value) {
   if (value == null) return ''
   return String(value).trim()
@@ -156,12 +158,65 @@ export function activeThreshold(payload, id, value) {
 
 export const IMPLANTATION_PORTANCE_NOTE = 'Aucune implantation n’est associée à cette feuille.'
 
+const ACTIONABLE_POINT_STATUTS = new Set(['execute', 'deplace', 'non_realise'])
+
+export function portancePointCaption(row, { method = '', interventionReference = '' } = {}) {
+  const stored = String(row?.point_no || row?.point || row?.essai_no || '').trim()
+  if (row?.numero_permanent) {
+    return businessPointLabel({
+      method,
+      interventionReference,
+      point: stored || row.numero_permanent,
+    })
+  }
+  return stored
+}
+
+export function distinctMeasureIdentification(row) {
+  const identification = text(row?.identification_mesure)
+  if (!identification) return false
+  if (identification === text(row?.localisation)) return false
+  if (identification === text(row?.point_no) || identification === text(row?.point)) return false
+  return true
+}
+
 export function portanceMetaVisibility(points, zones) {
   const rows = Array.isArray(points) ? points : []
   const showZone = (zones || []).length > 0 || rows.some((row) => String(row?.zone_id || '').trim())
-  const showStatut = rows.some((row) => {
-    const statut = String(row?.statut_point || '').trim()
-    return Boolean(statut) && statut !== 'previsionnel'
-  })
-  return { showZone, showStatut }
+  const showIdentification = rows.some((row) => distinctMeasureIdentification(row))
+  const showStatut = rows.some((row) => ACTIONABLE_POINT_STATUTS.has(String(row?.statut_point || '').trim()))
+  return { showZone, showIdentification, showStatut }
+}
+
+export function criterionEvaluationState(record, points) {
+  if (!record || record.actif === false || !text(record.seuil)) return 'non_evaluee'
+  const judged = (Array.isArray(points) ? points : [])
+    .map((row) => row?.conformite)
+    .filter((value) => value === 'conforme' || value === 'non_conforme')
+  if (!judged.length) return 'non_evaluee'
+  return judged.includes('non_conforme') ? 'non_conforme' : 'conforme'
+}
+
+export function conformityShareText(points) {
+  const rows = (Array.isArray(points) ? points : [])
+    .filter((row) => row?.conformite === 'conforme' || row?.conformite === 'non_conforme')
+  if (!rows.length) return ''
+  const reached = rows.filter((row) => row.conformite === 'conforme').length
+  const percent = Math.round((reached / rows.length) * 100)
+  return `${reached}/${rows.length}, soit ${percent} %`
+}
+
+export function shownTechnicalValidity(payload, labels) {
+  const documented = text(payload?.validite_documentee)
+  if (documented) return labels?.[documented] || documented
+  const computed = text(payload?.validite)
+  return labels?.[computed] || ''
+}
+
+export function availableRequirement(payload, keys) {
+  const preparation = payload?.preparation && typeof payload.preparation === 'object' ? payload.preparation : {}
+  const criteria = preparation.criteres && typeof preparation.criteres === 'object' ? preparation.criteres : {}
+  const reference = text(criteria.reference) || text(preparation.campagne_criteres_texte)
+  const seuil = (keys || []).map((key) => text(criteria[key])).find(Boolean) || ''
+  return { seuil, reference }
 }

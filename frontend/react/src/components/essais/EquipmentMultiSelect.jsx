@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { qualiteApi } from '@/services/api'
 import { equipmentNoLongerUsable } from '@/components/essais/TrialEquipmentSelect'
@@ -6,6 +6,7 @@ import {
   addEquipmentSnapshot,
   equipmentSituationLines,
   recordedEquipment,
+  equipmentContextChanged,
   refreshEquipmentSnapshots,
   removeEquipmentSnapshot,
 } from '@/lib/equipmentSelection'
@@ -60,6 +61,7 @@ export default function EquipmentMultiSelect({
     staleTime: 60 * 1000,
     enabled: contextReady,
   })
+  const openedContext = useRef({ onDate, evaluationScope })
   const chosenIds = new Set(selected.map((item) => item.equipment_id).filter(Boolean))
   const groups = ORDER.map((verdict) => ({
     verdict,
@@ -68,7 +70,12 @@ export default function EquipmentMultiSelect({
 
   useEffect(() => {
     if (disabled) return
+    const nextContext = { onDate, evaluationScope }
+    if (!equipmentContextChanged(openedContext.current, nextContext)) return
     const next = refreshEquipmentSnapshots(value, candidates, { onDate, evaluationScope, locked: disabled })
+    if (next !== value || (Array.isArray(candidates) && candidates.length > 0)) {
+      openedContext.current = nextContext
+    }
     if (next && next !== value) onChange?.(next)
   }, [disabled, candidates, onDate, evaluationScope, value, onChange])
 
@@ -82,7 +89,7 @@ export default function EquipmentMultiSelect({
     <div className="flex flex-col gap-1">
       {selected.map((item) => {
         const live = candidates.find((candidate) => candidate.equipment_id === item.equipment_id)
-        const lines = equipmentSituationLines(item)
+        const lines = equipmentSituationLines(!disabled && live?.snapshot ? live.snapshot : item)
         return (
           <div key={item.equipment_id || item.code} className="text-[11px] text-text-muted">
             <span className="text-[12px] text-text">{[item.code, item.label].filter(Boolean).join(' — ')}</span>

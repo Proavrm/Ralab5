@@ -3,7 +3,7 @@ import Input from '@/components/ui/Input'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
 import PortancePointMeta from '@/components/terrain/PortancePointMeta'
-import { PortanceCriteriaConclusion, PortancePointsFrame, PortanceProduitChantier } from '@/components/terrain/portance/PortanceFrames'
+import { PortanceCriteriaConclusion, PortancePointsFrame, PortanceProduitChantier, PortanceTechnicalValidity } from '@/components/terrain/portance/PortanceFrames'
 import {
   PL_ENGINE,
   PL_EV2_EV1_NOTE,
@@ -15,7 +15,7 @@ import {
 } from '@/lib/plEssai'
 import { PORTANCE_FAMILY, PORTANCE_METHODS } from '@/lib/portanceFamily'
 import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
-import { applyPlCriterion, experimentalStdev, plCriteriaRecords, portanceMetaVisibility, portanceZoneStats, provenanceCaption, repeatedValidity } from '@/lib/portance/commonSheet'
+import { applyPlCriterion, availableRequirement, experimentalStdev, plCriteriaRecords, portanceConclusionLabel, portanceMetaVisibility, portancePointCaption, portanceZoneStats, repeatedValidity, shownTechnicalValidity } from '@/lib/portance/commonSheet'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 import { presentStoredCalculations } from '@/lib/storedResults'
 import {
@@ -90,10 +90,12 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
     statsItems.push({ label: 'Zones', value: zoneStats.rows.map((row) => `${row.zone || 'sans zone'}: ${row.count}`).join(' · ') })
   }
   const alerts = []
-  if (validitySummary.uniform) alerts.push(`Validité technique : ${validitySummary.uniform}.`)
   ;(computed.points || []).forEach((row) => {
     if (row.validite === 'essai_non_valide') alerts.push(`Point ${row.point_no || ''} : essai non valide.`)
   })
+  const requirement = availableRequirement(computed, ['objectif_ev2'])
+  const canRecover = Boolean(requirement.seuil || requirement.reference)
+    && (!String(computed.critere_ev2_min_mpa || '').trim() || !String(computed.critere_reference || '').trim())
   const identities = Array.isArray(computed.operateur_identites) ? computed.operateur_identites : []
   const operatorRows = combineOperatorEntries(String(computed.operateur || '').split(','), identities)
     .map((item) => ({ ...item, display_name: item.label }))
@@ -142,7 +144,6 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
   async function addPoint() {
     const point = await allocateBusinessPoint(feuille, markPendingPoint(emptyPlPoint(0)))
     point.id = nextPortancePointId(computed.points)
-    point.statut_point = 'supplementaire'
     emit({ ...computed, points: [...computed.points, point] })
   }
 
@@ -212,7 +213,7 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
             />
             <OperatorCompetenceNote lines={competenceLines(competence, operatorRows)} />
           </FieldBox>
-          <FieldBox label="Matériel utilisé" hint="Le parc et les contrôles métrologiques sont ceux déjà utilisés pour la PMT.">
+          <FieldBox label="Matériel utilisé">
             <EquipmentMultiSelect
               role={method.equipmentRole}
               value={plEquipmentValue(computed)}
@@ -235,7 +236,7 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
               Zone {zone.identification || zone.id}
               {zone.objectif ? ` · objectif ${zone.objectif}` : ' · sans objectif'}
               {zone.plan_reference ? ` · plan transmis ${zone.plan_reference}` : ''}
-              {` · ${(zone.points || []).length} point(s) prévisionnel(s)`}
+              {` · ${(zone.points || []).length} point(s)`}
             </div>
           )) : 'Aucune zone transmise.'}
           {validatedBy ? ` Validation technique : ${validatedBy}.` : ''}
@@ -246,7 +247,6 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
         profile="pl"
         values={computed}
         readOnly={readOnly}
-        ftpHint="Un essai peut être réalisé sans FTP. La référence enregistrée n’est pas un critère de réception."
         onChange={(key, value) => setField(key, value)}
         onApply={(patch) => emit({ ...computed, ...patch })}
       />
@@ -258,7 +258,7 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
           : 'EV1 et EV2 sont saisis. Le rapport EV2/EV1 est calculé seulement lorsque les deux valeurs sont présentes.'}
         right={<button type="button" className="text-xs font-semibold text-nge disabled:opacity-40" onClick={addPoint} disabled={readOnly}>+ Point</button>}
         points={computed.points}
-        note={`Le calcul du second chargement n’est appliqué que pour une plaque de ${PL_ENGINE.diameterMm} mm et une pression de ${PL_ENGINE.pressureMpa} MPa. ${provenanceCaption(computed.mode_acquisition)}`}
+        note={`Le calcul du second chargement n’est appliqué que pour une plaque de ${PL_ENGINE.diameterMm} mm et une pression de ${PL_ENGINE.pressureMpa} MPa.`}
         alerts={[...(computed.avertissement_mode ? [computed.avertissement_mode] : []), ...alerts]}
         stats={statsItems}
         toolbar={(
@@ -283,9 +283,13 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                 <option value="mesures_brutes">Mesures brutes</option>
               </select>
             </FieldBox>
-            <FieldBox label="Validité technique">
-              <span className="text-sm text-text">{PL_VALIDITE_LABELS[computed.validite] || '—'}</span>
-            </FieldBox>
+            <PortanceTechnicalValidity
+              labels={PL_VALIDITE_LABELS}
+              documented={computed.validite_documentee || ''}
+              computedLabel={shownTechnicalValidity({ validite: computed.validite }, PL_VALIDITE_LABELS)}
+              readOnly={readOnly}
+              onDocument={(value) => setField('validite_documentee', value)}
+            />
           </div>
         )}
       >
@@ -317,12 +321,13 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
             </thead>
             <tbody>
               {computed.points.map((row, index) => {
-                const storedPoint = row.point_no || ''
+                const storedPoint = portancePointCaption(row, {
+                  method: 'PL',
+                  interventionReference: feuille?.intervention_reference || '',
+                })
                 return (
                   <tr key={row.id ?? index} className={`border-t border-border ${portanceRowTone(row)}`}>
-                    <td className="px-2 py-1.5 align-middle">
-                      <Input value={storedPoint} disabled={readOnly} onChange={(event) => setPoint(index, 'point_no', event.target.value)} className="min-w-[4.5rem]" />
-                    </td>
+                    <td className="px-2 py-1.5 align-middle whitespace-nowrap text-[12px] font-semibold">{storedPoint || '—'}</td>
                     <td className="px-2 py-1.5 align-middle">
                       <Input value={row.localisation} disabled={readOnly} onChange={(event) => setPoint(index, 'localisation', event.target.value)} />
                     </td>
@@ -359,7 +364,7 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                       <Input value={row.ev2_mpa ?? ''} inputMode="decimal" disabled={readOnly || rawMode} onChange={(event) => setPoint(index, 'ev2_mpa', event.target.value)} />
                     </td>
                     <td className="px-3 py-1.5 text-right font-bold text-text">{row.rapport_ev2_ev1 ?? '—'}</td>
-                    <td className="px-2 py-1.5 text-[11px] text-text-muted">{row.conformite === 'conforme' ? 'Conforme' : row.conformite === 'non_conforme' ? 'Non conforme' : row.conformite === 'non_evaluee' ? 'Non évaluée' : '—'}</td>
+                    <td className="px-2 py-1.5 text-sm">{portanceConclusionLabel(row.conformite)}</td>
                     <PortancePointMeta
                       row={row}
                       zones={zones}
@@ -395,7 +400,11 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
         onConclusionText={(value) => setField('conclusion_courte', value)}
         comments={computed.conclusion || ''}
         onComments={(value) => setField('conclusion', value)}
-        details={preparation.criteres?.objectif_ev2 ? [`Préparation : EV2 ${preparation.criteres.objectif_ev2}`] : []}
+        onRecover={canRecover ? () => emit(applyPlCriterion(computed, 'ev2', {
+          seuil: String(computed.critere_ev2_min_mpa || '').trim() || requirement.seuil,
+          reference: String(computed.critere_reference || '').trim() || requirement.reference,
+          actif: true,
+        })) : null}
       />
     </div>
   )
