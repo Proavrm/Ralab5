@@ -4,7 +4,6 @@ import { qualiteApi } from '@/services/api'
 import { equipmentNoLongerUsable } from '@/components/essais/TrialEquipmentSelect'
 import {
   addEquipmentSnapshot,
-  equipmentSituationLines,
   recordedEquipment,
   equipmentContextChanged,
   refreshEquipmentSnapshots,
@@ -19,10 +18,11 @@ function positiveId(value) {
 }
 
 export function OperatorCompetenceNote({ lines = [] }) {
-  if (!lines.length) return null
+  const shown = (Array.isArray(lines) ? lines : []).filter((line) => !String(line).includes('Compétence non évaluée.'))
+  if (!shown.length) return null
   return (
     <div className="flex flex-col gap-0.5">
-      {lines.map((line) => (
+      {shown.map((line) => (
         <p key={line} className="text-[11px] text-text-muted">{line}</p>
       ))}
     </div>
@@ -89,14 +89,12 @@ export default function EquipmentMultiSelect({
     <div className="flex flex-col gap-1">
       {selected.map((item) => {
         const live = candidates.find((candidate) => candidate.equipment_id === item.equipment_id)
-        const lines = equipmentSituationLines(!disabled && live?.snapshot ? live.snapshot : item)
         return (
           <div key={item.equipment_id || item.code} className="text-[11px] text-text-muted">
             <span className="text-[12px] text-text">{[item.code, item.label].filter(Boolean).join(' — ')}</span>
             {disabled ? null : (
               <button type="button" className="ml-2 text-[11px] text-text-muted hover:text-danger" onClick={() => onChange?.(removeEquipmentSnapshot(value, item.equipment_id))}>Retirer</button>
             )}
-            {lines.map((line) => <p key={line}>{line}</p>)}
             {equipmentNoLongerUsable(item, live) ? (
               <p className="font-medium text-danger">Le matériel sélectionné n'est plus utilisable actuellement. La situation enregistrée lors de l'essai est conservée.</p>
             ) : null}

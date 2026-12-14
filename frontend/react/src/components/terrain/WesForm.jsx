@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import Concept03EvaluationMark from '@/components/rapports/Concept03EvaluationMark'
 import Input from '@/components/ui/Input'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
@@ -14,7 +13,6 @@ import {
   PortanceTechnicalValidity,
 } from '@/components/terrain/portance/PortanceFrames'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
-import { PORTANCE_POINT_STATUTS } from '@/lib/portancePreparation'
 import {
   availableRequirement,
   experimentalStdev,
@@ -62,14 +60,10 @@ function formatStat(value, digits = 1) {
   return Number(value).toLocaleString('fr-FR', { maximumFractionDigits: digits })
 }
 
-function WesPointAttachment({ row, zones, readOnly, onChange, showZone, showStatut }) {
+function WesPointAttachment({ row, zones, readOnly, onChange, showZone }) {
   const [open, setOpen] = useState(false)
   const zone = zones.find((item) => item.id === row.zone_id)
-  const statut = PORTANCE_POINT_STATUTS.find((item) => item.id === row.statut_point)
-  const summary = [
-    showZone ? (zone?.identification || zone?.id) : '',
-    showStatut ? statut?.label : '',
-  ].filter(Boolean).join(' · ') || 'Non rattaché'
+  const summary = (showZone ? (zone?.identification || zone?.id) : '') || 'Non rattaché'
   return (
     <td className="px-2 py-1.5 align-middle text-[11px] text-text-muted">
       <button type="button" className="text-left font-medium text-nge disabled:opacity-60" disabled={readOnly && !summary} onClick={() => setOpen((value) => !value)}>
@@ -94,17 +88,6 @@ function WesPointAttachment({ row, zones, readOnly, onChange, showZone, showStat
             <option value="">{zones.length ? 'Zone' : '—'}</option>
             {zones.map((item) => (
               <option key={item.id} value={item.id}>{item.identification || item.id}</option>
-            ))}
-          </select> : null}
-          {showStatut ? <select
-            className="w-full rounded border border-border bg-bg px-2 py-1 text-[12px]"
-            value={row.statut_point || ''}
-            disabled={readOnly}
-            onChange={(event) => onChange?.({ statut_point: event.target.value })}
-          >
-            <option value="">—</option>
-            {PORTANCE_POINT_STATUTS.map((item) => (
-              <option key={item.id} value={item.id}>{item.label}</option>
             ))}
           </select> : null}
         </div>
@@ -323,8 +306,7 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                 </>
               )}
               <th className="px-2 py-2 text-right font-medium">Kw (MPa/m)</th>
-              <th className="px-2 py-2 text-left font-medium">Conformité</th>
-              {pointMeta.showZone || pointMeta.showStatut ? <th className="px-2 py-2 text-left font-medium">Rattachement</th> : null}
+              {pointMeta.showZone ? <th className="px-2 py-2 text-left font-medium">Rattachement</th> : null}
               <th className="px-2 py-2 text-left font-medium">Observations</th>
               <th className="w-10 px-2 py-2" />
             </tr>
@@ -357,14 +339,12 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                     </>
                   )}
                   <td className="px-3 py-1.5 text-right font-bold text-text">{row.kw_mpa_m === '' || row.kw_mpa_m == null ? '—' : row.kw_mpa_m}</td>
-                  <td className="px-2 py-1.5 text-sm"><Concept03EvaluationMark state={row.conformite} /></td>
-                  {pointMeta.showZone || pointMeta.showStatut ? (
+                  {pointMeta.showZone ? (
                     <WesPointAttachment
                       row={row}
                       zones={zones}
                       readOnly={readOnly}
                       showZone={pointMeta.showZone}
-                      showStatut={pointMeta.showStatut}
                       onChange={(patch) => patchPoint(index, patch)}
                     />
                   ) : null}

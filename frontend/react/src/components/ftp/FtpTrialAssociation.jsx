@@ -56,9 +56,7 @@ export default function FtpTrialAssociation({ profile, values, readOnly = false,
           Référence retenue : {link.identifiant || link.reference}
           {link.version != null ? ` · version ${link.version}` : ''}
         </p>
-      ) : (
-        <p className="text-[12px] text-text-muted">Aucune FTP associée. Les informations peuvent être saisies à la main.</p>
-      )}
+      ) : null}
       {characteristics.length ? (
         <ul className="m-0 list-disc pl-4 text-[12px] text-text-muted">
           {characteristics.slice(0, 8).map((item) => (

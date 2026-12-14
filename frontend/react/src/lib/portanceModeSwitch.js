@@ -94,11 +94,7 @@ export function focusNextPortanceField(event) {
 }
 
 export function portanceRowTone(row) {
-  if (!row || row.validite === '') return ''
-  if (row.validite === 'essai_non_valide') return 'bg-[#fcebeb]'
-  if (row.conformite === 'non_conforme') return 'bg-[#fff6e8]'
-  if (row.conformite === 'conforme') return 'bg-[#f3f8ec]'
-  if (row.validite === 'mesures_incompletes') return 'bg-[#fff8e6]'
-  if (row.validite === 'validite_non_verifiee') return 'bg-[#f3f8fd]'
+  if (row?.conformite === 'non_conforme') return 'bg-[#fff6e8]'
+  if (row?.conformite === 'conforme') return 'bg-[#f3f8ec]'
   return ''
 }

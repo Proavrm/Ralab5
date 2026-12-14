@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query'
-import Concept03EvaluationMark from '@/components/rapports/Concept03EvaluationMark'
 import Input from '@/components/ui/Input'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
@@ -280,9 +279,7 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
               <th className="px-2 py-2 text-right font-medium">
                 {rawMode ? 'Résultat retenu (MPa)' : 'Module Dynaplaque (MPa)'}
               </th>
-              <th className="px-2 py-2 text-left font-medium">Conformité</th>
               {pointMeta.showZone ? <th className="px-2 py-2 text-left font-medium">Zone</th> : null}
-              {pointMeta.showStatut ? <th className="px-2 py-2 text-left font-medium">Statut</th> : null}
               <th className="px-2 py-2 text-left font-medium">Observations</th>
               <th className="w-10 px-2 py-2" />
             </tr>
@@ -312,13 +309,11 @@ export default function PldForm({ res = {}, onChange, readOnly = false, norme = 
                       onChange={(event) => setPoint(index, 'module_dyn_mpa', event.target.value)}
                     />
                   </td>
-                  <td className="px-2 py-1.5 text-sm"><Concept03EvaluationMark state={row.conformite} /></td>
                   <PortancePointMeta
                     row={row}
                     zones={zones}
                     readOnly={readOnly}
                     showZone={pointMeta.showZone}
-                    showStatut={pointMeta.showStatut}
                     onChange={(patch) => patchPoint(index, patch)}
                   />
                   <td className="px-2 py-1.5 align-middle">

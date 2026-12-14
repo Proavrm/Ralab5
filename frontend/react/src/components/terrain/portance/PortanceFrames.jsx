@@ -105,7 +105,7 @@ export function PortanceProduitChantier({ values, onChange, readOnly, profile = 
         />
         {field('lieu_production', 'Lieu de production ou carrière')}
         {linked ? null : field('ftp_identifiant', 'Référence FTP')}
-        {field('ftp_version', 'Version documentaire', { locked: linked })}
+        {linked ? null : field('ftp_version', 'Version documentaire')}
         {field('produit_controle', 'Produit contrôlé')}
         {field('formulation_produit', 'Référence ou formulation')}
         {field('nature_materiau', 'Nature du matériau')}

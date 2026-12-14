@@ -19,7 +19,6 @@ export default function OperatorRoster({
   disabled = false,
   onChange,
   signedNames = '',
-  plannedNames = '',
 }) {
   const { data } = useQuery({
     queryKey: ['annuaire-operateurs'],
@@ -28,7 +27,6 @@ export default function OperatorRoster({
   })
   const entries = combineOperatorEntries(names, identities)
   const signed = String(signedNames || '').trim()
-  const planned = String(plannedNames || '').trim()
 
   return (
     <div className="flex flex-col gap-1">
@@ -39,7 +37,6 @@ export default function OperatorRoster({
         disabled={disabled}
         onChange={(next) => onChange?.(identitiesFromEntries(next), next)}
       />
-      {planned ? <p className="text-[11px] text-text-muted">Techniciens prévus : {planned}. Leur présence ne confirme pas la participation.</p> : null}
       {signed ? <p className="text-[11px] text-text-muted">Opérateurs ayant signé : {signed}</p> : null}
     </div>
   )
