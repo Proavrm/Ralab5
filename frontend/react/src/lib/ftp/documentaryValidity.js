@@ -11,19 +11,35 @@ const PERIOD_NATURE = {
 
 const NOT_VALIDITY = new Set(['emission', 'controle', 'prelevement', 'constitution'])
 
+const MONTHS = {
+  janvier: 1, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6,
+  juillet: 7, aout: 8, septembre: 9, octobre: 10, novembre: 11, decembre: 12,
+}
+
+function isoDate(year, month, day) {
+  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)))
+  if (date.getUTCFullYear() !== Number(year) || date.getUTCMonth() !== Number(month) - 1 || date.getUTCDate() !== Number(day)) return ''
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
 export function parseDocumentaryDate(value) {
   const text = String(value || '').trim()
-  const french = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
-  if (french) return `${french[3]}-${french[2].padStart(2, '0')}-${french[1].padStart(2, '0')}`
+  const slash = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
+  if (slash) return isoDate(slash[3], slash[2], slash[1])
+  const named = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/)
+  if (named && MONTHS[named[2]]) return isoDate(named[3], MONTHS[named[2]], named[1])
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text
   return ''
 }
 
 export function documentedInterval(text) {
   const value = String(text || '').replace(/\s+/g, ' ').trim()
-  const ranged = value.match(/^(?:du\s+)?(\d{1,2}\/\d{1,2}\/\d{4})\s+au\s+(\d{1,2}\/\d{1,2}\/\d{4})$/i)
+  const ranged = value.match(/^(?:du\s+)?(.+?)\s+au\s+(.+)$/i)
   if (!ranged) return { debut: '', fin: '' }
-  return { debut: parseDocumentaryDate(ranged[1]), fin: parseDocumentaryDate(ranged[2]) }
+  const debut = parseDocumentaryDate(ranged[1])
+  const fin = parseDocumentaryDate(ranged[2])
+  if (!debut && !fin) return { debut: '', fin: '' }
+  return { debut, fin }
 }
 
 export function validityState({ fin = '', today = '', alertDays = DEFAULT_ALERT_DAYS, applicable = true } = {}) {

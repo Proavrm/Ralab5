@@ -230,6 +230,18 @@ def _psv_information_zero(item: dict) -> bool:
     return original.get("valeur") in {0, 0.0, "0", "0,0", "0.0"}
 
 
+def _classification_token(item: dict) -> bool:
+    original = item.get("original") or {}
+    raw = original.get("valeur")
+    if raw not in (None, ""):
+        try:
+            float(str(raw).replace(",", "."))
+            return False
+        except ValueError:
+            return False
+    return re.fullmatch(r"BNS|B\d+|TL\d*", str(original.get("valeur_texte") or "").strip(), re.IGNORECASE) is not None
+
+
 def _recognized_code(item: dict, series: dict | None = None) -> str:
     from app.services.ftp_catalogue import characteristic_symbol, is_documentary_label, is_series_metadata
     from app.services.ftp_catalogue_store import proposals_for
@@ -272,7 +284,7 @@ def _refresh_item(item: dict, family: str, series: dict | None = None) -> None:
         return
     original = item.get("original") or {}
     label = original.get("libelle") or ""
-    if is_documentary_label(label) or is_series_metadata(_context_text(item)) or _psv_information_zero(item):
+    if is_documentary_label(label) or is_series_metadata(_context_text(item)) or _psv_information_zero(item) or _classification_token(item):
         item["resolution"] = "documentaire"
         item["parametre_code"] = ""
         item["propositions"] = []

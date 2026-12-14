@@ -18,11 +18,29 @@ DEFAULT_ALERT_DAYS = 90
 _NOT_VALIDITY = {"emission", "controle", "prelevement", "constitution"}
 
 
+_MONTHS = {
+    "janvier": 1, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5, "juin": 6,
+    "juillet": 7, "aout": 8, "septembre": 9, "octobre": 10, "novembre": 11, "decembre": 12,
+}
+
+
+def _iso_date(year: int, month: int, day: int) -> str:
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return ""
+
+
 def parse_documentary_date(value) -> str:
     text = str(value or "").strip()
-    french = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", text)
-    if french:
-        return f"{french.group(3)}-{int(french.group(2)):02d}-{int(french.group(1)):02d}"
+    slash = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", text)
+    if slash:
+        return _iso_date(int(slash.group(3)), int(slash.group(2)), int(slash.group(1)))
+    folded = re.sub(r"\s+", " ", text.lower())
+    folded = folded.translate(str.maketrans("éèêëàâîïôùûüç", "eeeeaaiiouuuc"))
+    named = re.fullmatch(r"(\d{1,2}) ([a-z]+) (\d{4})", folded)
+    if named and named.group(2) in _MONTHS:
+        return _iso_date(int(named.group(3)), _MONTHS[named.group(2)], int(named.group(1)))
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
         return text
     return ""
@@ -30,10 +48,14 @@ def parse_documentary_date(value) -> str:
 
 def documented_interval(text: str) -> dict:
     value = re.sub(r"\s+", " ", str(text or "")).strip()
-    ranged = re.fullmatch(r"(?:du\s+)?(\d{1,2}/\d{1,2}/\d{4})\s+au\s+(\d{1,2}/\d{1,2}/\d{4})", value, re.IGNORECASE)
+    ranged = re.fullmatch(r"(?:du\s+)?(.+?)\s+au\s+(.+)", value, re.IGNORECASE)
     if not ranged:
         return {"debut": "", "fin": ""}
-    return {"debut": parse_documentary_date(ranged.group(1)), "fin": parse_documentary_date(ranged.group(2))}
+    debut = parse_documentary_date(ranged.group(1))
+    fin = parse_documentary_date(ranged.group(2))
+    if not debut and not fin:
+        return {"debut": "", "fin": ""}
+    return {"debut": debut, "fin": fin}
 
 
 def validity_state(*, fin: str = "", today: str = "", alert_days: int = DEFAULT_ALERT_DAYS, applicable: bool = True) -> str:

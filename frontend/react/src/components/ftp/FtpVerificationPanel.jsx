@@ -54,6 +54,7 @@ import {
 } from '@/lib/ftp/verificationSheet'
 import { catalogueContradictions, catalogueSuggestions, contradictionMessage } from '@/lib/ftp/catalogueDeposit'
 import { AGGREGATE_TYPES, characteristicTable, combinedAggregateLayout, documentaryClassification, exportBaseName, matrixTable, PERIOD_LABEL, periodKind, suggestedAggregateType } from '@/lib/ftp/aggregateSheet'
+import ActionMenu from '@/components/ftp/ActionMenu'
 import { buildVerificationExport, downloadJson, exportFileOrganisation, printVerificationReport, verificationReportHtml } from '@/lib/ftp/verificationExport'
 import { classificationProposal } from '@/lib/ftp/classificationProposal'
 import { DIVERGENCE_STATE, divergenceRecords, recordDivergenceDecision } from '@/lib/ftp/divergenceDecision'
@@ -109,7 +110,7 @@ const SECTIONS = [
   ['fatigue', 'Résistance à la fatigue'],
 ]
 
-export default function FtpVerificationPanel({ dossier, families = [], parameters = [], organisations = [], sites = [], catalogueContext = null, onOpenProduct, onReturn, onPublished, mode = 'verification', seed = null, productId = null, sheetKind = '', fillViewport = false }) {
+export default function FtpVerificationPanel({ dossier, families = [], parameters = [], organisations = [], sites = [], catalogueContext = null, onOpenProduct, onReturn, onPublished, mode = 'verification', seed = null, productId = null, sheetKind = '', fillViewport = false, publishedMeasures = null }) {
   const access = useFtpAccess()
   const { user } = useAuth()
   const author = user?.email || ''
@@ -505,6 +506,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
       parameters: catalogue,
       productId: productId || publishedProduct,
       extractionId: state?.extraction?.extraction_id || extractionId,
+      publishedSeries: mode === 'consultation' ? publishedMeasures?.series : null,
+      publishedResults: mode === 'consultation' ? publishedMeasures?.resultats : null,
     })
     const key = `${payload.export.nature}|${payload.identification.reference || ''}|${payload.produit?.nom || ''}`
     if (exportKey.current.key !== key) {
@@ -572,13 +575,10 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           <Button size="sm" onClick={() => setShowAbsent((value) => !value)}>
             {showAbsent ? 'Masquer les valeurs absentes' : 'Afficher les valeurs absentes'}
           </Button>
-          <details className="relative">
-            <summary className="cursor-pointer list-none rounded-full border border-[#dbe1ea] px-3 py-1 text-sm">Exporter pour vérification</summary>
-            <div className="absolute right-0 z-30 mt-1 flex min-w-[12rem] flex-col gap-1 rounded-[14px] border border-[#dbe1ea] bg-white p-2 shadow-[0_8px_24px_rgba(0,49,112,0.08)]">
-              <Button size="sm" type="button" onClick={() => exportVerification('pdf')}>Rapport PDF</Button>
-              <Button size="sm" type="button" onClick={() => exportVerification('json')}>Données JSON</Button>
-            </div>
-          </details>
+          <ActionMenu label="Exporter pour vérification">
+            <Button size="sm" type="button" onClick={() => exportVerification('pdf')}>Rapport PDF</Button>
+            <Button size="sm" type="button" onClick={() => exportVerification('json')}>Données JSON</Button>
+          </ActionMenu>
           {links.length ? <div className="w-full rounded border border-[#8a6a2f] bg-[#fff8e8] px-2 py-1 text-sm">{links.map((item) => <p key={item}>{item}</p>)}</div> : null}
           {error ? <p className="w-full whitespace-pre-line text-sm text-red-700">{error}</p> : null}
           {message ? <p className="w-full text-sm text-[#003170]">{message}</p> : null}
@@ -746,7 +746,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <dt className="text-text-muted">Statut</dt>
             <dd>{contenu.famille?.statut === 'valide' ? 'Retenue' : 'À valider'}</dd>
           </dl>
-          <ClassificationHint contenu={contenu} fileName={dossier?.revision?.nom_original || ''} />
+          <ClassificationHint contenu={contenu} fileName={dossier?.revision?.nom_original || ''} onRetain={readOnly ? null : (proposal) => patch((current) => ({ ...current, famille: { ...current.famille, famille_code: proposal.famille, categorie_code: proposal.categorie, statut: 'valide' } }))} />
           {visibleClassification(sheet.classification, productTypes.find((item) => item.code === contenu.famille?.type_code)?.libelle, contenu.famille?.type_code).map((item) => (
             <p key={item.cle} className="mt-1 text-sm">{item.original?.libelle} · {originalValue(item)}</p>
           ))}
@@ -1748,7 +1748,7 @@ function ActorResolution({ actor, organisations = [], sites = [], onChange }) {
   )
 }
 
-function ClassificationHint({ contenu, fileName }) {
+function ClassificationHint({ contenu, fileName, onRetain }) {
   const proposal = classificationProposal({
     designation: contenu?.produit?.nom || contenu?.identification?.designation || '',
     codification: (contenu?.resultats || []).find((item) => /codification/i.test(item?.original?.libelle || ''))?.original?.valeur_texte || '',
@@ -1757,10 +1757,13 @@ function ClassificationHint({ contenu, fileName }) {
   })
   if (!proposal.motif) return null
   return (
-    <p className="mt-2 text-xs text-text-muted">
-      {proposal.motif}
-      {proposal.certaine && !proposal.retenue ? ` Proposition ${proposal.famille} / ${proposal.categorie}. Elle reste à retenir manuellement.` : ''}
-    </p>
+    <>
+      <p className="mt-2 text-xs text-text-muted">
+        {proposal.motif}
+        {proposal.certaine && !proposal.retenue ? ` Proposition ${proposal.famille} / ${proposal.categorie}.` : ''}
+      </p>
+      {proposal.certaine && !proposal.retenue && onRetain ? <Button size="sm" type="button" className="mt-2" onClick={() => onRetain(proposal)}>Retenir cette proposition</Button> : null}
+    </>
   )
 }
 

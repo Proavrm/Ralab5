@@ -54,7 +54,9 @@ function principalMark(column, principal) {
 
 function visibleIds(layout) {
   if (layout?.mode === 'granulats') return (layout.curves || []).map((curve) => curve.id)
-  return layout?.principalId ? [layout.principalId] : []
+  if (layout?.principalId) return [layout.principalId]
+  const curves = layout?.curves || []
+  return curves.length === 1 ? [curves[0].id] : []
 }
 
 export default function GranulometryView({ layout, caption = 'Passants cumulés', editing = false, onChoosePrincipal, onChange }) {
@@ -121,9 +123,10 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
             ))}
             {(layout.curves || []).length > 1 ? (
               <Select aria-label="Courbe principale" value={principal} onChange={(event) => {
-                setChoice(event.target.value)
-                setVisible(new Set(event.target.value ? [event.target.value] : []))
-                onChoosePrincipal?.(event.target.value)
+                const value = event.target.value
+                setChoice(value)
+                if (value) setVisible((current) => new Set([...current, value]))
+                onChoosePrincipal?.(value)
               }}>
                 <option value="">Identifier la courbe principale</option>
                 {(layout.curves || []).map((curve) => <option key={curve.id || 'courbe'} value={curve.id}>{curve.label}</option>)}
@@ -159,12 +162,30 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
           return (
             <g key={curve.id || 'courbe'}>
               {curve.trace === 'marqueur' ? null : <polyline fill="none" stroke={paint.color} strokeWidth={paint.width} strokeDasharray={paint.dash} points={path} />}
-              {curve.samples.map((item) => <circle key={`${curve.id}-${item.x}-${item.y}`} cx={item.px} cy={item.py} r={curve.trace === 'marqueur' ? 4.5 : 3} fill={paint.color} />)}
+              {curve.samples.map((item) => (
+                <circle key={`${curve.id}-${item.x}-${item.y}`} cx={item.px} cy={item.py} r={curve.trace === 'marqueur' ? 4.5 : 3} fill={paint.color}>
+                  <title>{`${curve.label} · tamis ${item.x} mm · passant ${item.y} %`}</title>
+                </circle>
+              ))}
             </g>
           )
         })}
         <text x="46" y="14" fontSize="11" fill="#003170">{caption} · passants cumulés (%)</text>
       </svg>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#172033]">
+        {drawn.map((curve, index) => {
+          const paint = curvePaint(curve, index, principal)
+          return (
+            <span key={curve.id || `legende-${index}`} className="inline-flex items-center gap-1">
+              <svg width="28" height="10" aria-hidden="true">
+                <line x1="1" x2="18" y1="5" y2="5" stroke={paint.color} strokeWidth={paint.width} strokeDasharray={paint.dash || undefined} />
+                <circle cx="22" cy="5" r="3" fill={paint.color} />
+              </svg>
+              {curve.label}
+            </span>
+          )
+        })}
+      </div>
       {layout.table ? (
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-sm">

@@ -171,11 +171,18 @@ export function characteristicSymbol(label) {
   return aggregateSymbol(raw)
 }
 
+function classificationValue(point) {
+  const original = point?.original || {}
+  const numeric = original.valeur
+  if (numeric !== null && numeric !== undefined && numeric !== '' && Number.isFinite(Number(String(numeric).replace(',', '.')))) return false
+  return /^(BNS|B\d+|TL\d*)$/i.test(String(original.valeur_texte || '').trim())
+}
+
 export function seriesParameter(point, series) {
   const original = point?.original || {}
   const coordinates = original.coordonnees || {}
   const context = [coordinates.caracteristique, coordinates.essai, coordinates.indicateur, coordinates.statistique, original.libelle].filter(Boolean).join(' ')
-  if (isSeriesMetadata(context)) return ''
+  if (classificationValue(point) || isSeriesMetadata(context)) return ''
   const symbol = characteristicSymbol([coordinates.caracteristique, coordinates.essai, original.libelle].filter(Boolean).join(' '))
   if (symbol) return symbol
   if (series?.original?.famille_serie === 'granulometrie') return 'granulometrie'
@@ -576,13 +583,18 @@ export function combinedAggregateLayout(seriesList = [], layoutOf) {
         if (present) continue
         const value = point?.original?.valeur
         if (value === null || value === undefined || value === '' || point?.original?.presence === 'absente') continue
+        const joined = several && provenance ? `${provenance} · ${column}` : ''
         points.push({
           cle: `fines-${seriesPart || provenance}-${column}`,
           resolution: point.resolution || 'attente',
           original: {
             ...point.original,
             rattachement: 'fines',
-            coordonnees: { tamis: 0.063, [point.original?.coordonnees?.statistique ? 'statistique' : 'indicateur']: column },
+            coordonnees: {
+              tamis: 0.063,
+              ...(joined ? { colonne: joined } : {}),
+              [point.original?.coordonnees?.statistique ? 'statistique' : 'indicateur']: column,
+            },
           },
         })
       }

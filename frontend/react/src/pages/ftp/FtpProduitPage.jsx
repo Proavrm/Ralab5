@@ -301,6 +301,7 @@ export default function FtpProduitPage() {
               mode={mode}
               fillViewport
               seed={payload.representation}
+              publishedMeasures={{ series: payload.series || [], resultats: payload.resultats || [] }}
               productId={payload.id}
               dossier={dossier}
               families={families}

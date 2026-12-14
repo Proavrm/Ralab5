@@ -139,6 +139,9 @@ export function parameterSuggestion(item, parameters = []) {
 export function correspondenceOf(item, series) {
   const resolution = item?.resolution || 'attente'
   const suggestion = parameterSuggestion(item)
+  const category = /^(BNS|B\d+|TL\d*)$/i.test(String(item?.original?.valeur_texte || '').trim())
+    && !(item?.original?.valeur !== null && item?.original?.valeur !== undefined && item?.original?.valeur !== '' && Number.isFinite(Number(String(item.original.valeur).replace(',', '.'))))
+  if (category && !['connu', 'cree', 'synonyme'].includes(resolution)) return { code: '', correspondance: '' }
   if (['connu', 'associe', 'synonyme', 'cree'].includes(resolution)) {
     return { code: item?.parametre_code || suggestion.code || '', correspondance: 'confirmee' }
   }
@@ -1177,6 +1180,8 @@ function columnName(point, axis) {
   if (coordinates.colonne != null && String(coordinates.colonne).trim() !== '') return String(coordinates.colonne).trim()
   const extra = Object.keys(coordinates).find((key) => key !== axis && fold(key) !== 'tamis')
   if (extra && coordinates[extra] != null && String(coordinates[extra]).trim() !== '') return String(coordinates[extra]).trim()
+  const label = String(point?.original?.libelle || '').trim()
+  if (label && !/^\d+([.,]\d+)?$/.test(label)) return label
   return ''
 }
 

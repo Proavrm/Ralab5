@@ -314,6 +314,20 @@ def _snapshot(connection, revision_id: int) -> dict:
             family_code, family_label = None, None
     else:
         family_code, family_label = None, None
+        published_families = connection.execute(
+            """
+            SELECT DISTINCT f.code, f.libelle
+            FROM referentiel.revision_version lien
+            JOIN referentiel.version_technique v ON v.id = lien.version_id
+            JOIN referentiel.produit p ON p.id = v.produit_id
+            JOIN referentiel.categorie c ON c.id = p.categorie_id
+            JOIN referentiel.famille f ON f.id = c.famille_id
+            WHERE lien.revision_id = %s AND v.statut = 'publiee'
+            """,
+            (int(row[6]),),
+        ).fetchall()
+        if len(published_families) == 1:
+            family_code, family_label = published_families[0]
     family_sql = "COALESCE(r.famille, '')" if _has_column(connection, "reference_production", "famille") else "''"
     category_sql = "COALESCE(r.categorie, '')" if _has_column(connection, "reference_production", "categorie") else "''"
     has_type = _has_column(connection, "reference_production", "type_produit_id")
