@@ -470,17 +470,30 @@ _THERMAL_HYPOTHESES = (
     "La classe GTR ne fournit pas ces valeurs."
 )
 def _thermal_conclusion_text(facts: dict) -> str:
-    """IA, IR, marge et avis du calcul enregistré, plus la réserve de qualification tant qu'elle subsiste."""
+    """IA, IR, marge et avis du calcul enregistré. Le numérique absent ne masque pas le contrôle H.9."""
     numerical = facts.get("numerical") or {}
+    simplified = facts.get("simplified") or {}
     ir = next((value for label, value in facts.get("lines") or [] if label == "IR" and value), "")
-    ia = numerical.get("ia") or "—"
-    margin = numerical.get("margin") or "—"
-    avis = numerical.get("avis") or "—"
+    if numerical.get("ia"):
+        return (
+            f"IA = {numerical['ia']}. IR = {ir or '—'}. "
+            f"Marge thermique IA − IR = {numerical.get('margin') or '—'}. "
+            f"Avis : {numerical.get('avis') or '—'}. "
+            "La précision de 0,5 % sur QPF(t) à chaque instant n'est pas démontrée. "
+            "Résultat utilisable en étude. "
+            "Le contrôle simplifié reste séparé et ne modifie pas l'épaisseur retenue."
+        )
+    if simplified.get("ia"):
+        return (
+            "Contrôle simplifié H.9, sous les hypothèses thermiques retenues : "
+            f"IA = {simplified['ia']}. IR = {ir or '—'}. "
+            f"Marge IA − IR = {simplified.get('margin') or '—'}. "
+            f"Avis : {simplified.get('avis') or '—'}. "
+            "Le solveur numérique n'a pas été exécuté. Ce contrôle ne le remplace pas."
+        )
     return (
-        f"IA = {ia}. IR = {ir or '—'}. Marge thermique IA − IR = {margin}. Avis : {avis}. "
-        "La précision de 0,5 % sur QPF(t) à chaque instant n'est pas démontrée. "
-        "Résultat utilisable en étude. "
-        "Le contrôle simplifié reste séparé et ne modifie pas l'épaisseur retenue."
+        f"IA = —. IR = {ir or '—'}. Marge thermique IA − IR = —. Avis : —. "
+        "Aucun indice admissible n'est enregistré."
     )
 
 

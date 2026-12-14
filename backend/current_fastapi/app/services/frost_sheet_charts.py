@@ -107,15 +107,28 @@ def _metres(layer: dict) -> float | None:
     return float(raw)
 
 
+def _layer_kind(name: str, role: str) -> str:
+    blob = f"{name} {role}".lower()
+    if "forme" in blob or "hn" in role.lower():
+        return "forme"
+    if "reservoir" in blob or "réservoir" in blob:
+        return "reservoir"
+    if "gnt" in blob or "sableuse" in blob:
+        return "gnt"
+    token = name.upper().replace(" ", "")
+    if token.startswith("BB"):
+        return "bitume"
+    return "chaussee"
+
+
 def _layer_rows(layers: list[dict]) -> list[tuple[str, float, str]]:
     rows = []
     for layer in layers or []:
         name = str(layer.get("name") or layer.get("materiau") or "").strip()
         raw = _metres(layer)
-        if not name or raw is None:
+        if not name or raw is None or raw <= 0:
             continue
-        kind = "forme" if "forme" in name.lower() or "hn" in str(layer.get("role") or "").lower() else "chaussee"
-        rows.append((name, raw, kind))
+        rows.append((name, raw, _layer_kind(name, str(layer.get("role") or ""))))
     return rows
 
 
@@ -156,19 +169,33 @@ def svg_structure(layers: list[dict[str, Any]]) -> str:
         '<text x="8" y="16" font-size="12" font-family="Segoe UI, Arial" fill="#003170" font-weight="700">Coupe de la structure</text>',
     ]
     cursor = top
-    pavement = sum(item[1] for item in rows if item[2] == "chaussee")
-    colors = {"chaussee": "#4b5563", "forme": "#d6c4a1"}
+    pavement = sum(item[1] for item in rows if item[2] != "forme")
+    colors = {
+        "bitume": "#2a3140",
+        "gnt": "#c4a15a",
+        "reservoir": "#7fa8bc",
+        "chaussee": "#4b5563",
+        "forme": "#d6c4a1",
+    }
+    labels: list[tuple[float, str]] = []
     for name, thickness, kind in rows:
-        height_px = max(16.0, plot_h * thickness / total)
+        height_px = plot_h * thickness / total
         fill = colors[kind]
         parts.append(f'<rect x="150" y="{cursor:.1f}" width="70" height="{height_px:.1f}" fill="{fill}" stroke="#172033"/>')
-        parts.append(f'<text x="228" y="{cursor + height_px / 2 + 4:.1f}" font-size="11" fill="#172033">{_xml(name)} — {thickness * 100:.1f} cm</text>')
+        labels.append((cursor + height_px / 2 + 4, f"{name} — {thickness * 100:.1f} cm"))
         cursor += height_px
+    placed = top
+    for preferred, label in labels:
+        y = preferred if preferred >= placed + 13 else placed + 13
+        placed = y
+        parts.append(f'<text x="228" y="{y:.1f}" font-size="11" fill="#172033">{_xml(label)}</text>')
+    base = top + plot_h
     pf = top + plot_h * pavement / total
-    parts.append(f'<line x1="130" y1="{pf:.1f}" x2="220" y2="{pf:.1f}" stroke="#003170" stroke-width="1.2"/>')
-    parts.append(f'<text x="8" y="{pf + 4:.1f}" font-size="10" fill="#003170">PF2</text>')
-    parts.append(f'<line x1="130" y1="{top + plot_h:.1f}" x2="220" y2="{top + plot_h:.1f}" stroke="#9f1239" stroke-width="1.2"/>')
-    parts.append(f'<text x="8" y="{top + plot_h + 4:.1f}" font-size="10" fill="#9f1239">Arase</text>')
+    if base - pf > 2:
+        parts.append(f'<line x1="130" y1="{pf:.1f}" x2="220" y2="{pf:.1f}" stroke="#003170" stroke-width="1.2"/>')
+        parts.append(f'<text x="8" y="{pf + 4:.1f}" font-size="10" fill="#003170">Plateforme</text>')
+    parts.append(f'<line x1="130" y1="{base:.1f}" x2="220" y2="{base:.1f}" stroke="#9f1239" stroke-width="1.2"/>')
+    parts.append(f'<text x="8" y="{base + 4:.1f}" font-size="10" fill="#9f1239">Arase</text>')
     parts.append(f'<text x="8" y="{height - 8}" font-size="10" fill="#172033">Épaisseur totale {total * 100:.1f} cm. La couche de forme entre dans Qng et n’est pas une couche de la colonne thermique.</text>')
     parts.append("</svg>")
     return "".join(parts)
@@ -415,21 +442,32 @@ def draw_structure(page, rect, layers: list[dict[str, Any]]) -> None:
     total = sum(item[1] for item in rows)
     plot = fitz.Rect(rect.x0 + 70, rect.y0 + 20, rect.x0 + 130, rect.y1 - 28)
     cursor = plot.y0
-    pavement = sum(item[1] for item in rows if item[2] == "chaussee")
-    fills = {"chaussee": (0.29, 0.33, 0.39), "forme": (0.84, 0.77, 0.63)}
-    last_label = plot.y0
+    pavement = sum(item[1] for item in rows if item[2] != "forme")
+    fills = {
+        "bitume": (0.16, 0.20, 0.28),
+        "gnt": (0.77, 0.63, 0.35),
+        "reservoir": (0.50, 0.66, 0.74),
+        "chaussee": (0.29, 0.33, 0.39),
+        "forme": (0.84, 0.77, 0.63),
+    }
+    pending: list[tuple[float, str]] = []
     for name, thickness, kind in rows:
         height = plot.height * thickness / total
-        page.draw_rect(fitz.Rect(plot.x0, cursor, plot.x1, cursor + height), color=ink, fill=fills[kind], width=0.4)
-        label_y = max(cursor + min(height, 10) / 2 + 3, last_label + 10)
-        page.insert_text((plot.x1 + 8, label_y), f"{name}  —  {thickness * 100:.1f} cm", fontsize=8, fontname="FR", color=ink)
-        last_label = label_y
+        page.draw_rect(fitz.Rect(plot.x0, cursor, plot.x1, cursor + height), color=ink, fill=fills[kind], width=0.6)
+        pending.append((cursor + height / 2 + 3, f"{name}  —  {thickness * 100:.1f} cm"))
         cursor += height
+    last_label = plot.y0
+    for preferred, label in pending:
+        label_y = preferred if preferred >= last_label + 11 else last_label + 11
+        page.insert_text((plot.x1 + 8, label_y), label, fontsize=8, fontname="FR", color=ink)
+        last_label = label_y
     pf = plot.y0 + plot.height * pavement / total
-    page.draw_line(fitz.Point(plot.x0 - 16, pf), fitz.Point(plot.x1, pf), color=blue, width=0.9)
-    page.insert_text((rect.x0, pf + 3), "PF2", fontsize=8, fontname="FB", color=blue)
-    page.draw_line(fitz.Point(plot.x0 - 16, plot.y1), fitz.Point(plot.x1, plot.y1), color=(0.62, 0.07, 0.22), width=0.9)
-    page.insert_text((rect.x0, plot.y1 + 3), "Arase", fontsize=8, fontname="FB", color=(0.62, 0.07, 0.22))
+    rose = (0.62, 0.07, 0.22)
+    if plot.y1 - pf > 2:
+        page.draw_line(fitz.Point(plot.x0 - 16, pf), fitz.Point(plot.x1, pf), color=blue, width=0.9)
+        page.insert_text((rect.x0, pf + 3), "Plateforme", fontsize=8, fontname="FB", color=blue)
+    page.draw_line(fitz.Point(plot.x0 - 16, plot.y1), fitz.Point(plot.x1, plot.y1), color=rose, width=0.9)
+    page.insert_text((rect.x0, plot.y1 + 3), "Arase", fontsize=8, fontname="FB", color=rose)
     page.insert_text(
         (rect.x0, rect.y1 - 8),
         f"Épaisseur totale {total * 100:.1f} cm. Colonne thermique : chaussée puis Sol A. La couche de forme n'entre que dans Qng.",
