@@ -11,7 +11,7 @@ BIBLIOTHEQUE_VERSION = _DATA["bibliotheque_version"]
 SYMBOL_CATALOG = tuple(_DATA["symboles"])
 SYMBOL_IDS = frozenset(item["id"] for item in SYMBOL_CATALOG)
 PREFIX18 = dict(_DATA["prefix18"])
-PREFIX18_SANS_SYMBOLE = tuple(_DATA["prefix18_sans_symbole"])
+PREFIX18_SYMBOLE = dict(_DATA["prefix18_symbole"])
 
 
 def symbole(symbole_id: str) -> dict:

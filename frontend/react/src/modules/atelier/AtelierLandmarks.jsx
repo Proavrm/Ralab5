@@ -122,6 +122,7 @@ export function LandmarkPanel({
   editing,
   reperes,
   style,
+  titreListe,
   onNom,
   onConfirm,
   onCancel,
@@ -152,7 +153,7 @@ export function LandmarkPanel({
       </section>
       {(editing || draft) && fixe && !lectureSeule ? <GraphicsPanel style={style} name={nom} onChange={onStyle} /> : null}
       <section className="section">
-        <h3>Repères de l’affaire</h3>
+        <h3>{titreListe || 'Repères de l’affaire'}</h3>
         {(reperes || []).length ? (reperes || []).map((item) => (
           <div className="measure-entry" key={item.identite || item.id}>
             <div className="row">

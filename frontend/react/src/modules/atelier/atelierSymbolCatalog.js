@@ -465,6 +465,33 @@ export const PREFIX18 = {
   "thickness": "EP"
 }
 
+export const PREFIX18_SYMBOLE = {
+  "pmt": "pmt",
+  "sc": "sc",
+  "sd": "sd",
+  "pd": "pd",
+  "cpt": "cpt",
+  "panda": "panda",
+  "fouille": "fouille",
+  "tariere": "tariere",
+  "piezo": "piezo",
+  "matsuo": "matsuo",
+  "lefranc": "lefranc",
+  "lugeon": "lugeon",
+  "porchet": "porchet",
+  "double_ring": "anneaux",
+  "nasberg": "nasberg",
+  "ev2": "ev2",
+  "evd": "evd",
+  "density": "densite",
+  "roadcore": "car",
+  "deflection": "def",
+  "sampling": "prl",
+  "concretecore": "cb",
+  "sclerometer": "scl",
+  "thickness": "ep"
+}
+
 export const PALETTE_NGE = ['#002C77','#F6BE00','#008BCC','#D86018','#5560A4','#C8102E','#9EA700','#A20067','#00A5BD','#7C878E','#6068B2','#A09074','#D0D0CE','#000000','#FFFFFF']
 
 export function symbolById(id) {
@@ -506,9 +533,13 @@ export function glyphMarkup(style) {
 }
 
 export function methodologiesV187() {
-  return SYMBOL_CATALOG.filter((item) => PREFIX18[item.id]).map((item) => ({
-    id: item.id,
-    name: item.name,
-    prefix: PREFIX18[item.id],
-  }))
+  return Object.keys(PREFIX18).map((cle) => {
+    const symbole = symbolById(PREFIX18_SYMBOLE[cle])
+    return {
+      id: cle,
+      symbole_id: symbole.id,
+      name: symbole.name,
+      prefix: PREFIX18[cle],
+    }
+  })
 }

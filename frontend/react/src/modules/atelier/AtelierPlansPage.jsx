@@ -3069,6 +3069,7 @@ export default function AtelierPlansPage() {
       editing={landmarkEditing}
       reperes={currentReperes()}
       style={landmarkStyle}
+      titreListe={doc?.espace?.kind === 'libre' ? 'Repères du plan libre' : 'Repères de l’affaire'}
       onNom={setLandmarkName}
       onConfirm={confirmLandmark}
       onCancel={resetLandmarkDraft}

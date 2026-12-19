@@ -83,9 +83,15 @@ def test_migration_figee_sans_service():
 
 def _env_values() -> dict[str, str]:
     values = {}
-    if not ENV_FILE.is_file():
+    source = ENV_FILE
+    if not source.is_file():
+        source = Path(
+            r"C:\Users\marco\OneDrive\Área de Trabalho\Logiciels labo marco\RaLab5-Beta"
+            r"\backend\current_fastapi\.env.postgres"
+        )
+    if not source.is_file():
         return values
-    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+    for line in source.read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
@@ -534,11 +540,13 @@ def test_migration_sur_restauration_beta():
         pytest.fail("pg_dump introuvable : la restauration complète ne peut pas être exécutée.")
     with _connect(psycopg, values, "ralab5_beta") as official:
         heads_before = _versions(official)
-        if "0029_impl_spatial" not in heads_before or "0037_atelier_plans_b1" in heads_before:
+        if heads_before != ["0028_core_point_metier"]:
             pytest.fail(f"Têtes Alembic inattendues sur la base officielle : {heads_before}")
+        merge = (ROOT / "alembic" / "versions" / "0028_core_point_metier.py").read_text(encoding="utf-8")
+        assert "0037_atelier_plans_b1" in merge
         counts_before = _historical_counts(official)
         catalogue_before = _catalogue(official, "implantation")
-        assert official.execute("SELECT to_regclass('atelier.calque')").fetchone()[0] is None
+        assert official.execute("SELECT to_regclass('atelier.calque')").fetchone()[0] is not None
         assert counts_before["calque"] > 0
         assert counts_before["revision"] > 0
 
@@ -556,9 +564,10 @@ def test_migration_sur_restauration_beta():
             heads_after = _versions(restored)
             counts_after = _historical_counts(restored)
             catalogue_after = _catalogue(restored, "implantation")
-            assert "0037_atelier_plans_b1" in heads_after
+            assert heads_after == ["0028_core_point_metier"]
+            assert "0037_atelier_plans_b1" not in heads_after
             assert "0029_impl_spatial" not in heads_after
-            assert set(heads_before) - {"0029_impl_spatial"} <= set(heads_after)
+            assert restored.execute("SELECT to_regclass('atelier.calque')").fetchone()[0] is not None
             assert counts_after == counts_before
             assert catalogue_after == catalogue_before
             atelier = _catalogue(restored, "atelier")
@@ -621,6 +630,19 @@ def _dump_restore(values, dump_bin: Path, restore_bin: Path, dump_path: Path) ->
         pytest.fail(_redact(restored.stderr)[-2000:])
 
 
+def _python() -> str:
+    local = ROOT / ".venv" / "Scripts" / "python.exe"
+    if local.is_file():
+        return str(local)
+    official = Path(
+        r"C:\Users\marco\OneDrive\Área de Trabalho\Logiciels labo marco\RaLab5-Beta"
+        r"\backend\current_fastapi\.venv\Scripts\python.exe"
+    )
+    if official.is_file():
+        return str(official)
+    raise RuntimeError("Python du backend introuvable.")
+
+
 def _alembic_upgrade(values, dbname: str) -> None:
     env = os.environ.copy()
     env["RALAB_DATABASE_URL"] = (
@@ -629,7 +651,7 @@ def _alembic_upgrade(values, dbname: str) -> None:
         f"@{values.get('POSTGRES_HOST', '127.0.0.1')}:{values.get('POSTGRES_PORT', '54329')}/{dbname}"
     )
     completed = subprocess.run(
-        [str(Path(ROOT) / ".venv" / "Scripts" / "python.exe"), "-m", "alembic", "upgrade", "0037_atelier_plans_b1"],
+        [_python(), "-m", "alembic", "upgrade", "0028_core_point_metier"],
         cwd=ROOT,
         env=env,
         capture_output=True,

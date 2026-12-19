@@ -795,14 +795,19 @@ def refuser_suppression_plan_si_cotes(connection, plan_id: int) -> None:
 
 
 def catalogue() -> dict:
-    from app.services.atelier_symbol_catalog import PREFIX18, SYMBOL_CATALOG
+    from app.services.atelier_symbol_catalog import PREFIX18, PREFIX18_SYMBOLE, SYMBOL_CATALOG
 
+    symboles = {item["id"]: item for item in SYMBOL_CATALOG}
     return {
         "bibliotheque_version": BIBLIOTHEQUE_VERSION,
         "symboles": list(SYMBOL_CATALOG),
         "methodologies": [
-            {"id": item["id"], "name": item["name"], "prefix": PREFIX18[item["id"]]}
-            for item in SYMBOL_CATALOG
-            if item["id"] in PREFIX18
+            {
+                "id": cle,
+                "symbole_id": PREFIX18_SYMBOLE[cle],
+                "name": symboles[PREFIX18_SYMBOLE[cle]]["name"],
+                "prefix": PREFIX18[cle],
+            }
+            for cle in PREFIX18
         ],
     }

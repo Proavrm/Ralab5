@@ -66,6 +66,9 @@ storage/referentiel/
 # Root PDFs (project docs stay outside repo)
 /*.pdf
 
+# Export utilisateur Vienne : copie locale de test, non versionnée
+/teste enregistrar no json.json
+
 # Sauvegardes locales, dumps et contrôles de données métier
 /backups/
 *.dump
