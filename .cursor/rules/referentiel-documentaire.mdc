@@ -17,3 +17,8 @@ Avant un développement du référentiel FTP ou d'un module qui consomme ses doc
 - Protéger les modifications non enregistrées dans toute l'application. Ne jamais publier, valider une importation ou approuver une donnée à l'occasion d'une fermeture. Ne rien demander si aucune modification n'existe.
 
 Les modules futurs passent par les services communs du référentiel.
+
+- Lire aussi les sections Couches du moteur, Affectation fonctionnelle, Granulométrie, Organisations, Divergences, Validité et historique, et Non-régression de `docs/architecture/REFERENTIEL_DOCUMENTAIRE_FTP.md` avant toute modification du module FTP.
+- Ne pas multiplier les conditions propres à un fabricant. Une information reconnue rejoint sa section selon sa nature.
+- Ne pas réécrire une extraction, un brouillon enregistré ou une version publiée pour corriger un affichage.
+- Un test de non-régression vérifie l'affectation, la visibilité initiale et l'absence de duplication, pas seulement la présence dans le JSON.

@@ -273,6 +273,13 @@ export function buildVerificationExport({
     documentaire: (sheet.documentary || []).map((item) => rowValue(item, parameters, recordedResult(recorded, item))),
     resultats: (contenu?.resultats || []).map((item) => ({ ...rowValue(item, parameters, recordedResult(recorded, item)), ...correspondenceOf(item) })),
     series: (contenu?.series || []).map((series) => seriesPayload(series, contenu?.resultats || [], recorded)),
+    formule: (sheet.formule || []).map((item) => rowValue(item, parameters, recordedResult(recorded, item))),
+    restrictions: (sheet.restrictions || []).map((item) => rowValue(item, parameters, recordedResult(recorded, item))),
+    liants: {
+      grade: (sheet.binderIdentity || []).map((item) => rowValue(item, parameters, recordedResult(recorded, item))),
+      resultats: (sheet.binder || []).map((item) => rowValue(item, parameters, recordedResult(recorded, item))),
+      series: (sheet.binderSeries || []).map((series) => series.cle),
+    },
     non_rattachees: (sheet.unassigned || []).map((item) => rowValue(item, parameters, recordedResult(recorded, item))),
     divergences: divergenceRecords(contenu).map((item) => ({
       sujet: item.sujet || '',
@@ -404,6 +411,7 @@ function layoutSvg(layout) {
     return `${line}${marks}`
   }).join('')
   const gridX = (layout.ticksX || []).map((tick) => `<line x1="${tick.px}" x2="${tick.px}" y1="${layout.top || 18}" y2="${layout.height - (layout.bottom || 36)}" stroke="#c5ced8" />`).join('')
+  const gridYMinor = (layout.ticksYMinor || []).map((tick) => `<line x1="${layout.left || 46}" x2="${layout.width - (layout.right || 18)}" y1="${tick.py}" y2="${tick.py}" stroke="#e4e9ef" />`).join('')
   const gridY = (layout.ticksY || []).map((tick) => `<line x1="${layout.left || 46}" x2="${layout.width - (layout.right || 18)}" y1="${tick.py}" y2="${tick.py}" stroke="#9aa6b4" />`).join('')
   const ticksX = (layout.ticksX || []).map((tick) => `<text x="${tick.px}" y="${layout.height - 16}" text-anchor="middle" font-size="12" fill="#243044">${escapeHtml(tick.value)}</text>`).join('')
   const ticksY = (layout.ticksY || []).map((tick) => `<text x="${(layout.left || 46) - 6}" y="${tick.py + 3}" text-anchor="end" font-size="12" fill="#243044">${escapeHtml(tick.value)}</text>`).join('')
@@ -412,7 +420,7 @@ function layoutSvg(layout) {
     const paint = curve.groupe && GROUP_PAINT[curve.groupe] ? GROUP_PAINT[curve.groupe] : { color: '#003170', dash: '' }
     return `<span style="color:${paint.color}">${paint.dash ? '– – ' : '—— '}${curve.trace === 'marqueur' ? '● ' : ''}${escapeHtml(curve.label)}</span>`
   }).join(' · ')
-  return `<svg viewBox="0 0 ${layout.width} ${layout.height}" width="100%" role="img" aria-label="Courbe granulométrique">${gridX}${gridY}${bands}${lines}${ticksX}${ticksY}<text x="${layout.left || 46}" y="${layout.height - 28}" font-size="11" fill="#243044">Tamis (mm), échelle logarithmique</text><text x="16" y="${(layout.top || 18) + 70}" font-size="11" fill="#243044" transform="rotate(-90 16 ${(layout.top || 18) + 70})">Passant (%)</text></svg><p>${curveLegend || legend || 'Courbe granulométrique'}. L'écart-type, U et le nombre de valeurs restent dans les tableaux.</p>`
+  return `<svg viewBox="0 0 ${layout.width} ${layout.height}" width="100%" role="img" aria-label="Courbe granulométrique">${gridX}${gridYMinor}${gridY}${bands}${lines}${ticksX}${ticksY}<text x="${layout.left || 46}" y="${layout.height - 28}" font-size="11" fill="#243044">Tamis (mm), échelle logarithmique</text><text x="16" y="${(layout.top || 18) + 70}" font-size="11" fill="#243044" transform="rotate(-90 16 ${(layout.top || 18) + 70})">Passant (%)</text></svg><p>${curveLegend || legend || 'Courbe granulométrique'}. L'écart-type, U et le nombre de valeurs restent dans les tableaux.</p>`
 }
 
 function chartSvg(series) {
@@ -470,10 +478,23 @@ export function verificationReportHtml(payload, contenu = {}, title = 'Export de
   const restrictionRows = (sheet.restrictions || []).map((item) => [item.original?.libelle || '', originalValue(item), item.original?.emplacement || '', item.original?.page || ''])
   if (restrictionRows.length) sections.push(`<h2>Restrictions et conditions d'emploi</h2>${table(['Intitulé', 'Texte', 'Emplacement', 'Page'], restrictionRows)}`)
   const compositionRows = (sheet.constituents || []).flatMap((series) => compositionTable(series) || [])
-  if (compositionRows.length) sections.push(`<h2>Composition</h2>${table(['Constituant', 'Proportion', 'Unité', 'Origine'], compositionRows.map((row) => [row.name, row.value, row.unit, row.origin]))}`)
-  const formulationPattern = /mvrg|mvre|module de richesse|surface specifique|teneur minimale en liant|teneur totale en liant/
-  const formulationRows = (contenu?.resultats || []).filter((item) => formulationPattern.test(String(item?.original?.libelle || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()))
-  if (formulationRows.length) sections.push(`<h2>Caractéristiques générales de la formulation</h2>${table(['Libellé', 'Nature', 'Affichage', 'Unité'], formulationRows.map((item) => [item.original?.libelle || '', item.original?.nature || '', originalValue(item), item.original?.unite_originale || '']))}`)
+  if (compositionRows.length) sections.push(`<h2>Composition et constituants</h2>${table(['Constituant', 'Nature', 'Provenance', 'Dosage', 'Unité', 'Base'], compositionRows.map((row) => [row.name, row.nature || '', row.origin || '', row.value, row.unit, row.calculated ? 'Calcul RaLab5' : (row.base || '')]))}`)
+  const formulationRows = sheet.formule || []
+  if (formulationRows.length) sections.push(`<h2>Caractéristiques générales de la formule</h2>${table(['Libellé', 'Nature', 'Affichage', 'Unité'], formulationRows.map((item) => [item.original?.libelle || '', item.original?.nature || '', originalValue(item), item.original?.unite_originale || '']))}`)
+  if ((sheet.binderSeries || []).length || (sheet.binder || []).length || (sheet.binderIdentity || []).length) {
+    const binderLines = [
+      ...(sheet.binderIdentity || []).map((item) => ['Grade nominal', originalValue(item) || item.original?.libelle || '']),
+      ...(sheet.binder || []).map((item) => [item.original?.libelle || '', originalValue(item)]),
+    ]
+    const binderSeriesHtml = (sheet.binderSeries || []).map((series) => {
+      const points = (series.points || []).filter((point) => {
+        const shown = originalValue(point)
+        return shown !== '' && shown !== '—'
+      })
+      return table(['Liant', 'Caractéristique', 'Valeur'], points.map((point) => [point.original?.coordonnees?.liant || '', point.original?.coordonnees?.caracteristique || point.original?.libelle || '', originalValue(point)]))
+    }).join('')
+    sections.push(`<h2>Caractéristiques des liants</h2>${table(['Libellé', 'Affichage'], binderLines)}${binderSeriesHtml}`)
+  }
   const engagement = payload.engagement
   if (engagement?.echeance?.debut || engagement?.echeance?.fin) {
     sections.push(`<h2>Validité documentaire</h2><p>${escapeHtml(engagement.libelle || '')}. Début ${escapeHtml(engagement.echeance.debut || '')}, fin ${escapeHtml(engagement.echeance.fin || '')}. Texte original : ${escapeHtml(engagement.echeance.texte || '')}. La fiche publiée reste consultable.</p>`)
@@ -485,7 +506,7 @@ export function verificationReportHtml(payload, contenu = {}, title = 'Export de
   if ((payload.echantillons || []).length) sections.push(`<h2>Description des échantillons</h2>${table(['Échantillon', 'Rapport', 'Laboratoire', 'Matrice', 'Apparence', 'Couleur'], payload.echantillons.map((item) => [item.echantillon, item.rapport, item.laboratoire, item.matrice, item.apparence, item.couleur]))}`)
   sections.push(`<h2>Informations documentaires</h2>${table(['Libellé', 'Affichage'], (payload.documentaire || []).map((item) => [item.libelle, item.affichage || item.valeur]))}`)
   if (aggregate) sections.push(`<h2>Granulométrie</h2>${layoutSvg(aggregate)}`)
-  const seriesHtml = (contenu?.series || []).map((series) => {
+  const seriesHtml = (contenu?.series || []).filter((series) => !(sheet.binderSeries || []).some((item) => item.cle === series.cle)).map((series) => {
     const matrix = matrixTable(series)
     const compact = characteristicTable(series, contenu?.resultats || [])
     const heading = series?.original?.libelle || series?.original?.famille_serie || 'Série'

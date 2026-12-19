@@ -683,6 +683,16 @@ def _provenance_token(value: dict) -> str:
     return ""
 
 
+def _has_measured_value(value: dict) -> bool:
+    if value.get("valeur_bool") is True or value.get("valeur_bool") is False:
+        return True
+    for key in ("valeur", "valeur_texte", "valeur_min", "valeur_max"):
+        item = value.get(key)
+        if item is not None and str(item).strip() != "":
+            return True
+    return False
+
+
 def _collision_messages(items: list[dict]) -> list[str]:
     grouped: dict[tuple, list[tuple[str, str]]] = {}
     for item in items:
@@ -697,6 +707,8 @@ def _collision_messages(items: list[dict]) -> list[str]:
         if not code:
             continue
         value = _merged(item)
+        if not _has_measured_value(value):
+            continue
         key = (
             code,
             value.get("nature") or "information",

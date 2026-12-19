@@ -1,5 +1,5 @@
 from app.services.ftp_documentary_validity import engagement_status, validity_state
-from app.services.ftp_verification import refresh_correspondences
+from app.services.ftp_verification import _collision_messages, refresh_correspondences
 
 
 def test_engagement_vicat_expire_sans_devenir_une_periode_de_prelevement():
@@ -62,3 +62,22 @@ def test_une_categorie_documentaire_ne_recoit_pas_penetrabilite():
     assert point["parametre_code"] == ""
     assert point["resolution"] == "documentaire"
     assert contenu["series"][0]["points"][0]["parametre_code"] == "penetrabilite"
+
+
+def test_une_cellule_vide_ne_cree_pas_de_conflit():
+    empty = {
+        "resolution": "connu",
+        "parametre_code": "resistance_traction_indirecte",
+        "original": {"libelle": "ITSD", "nature": "mesure", "valeur": None, "valeur_texte": "", "conditions": []},
+    }
+    other = {
+        "resolution": "connu",
+        "parametre_code": "resistance_traction_indirecte",
+        "original": {"libelle": "ITSW", "nature": "mesure", "valeur": None, "valeur_texte": "", "conditions": []},
+    }
+    assert _collision_messages([empty, other]) == []
+    valued = [
+        {**empty, "original": {**empty["original"], "valeur": 836}},
+        {**other, "original": {**other["original"], "valeur": 698}},
+    ]
+    assert _collision_messages(valued)

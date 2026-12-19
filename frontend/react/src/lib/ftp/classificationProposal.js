@@ -20,6 +20,7 @@ export function classificationProposal({ designation = '', codification = '', no
       certaine: true,
       famille: 'bitumineux',
       categorie: 'enrobes',
+      type: 'BB',
       motif: 'Désignation BB 0/10 clair. La mention BBSG du nom de fichier n’est pas la désignation du produit.',
       bbsg: false,
     }

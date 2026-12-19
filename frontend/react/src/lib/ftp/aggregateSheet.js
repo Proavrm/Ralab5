@@ -66,9 +66,10 @@ export function documentaryPlacement(item) {
   if (!label) return ''
   if (/^nature petrographique$|^origine du materiau$|^lieu de prelevement$/.test(label)) return 'identification'
   if (/^domaine d emploi$/.test(label)) return 'domaine'
-  if (/^classification$|^code a ang|^code b\b|^article\b|^reference nf|^nf p\b|^granularite$/.test(label)) {
+  if (/^classification$|^code a ang|^code b\b|^article\b|^reference nf|^nf p\b|^granularite$|^designation normative$|^norme produit$/.test(label)) {
     return 'classification-documentaire'
   }
+  if (/^agrement\b|^certification\b/.test(label)) return 'documentaire'
   if (/^signataire|^signe par|^redacteur|^redige par/.test(label)) return 'signataire'
   if (periodKind(item)) return 'periode'
   if ((/^version\b|^indice\b/.test(label)) && !/formulation/.test(label)) return 'documentaire'

@@ -24,6 +24,7 @@ import {
   binderGrid,
   compositionTable,
   contactTable,
+  employmentReading,
   granulometryLayout,
   groupSheet,
   organisationRows,
@@ -129,6 +130,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [editing, setEditing] = useState('')
   const [showPending, setShowPending] = useState(false)
   const [rowAction, setRowAction] = useState({})
+  const [editingActor, setEditingActor] = useState('')
   const [focus, setFocus] = useState(null)
   const [productQuery, setProductQuery] = useState('')
   const [products, setProducts] = useState([])
@@ -588,6 +590,15 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           <p className="text-xs text-text-muted">
             {sheetKind === 'base' ? 'Identification reprise de la FTP de base. Aucune version technique n’est publiée.' : mode === 'consultation' ? 'Consultation de la représentation publiée.' : mode === 'correction' ? 'Correction de la représentation numérique. Le document du producteur ne change pas.' : `Révision ${dossier?.revision?.numero} · extraction ${state?.extraction?.statut}. La publication reste explicite.`}
           </p>
+          {recoveryOffer ? (
+            <div className="mt-2 rounded border border-[#8a6a2f] bg-[#fff8e8] px-3 py-2 text-sm">
+              <p>Récupération automatique du {new Date(recoveryOffer.enregistre_le).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })}. Ce n’est ni l’enregistrement du brouillon ni la publication.</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button size="sm" type="button" onClick={() => { setContenu(recoveryOffer.payload); setRecoveryOffer(null) }}>Reprendre le travail en cours</Button>
+                <Button size="sm" type="button" onClick={() => { clearRecovery(window.localStorage, { user: author, revisionId, scope: 'brouillon' }); setRecoveryOffer(null) }}>Abandonner le travail récupéré</Button>
+              </div>
+            </div>
+          ) : null}
           {catalogueContext ? (
             <p className="text-xs text-text-muted">
               Contexte du catalogue, distinct du document
@@ -634,6 +645,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           <dl className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
             <dt className="text-text-muted">Désignation</dt>
             <dd className="truncate">{contenu.produit?.nom || '—'}</dd>
+            <dt className="text-text-muted">Désignation commerciale</dt>
+            <dd className="truncate">{commercialName(contenu) || '—'}</dd>
             <dt className="text-text-muted">Référence</dt>
             <dd className="truncate">{document.reference || contenu.identification?.reference || '—'}</dd>
             {catalogueContext?.code ? (
@@ -746,7 +759,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <dt className="text-text-muted">Statut</dt>
             <dd>{contenu.famille?.statut === 'valide' ? 'Retenue' : 'À valider'}</dd>
           </dl>
-          <ClassificationHint contenu={contenu} fileName={dossier?.revision?.nom_original || ''} onRetain={readOnly ? null : (proposal) => patch((current) => ({ ...current, famille: { ...current.famille, famille_code: proposal.famille, categorie_code: proposal.categorie, statut: 'valide' } }))} />
+          <ClassificationHint contenu={contenu} fileName={dossier?.revision?.nom_original || ''} onRetain={readOnly ? null : (proposal) => patch((current) => ({ ...current, famille: { ...current.famille, famille_code: proposal.famille, categorie_code: proposal.categorie, type_code: proposal.type || current.famille?.type_code || '', statut: 'valide' } }))} />
           {visibleClassification(sheet.classification, productTypes.find((item) => item.code === contenu.famille?.type_code)?.libelle, contenu.famille?.type_code).map((item) => (
             <p key={item.cle} className="mt-1 text-sm">{item.original?.libelle} · {originalValue(item)}</p>
           ))}
@@ -759,7 +772,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                 {families.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
               </Select>
               <p className="text-xs text-text-muted">Catégorie</p>
-              <Select aria-label="Catégorie validée" value={contenu.famille?.categorie_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, categorie_code: event.target.value, type_code: '', statut: event.target.value ? 'valide' : 'attente' } }))}>
+              <Select aria-label="Catégorie validée" value={contenu.famille?.categorie_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, categorie_code: event.target.value, type_code: '', statut: 'attente' } }))}>
                 <option value="">Catégorie</option>
                 {categories.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
               </Select>
@@ -772,6 +785,10 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                 </Select>
                 </>
               ) : null}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" type="button" variant="primary" disabled={!contenu.famille?.famille_code || !contenu.famille?.categorie_code} onClick={() => { patch((current) => ({ ...current, famille: { ...current.famille, statut: 'valide' } })); setRowAction((current) => ({ ...current, classification: '' })) }}>Valider la classification</Button>
+                <Button size="sm" type="button" onClick={() => setRowAction((current) => ({ ...current, classification: '' }))}>Fermer</Button>
+              </div>
             </div>
           ) : null}
         </SectionCard>
@@ -798,10 +815,22 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           {(contenu.domaines_emploi || []).length || (sheet.employment || []).length ? (
             <>
               {(contenu.domaines_emploi || []).map((item) => <p key={item} className="text-sm">{item}</p>)}
-              {(sheet.employment || []).map((item) => <p key={item.cle} className="text-sm">{item.original?.libelle} · {retainedValue(item)}</p>)}
+              {(sheet.employment || []).map((item) => <p key={item.cle} className="text-sm">{item.original?.libelle} · {retainedValue(item)}{employmentReading(retainedValue(item)) ? ` · ${employmentReading(retainedValue(item))}` : ''}</p>)}
+              {(sheet.normative || []).filter((item) => /designation normative/i.test(item.original?.libelle || '')).map((item) => {
+                const reading = employmentReading(originalValue(item))
+                return reading ? <p key={`lecture-${item.cle}`} className="text-sm">{originalValue(item)} · {reading}</p> : null
+              })}
             </>
           ) : <p className="text-sm text-text-muted">Non indiqué</p>}
         </SectionCard>
+
+        {(sheet.restrictions || []).length ? (
+          <SectionCard title="Restrictions et conditions d'emploi">
+            {(sheet.restrictions || []).map((item) => (
+              <p key={item.cle} className="text-sm whitespace-pre-line">{item.original?.libelle} · {originalValue(item)}</p>
+            ))}
+          </SectionCard>
+        ) : null}
 
         {(sheet.periods || []).length ? (
           <SectionCard title="Périodes documentaires">
@@ -827,7 +856,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               <tr className="border-b border-border text-left text-xs text-text-muted">
                 <th className="w-[22%] py-1 pr-2 font-medium">Rôle</th>
                 <th className="w-[34%] py-1 pr-2 font-medium">Nom</th>
-                <th className="py-1 font-medium">Provenance</th>
+                <th className="py-1 pr-2 font-medium">Provenance</th>
+                {readOnly ? null : <th className="py-1 font-medium">Action</th>}
               </tr>
             </thead>
             <tbody>
@@ -835,7 +865,12 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                 <tr key={`${row.role}-${row.name}`} className="border-b border-border align-middle">
                   <td className="truncate py-1 pr-2">{row.coded ? (ROLE_LABEL[row.role] || row.role) : row.role}</td>
                   <td className="truncate py-1 pr-2">{row.name}</td>
-                  <td className="truncate py-1">{row.provenance}</td>
+                  <td className="truncate py-1 pr-2">{row.provenance}</td>
+                  {readOnly ? null : (
+                    <td className="py-1">
+                      <button type="button" className="text-xs text-nge" onClick={() => setEditingActor(`${row.role}-${row.name}`)}>Modifier</button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -856,13 +891,25 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               </tbody>
             </table>
           ) : null}
-          {readOnly ? null : (contenu.acteurs || []).filter((actor) => actor?.nom && actor.action !== 'ecarter' && (actor.role === 'site' || actor.role === 'fabricant' || actor.role === 'fournisseur')).map((actor) => (
-            <ActorResolution key={`${actor.role}-${actor.nom}`} actor={actor} organisations={organisations} sites={sites} onChange={(next) => patch((current) => ({
-              ...current,
-              acteurs: (current.acteurs || []).map((item) => item.role === actor.role && item.nom === actor.nom ? { ...item, ...next } : item),
-            }))} />
+          {readOnly || !editingActor ? null : (contenu.acteurs || []).filter((actor) => `${actor.role}-${actor.nom}` === editingActor).map((actor) => (
+            <div key={`${actor.role}-${actor.nom}`} className="mt-2">
+              <ActorResolution actor={actor} organisations={organisations} sites={sites} onChange={(next) => patch((current) => ({
+                ...current,
+                acteurs: (current.acteurs || []).map((item) => item.role === actor.role && item.nom === actor.nom ? { ...item, ...next } : item),
+              }))} />
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button size="sm" type="button" onClick={() => patch((current) => ({ ...current, acteurs: (current.acteurs || []).map((item) => item.role === actor.role && item.nom === actor.nom ? { ...item, action: 'inconnu' } : item) }))}>Non connu</Button>
+                <Button size="sm" type="button" onClick={() => patch((current) => ({ ...current, acteurs: (current.acteurs || []).map((item) => item.role === actor.role && item.nom === actor.nom ? { ...item, action: 'non_applicable' } : item) }))}>Non applicable</Button>
+                <Button size="sm" type="button" onClick={() => setEditingActor('')}>Fermer</Button>
+              </div>
+            </div>
           ))}
-          <FtpComplementPanel embedded quiet readOnly={readOnly} contenu={contenu} patch={patch} author={author} organisations={organisations} sites={sites} />
+          {readOnly ? null : (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs text-text-muted">Ajouter un acteur</summary>
+              <FtpComplementPanel embedded quiet readOnly={readOnly} contenu={contenu} patch={patch} author={author} organisations={organisations} sites={sites} />
+            </details>
+          )}
         </SectionCard>
 
         {formulation || sheet.formulation?.length || sheet.binderIdentity?.length ? (
@@ -912,6 +959,22 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </SectionCard>
         ) : null}
 
+        {sheet.formule?.length ? (
+          <SectionCard title="Caractéristiques générales de la formule">
+            <ResultTable
+              rows={sheet.formule.filter((item) => visibleRow(item, showAbsent))}
+              parameters={catalogue}
+              rowAction={rowAction}
+              editing={editing === 'formule'}
+              canCreate={access.canUpdate}
+              onToggleAction={toggleAction}
+              onChange={updateCle}
+              onValidate={(row) => validateKeys([row])}
+              onValidateAll={() => validateKeys(sheet.formule.filter((item) => visibleRow(item, showAbsent)))}
+            />
+          </SectionCard>
+        ) : null}
+
         {sheet.composition.length || editing === 'granulometrie' ? (
           <SectionCard title="Granulométrie">
             <SectionEdit hidden={readOnly} id="granulometrie" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
@@ -922,10 +985,13 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </SectionCard>
         ) : null}
 
-        {sheet.binder?.length || sheet.binderIdentity?.length || editing === 'liant' ? (
-          <SectionCard title="Caractéristiques du liant">
+        {sheet.binder?.length || sheet.binderSeries?.length || sheet.binderIdentity?.length || editing === 'liant' ? (
+          <SectionCard title="Caractéristiques des liants">
             <SectionEdit hidden={readOnly} id="liant" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
-            {sheet.binderIdentity?.length ? <p className="mb-2 text-sm">Grade : {sheet.binderIdentity.map((item) => item.original?.libelle).join(' · ')}</p> : null}
+            {sheet.binderIdentity?.length ? <p className="mb-2 text-sm">Grade nominal : {sheet.binderIdentity.map((item) => originalValue(item) || item.original?.libelle).join(' · ')}</p> : null}
+            {(sheet.binderSeries || []).map((series) => (
+              <BinderSeriesTable key={series.cle} series={series} showAbsent={showAbsent} />
+            ))}
             <BinderTable
               rows={sheet.binder.filter((item) => visibleRow(item, showAbsent))}
               parameters={catalogue}
@@ -941,15 +1007,6 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           </SectionCard>
         ) : null}
 
-        {recoveryOffer ? (
-          <div className="rounded border border-[#8a6a2f] bg-[#fff8e8] px-3 py-2 text-sm">
-            <p>Récupération automatique du {new Date(recoveryOffer.enregistre_le).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })}. Ce n’est ni l’enregistrement du brouillon ni la publication.</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <Button size="sm" type="button" onClick={() => { setContenu(recoveryOffer.payload); setRecoveryOffer(null) }}>Reprendre le travail en cours</Button>
-              <Button size="sm" type="button" onClick={() => { clearRecovery(window.localStorage, { user: author, revisionId, scope: 'brouillon' }); setRecoveryOffer(null) }}>Abandonner le travail récupéré</Button>
-            </div>
-          </div>
-        ) : null}
         {Object.entries(sheet.ftae || {}).some(([, rows]) => rows.length) ? (
           <SectionCard title="Structure FTAE">
             {Object.entries({
@@ -1344,6 +1401,46 @@ function PivotTable({ table }) {
   )
 }
 
+function commercialName(contenu) {
+  const hit = (contenu?.resultats || []).find((item) => /poste|client|designation commerciale/i.test(item?.original?.libelle || ''))
+  return hit ? originalValue(hit) : ''
+}
+
+function BinderSeriesTable({ series, showAbsent }) {
+  const points = (series?.points || []).filter((point) => {
+    const shown = originalValue(point)
+    return showAbsent || (shown !== '' && shown !== '—')
+  })
+  const binders = [...new Set(points.map((point) => point?.original?.coordonnees?.liant).filter(Boolean))]
+  const characteristics = [...new Set(points.map((point) => point?.original?.coordonnees?.caracteristique || point?.original?.libelle).filter(Boolean))]
+  if (!binders.length || !characteristics.length) return null
+  const valueAt = (binder, characteristic) => {
+    const point = points.find((item) => item?.original?.coordonnees?.liant === binder && (item?.original?.coordonnees?.caracteristique || item?.original?.libelle) === characteristic)
+    return point ? originalValue(point) : ''
+  }
+  return (
+    <div className="mb-3 overflow-x-auto">
+      <p className="mb-1 text-sm">{series?.original?.libelle}</p>
+      <table className="w-full border-collapse text-sm">
+        <thead>
+          <tr className="border-b border-border text-left">
+            <th className="py-1 pr-2 font-medium">Caractéristique</th>
+            {binders.map((binder) => <th key={binder} className="py-1 pr-2 text-right font-medium">{binder}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {characteristics.map((characteristic) => (
+            <tr key={characteristic} className="border-b border-border">
+              <td className="py-1 pr-2">{characteristic}</td>
+              {binders.map((binder) => <td key={binder} className="py-1 pr-2 text-right">{valueAt(binder, characteristic)}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 function ConstituentTable({ rows }) {
   const percent = rows.every((row) => !row.unit || row.unit === '%')
   const extras = []
@@ -1356,10 +1453,12 @@ function ConstituentTable({ rows }) {
     <table className="w-full border-collapse text-sm">
       <thead>
         <tr className="border-b border-border text-left text-xs text-text-muted">
-          <th className="py-1 pr-2 font-medium">Constituant</th>
-          <th className="py-1 pr-2 font-medium">{percent ? 'Dosage (%)' : 'Dosage'}</th>
-          {percent ? null : <th className="py-1 pr-2 font-medium">Unité</th>}
-          <th className="py-1 pr-2 font-medium">Provenance</th>
+          <th className="py-1 pr-2 text-left font-medium">Constituant</th>
+          <th className="py-1 pr-2 text-left font-medium">Nature</th>
+          <th className="py-1 pr-2 text-left font-medium">Provenance</th>
+          <th className="py-1 pr-2 text-right font-medium">{percent ? 'Dosage (%)' : 'Dosage'}</th>
+          {percent ? null : <th className="py-1 pr-2 text-left font-medium">Unité</th>}
+          <th className="py-1 pr-2 text-left font-medium">Base</th>
           {extras.map((key) => <th key={key} className="py-1 font-medium">{key}</th>)}
         </tr>
       </thead>
@@ -1367,9 +1466,11 @@ function ConstituentTable({ rows }) {
         {rows.map((row) => (
           <tr key={row.name} className="border-b border-border">
             <td className="py-1 pr-2">{row.name}</td>
-            <td className="py-1 pr-2">{row.value}</td>
+            <td className="py-1 pr-2">{row.nature || ''}</td>
+            <td className="py-1 pr-2">{row.origin || ''}</td>
+            <td className="py-1 pr-2 text-right">{row.value}</td>
             {percent ? null : <td className="py-1 pr-2">{row.unit}</td>}
-            <td className="py-1 pr-2">{row.origin}</td>
+            <td className="py-1 pr-2">{row.calculated ? 'Calcul RaLab5' : (row.base || '')}</td>
             {extras.map((key) => <td key={key} className="py-1">{row.features?.[key] || ''}</td>)}
           </tr>
         ))}

@@ -622,6 +622,7 @@ test('la courbe Mélange est la courbe principale lorsqu’elle est seule', () =
   }))
   const layout = granulometryLayout(points)
   assert.equal(layout.principalId, 'Mélange (%)')
+  assert.equal(layout.curves[0].label, 'Courbe de formulation')
   assert.equal(layout.curves.length, 1)
   assert.equal(layout.curves[0].samples.some((sample) => sample.x === 0.063), true)
 })

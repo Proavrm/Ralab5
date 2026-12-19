@@ -80,8 +80,8 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
     ['enveloppe', (curve) => curve.trace !== 'marqueur' && curve.groupe === 'enveloppe' && /min/i.test(markerSafe(curve.label)), (curve) => curve.trace !== 'marqueur' && curve.groupe === 'enveloppe' && /max/i.test(markerSafe(curve.label))],
   ] : []
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-3 text-xs">
+    <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(16rem,0.9fr)]">
+      <div className="flex flex-wrap items-center gap-3 text-xs lg:col-span-2">
         {aggregate ? (layout.groupes || []).map((group) => {
           const members = (layout.curves || []).filter((curve) => curve.groupe === group.id)
           const shown = members.some((curve) => visible.has(curve.id))
@@ -105,7 +105,7 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
           )
         }) : (
           <>
-            {layout.uncertain && !principal ? <span>Courbe principale à identifier.</span> : <span>Courbe principale : {layout.curves.find((curve) => curve.id === principal)?.label || '—'}</span>}
+            {layout.uncertain && !principal ? <span>Courbe de formulation à identifier.</span> : <span>{layout.curves.find((curve) => curve.id === principal)?.label || 'Courbe de formulation'}</span>}
             {(layout.curves || []).map((curve) => (
               <label key={curve.id} className="flex items-center gap-1">
                 <input
@@ -136,6 +136,9 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
         )}
       </div>
       <svg viewBox={`0 0 ${layout.width} ${layout.height}`} className="h-[min(34rem,62vh)] min-h-[22rem] w-full" role="img" aria-label="Courbe granulométrique">
+        {(layout.ticksYMinor || []).map((tick) => (
+          <line key={`ym-${tick.value}`} x1={layout.left || 46} x2={layout.width - (layout.right || 18)} y1={tick.py} y2={tick.py} stroke="#eef2f6" />
+        ))}
         {layout.ticksY.map((tick) => (
           <g key={`y-${tick.value}`}>
             <line x1={layout.left || 46} x2={layout.width - (layout.right || 18)} y1={tick.py} y2={tick.py} stroke="#d5dbe4" />
@@ -172,7 +175,7 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
         })}
         <text x="46" y="14" fontSize="11" fill="#003170">{caption} · passants cumulés (%)</text>
       </svg>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#172033]">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#172033] lg:col-span-2">
         {drawn.map((curve, index) => {
           const paint = curvePaint(curve, index, principal)
           return (
@@ -187,7 +190,7 @@ export default function GranulometryView({ layout, caption = 'Passants cumulés'
         })}
       </div>
       {layout.table ? (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto lg:max-h-[34rem]">
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="border-b border-border text-left text-xs text-text-muted">
