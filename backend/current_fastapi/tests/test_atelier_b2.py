@@ -13,7 +13,13 @@ import pytest
 from app.services.atelier_ddl import ATELIER_STATEMENTS
 from app.services.atelier_spatial import valider_geometrie_mesure
 from app.services.atelier_spatial_ddl import STATEMENTS as SPATIAL_STATEMENTS
-from app.services.atelier_symbol_catalog import BIBLIOTHEQUE_VERSION, PREFIX18, SYMBOL_CATALOG, SYMBOL_IDS
+from app.services.atelier_symbol_catalog import (
+    BIBLIOTHEQUE_VERSION,
+    PREFIX18,
+    PREFIX18_SYMBOLE,
+    SYMBOL_CATALOG,
+    SYMBOL_IDS,
+)
 from app.services.atelier_plans import AtelierError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +52,47 @@ def test_catalogue_v18_7_complet():
     assert "repere" in SYMBOL_IDS
     assert PREFIX18["pmt"] == "PMT"
     assert PREFIX18["ev2"] == "EV2"
+    assert len(PREFIX18) == 24
+    assert set(PREFIX18) == set(PREFIX18_SYMBOLE)
+    attendus = {
+        "double_ring": ("anneaux", "DI", "Double anneau"),
+        "density": ("densite", "D", "Densité"),
+        "roadcore": ("car", "C", "Carottage chaussée"),
+        "deflection": ("def", "DEF", "Déflexion"),
+        "sampling": ("prl", "PR", "Prélèvement"),
+        "concretecore": ("cb", "CB", "Carottage béton"),
+        "sclerometer": ("scl", "SCL", "Scléromètre"),
+        "thickness": ("ep", "EP", "Épaisseur"),
+    }
+    par_id = {item["id"]: item for item in SYMBOL_CATALOG}
+    for cle, prefixe in PREFIX18.items():
+        symbole_id = PREFIX18_SYMBOLE[cle]
+        assert symbole_id in SYMBOL_IDS
+        assert par_id[symbole_id]["shape"]
+        if cle in attendus:
+            cible, prefixe_attendu, nom = attendus[cle]
+            assert symbole_id == cible
+            assert prefixe == prefixe_attendu
+            assert par_id[symbole_id]["name"] == nom
+        else:
+            assert symbole_id == cle
+    from app.services.atelier_spatial import catalogue
+
+    methodes = catalogue()["methodologies"]
+    assert len(methodes) == 24
+    assert {item["id"] for item in methodes} == set(PREFIX18)
+    html = Path(
+        r"C:\Users\marco\AppData\Local\Cursor\AgentStores\cursor_agent_stores"
+        r"\bc-ff5fd105-33cc-4ed6-a678-e00380fba255\files\uploads"
+        r"\RaLab5_IMP12_Atelier_Plans_Calage_V18_7.html"
+    )
+    if html.is_file():
+        texte = html.read_text(encoding="utf-8")
+        for item in SYMBOL_CATALOG:
+            assert f'"id": "{item["id"]}"' in texte
+            assert item["shape"].replace('"', '\\"') in texte
+        assert "double_ring:'DI'" in texte.replace(" ", "")
+        assert '"id": "anneaux"' in texte
 
 
 def test_migration_0038_figee():
@@ -744,4 +791,108 @@ def test_point_libre_interdit_en_affaire_service():
             )
         assert atelier_plans.lire(document["espace"]["id"])["spatial"]["points_libres"] == []
     finally:
+        _unbind(previous, purpose)
+
+
+def test_snapshot_immuable_transactionnel():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+        espace = direct.execute(
+            "INSERT INTO atelier.espace (kind, nom, created_by) VALUES ('libre', 'Snap', 'test') RETURNING id"
+        ).fetchone()[0]
+        plan = direct.execute(
+            "INSERT INTO atelier.plan (espace_id, kind, nom) VALUES (%s, 'general', 'Général') RETURNING id",
+            (espace,),
+        ).fetchone()[0]
+        with direct.transaction():
+            published = direct.execute(
+                """
+                INSERT INTO atelier.plan_revision (plan_id, numero, etat, created_by, referentiel_fixe)
+                VALUES (%s, 1, 'publiee', 'test', true) RETURNING id
+                """,
+                (plan,),
+            ).fetchone()[0]
+            direct.execute(
+                """
+                INSERT INTO atelier.revision_snapshot_spatial (
+                    plan_revision_id, schema_version, bibliotheque_version, calibration_etat, payload
+                ) VALUES (%s, 1, 'V18.7', 'non_calibree', '{}'::jsonb)
+                """,
+                (published,),
+            )
+        assert direct.execute(
+            "SELECT COUNT(*) FROM atelier.revision_snapshot_spatial WHERE plan_revision_id = %s",
+            (published,),
+        ).fetchone()[0] == 1
+        with pytest.raises(psycopg.errors.RaiseException, match="transaction de publication"):
+            direct.execute(
+                """
+                INSERT INTO atelier.revision_snapshot_spatial (
+                    plan_revision_id, schema_version, bibliotheque_version, calibration_etat, payload
+                ) VALUES (%s, 1, 'V18.7', 'non_calibree', '{}'::jsonb)
+                """,
+                (published,),
+            )
+        with pytest.raises(psycopg.errors.RaiseException, match="immuable"):
+            direct.execute(
+                "UPDATE atelier.revision_snapshot_spatial SET schema_version = 2 WHERE plan_revision_id = %s",
+                (published,),
+            )
+        with pytest.raises(psycopg.errors.RaiseException, match="immuable"):
+            direct.execute(
+                "DELETE FROM atelier.revision_snapshot_spatial WHERE plan_revision_id = %s",
+                (published,),
+            )
+        ancienne = direct.execute(
+            """
+            INSERT INTO atelier.plan_revision (plan_id, numero, etat, created_by, referentiel_fixe)
+            VALUES (%s, 2, 'publiee', 'test', true) RETURNING id
+            """,
+            (plan,),
+        ).fetchone()[0]
+        with pytest.raises(psycopg.errors.RaiseException, match="transaction de publication"):
+            direct.execute(
+                """
+                INSERT INTO atelier.revision_snapshot_spatial (
+                    plan_revision_id, schema_version, bibliotheque_version, calibration_etat, payload
+                ) VALUES (%s, 1, 'V18.7', 'non_calibree', '{}'::jsonb)
+                """,
+                (ancienne,),
+            )
+
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    original = atelier_spatial.ecrire_snapshot
+
+    def _echec(*_args, **_kwargs):
+        raise RuntimeError("echec snapshot")
+
+    try:
+        document = _preparer_espace(atelier_plans, "Rollback publication")
+        plan_id = document["plans"][0]["id"]
+        atelier_spatial.ecrire_snapshot = _echec
+        with pytest.raises(RuntimeError, match="echec snapshot"):
+            atelier_plans.publier(plan_id, "B2", "test")
+        relu = atelier_plans.lire(document["espace"]["id"])
+        assert relu["plans"][0]["publications"] == []
+        with _connect(psycopg, values, TMP_NAME) as direct:
+            assert direct.execute(
+                "SELECT COUNT(*) FROM atelier.plan_revision WHERE plan_id = %s AND etat = 'publiee'",
+                (plan_id,),
+            ).fetchone()[0] == 0
+            assert direct.execute(
+                """
+                SELECT COUNT(*) FROM atelier.revision_snapshot_spatial AS snapshot
+                JOIN atelier.plan_revision AS revision ON revision.id = snapshot.plan_revision_id
+                WHERE revision.plan_id = %s
+                """,
+                (plan_id,),
+            ).fetchone()[0] == 0
+    finally:
+        atelier_spatial.ecrire_snapshot = original
         _unbind(previous, purpose)

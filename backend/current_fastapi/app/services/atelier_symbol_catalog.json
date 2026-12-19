@@ -465,6 +465,7 @@
   "methodologies_associees": [
     {
       "id": "pmt",
+      "symbole_id": "pmt",
       "name": "Pressiomètre",
       "group": "Géotechnique",
       "prefix": "PMT",
@@ -472,6 +473,7 @@
     },
     {
       "id": "sc",
+      "symbole_id": "sc",
       "name": "Sondage carotté",
       "group": "Géotechnique",
       "prefix": "SC",
@@ -479,6 +481,7 @@
     },
     {
       "id": "sd",
+      "symbole_id": "sd",
       "name": "Sondage destructif",
       "group": "Géotechnique",
       "prefix": "SD",
@@ -486,6 +489,7 @@
     },
     {
       "id": "pd",
+      "symbole_id": "pd",
       "name": "Pénétromètre dynamique",
       "group": "Géotechnique",
       "prefix": "PD",
@@ -493,6 +497,7 @@
     },
     {
       "id": "cpt",
+      "symbole_id": "cpt",
       "name": "Pénétromètre statique",
       "group": "Géotechnique",
       "prefix": "CPT",
@@ -500,6 +505,7 @@
     },
     {
       "id": "panda",
+      "symbole_id": "panda",
       "name": "PANDA",
       "group": "Géotechnique",
       "prefix": "PANDA",
@@ -507,6 +513,7 @@
     },
     {
       "id": "fouille",
+      "symbole_id": "fouille",
       "name": "Fouille mécanique",
       "group": "Géotechnique",
       "prefix": "F",
@@ -514,6 +521,7 @@
     },
     {
       "id": "tariere",
+      "symbole_id": "tariere",
       "name": "Tarière",
       "group": "Géotechnique",
       "prefix": "T",
@@ -521,6 +529,7 @@
     },
     {
       "id": "piezo",
+      "symbole_id": "piezo",
       "name": "Piézomètre",
       "group": "Géotechnique",
       "prefix": "PZ",
@@ -528,6 +537,7 @@
     },
     {
       "id": "matsuo",
+      "symbole_id": "matsuo",
       "name": "Matsuo",
       "group": "Perméabilité",
       "prefix": "MAT",
@@ -535,6 +545,7 @@
     },
     {
       "id": "lefranc",
+      "symbole_id": "lefranc",
       "name": "Lefranc",
       "group": "Perméabilité",
       "prefix": "LEF",
@@ -542,6 +553,7 @@
     },
     {
       "id": "lugeon",
+      "symbole_id": "lugeon",
       "name": "Lugeon",
       "group": "Perméabilité",
       "prefix": "LUG",
@@ -549,13 +561,23 @@
     },
     {
       "id": "porchet",
+      "symbole_id": "porchet",
       "name": "Porchet",
       "group": "Perméabilité",
       "prefix": "POR",
       "associee": true
     },
     {
+      "id": "double_ring",
+      "symbole_id": "anneaux",
+      "name": "Double anneau",
+      "group": "Perméabilité",
+      "prefix": "DI",
+      "associee": true
+    },
+    {
       "id": "nasberg",
+      "symbole_id": "nasberg",
       "name": "Nasberg",
       "group": "Perméabilité",
       "prefix": "NAS",
@@ -563,6 +585,7 @@
     },
     {
       "id": "ev2",
+      "symbole_id": "ev2",
       "name": "Plaque EV2",
       "group": "Terrassements, chaussées et béton",
       "prefix": "EV2",
@@ -570,20 +593,93 @@
     },
     {
       "id": "evd",
+      "symbole_id": "evd",
       "name": "Plaque EVd",
       "group": "Terrassements, chaussées et béton",
       "prefix": "EVd",
       "associee": true
+    },
+    {
+      "id": "density",
+      "symbole_id": "densite",
+      "name": "Densité",
+      "group": "Terrassements, chaussées et béton",
+      "prefix": "D",
+      "associee": true
+    },
+    {
+      "id": "roadcore",
+      "symbole_id": "car",
+      "name": "Carottage chaussée",
+      "group": "Terrassements, chaussées et béton",
+      "prefix": "C",
+      "associee": true
+    },
+    {
+      "id": "deflection",
+      "symbole_id": "def",
+      "name": "Déflexion",
+      "group": "Terrassements, chaussées et béton",
+      "prefix": "DEF",
+      "associee": true
+    },
+    {
+      "id": "sampling",
+      "symbole_id": "prl",
+      "name": "Prélèvement",
+      "group": "Terrassements, chaussées et béton",
+      "prefix": "PR",
+      "associee": true
+    },
+    {
+      "id": "concretecore",
+      "symbole_id": "cb",
+      "name": "Carottage béton",
+      "group": "Terrassements, chaussées et béton",
+      "prefix": "CB",
+      "associee": true
+    },
+    {
+      "id": "sclerometer",
+      "symbole_id": "scl",
+      "name": "Scléromètre",
+      "group": "Terrassements, chaussées et béton",
+      "prefix": "SCL",
+      "associee": true
+    },
+    {
+      "id": "thickness",
+      "symbole_id": "ep",
+      "name": "Épaisseur",
+      "group": "Terrassements, chaussées et béton",
+      "prefix": "EP",
+      "associee": true
     }
   ],
-  "prefix18_sans_symbole": [
-    "double_ring",
-    "density",
-    "roadcore",
-    "deflection",
-    "sampling",
-    "concretecore",
-    "sclerometer",
-    "thickness"
-  ]
+  "prefix18_symbole": {
+    "pmt": "pmt",
+    "sc": "sc",
+    "sd": "sd",
+    "pd": "pd",
+    "cpt": "cpt",
+    "panda": "panda",
+    "fouille": "fouille",
+    "tariere": "tariere",
+    "piezo": "piezo",
+    "matsuo": "matsuo",
+    "lefranc": "lefranc",
+    "lugeon": "lugeon",
+    "porchet": "porchet",
+    "double_ring": "anneaux",
+    "nasberg": "nasberg",
+    "ev2": "ev2",
+    "evd": "evd",
+    "density": "densite",
+    "roadcore": "car",
+    "deflection": "def",
+    "sampling": "prl",
+    "concretecore": "cb",
+    "sclerometer": "scl",
+    "thickness": "ep"
+  }
 }
