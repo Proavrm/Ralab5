@@ -1472,6 +1472,12 @@ export const atelierPlansApi = {
   importProject: (document, renames) => api.post('/atelier/importer', { document, renames }),
   renameEspace: (espaceId, nom) => api.post(`/atelier/espaces/${espaceId}/renommer`, { nom }),
   deleteEspace: (espaceId, confirm = true) => api.post(`/atelier/espaces/${espaceId}/supprimer`, { confirm }),
+  symboles: () => api.get('/atelier/symboles'),
+  createRepere: (planId, body) => api.post(`/atelier/plans/${planId}/reperes`, body),
+  updateRepere: (repereId, body) => api.post(`/atelier/reperes/${repereId}`, body),
+  deleteRepere: (repereId, writeVersion) => api.post(`/atelier/reperes/${repereId}/supprimer`, { write_version: writeVersion }),
+  undoRepere: (espaceId, body) => api.post(`/atelier/espaces/${espaceId}/reperes/annuler`, body),
+  redoRepere: (espaceId, body) => api.post(`/atelier/espaces/${espaceId}/reperes/retablir`, body),
   imageUrl: (id, niveau = 100) => {
     const query = Number(niveau) && Number(niveau) !== 100 ? `?niveau=${Number(niveau)}` : ''
     return fetchAuthorizedBlobUrl(`/api/atelier/sources/${id}/fichier${query}`)

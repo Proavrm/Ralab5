@@ -6,6 +6,14 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict
 
 from api.auth import get_current_user
+from app.services.atelier_spatial import (
+    annuler_operation_repere,
+    catalogue,
+    creer_repere,
+    modifier_repere,
+    retablir_operation_repere,
+    supprimer_repere,
+)
 from app.services.atelier_plans import (
     AtelierError,
     affichage,
@@ -151,6 +159,30 @@ class RestorePublicationBody(BaseModel):
 class CalqueIdBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
     calque_id: int
+
+
+class WriteVersionBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    write_version: int
+
+
+class RepereCreateBody(WriteVersionBody):
+    nom: str
+    x: float
+    y: float
+    style: dict | None = None
+
+
+class RepereUpdateBody(WriteVersionBody):
+    plan_id: int | None = None
+    nom: str | None = None
+    x: float | None = None
+    y: float | None = None
+    style: dict | None = None
+
+
+class RepereUndoBody(WriteVersionBody):
+    operation: dict
 
 
 def _actor(user: dict) -> str:
@@ -348,3 +380,39 @@ def rename_espace(espace_id: int, body: NomBody, user: dict = Depends(get_curren
 @router.post("/espaces/{espace_id}/supprimer")
 def delete_espace(espace_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
     return _call(lambda: supprimer_espace_libre(espace_id, body.confirm, _actor(user)), user)
+
+
+@router.get("/symboles")
+def symboles(_user: dict = Depends(get_current_user)):
+    return _call(catalogue, _user)
+
+
+@router.post("/plans/{plan_id}/reperes")
+def repere_create(plan_id: int, body: RepereCreateBody, user: dict = Depends(get_current_user)):
+    return _call(
+        lambda: creer_repere(plan_id, body.nom, body.x, body.y, body.style, _actor(user), body.write_version),
+        user,
+    )
+
+
+@router.post("/reperes/{repere_id}")
+def repere_update(repere_id: int, body: RepereUpdateBody, user: dict = Depends(get_current_user)):
+    return _call(
+        lambda: modifier_repere(repere_id, body.model_dump(), _actor(user), body.write_version),
+        user,
+    )
+
+
+@router.post("/reperes/{repere_id}/supprimer")
+def repere_delete(repere_id: int, body: WriteVersionBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: supprimer_repere(repere_id, body.write_version), _user)
+
+
+@router.post("/espaces/{espace_id}/reperes/annuler")
+def repere_undo(espace_id: int, body: RepereUndoBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: annuler_operation_repere(espace_id, body.operation, body.write_version), _user)
+
+
+@router.post("/espaces/{espace_id}/reperes/retablir")
+def repere_redo(espace_id: int, body: RepereUndoBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: retablir_operation_repere(espace_id, body.operation, body.write_version), _user)

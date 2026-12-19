@@ -1,0 +1,747 @@
+"""Lot B2.0/B2.1 : socle spatial, repères, corrections B2-01 à B2-06."""
+from __future__ import annotations
+
+import importlib.util
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from urllib.parse import quote_plus
+
+import pytest
+
+from app.services.atelier_ddl import ATELIER_STATEMENTS
+from app.services.atelier_spatial import valider_geometrie_mesure
+from app.services.atelier_spatial_ddl import STATEMENTS as SPATIAL_STATEMENTS
+from app.services.atelier_symbol_catalog import BIBLIOTHEQUE_VERSION, PREFIX18, SYMBOL_CATALOG, SYMBOL_IDS
+from app.services.atelier_plans import AtelierError
+
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATION = ROOT / "alembic" / "versions" / "0038_atelier_spatial_b2.py"
+ENV_FILE = ROOT / ".env.postgres"
+TMP_NAME = "ralab5_beta_tmp_atelier_b2"
+RESTORE_NAME = "ralab5_beta_tmp_atelier_b2_mig"
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+    "0000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"
+)
+
+
+def test_catalogue_v18_7_complet():
+    assert BIBLIOTHEQUE_VERSION == "V18.7"
+    assert len(SYMBOL_CATALOG) == 62
+    assert len(SYMBOL_IDS) == 62
+    groupes = {}
+    for item in SYMBOL_CATALOG:
+        groupes[item["group"]] = groupes.get(item["group"], 0) + 1
+        assert item["id"] and item["name"] and item["shape"] and item["color"]
+    assert groupes == {
+        "Géotechnique": 9,
+        "Perméabilité": 6,
+        "Terrassements, chaussées et béton": 9,
+        "Repères topographiques": 9,
+        "Géométrie": 17,
+        "Observations et logs": 12,
+    }
+    assert "repere" in SYMBOL_IDS
+    assert PREFIX18["pmt"] == "PMT"
+    assert PREFIX18["ev2"] == "EV2"
+
+
+def test_migration_0038_figee():
+    text = MIGRATION.read_text(encoding="utf-8")
+    assert 'revision: str = "0038_atelier_spatial_b2"' in text
+    assert 'down_revision: str | Sequence[str] | None = "0028_core_point_metier"' in text
+    assert "from app.services.atelier_spatial_ddl" not in text
+    assert "schema implantation" not in text.lower()
+    assert "from implantation" not in text.lower()
+    spec = importlib.util.spec_from_file_location("migration_0038_atelier", MIGRATION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.ATELIER_SPATIAL_SQL == SPATIAL_STATEMENTS
+    joined = "\n".join(SPATIAL_STATEMENTS).lower()
+    assert "create table atelier.repere_terrain" in joined
+    assert "snapshot autorisé seulement dans la transaction de publication" in joined
+    assert "point libre interdit hors implantation libre" in joined
+    parent = (ROOT / "alembic" / "versions" / "0037_atelier_plans_b1.py").read_text(encoding="utf-8")
+    assert "0038" not in parent
+
+
+def test_geometrie_mesures_socle():
+    assert valider_geometrie_mesure("distance", [{"x": 0, "y": 0}, {"x": 3, "y": 4}])
+    assert valider_geometrie_mesure("polyline", [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 1, "y": 1}])
+    assert valider_geometrie_mesure("angle", [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 1, "y": 1}])
+    assert valider_geometrie_mesure("area", [{"x": 0, "y": 0}, {"x": 2, "y": 0}, {"x": 0, "y": 2}])
+    assert valider_geometrie_mesure("coord", [{"x": 1.5, "y": -2}])
+    with pytest.raises(AtelierError):
+        valider_geometrie_mesure("distance", [{"x": 0, "y": 0}])
+    with pytest.raises(AtelierError):
+        valider_geometrie_mesure("polyline", [{"x": 0, "y": 0}])
+    with pytest.raises(AtelierError):
+        valider_geometrie_mesure("angle", [{"x": 0, "y": 0}, {"x": 1, "y": 0}])
+    with pytest.raises(AtelierError):
+        valider_geometrie_mesure("area", [{"x": 0, "y": 0}, {"x": 1, "y": 0}])
+    with pytest.raises(AtelierError):
+        valider_geometrie_mesure("coord", [{"x": 0, "y": 0}, {"x": 1, "y": 1}])
+    with pytest.raises(AtelierError):
+        valider_geometrie_mesure("distance", [{"x": 1, "y": 1}, {"x": 1, "y": 1}])
+    with pytest.raises(AtelierError):
+        valider_geometrie_mesure("area", [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 2, "y": 0}])
+    with pytest.raises(AtelierError):
+        valider_geometrie_mesure("coord", [{"x": float("nan"), "y": 0}])
+    with pytest.raises(AtelierError):
+        valider_geometrie_mesure("coord", [{"x": float("inf"), "y": 0}])
+
+
+def _env_values() -> dict[str, str]:
+    values = {}
+    if ENV_FILE.is_file():
+        source = ENV_FILE
+    else:
+        source = Path(r"C:\Users\marco\OneDrive\Área de Trabalho\Logiciels labo marco\RaLab5-Beta\backend\current_fastapi\.env.postgres")
+    if not source.is_file():
+        return values
+    for line in source.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip().strip('"')
+    return values
+
+
+def _connect(psycopg, values, dbname, *, user=None, password=None, autocommit=False):
+    return psycopg.connect(
+        host=values.get("POSTGRES_HOST", "127.0.0.1"),
+        port=int(values.get("POSTGRES_PORT", "54329")),
+        user=user or values.get("POSTGRES_USER", "ralab5_beta"),
+        password=password or values["POSTGRES_PASSWORD"],
+        dbname=dbname,
+        autocommit=autocommit,
+    )
+
+
+def _admin(psycopg, values):
+    try:
+        return psycopg.connect(
+            host=values.get("POSTGRES_HOST", "127.0.0.1"),
+            port=int(values.get("POSTGRES_PORT", "54329")),
+            user=values.get("POSTGRES_SUPERUSER", "postgres"),
+            password=values["POSTGRES_SUPER_PASSWORD"],
+            dbname="postgres",
+            autocommit=True,
+        )
+    except Exception as exc:
+        pytest.skip(f"Connexion PostgreSQL impossible ({type(exc).__name__}).")
+
+
+def _recreate(admin, name: str) -> None:
+    if name in {"ralab5_beta", "postgres"} or not name.startswith("ralab5_beta_tmp_"):
+        raise RuntimeError(f"Base refusée : {name}")
+    admin.execute(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
+        (name,),
+    )
+    admin.execute(f'DROP DATABASE IF EXISTS "{name}"')
+    admin.execute(f'CREATE DATABASE "{name}" OWNER ralab5_beta')
+
+
+def _python() -> str:
+    local = ROOT / ".venv" / "Scripts" / "python.exe"
+    if local.is_file():
+        return str(local)
+    official = Path(
+        r"C:\Users\marco\OneDrive\Área de Trabalho\Logiciels labo marco\RaLab5-Beta"
+        r"\backend\current_fastapi\.venv\Scripts\python.exe"
+    )
+    if official.is_file():
+        return str(official)
+    raise RuntimeError("Python du backend introuvable.")
+
+
+def _bind(values, dbname: str):
+    previous = os.environ.get("RALAB_DATABASE_URL")
+    previous_purpose = os.environ.get("RALAB_DB_PURPOSE")
+    os.environ["RALAB_DB_PURPOSE"] = "development"
+    os.environ["RALAB_DATABASE_URL"] = (
+        "postgresql+psycopg://"
+        f"{quote_plus(values['POSTGRES_USER'])}:{quote_plus(values['POSTGRES_PASSWORD'])}"
+        f"@{values.get('POSTGRES_HOST', '127.0.0.1')}:{values.get('POSTGRES_PORT', '54329')}/{dbname}"
+    )
+    from app.core.postgres_engine import get_engine
+
+    get_engine.cache_clear()
+    return previous, previous_purpose
+
+
+def _unbind(previous, previous_purpose):
+    from app.core.postgres_engine import get_engine
+
+    get_engine.cache_clear()
+    if previous is None:
+        os.environ.pop("RALAB_DATABASE_URL", None)
+    else:
+        os.environ["RALAB_DATABASE_URL"] = previous
+    if previous_purpose is None:
+        os.environ.pop("RALAB_DB_PURPOSE", None)
+    else:
+        os.environ["RALAB_DB_PURPOSE"] = previous_purpose
+
+
+def _preparer_espace(atelier_plans, nom: str):
+    document = atelier_plans.creer_libre(nom, "test")
+    document = atelier_plans.importer_source(document["espace"]["id"], "plan.png", PNG, "png", 20, 20)
+    plan = document["plans"][0]
+    document = atelier_plans.ajouter_calque(plan["id"], document["sources"][0]["id"], "Origine")
+    document = atelier_plans.fixer(plan["id"], "test")
+    return document
+
+
+def test_socle_et_reperes_sur_base_temporaire():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    admin = _admin(psycopg, values)
+    _recreate(admin, TMP_NAME)
+    admin.close()
+    with _connect(psycopg, values, "ralab5_beta") as official:
+        heads_before = [row[0] for row in official.execute("SELECT version_num FROM alembic_version ORDER BY 1")]
+        atelier_before = official.execute("SELECT to_regclass('atelier.repere_terrain')").fetchone()[0]
+
+    with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+        direct.execute("CREATE SCHEMA core")
+        direct.execute(
+            "CREATE TABLE core.affaires_rst (id bigint PRIMARY KEY, reference text, chantier text)"
+        )
+        direct.execute("INSERT INTO core.affaires_rst (id, reference, chantier) VALUES (1, 'A1', 'Chantier')")
+        for statement in ATELIER_STATEMENTS:
+            direct.execute(statement)
+        for statement in SPATIAL_STATEMENTS:
+            direct.execute(statement)
+        tables = {
+            row[0]
+            for row in direct.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'atelier'").fetchall()
+        }
+        assert {
+            "calibration_metrique", "cote_calibration", "mesure", "repere_terrain",
+            "point_libre", "point_libre_repere", "revision_snapshot_spatial",
+        } <= tables
+        espace = direct.execute(
+            "INSERT INTO atelier.espace (kind, nom, created_by) VALUES ('libre', 'A', 'test') RETURNING id"
+        ).fetchone()[0]
+        plan = direct.execute(
+            "INSERT INTO atelier.plan (espace_id, kind, nom) VALUES (%s, 'general', 'Général') RETURNING id",
+            (espace,),
+        ).fetchone()[0]
+        with pytest.raises(psycopg.errors.RaiseException):
+            direct.execute(
+                """
+                INSERT INTO atelier.mesure (espace_id, plan_id, type, points, created_by)
+                VALUES (%s, %s, 'distance', '[{"x":0,"y":0}]'::jsonb, 'test')
+                """,
+                (espace, plan),
+            )
+        with pytest.raises(psycopg.errors.RaiseException):
+            direct.execute(
+                """
+                INSERT INTO atelier.mesure (espace_id, plan_id, type, points, created_by)
+                VALUES (%s, %s, 'distance', '[{"x":0,"y":0},{"x":0,"y":0}]'::jsonb, 'test')
+                """,
+                (espace, plan),
+            )
+        affaire = direct.execute(
+            "INSERT INTO atelier.espace (kind, affaire_rst_id, nom, created_by) VALUES ('affaire', 1, 'Affaire', 'test') RETURNING id"
+        ).fetchone()[0]
+        plan_affaire = direct.execute(
+            "INSERT INTO atelier.plan (espace_id, kind, nom) VALUES (%s, 'general', 'Général') RETURNING id",
+            (affaire,),
+        ).fetchone()[0]
+        with pytest.raises(psycopg.errors.RaiseException, match="libre"):
+            direct.execute(
+                """
+                INSERT INTO atelier.point_libre (
+                    espace_id, plan_id, identite, nom, symbole_id, bibliotheque_version, x, y, methode_pose, created_by
+                ) VALUES (%s, %s, gen_random_uuid(), 'P1', 'circle', 'V18.7', 1, 1, 'direct', 'test')
+                """,
+                (affaire, plan_affaire),
+            )
+        draft = direct.execute(
+            """
+            INSERT INTO atelier.plan_revision (plan_id, numero, etat, created_by)
+            VALUES (%s, 0, 'brouillon', 'test') RETURNING id
+            """,
+            (plan_affaire,),
+        ).fetchone()[0]
+        with direct.transaction():
+            published = direct.execute(
+                """
+                INSERT INTO atelier.plan_revision (plan_id, numero, etat, created_by, referentiel_fixe)
+                VALUES (%s, 1, 'publiee', 'test', true) RETURNING id
+                """,
+                (plan_affaire,),
+            ).fetchone()[0]
+            direct.execute(
+                """
+                INSERT INTO atelier.revision_snapshot_spatial (
+                    plan_revision_id, schema_version, bibliotheque_version, calibration_etat, payload
+                ) VALUES (%s, 1, 'V18.7', 'non_calibree', '{}'::jsonb)
+                """,
+                (published,),
+            )
+        with pytest.raises(psycopg.errors.RaiseException, match="transaction de publication"):
+            direct.execute(
+                """
+                INSERT INTO atelier.revision_snapshot_spatial (
+                    plan_revision_id, schema_version, bibliotheque_version, calibration_etat, payload
+                ) VALUES (%s, 1, 'V18.7', 'non_calibree', '{}'::jsonb)
+                """,
+                (published,),
+            )
+        with pytest.raises(psycopg.errors.RaiseException, match="immuable"):
+            direct.execute(
+                "UPDATE atelier.revision_snapshot_spatial SET schema_version = 2 WHERE plan_revision_id = %s",
+                (published,),
+            )
+        with pytest.raises(psycopg.errors.RaiseException):
+            direct.execute(
+                """
+                INSERT INTO atelier.revision_snapshot_spatial (
+                    plan_revision_id, schema_version, bibliotheque_version, calibration_etat, payload
+                ) VALUES (%s, 1, 'V18.7', 'non_calibree', '{}'::jsonb)
+                """,
+                (draft,),
+            )
+
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    try:
+        document = _preparer_espace(atelier_plans, "Repères A")
+        plan_id = document["plans"][0]["id"]
+        version = document["espace"]["write_version"]
+        with pytest.raises(AtelierError, match="Fixer"):
+            brouillon = atelier_plans.creer_libre("Pas fixé", "test")
+            atelier_spatial.creer_repere(
+                brouillon["plans"][0]["id"], "X", 1, 1, None, "test", brouillon["espace"]["write_version"]
+            )
+        document = atelier_spatial.creer_repere(plan_id, "Regard EP", 4, 5, None, "test", version)
+        assert len(document["spatial"]["reperes"]) == 1
+        repere = document["spatial"]["reperes"][0]
+        identite = repere["identite"]
+        version = document["espace"]["write_version"]
+        document = atelier_spatial.modifier_repere(
+            repere["id"],
+            {"plan_id": plan_id, "nom": "Regard EU", "x": 4, "y": 5, "style": repere["style"]},
+            "test",
+            version,
+        )
+        renamed = document["spatial"]["reperes"][0]
+        assert renamed["identite"] == identite
+        assert renamed["nom"] == "Regard EU"
+        version = document["espace"]["write_version"]
+        with pytest.raises(AtelierError, match="Conflit"):
+            atelier_spatial.modifier_repere(
+                repere["id"],
+                {"plan_id": plan_id, "x": 9, "y": 9},
+                "test",
+                version - 1,
+            )
+        conserve = atelier_plans.lire(document["espace"]["id"])
+        assert conserve["spatial"]["reperes"][0]["x"] == 4
+
+        autre = _preparer_espace(atelier_plans, "Repères B")
+        assert autre["spatial"]["reperes"] == []
+
+        specific = atelier_plans.creer_plan(document["espace"]["id"], "Zone", "test")
+        assert len(specific["spatial"]["reperes"]) == 1
+
+        point = atelier_spatial.creer_point_libre_socle(
+            plan_id, "P1", 4, 5, "test", specific["espace"]["write_version"]
+        )
+        with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+            point_id = direct.execute("SELECT id FROM atelier.point_libre WHERE nom = 'P1'").fetchone()[0]
+            direct.execute(
+                "INSERT INTO atelier.point_libre_repere (point_libre_id, repere_id, ordre) VALUES (%s, %s, 0)",
+                (point_id, repere["id"]),
+            )
+        with pytest.raises(AtelierError, match="Repère utilisé"):
+            atelier_spatial.supprimer_repere(repere["id"], point["espace"]["write_version"])
+
+        with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+            direct.execute(
+                """
+                INSERT INTO atelier.cote_calibration (
+                    espace_id, plan_id, role, x1, y1, x2, y2, distance_saisie_m, created_by
+                ) VALUES (%s, %s, 'calcul', 0, 0, 10, 0, 2.5, 'test')
+                """,
+                (document["espace"]["id"], plan_id),
+            )
+            with pytest.raises(psycopg.errors.ForeignKeyViolation):
+                direct.execute("DELETE FROM atelier.plan WHERE id = %s", (plan_id,))
+            reste = direct.execute(
+                "SELECT COUNT(*) FROM atelier.cote_calibration WHERE plan_id = %s",
+                (plan_id,),
+            ).fetchone()[0]
+            assert reste == 1
+
+        avant_undo = atelier_plans.lire(document["espace"]["id"])
+        deplace = atelier_spatial.modifier_repere(
+            repere["id"],
+            {"plan_id": plan_id, "x": 7, "y": 8},
+            "test",
+            avant_undo["espace"]["write_version"],
+        )
+        apres = deplace["spatial"]["reperes"][0]
+        independant = atelier_spatial.creer_repere(
+            plan_id, "Borne", 1, 1, None, "test", deplace["espace"]["write_version"]
+        )
+        with pytest.raises(AtelierError, match="Conflit"):
+            atelier_spatial.annuler_operation_repere(
+                document["espace"]["id"],
+                {
+                    "type": "update",
+                    "plan_id": plan_id,
+                    "avant": avant_undo["spatial"]["reperes"][0],
+                    "apres": apres,
+                },
+                deplace["espace"]["write_version"],
+            )
+        noms = {item["nom"] for item in atelier_plans.lire(document["espace"]["id"])["spatial"]["reperes"]}
+        assert "Borne" in noms
+        assert any(item["x"] == 7 for item in atelier_plans.lire(document["espace"]["id"])["spatial"]["reperes"])
+        from app.core.database import connect_domain
+
+        with connect_domain("core") as connection:
+            with pytest.raises(AtelierError, match="cotes de calibration"):
+                atelier_spatial.refuser_suppression_plan_si_cotes(connection, plan_id)
+    finally:
+        _unbind(previous, purpose)
+
+    with _connect(psycopg, values, "ralab5_beta") as official:
+        heads_after = [row[0] for row in official.execute("SELECT version_num FROM alembic_version ORDER BY 1")]
+        atelier_after = official.execute("SELECT to_regclass('atelier.repere_terrain')").fetchone()[0]
+    assert heads_after == heads_before
+    assert atelier_after == atelier_before
+
+
+def test_publication_consultation_suppression_service():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    admin = _admin(psycopg, values)
+    _recreate(admin, TMP_NAME)
+    admin.close()
+    with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+        direct.execute("CREATE SCHEMA core")
+        direct.execute(
+            "CREATE TABLE core.affaires_rst (id bigint PRIMARY KEY, reference text, chantier text)"
+        )
+        direct.execute("INSERT INTO core.affaires_rst (id, reference, chantier) VALUES (1, 'A1', 'Chantier')")
+        for statement in ATELIER_STATEMENTS:
+            direct.execute(statement)
+        for statement in SPATIAL_STATEMENTS:
+            direct.execute(statement)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    try:
+        document = _preparer_espace(atelier_plans, "Publication")
+        plan_id = document["plans"][0]["id"]
+        document = atelier_spatial.creer_repere(
+            plan_id, "Station", 2, 3, {"symbol": "station"}, "test", document["espace"]["write_version"]
+        )
+        published = atelier_plans.publier(plan_id, "B2", "test")
+        publication = published["plans"][0]["publications"][-1]
+        historique = atelier_plans.lire_publication(plan_id, publication["id"])
+        assert historique["spatial"]["reperes"][0]["nom"] == "Station"
+        moved = atelier_spatial.modifier_repere(
+            document["spatial"]["reperes"][0]["id"],
+            {"plan_id": plan_id, "x": 11, "y": 12},
+            "test",
+            published["espace"]["write_version"],
+        )
+        relu = atelier_plans.lire_publication(plan_id, publication["id"])
+        assert relu["spatial"]["reperes"][0]["x"] == 2
+        assert moved["spatial"]["reperes"][0]["x"] == 11
+
+        with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+            revision_id = publication["id"]
+            with pytest.raises(psycopg.errors.RaiseException, match="transaction de publication"):
+                direct.execute(
+                    """
+                    INSERT INTO atelier.revision_snapshot_spatial (
+                        plan_revision_id, schema_version, bibliotheque_version, calibration_etat, payload
+                    ) VALUES (%s, 1, 'V18.7', 'non_calibree', '{}'::jsonb)
+                    """,
+                    (revision_id,),
+                )
+
+        libre = _preparer_espace(atelier_plans, "A supprimer")
+        libre = atelier_spatial.creer_repere(
+            libre["plans"][0]["id"], "Temp", 1, 1, None, "test", libre["espace"]["write_version"]
+        )
+        with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+            direct.execute(
+                """
+                INSERT INTO atelier.cote_calibration (
+                    espace_id, plan_id, role, x1, y1, x2, y2, distance_saisie_m, created_by
+                ) VALUES (%s, %s, 'controle', 0, 0, 4, 0, 1.2, 'test')
+                """,
+                (libre["espace"]["id"], libre["plans"][0]["id"]),
+            )
+            point_id = direct.execute(
+                """
+                INSERT INTO atelier.point_libre (
+                    espace_id, plan_id, identite, nom, symbole_id, bibliotheque_version, x, y, methode_pose, created_by
+                ) VALUES (%s, %s, gen_random_uuid(), 'PL', 'circle', 'V18.7', 1, 1, 'direct', 'test')
+                RETURNING id
+                """,
+                (libre["espace"]["id"], libre["plans"][0]["id"]),
+            ).fetchone()[0]
+            direct.execute(
+                "INSERT INTO atelier.point_libre_repere (point_libre_id, repere_id, ordre) VALUES (%s, %s, 0)",
+                (point_id, libre["spatial"]["reperes"][0]["id"]),
+            )
+            direct.execute(
+                """
+                INSERT INTO atelier.mesure (espace_id, plan_id, type, points, created_by)
+                VALUES (%s, %s, 'coord', '[{"x":1,"y":1}]'::jsonb, 'test')
+                """,
+                (libre["espace"]["id"], libre["plans"][0]["id"]),
+            )
+        autre = atelier_plans.lire(document["espace"]["id"])
+        atelier_plans.supprimer_espace_libre(libre["espace"]["id"], True, "test")
+        reste = atelier_plans.lire(document["espace"]["id"])
+        assert reste["spatial"]["reperes"]
+        assert autre["espace"]["id"] == reste["espace"]["id"]
+    finally:
+        _unbind(previous, purpose)
+
+
+def test_migration_0038_sur_copie_officielle():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values:
+        pytest.skip("Compte d'administration PostgreSQL absent.")
+    dump_bin = Path(os.environ["LOCALAPPDATA"]) / "RaLab5-Beta" / "pgsql-16" / "pgsql" / "bin" / "pg_dump.exe"
+    restore_bin = dump_bin.with_name("pg_restore.exe")
+    if not dump_bin.is_file() or not restore_bin.is_file():
+        pytest.fail("pg_dump introuvable.")
+    with _connect(psycopg, values, "ralab5_beta") as official:
+        heads_before = [row[0] for row in official.execute("SELECT version_num FROM alembic_version ORDER BY 1")]
+        if heads_before != ["0028_core_point_metier"]:
+            pytest.fail(f"Tête officielle inattendue : {heads_before}")
+        assert official.execute("SELECT to_regclass('atelier.repere_terrain')").fetchone()[0] is None
+        publications = official.execute(
+            "SELECT COUNT(*) FROM atelier.plan_revision WHERE etat = 'publiee'"
+        ).fetchone()[0]
+
+    admin = _admin(psycopg, values)
+    dump_path = Path(tempfile.gettempdir()) / "ralab5_beta_tmp_atelier_b2_mig.dump"
+    env = os.environ.copy()
+    env["PGPASSWORD"] = values["POSTGRES_SUPER_PASSWORD"]
+    common = [
+        "-h", values.get("POSTGRES_HOST", "127.0.0.1"),
+        "-p", str(values.get("POSTGRES_PORT", "54329")),
+        "-U", values.get("POSTGRES_SUPERUSER", "postgres"),
+        "--no-password",
+    ]
+    try:
+        _recreate(admin, RESTORE_NAME)
+        dumped = subprocess.run(
+            [str(dump_bin), *common, "-d", "ralab5_beta", "-Fc", "-f", str(dump_path)],
+            env=env, capture_output=True, text=True,
+        )
+        if dumped.returncode != 0:
+            pytest.fail((dumped.stderr or "")[-2000:])
+        restored = subprocess.run(
+            [str(restore_bin), *common, "-d", RESTORE_NAME, str(dump_path)],
+            env=env, capture_output=True, text=True,
+        )
+        if restored.returncode != 0 and "erreur" in (restored.stderr or "").lower():
+            pytest.fail((restored.stderr or "")[-2000:])
+        env_up = os.environ.copy()
+        env_up["RALAB_DATABASE_URL"] = (
+            "postgresql+psycopg://"
+            f"{quote_plus(values['POSTGRES_USER'])}:{quote_plus(values['POSTGRES_PASSWORD'])}"
+            f"@{values.get('POSTGRES_HOST', '127.0.0.1')}:{values.get('POSTGRES_PORT', '54329')}/{RESTORE_NAME}"
+        )
+        upgraded = subprocess.run(
+            [_python(), "-m", "alembic", "upgrade", "0038_atelier_spatial_b2"],
+            cwd=ROOT, env=env_up, capture_output=True, text=True,
+        )
+        if upgraded.returncode != 0:
+            pytest.fail((upgraded.stderr or upgraded.stdout or "")[-2000:])
+        with _connect(psycopg, values, RESTORE_NAME) as restored_db:
+            heads_after = [row[0] for row in restored_db.execute("SELECT version_num FROM alembic_version ORDER BY 1")]
+            assert heads_after == ["0038_atelier_spatial_b2"]
+            assert restored_db.execute("SELECT to_regclass('atelier.repere_terrain')").fetchone()[0] is not None
+            remaining = restored_db.execute(
+                "SELECT COUNT(*) FROM atelier.plan_revision WHERE etat = 'publiee'"
+            ).fetchone()[0]
+            assert remaining == publications
+            if publications:
+                published = restored_db.execute(
+                    "SELECT id FROM atelier.plan_revision WHERE etat = 'publiee' ORDER BY id LIMIT 1"
+                ).fetchone()[0]
+                with pytest.raises(psycopg.errors.RaiseException, match="transaction de publication"):
+                    restored_db.execute(
+                        """
+                        INSERT INTO atelier.revision_snapshot_spatial (
+                            plan_revision_id, schema_version, bibliotheque_version, calibration_etat, payload
+                        ) VALUES (%s, 1, 'V18.7', 'non_calibree', '{}'::jsonb)
+                        """,
+                        (published,),
+                    )
+                    restored_db.commit()
+    finally:
+        if dump_path.exists():
+            dump_path.unlink()
+        admin.execute(f'DROP DATABASE IF EXISTS "{RESTORE_NAME}"')
+        admin.close()
+    with _connect(psycopg, values, "ralab5_beta") as official:
+        heads_final = [row[0] for row in official.execute("SELECT version_num FROM alembic_version ORDER BY 1")]
+        assert heads_final == ["0028_core_point_metier"]
+        assert official.execute("SELECT to_regclass('atelier.repere_terrain')").fetchone()[0] is None
+
+
+def _preparer_tmp_b2(psycopg, values):
+    admin = _admin(psycopg, values)
+    _recreate(admin, TMP_NAME)
+    admin.close()
+    with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+        direct.execute("CREATE SCHEMA core")
+        direct.execute(
+            "CREATE TABLE core.affaires_rst (id bigint PRIMARY KEY, reference text, chantier text)"
+        )
+        direct.execute("INSERT INTO core.affaires_rst (id, reference, chantier) VALUES (1, 'A1', 'Chantier')")
+        for statement in ATELIER_STATEMENTS:
+            direct.execute(statement)
+        for statement in SPATIAL_STATEMENTS:
+            direct.execute(statement)
+
+
+def test_undo_deux_plans_et_concurrence():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    try:
+        document = _preparer_espace(atelier_plans, "Undo plans")
+        general_id = document["plans"][0]["id"]
+        document = atelier_plans.creer_plan(document["espace"]["id"], "Zone", "test")
+        specific_id = next(item["id"] for item in document["plans"] if item["kind"] == "specifique")
+        document = atelier_spatial.creer_repere(
+            general_id, "Alpha", 2, 2, None, "test", document["espace"]["write_version"]
+        )
+        alpha = document["spatial"]["reperes"][0]
+        document = atelier_spatial.creer_repere(
+            specific_id, "Beta", 8, 8, None, "test", document["espace"]["write_version"]
+        )
+        beta = next(item for item in document["spatial"]["reperes"] if item["nom"] == "Beta")
+        document = atelier_spatial.annuler_operation_repere(
+            document["espace"]["id"],
+            {"type": "create", "plan_id": specific_id, "apres": beta},
+            document["espace"]["write_version"],
+        )
+        noms = {item["nom"] for item in document["spatial"]["reperes"]}
+        assert noms == {"Alpha"}
+        document = atelier_spatial.annuler_operation_repere(
+            document["espace"]["id"],
+            {"type": "create", "plan_id": general_id, "apres": alpha},
+            document["espace"]["write_version"],
+        )
+        assert document["spatial"]["reperes"] == []
+
+        document = atelier_spatial.creer_repere(
+            general_id, "Gamma", 1, 1, None, "test", document["espace"]["write_version"]
+        )
+        version = document["espace"]["write_version"]
+        gamma = document["spatial"]["reperes"][0]
+        premier = atelier_spatial.modifier_repere(
+            gamma["id"], {"plan_id": general_id, "x": 3, "y": 3}, "session-a", version
+        )
+        with pytest.raises(AtelierError, match="Conflit"):
+            atelier_spatial.modifier_repere(
+                gamma["id"], {"plan_id": specific_id, "x": 9, "y": 9}, "session-b", version
+            )
+        relu = atelier_plans.lire(document["espace"]["id"])
+        assert relu["spatial"]["reperes"][0]["x"] == 3
+        assert premier["espace"]["write_version"] == version + 1
+    finally:
+        _unbind(previous, purpose)
+
+
+def test_restauration_refuse_repere_incompatible():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    try:
+        document = _preparer_espace(atelier_plans, "Restore")
+        plan_id = document["plans"][0]["id"]
+        document = atelier_spatial.creer_repere(
+            plan_id, "Station", 2, 3, None, "test", document["espace"]["write_version"]
+        )
+        document = atelier_spatial.creer_point_libre_socle(
+            plan_id, "P1", 2, 3, "test", document["espace"]["write_version"]
+        )
+        with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+            point_id = direct.execute("SELECT id FROM atelier.point_libre WHERE nom = 'P1'").fetchone()[0]
+            direct.execute(
+                "INSERT INTO atelier.point_libre_repere (point_libre_id, repere_id, ordre) VALUES (%s, %s, 0)",
+                (point_id, document["spatial"]["reperes"][0]["id"]),
+            )
+        published = atelier_plans.publier(plan_id, "B2", "test")
+        publication = published["plans"][0]["publications"][-1]
+        moved = atelier_spatial.modifier_repere(
+            published["spatial"]["reperes"][0]["id"],
+            {"plan_id": plan_id, "x": 11, "y": 12},
+            "test",
+            published["espace"]["write_version"],
+        )
+        with pytest.raises(AtelierError, match="incompatible"):
+            atelier_plans.restaurer_publication(plan_id, publication["id"], True, "test")
+        relu = atelier_plans.lire(moved["espace"]["id"])
+        assert relu["spatial"]["reperes"][0]["x"] == 11
+        assert relu["spatial"]["points_libres"][0]["nom"] == "P1"
+        assert relu["spatial"]["associations"]
+        historique = atelier_plans.lire_publication(plan_id, publication["id"])
+        assert historique["spatial"]["reperes"][0]["x"] == 2
+        assert historique["spatial"]["points_libres"][0]["nom"] == "P1"
+    finally:
+        _unbind(previous, purpose)
+
+
+def test_point_libre_interdit_en_affaire_service():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    try:
+        document = atelier_plans.creer_affaire(1, "Affaire", "test")
+        with pytest.raises(AtelierError, match="interdit"):
+            atelier_spatial.creer_point_libre_socle(
+                document["plans"][0]["id"],
+                "P1",
+                1,
+                1,
+                "test",
+                document["espace"]["write_version"],
+            )
+        assert atelier_plans.lire(document["espace"]["id"])["spatial"]["points_libres"] == []
+    finally:
+        _unbind(previous, purpose)

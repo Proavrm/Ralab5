@@ -18,6 +18,8 @@ import {
   placeCalagePoint,
 } from './atelierInteraction'
 import { bustSource, clearImageStore, syncSourceUrls } from './atelierImageStore'
+import { LandmarkOverlay, LandmarkPanel } from './AtelierLandmarks'
+import { refStyle } from './atelierSymbolCatalog'
 import './atelier.css'
 
 const EMPTY_VUE = { zoom: 1, cx: 0, cy: 0, rotation: 0 }
@@ -219,6 +221,13 @@ export default function AtelierPlansPage() {
   const undoRef = useRef([])
   const spacePan = useRef(false)
   const redoRef = useRef([])
+  const spatialUndoRef = useRef([])
+  const spatialRedoRef = useRef([])
+  const lastHistoryRef = useRef('b1')
+  const [landmarkName, setLandmarkName] = useState('')
+  const [landmarkDraft, setLandmarkDraft] = useState(null)
+  const [landmarkEditing, setLandmarkEditing] = useState(null)
+  const [landmarkStyle, setLandmarkStyle] = useState(() => refStyle())
   const localUndo = useRef([])
   const localRedo = useRef([])
   const sizeRef = useRef(size)
@@ -734,6 +743,8 @@ export default function AtelierPlansPage() {
     setSavedAt(stamp.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
     if (snap) undoRef.current.push(snap)
     redoRef.current = []
+    spatialRedoRef.current = []
+    lastHistoryRef.current = 'b1'
     setHistoryTick((value) => value + 1)
     return next
   }
@@ -744,8 +755,117 @@ export default function AtelierPlansPage() {
     setHistoryTick((value) => value + 1)
   }
 
+  function resetLandmarkDraft() {
+    setLandmarkDraft(null)
+    setLandmarkEditing(null)
+    setLandmarkName('')
+    setLandmarkStyle(refStyle())
+  }
+
+  function currentReperes() {
+    if (readingPublication) return consultRevision?.spatial?.reperes || []
+    return doc?.spatial?.reperes || []
+  }
+
+  function pointOnCurrentPlan(world) {
+    const pool = [...shown, ...referenceLayers]
+    return pool.some((entry) => {
+      if (!entry?.validated && plan?.kind !== 'general') return false
+      const source = sourceOf(doc, entry.source_id)
+      return insideCrop(worldToLocal(world, entry), cropBox(entry, source))
+    })
+  }
+
+  async function confirmLandmark() {
+    if (consultRevision) {
+      notify('Consultation en lecture seule. Retournez au brouillon pour modifier.')
+      return
+    }
+    if (!fixe) {
+      notify('Fixer la position du Plan général, ou le publier.')
+      return
+    }
+    if (!landmarkDraft || !pointOnCurrentPlan(landmarkDraft)) {
+      notify('Positionner le repère sur le plan.')
+      return
+    }
+    const nom = landmarkName.trim()
+    if (!nom) {
+      notify('Renseigner une identification.')
+      return
+    }
+    const writeVersion = doc?.espace?.write_version
+    const avant = landmarkEditing
+    try {
+      const next = await apply(() => (
+        avant
+          ? atelierPlansApi.updateRepere(avant.id, {
+            write_version: writeVersion,
+            plan_id: plan.id,
+            nom,
+            x: landmarkDraft.x,
+            y: landmarkDraft.y,
+            style: landmarkStyle,
+          })
+          : atelierPlansApi.createRepere(plan.id, {
+            write_version: writeVersion,
+            nom,
+            x: landmarkDraft.x,
+            y: landmarkDraft.y,
+            style: landmarkStyle,
+          })
+      ), { markPersisted: true })
+      const connus = new Set((doc?.spatial?.reperes || []).map((item) => item.id))
+      const apres = (next?.spatial?.reperes || []).find((item) => (
+        avant ? item.id === avant.id : !connus.has(item.id)
+      ))
+      spatialUndoRef.current.push({
+        type: avant ? 'update' : 'create',
+        plan_id: plan.id,
+        avant: avant || null,
+        apres,
+      })
+      spatialRedoRef.current = []
+      lastHistoryRef.current = 'spatial'
+      resetLandmarkDraft()
+      setHistoryTick((value) => value + 1)
+    } catch (error) {
+      notify(error.message)
+    }
+  }
+
+  async function deleteLandmark(item) {
+    try {
+      const avant = { ...item, style: item.style || {} }
+      await apply(() => atelierPlansApi.deleteRepere(item.id, doc?.espace?.write_version), { markPersisted: true })
+      spatialUndoRef.current.push({ type: 'delete', plan_id: plan.id, avant, apres: null })
+      spatialRedoRef.current = []
+      lastHistoryRef.current = 'spatial'
+      if (landmarkEditing?.id === item.id) resetLandmarkDraft()
+      setHistoryTick((value) => value + 1)
+    } catch (error) {
+      notify(error.message)
+    }
+  }
+
   async function undo() {
     if (mode === 'crop') return
+    if (lastHistoryRef.current === 'spatial' && spatialUndoRef.current.length && !localUndo.current.length) {
+      const operation = spatialUndoRef.current[spatialUndoRef.current.length - 1]
+      try {
+        await apply(() => atelierPlansApi.undoRepere(doc.espace.id, {
+          write_version: doc.espace.write_version,
+          operation,
+        }), { markPersisted: true })
+        spatialUndoRef.current.pop()
+        spatialRedoRef.current.push(operation)
+        lastHistoryRef.current = spatialUndoRef.current.length ? 'spatial' : 'b1'
+        setHistoryTick((value) => value + 1)
+      } catch (error) {
+        notify(error.message)
+      }
+      return
+    }
     if (localUndo.current.length) {
       localRedo.current.push({ calage: structuredClone(calage), override: override ? structuredClone(override) : null })
       const previous = localUndo.current.pop()
@@ -765,6 +885,21 @@ export default function AtelierPlansPage() {
 
   async function redo() {
     if (mode === 'crop') return
+    if (spatialRedoRef.current.length && !localRedo.current.length && lastHistoryRef.current !== 'b1') {
+      const operation = spatialRedoRef.current[spatialRedoRef.current.length - 1]
+      try {
+        await apply(() => atelierPlansApi.redoRepere(doc.espace.id, {
+          write_version: doc.espace.write_version,
+          operation,
+        }), { markPersisted: true })
+        spatialRedoRef.current.pop()
+        spatialUndoRef.current.push(operation)
+        setHistoryTick((value) => value + 1)
+      } catch (error) {
+        notify(error.message)
+      }
+      return
+    }
     if (localRedo.current.length) {
       localUndo.current.push({ calage: structuredClone(calage), override: override ? structuredClone(override) : null })
       const next = localRedo.current.pop()
@@ -1263,6 +1398,32 @@ export default function AtelierPlansPage() {
       dragRef.current = { kind: 'pan', sx: event.clientX, sy: event.clientY, screen: { ...screen } }
       return
     }
+    if (mode === 'landmark') {
+      if (consultRevision) {
+        notify('Consultation en lecture seule. Retournez au brouillon pour modifier.')
+        return
+      }
+      if (!fixe) {
+        notify('Utiliser le bouton Fixer le référentiel ou Publier.')
+        return
+      }
+      const world = eventWorld(event)
+      if (!pointOnCurrentPlan(world)) {
+        notify('Choisir un point sur un plan calé.')
+        return
+      }
+      const near = currentReperes().find((item) => Math.hypot(item.x - world.x, item.y - world.y) * screen.z < 14)
+      if (near && !landmarkDraft) {
+        setLandmarkEditing(near)
+        setLandmarkName(near.nom)
+        setLandmarkDraft({ x: near.x, y: near.y })
+        setLandmarkStyle(refStyle(near.style))
+      } else {
+        setLandmarkDraft({ x: world.x, y: world.y })
+      }
+      dragRef.current = { kind: 'landmark', sx: event.clientX, sy: event.clientY }
+      return
+    }
     if (handle && mode === 'calage') {
       event.stopPropagation()
       rememberLocal()
@@ -1480,6 +1641,11 @@ export default function AtelierPlansPage() {
       const ids = hits.map((entry) => entry.id)
       setSelectedIds(ids)
       setLayerId(ids[0] ?? null)
+      return
+    }
+    if (drag.kind === 'landmark') {
+      const world = eventWorld(event)
+      if (pointOnCurrentPlan(world)) setLandmarkDraft({ x: world.x, y: world.y })
       return
     }
     if (drag.kind === 'click' && Math.hypot(event.clientX - drag.sx, event.clientY - drag.sy) < 6) {
@@ -2895,15 +3061,26 @@ export default function AtelierPlansPage() {
       <section className="section"><h3>Mesures du plan</h3><p className="help">Les mesures terminées apparaissent ici. Chaque distance démarre indépendamment de la précédente.</p></section>
     </>
   ) : mode === 'landmark' ? (
-    <>
-      <div className="intro"><strong>Repères de terrain</strong><div className="name">Points fixes identifiables, indépendants des essais</div></div>
-      <section className="section"><h3>Référentiel</h3>{fixe ? <span className="tag ok">Référentiel fixé · Repères autorisés</span> : <div className="notice warn">Fixer la position du Plan général, ou le publier.</div>}</section>
-      <section className="section"><h3>Nouveau repère</h3>
-        <div className="field"><label>Identification</label><input placeholder="Ex. Regard EP" disabled /></div>
-        <p className="help">Saisir le nom avant ou après avoir cliqué sur le plan.</p>
-      </section>
-      <section className="section"><h3>Repères de l’affaire</h3><p className="help">Aucun repère.</p></section>
-    </>
+    <LandmarkPanel
+      fixe={fixe}
+      lectureSeule={readingPublication}
+      nom={landmarkName}
+      draft={landmarkDraft}
+      editing={landmarkEditing}
+      reperes={currentReperes()}
+      style={landmarkStyle}
+      onNom={setLandmarkName}
+      onConfirm={confirmLandmark}
+      onCancel={resetLandmarkDraft}
+      onEdit={(item) => {
+        setLandmarkEditing(item)
+        setLandmarkName(item.nom)
+        setLandmarkDraft({ x: item.x, y: item.y })
+        setLandmarkStyle(refStyle(item.style))
+      }}
+      onDelete={deleteLandmark}
+      onStyle={(patch) => setLandmarkStyle((current) => (patch ? refStyle({ ...current, ...patch }) : refStyle()))}
+    />
   ) : (
     <>
       <div className="intro"><strong>Calibration métrique</strong><div className="name">Associer des cotes réelles à des distances graphiques</div><span className="tag warn">Référentiel non calibré</span></div>
@@ -2939,6 +3116,15 @@ export default function AtelierPlansPage() {
           <g transform={`translate(${screen.x} ${screen.y}) scale(${screen.z}) rotate(${screen.r})`}>
             {(readingPublication ? (consultRevision.ref_visible !== false) : (plan?.brouillon?.ref_visible !== false)) && referenceLayers.map((entry) => drawImage({ ...entry, opacity: liveOpacity('reference', readingPublication ? (consultRevision.ref_opacite ?? entry.opacity) : (plan.brouillon.ref_opacite ?? entry.opacity)) }, 'reference'))}
             {[...shown].filter((entry) => entry.visible !== false).reverse().map((entry) => drawImage(entry, 'own'))}
+            <LandmarkOverlay
+              reperes={currentReperes()}
+              draft={mode === 'landmark' ? landmarkDraft : null}
+              draftName={landmarkName}
+              draftStyle={landmarkStyle}
+              editingId={landmarkEditing?.id}
+              zoom={screen.z}
+              showNames={showNames}
+            />
             {pairMarks}
             {calage.pending && marker(calage.pending, `R${calage.pairs.length + 1}`, '#2d8b63', 'pending', 'pending')}
             {calage.draftPair?.side === 'mobile' && mobile && marker(localToWorld(calage.draftPair.native, mobile), `M${calage.pairs.length + 1}`, '#bb8d1b', 'pending', 'pending')}
@@ -3076,8 +3262,8 @@ export default function AtelierPlansPage() {
       planFixed={planFixed}
       mode={mode}
       zoomLabel={zoomLabel}
-      canUndo={!cropping && Boolean(localUndo.current.length || undoRef.current.length)}
-      canRedo={!cropping && Boolean(localRedo.current.length || redoRef.current.length)}
+      canUndo={!cropping && Boolean(localUndo.current.length || undoRef.current.length || spatialUndoRef.current.length)}
+      canRedo={!cropping && Boolean(localRedo.current.length || redoRef.current.length || spatialRedoRef.current.length)}
       canAct={Boolean(plan) && !readingPublication}
       canCrop={Boolean(plan && layer) && !readingPublication}
       canCalage={Boolean(plan && layers.length) && !readingPublication}
@@ -3098,7 +3284,7 @@ export default function AtelierPlansPage() {
         : <span className={`tag${planFixed || plan.publications?.length ? ' ok' : ''}`}>{planFixed ? 'Référentiel fixé' : (plan.publications?.length ? `Rév. ${plan.publications.at(-1).numero} publiée` : 'Brouillon')}</span>) : null)}
       canvasHint={readingPublication
         ? (`Consultation — Révision ${consultRevision.numero} — Lecture seule`)
-        : (mode === 'calage' ? (calage.split ? 'Placer les repères homologues dans les deux vues.' : 'Placer un point sur chaque document. Deux paires au minimum.') : mode === 'crop' ? (cropPan ? 'Glisser pour déplacer la vue. Reprendre le recadrage quand le cadrage convient.' : 'Tracer le rectangle. Poignées aux coins. Espace + glisser pour déplacer la vue.') : '')}
+        : (mode === 'landmark' ? (landmarkDraft ? 'Ajuster la position, puis confirmer dans le panneau.' : 'Cliquer pour positionner un repère provisoire.') : mode === 'calage' ? (calage.split ? 'Placer les repères homologues dans les deux vues.' : 'Placer un point sur chaque document. Deux paires au minimum.') : mode === 'crop' ? (cropPan ? 'Glisser pour déplacer la vue. Reprendre le recadrage quand le cadrage convient.' : 'Tracer le rectangle. Poignées aux coins. Espace + glisser pour déplacer la vue.') : '')}
       footerRef={planFixed ? 'Référentiel fixé · non calibré' : 'Référentiel graphique · non calibré'}
       footerMode={{ icon: panelMeta[1], label: panelMeta[0] }}
       footerCoords="X — · Y —"
