@@ -1,6 +1,6 @@
 /**
  * Scène intérieure gauche (indépendante du paysage-bas institutionnel).
- * Masque soft en bord droit uniquement — pas de voile bleu sur la cheminée.
+ * Masques soft (bord droit + sol) — pas de voile bleu sur la cheminée.
  */
 
 import { useEffect, useState } from 'react'
