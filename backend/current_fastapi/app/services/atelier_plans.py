@@ -458,7 +458,10 @@ def lire(espace_id: int) -> dict:
             "plans": payload,
         }
 
-    return _run(work)
+    document = _run(work)
+    from app.services.atelier_spatial import attacher_lecture
+
+    return attacher_lecture(document)
 
 
 def enregistrer_sous(espace_id: int, nom: str, actor: str) -> dict:
@@ -1411,6 +1414,9 @@ def publier(plan_id: int, description: str, actor: str) -> dict:
                     actor,
                 ),
             )
+        from app.services.atelier_spatial import ecrire_snapshot
+
+        ecrire_snapshot(connection, int(plan_id), int(published_id))
         return int(draft["espace_id"])
 
     return lire(_run(work))
@@ -2046,6 +2052,8 @@ def lire_publication(plan_id: int, revision_id: int) -> dict:
             """,
             (int(revision_id), int(plan_id)),
         )
+        from app.services.atelier_spatial import collections_historiques
+
         linked_id = revision["plan_general_revision_id"]
         reference = _layers(connection, int(linked_id)) if linked_id else []
         return {
@@ -2071,6 +2079,7 @@ def lire_publication(plan_id: int, revision_id: int) -> dict:
             "ref_visible": True,
             "ref_opacite": 1.0,
             "lecture_seule": True,
+            "spatial": collections_historiques(connection, int(revision["id"])),
         }
 
     return _run(work)
@@ -2093,6 +2102,16 @@ def restaurer_publication(plan_id: int, revision_id: int, confirm: bool, actor: 
         )
         source_layers = _layers(connection, int(published["id"]))
         source_calages = _calages(connection, int(published["id"]))
+        if draft["kind"] == "general":
+            # L'origine du référentiel pointe le calque brouillon : la détacher avant de le remplacer.
+            connection.execute(
+                """
+                UPDATE atelier.referentiel_spatial
+                SET etat = 'non_fixe', origine_calque_id = NULL, updated_at = now()
+                WHERE espace_id = ?
+                """,
+                (draft["espace_id"],),
+            )
         connection.execute("DELETE FROM atelier.calage_valide WHERE plan_revision_id = ?", (draft["id"],))
         connection.execute("DELETE FROM atelier.calque WHERE plan_revision_id = ?", (draft["id"],))
         id_map = {}
@@ -2178,6 +2197,25 @@ def restaurer_publication(plan_id: int, revision_id: int, confirm: bool, actor: 
                     draft["id"],
                 ),
             )
+        if draft["kind"] == "general":
+            origin_layer = next((layer for layer in source_layers if layer.get("origin")), None)
+            if origin_layer is None and source_layers:
+                origin_layer = source_layers[0]
+            new_origin = None if origin_layer is None else id_map.get(int(origin_layer["id"]))
+            fixe = bool(pub_meta["referentiel_fixe"]) if pub_meta is not None else False
+            if fixe and new_origin is None:
+                raise AtelierError(422, "Un référentiel fixé exige une origine.")
+            connection.execute(
+                """
+                UPDATE atelier.referentiel_spatial
+                SET etat = ?, origine_calque_id = ?, updated_at = now()
+                WHERE espace_id = ?
+                """,
+                ("fixe" if fixe else "non_fixe", new_origin if fixe else None, draft["espace_id"]),
+            )
+        from app.services.atelier_spatial import restaurer_points_plan
+
+        restaurer_points_plan(connection, int(plan_id), int(published["id"]), actor)
         connection.execute(
             "UPDATE atelier.espace SET write_version = write_version + 1 WHERE id = ?",
             (draft["espace_id"],),
@@ -2369,7 +2407,10 @@ def supprimer_espace_libre(espace_id: int, confirm: bool, actor: str) -> dict:
                 (int(espace_id),),
             ).fetchall()
         ]
-        # Ordre explicite : calques (via plans) avant sources (FK RESTRICT), puis espace.
+        from app.services.atelier_spatial import supprimer_objets_espace
+
+        supprimer_objets_espace(connection, int(espace_id))
+        # Ordre explicite : objets B2, puis calques (via plans) avant sources (FK RESTRICT), puis espace.
         connection.execute(
             "UPDATE atelier.referentiel_spatial SET origine_calque_id = NULL, etat = 'non_fixe' WHERE espace_id = ?",
             (int(espace_id),),
