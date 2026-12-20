@@ -26,7 +26,7 @@ Les trois critères, leur activation, leur source et leur référence sont lus e
 - PMT moyenne minimale ;
 - proportion minimale de mesures atteignant un seuil.
 
-Aucun seuil n'est imposé par défaut. Un critère inactif est non applicable. Un critère actif incomplet, ou sans mesure exploitable, est non évalué. L'égalité au seuil est conforme. Les critères officiels sont ceux de la fiche PMT. `criteria_pmt_min` est conservé. Une divergence avec la source officielle est signalée sur la feuille. Aucune de ces valeurs n'est supprimée. Neuf feuilles historiques conservent le seuil `0,4` sans critères officiels de fiche. Ce seuil n'est pas recopié dans un critère actif.
+Aucun seuil n'est imposé par défaut. Un critère inactif est non applicable. Un critère actif incomplet, ou sans mesure exploitable, est non évalué. L'égalité au seuil est conforme. Les critères officiels sont ceux de la fiche PMT. L'ancien seuil historique `criteria_pmt_min` est transféré dans `individuel_pmt_min_mm` sans activer le critère. Une divergence avec la source officielle est signalée sur la feuille. Aucune de ces valeurs n'est supprimée. Neuf feuilles historiques conservent le seuil `0,4` sans critères officiels actifs. Ce seuil n'est pas évalué.
 
 ## Statistiques et conclusion
 

@@ -42,7 +42,6 @@ FICHE_META_KEYS = (
     "volume_materiau_mm3",
     "acquisition_pmt",
     "criteres",
-    "criteria_pmt_min",
     "conclusion_courte",
     "commentaires",
     "designation_enrobe",
@@ -354,6 +353,49 @@ def _criteria(meta: dict, surface: dict) -> dict:
     return source
 
 
+def _merged_visual_description(meta: dict, surface: dict) -> str:
+    constat = meta.get("constat_visuel") if isinstance(meta.get("constat_visuel"), dict) else {}
+    if not constat and isinstance(surface.get("constat_visuel"), dict):
+        constat = surface.get("constat_visuel")
+    parts: list[str] = []
+    for value in (
+        meta.get("description_visuelle"),
+        constat.get("description"),
+        constat.get("etat_apparent"),
+        constat.get("anomalies"),
+        surface.get("description_visuelle"),
+    ):
+        for line in _text(value).splitlines():
+            text_value = line.strip()
+            if text_value and text_value not in parts:
+                parts.append(text_value)
+    return "\n".join(parts)
+
+
+def _historical_statistics(meta: dict) -> dict:
+    provenance = meta.get("provenance") if isinstance(meta.get("provenance"), dict) else {}
+    for source in (
+        meta.get("statistiques_historiques"),
+        provenance.get("statistiques_historiques"),
+        meta.get("synthese_source"),
+    ):
+        if isinstance(source, dict) and any(str(value or "").strip() for value in source.values()):
+            return dict(source)
+    return {}
+
+
+def _keep_historical_archive(meta: dict) -> None:
+    stats = _historical_statistics(meta)
+    if not stats:
+        return
+    provenance = dict(meta.get("provenance") or {}) if isinstance(meta.get("provenance"), dict) else {}
+    if not isinstance(provenance.get("statistiques_historiques"), dict):
+        provenance["statistiques_historiques"] = stats
+    meta["provenance"] = provenance
+    if not isinstance(meta.get("synthese_source"), dict):
+        meta["synthese_source"] = stats
+
+
 def _ftp_produit_id(meta: dict) -> int | None:
     lien = meta.get("ftp_lien") if isinstance(meta.get("ftp_lien"), dict) else {}
     raw = lien.get("produit_id")
@@ -442,6 +484,11 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
     preparation = dict(document.get("preparation") or {}) if isinstance(document.get("preparation"), dict) else {}
     surface = _surface(document)
     criteria = _criteria(meta, surface)
+    visual = _merged_visual_description(meta, surface)
+    if visual:
+        meta["description_visuelle"] = visual
+    _keep_historical_archive(meta)
+    document["meta"] = meta
     positions = surface.get("positions_prevues") if isinstance(surface.get("positions_prevues"), list) else []
     representation_id = parse_measure(surface.get("representation_id"))
     revision_id = parse_measure(surface.get("revision_id"))
@@ -452,12 +499,12 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             ftp_stored_path, ftp_identifiant, ftp_version, ftp_designation, ftp_produit_id,
             produit_controle, fabricant, lieu_fabrication, numero_formule, couche, epaisseur_couche_cm,
             date_mise_en_oeuvre, atelier_mise_en_oeuvre, volume_commun_mm3, mode_acquisition,
-            criteria_pmt_min, conclusion, commentaires, date_prevue, date_fin_prevue,
+            conclusion, commentaires, date_prevue, date_fin_prevue,
             heure_debut, heure_fin, nb_points_prevus, instructions, profils_prevus,
             plan_uid, plan_reference, representation_id, revision_id, designation_enrobe,
             nature_revetement, type_enrobe, updated_at
         ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, now()
         )
         ON CONFLICT (feuille_id) DO UPDATE SET
@@ -480,7 +527,6 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             atelier_mise_en_oeuvre = EXCLUDED.atelier_mise_en_oeuvre,
             volume_commun_mm3 = EXCLUDED.volume_commun_mm3,
             mode_acquisition = EXCLUDED.mode_acquisition,
-            criteria_pmt_min = EXCLUDED.criteria_pmt_min,
             conclusion = EXCLUDED.conclusion,
             commentaires = EXCLUDED.commentaires,
             date_prevue = EXCLUDED.date_prevue,
@@ -503,7 +549,7 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             int(feuille_id),
             _text(meta.get("section_controlee") or meta.get("emplacement") or surface.get("identification")),
             _text(meta.get("partie_ouvrage") or surface.get("partie_ouvrage")),
-            _text(meta.get("description_visuelle")),
+            _text(meta.get("description_visuelle") or visual),
             _text(meta.get("conditions_meteo")),
             _text(meta.get("ftp_stored_path") or surface.get("ftp_stored_path")),
             _text(meta.get("ftp_identifiant")),
@@ -520,7 +566,6 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             _text(meta.get("atelier_mise_en_oeuvre")),
             parse_measure(meta.get("volume_materiau_mm3")),
             _text(meta.get("acquisition_pmt")),
-            _text(meta.get("criteria_pmt_min")),
             _text(meta.get("conclusion_courte") or meta.get("conclusion")),
             _text(meta.get("commentaires")),
             _text(preparation.get("date_prevue")),
@@ -774,7 +819,6 @@ def hydrate_pmt_payload(conn, feuille_id: int, payload: dict | None = None) -> d
         "volume_materiau_mm3": format_measure(fiche["volume_commun_mm3"]),
         "acquisition_pmt": fiche["mode_acquisition"] or "",
         "criteres": empty_pmt_criteria(),
-        "criteria_pmt_min": fiche["criteria_pmt_min"] or "",
         "conclusion_courte": fiche["conclusion"] or "",
         "commentaires": fiche["commentaires"] or "",
         "designation_enrobe": fiche["designation_enrobe"] or "",
@@ -1016,6 +1060,16 @@ def recover_existing_pmt_sheets(conn) -> dict[str, int]:
         )
         _strip_series_payload(conn, feuille_id, hydrated)
         recovered += 1
+    conn.execute(
+        """
+        UPDATE core.pmt_fiche f
+        SET individuel_pmt_min_mm = 0.4
+        FROM core.feuilles_terrain ft
+        WHERE ft.id = f.feuille_id
+          AND ft.reference = '2026-SP-PMT0003'
+          AND f.individuel_pmt_min_mm = 4
+        """
+    )
     return {"recovered": recovered, "skipped": skipped, "seen": len(rows), "graphic_remapped": remapped}
 
 
@@ -1029,12 +1083,18 @@ def _persist_fiche_finale(conn, feuille_id: int, payload: dict) -> None:
     surface = surfaces[0] if surfaces else {}
     criteria = _criteria(meta, surface)
     typed = _criteria_columns(criteria)
+    if typed["individuel_pmt_min_mm"] is None:
+        typed["individuel_pmt_min_mm"] = parse_measure(meta.get("criteria_pmt_min"))
     positions = surface.get("positions_prevues") if isinstance(surface.get("positions_prevues"), list) else meta.get("positions_prevues")
     position_g, position_a, position_d = _planned_positions(positions)
-    constat = meta.get("constat_visuel") if isinstance(meta.get("constat_visuel"), dict) else {}
-    if not constat and isinstance(surface.get("constat_visuel"), dict):
-        constat = surface.get("constat_visuel")
-    historiques = meta.get("statistiques_historiques") if isinstance(meta.get("statistiques_historiques"), dict) else {}
+    visual = _merged_visual_description(meta, surface)
+    if visual:
+        meta["description_visuelle"] = visual
+        document["meta"] = meta
+        conn.execute(
+            "UPDATE core.pmt_fiche SET description_visuelle = ? WHERE feuille_id = ?",
+            (visual, int(feuille_id)),
+        )
     conn.execute(
         """
         UPDATE core.pmt_fiche SET
@@ -1045,8 +1105,6 @@ def _persist_fiche_finale(conn, feuille_id: int, payload: dict) -> None:
             statistique_source = ?, statistique_reference = ?,
             position_prevue_g = ?, position_prevue_a = ?, position_prevue_d = ?,
             ftp_version_id = ?,
-            hist_nombre_mesures = ?, hist_pourcentage_conformes = ?, hist_profondeur_moyenne_mm = ?, hist_interpretation = ?,
-            constat_etat_apparent = ?, constat_description = ?, constat_anomalies = ?,
             nature_materiau = ?, volume_materiau_texte = ?, preparation_applied = ?,
             evaluation = ?, famille = ?, indice = ?, titre = ?, nature_donnees = ?,
             updated_at = now()
@@ -1074,13 +1132,6 @@ def _persist_fiche_finale(conn, feuille_id: int, payload: dict) -> None:
             position_a,
             position_d,
             _ftp_version_id(meta),
-            _text(historiques.get("nombre_mesures") or historiques.get("nombre_essais")),
-            _text(historiques.get("pourcentage_conformes") or historiques.get("pourcentage_valeurs_conformes")),
-            _text(historiques.get("profondeur_moyenne_mm") or historiques.get("pmt_moyenne_mm")),
-            _text(historiques.get("interpretation")),
-            _text(constat.get("etat_apparent")),
-            _text(constat.get("description")),
-            _text(constat.get("anomalies")),
             _text(meta.get("nature_materiau")),
             _text(meta.get("volume_materiau_texte")),
             bool(document.get("preparation_applied")),
@@ -1186,21 +1237,18 @@ def _hydrate_fiche_finale(conn, feuille_id: int, document: dict, fiche) -> None:
     meta["criteria_conformity_min_pct"] = _measure_text(row.get("criteria_conformity_min_pct") or meta.get("criteria_conformity_min_pct"))
     meta["nature_materiau"] = row.get("nature_materiau") or meta.get("nature_materiau") or ""
     meta["volume_materiau_texte"] = row.get("volume_materiau_texte") or meta.get("volume_materiau_texte") or ""
-    constat = {
-        "etat_apparent": row.get("constat_etat_apparent") or "",
-        "description": row.get("constat_description") or "",
-        "anomalies": row.get("constat_anomalies") or "",
-    }
-    if any(constat.values()):
-        meta["constat_visuel"] = constat
-    historiques = {
-        "nombre_mesures": row.get("hist_nombre_mesures") or "",
-        "pourcentage_conformes": row.get("hist_pourcentage_conformes") or "",
-        "profondeur_moyenne_mm": row.get("hist_profondeur_moyenne_mm") or "",
-        "interpretation": row.get("hist_interpretation") or "",
-    }
-    if any(historiques.values()):
+    if not meta.get("description_visuelle"):
+        meta["description_visuelle"] = row.get("description_visuelle") or ""
+    historiques = _historical_statistics(meta)
+    if historiques:
         meta["statistiques_historiques"] = historiques
+        _keep_historical_archive(meta)
+    if (
+        not typed_criteria["individuel"]["actif"]
+        and typed_criteria["individuel"].get("pmt_min_mm")
+        and not meta.get("criteria_pmt_min")
+    ):
+        meta["criteria_pmt_min"] = typed_criteria["individuel"]["pmt_min_mm"]
     _hydrate_ftp(conn, meta, row)
     document["meta"] = meta
     if row.get("preparation_applied"):

@@ -403,7 +403,22 @@ def test_arch01_finalisation_decimal_comma_and_foreign_keys(monkeypatch):
     _feuille, fiche, _points, _stored, _series = _assert_operational_json_stripped(uid)
     assert str(fiche["individuel_pmt_min_mm"]) in {"0.4", "0.40"}
     assert fiche["description_visuelle"] == "Homogène"
-    assert fiche["constat_description"] == ""
+    with connect_domain("core") as conn:
+        leftover = {
+            row["column_name"]
+            for row in conn.execute(
+                """
+                SELECT column_name FROM information_schema.columns
+                WHERE table_schema = 'core' AND table_name = 'pmt_fiche'
+                  AND column_name IN (
+                    'criteria_pmt_min', 'hist_nombre_mesures', 'hist_pourcentage_conformes',
+                    'hist_profondeur_moyenne_mm', 'hist_interpretation',
+                    'constat_etat_apparent', 'constat_description', 'constat_anomalies'
+                  )
+                """
+            ).fetchall()
+        }
+    assert leftover == set()
     with connect_domain("core") as conn:
         constraints = {
             row["conname"]
@@ -418,3 +433,55 @@ def test_arch01_finalisation_decimal_comma_and_foreign_keys(monkeypatch):
     assert "pmt_fiche_ftp_version_id_fkey" in constraints
     assert "pmt_fiche_representation_id_fkey" in constraints
     assert "pmt_fiche_revision_id_fkey" in constraints
+
+
+def test_arch01_closure_merges_visual_and_keeps_inactive_historical_threshold(monkeypatch):
+    _activate(monkeypatch)
+    headers = _login_headers()
+    _affaire, _demande, _campaign, intervention = _context(headers)
+    created = _create_pmt(
+        headers,
+        intervention["uid"],
+        date_prevue="2099-07-01",
+        nb_points_prevus="1",
+        identification="Rue Cloture",
+    )
+    uid = created["uid"]
+    reopened = _get(headers, uid)
+    payload = reopened["payload"]
+    payload["meta"]["description_visuelle"] = ""
+    payload["meta"]["constat_visuel"] = {
+        "etat_apparent": "Cole homogene",
+        "description": "Uniforme",
+        "anomalies": "RAS",
+    }
+    payload["meta"]["criteria_pmt_min"] = "0.4"
+    payload["meta"]["criteres"] = {
+        "individuel": {"actif": False, "pmt_min_mm": "", "source": "", "reference": ""},
+        "moyenne": {"actif": False, "pmt_moyenne_min_mm": "", "source": "", "reference": ""},
+        "statistique": {"actif": False, "seuil_pmt_mm": "", "proportion_min_pct": "", "source": "", "reference": ""},
+    }
+    payload["meta"]["statistiques_historiques"] = {
+        "nombre_mesures": "8",
+        "pmt_moyenne_mm": "0.72",
+        "pmt_min_mm": "0.51",
+        "pmt_max_mm": "0.91",
+        "pmt_ecart_type_mm": "0.12",
+        "interpretation": "Import historique",
+    }
+    status, _saved, raw = _put(headers, uid, payload)
+    assert status == 200, raw[:400]
+    _feuille, fiche, _points, stored, _series = _assert_operational_json_stripped(uid)
+    assert "Uniforme" in fiche["description_visuelle"]
+    assert "Cole homogene" in fiche["description_visuelle"]
+    assert "RAS" in fiche["description_visuelle"]
+    assert fiche["individuel_actif"] is False
+    assert str(fiche["individuel_pmt_min_mm"]) in {"0.4", "0.40"}
+    archive = stored.get("meta") if isinstance(stored.get("meta"), dict) else {}
+    assert isinstance(archive.get("synthese_source"), dict)
+    assert archive["synthese_source"]["pmt_moyenne_mm"] == "0.72"
+    reopened = _get(headers, uid)
+    assert reopened["payload"]["meta"]["criteria_pmt_min"] == "0.4"
+    assert reopened["payload"]["meta"]["criteres"]["individuel"]["actif"] is False
+    assert reopened["payload"]["meta"]["statistiques_historiques"]["pmt_moyenne_mm"] == "0.72"
+    assert "Uniforme" in reopened["payload"]["meta"]["description_visuelle"]

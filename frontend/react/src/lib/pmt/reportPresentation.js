@@ -42,9 +42,12 @@ export function formatPmtReportNumber(value) {
 function historicalStatistics(meta) {
   const provenance = meta?.provenance?.statistiques_historiques
   const imported = meta?.statistiques_historiques
+  const archived = meta?.synthese_source
   const source = provenance && typeof provenance === 'object'
     ? provenance
-    : (imported && typeof imported === 'object' ? imported : null)
+    : (imported && typeof imported === 'object'
+      ? imported
+      : (archived && typeof archived === 'object' ? archived : null))
   if (!source) return null
   return {
     count: source.nombre_mesures ?? source.nombre_essais ?? '',

@@ -155,13 +155,6 @@ PMT_FINALISATION_STATEMENTS = (
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS position_prevue_a boolean NOT NULL DEFAULT false",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS position_prevue_d boolean NOT NULL DEFAULT false",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS ftp_version_id bigint",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS hist_nombre_mesures text NOT NULL DEFAULT ''",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS hist_pourcentage_conformes text NOT NULL DEFAULT ''",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS hist_profondeur_moyenne_mm text NOT NULL DEFAULT ''",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS hist_interpretation text NOT NULL DEFAULT ''",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS constat_etat_apparent text NOT NULL DEFAULT ''",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS constat_description text NOT NULL DEFAULT ''",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS constat_anomalies text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS nature_materiau text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS volume_materiau_texte text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS preparation_applied boolean NOT NULL DEFAULT false",
@@ -215,6 +208,17 @@ PMT_JSONB_DROP_STATEMENTS = (
     "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS statistiques_historiques",
     "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS ftp_lien",
     "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS ftp_caracteristiques",
+)
+
+PMT_CLOSURE_DROP_STATEMENTS = (
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS criteria_pmt_min",
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS hist_nombre_mesures",
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS hist_pourcentage_conformes",
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS hist_profondeur_moyenne_mm",
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS hist_interpretation",
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS constat_etat_apparent",
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS constat_description",
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS constat_anomalies",
 )
 
 PMT_RELATIONAL_STATEMENTS = (PMT_FICHE_TABLE, PMT_TABLE, *PMT_INDEXES)

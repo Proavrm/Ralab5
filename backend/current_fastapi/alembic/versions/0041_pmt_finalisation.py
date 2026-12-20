@@ -8,6 +8,8 @@ Les révisions documentaires figées ne sont pas réécrites.
 """
 from collections.abc import Sequence
 
+import json
+
 from alembic import op
 from sqlalchemy import text
 
@@ -71,19 +73,6 @@ def _transfer_jsonb(connection) -> None:
                 """
             )
         )
-    if _column_exists(connection, "statistiques_historiques"):
-        connection.execute(
-            text(
-                """
-                UPDATE core.pmt_fiche SET
-                    hist_nombre_mesures = COALESCE(NULLIF(statistiques_historiques->>'nombre_mesures', ''), NULLIF(statistiques_historiques->>'nombre_essais', ''), hist_nombre_mesures),
-                    hist_pourcentage_conformes = COALESCE(NULLIF(statistiques_historiques->>'pourcentage_conformes', ''), NULLIF(statistiques_historiques->>'pourcentage_valeurs_conformes', ''), hist_pourcentage_conformes),
-                    hist_profondeur_moyenne_mm = COALESCE(NULLIF(statistiques_historiques->>'profondeur_moyenne_mm', ''), NULLIF(statistiques_historiques->>'pmt_moyenne_mm', ''), hist_profondeur_moyenne_mm),
-                    hist_interpretation = COALESCE(NULLIF(statistiques_historiques->>'interpretation', ''), hist_interpretation)
-                WHERE statistiques_historiques IS NOT NULL
-                """
-            )
-        )
     if _column_exists(connection, "ftp_lien"):
         connection.execute(
             text(
@@ -100,17 +89,128 @@ def _transfer_jsonb(connection) -> None:
         )
 
 
+def _merge_visual(description: object, constat_description: object, etat: object, anomalies: object) -> str:
+    parts: list[str] = []
+    for value in (description, constat_description, etat, anomalies):
+        for line in str(value or "").splitlines():
+            text_value = line.strip()
+            if text_value and text_value not in parts:
+                parts.append(text_value)
+    return "\n".join(parts)
+
+
+def _archive_historical_stats(connection) -> None:
+    if not _column_exists(connection, "statistiques_historiques"):
+        return
+    rows = connection.execute(
+        text(
+            """
+            SELECT f.feuille_id, f.statistiques_historiques, ft.resultats_json
+            FROM core.pmt_fiche f
+            JOIN core.feuilles_terrain ft ON ft.id = f.feuille_id
+            WHERE f.statistiques_historiques IS NOT NULL
+            """
+        )
+    ).fetchall()
+    for row in rows:
+        stats = row[1]
+        if isinstance(stats, str):
+            try:
+                stats = json.loads(stats)
+            except json.JSONDecodeError:
+                stats = {}
+        if not stats:
+            continue
+        try:
+            payload = json.loads(row[2] or "{}")
+        except json.JSONDecodeError:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+        provenance = meta.get("provenance") if isinstance(meta.get("provenance"), dict) else {}
+        if not isinstance(provenance.get("statistiques_historiques"), dict):
+            provenance["statistiques_historiques"] = stats if isinstance(stats, dict) else {}
+        meta["provenance"] = provenance
+        if not isinstance(meta.get("synthese_source"), dict):
+            meta["synthese_source"] = stats if isinstance(stats, dict) else {}
+        payload["meta"] = meta
+        connection.execute(
+            text("UPDATE core.feuilles_terrain SET resultats_json = :payload WHERE id = :feuille_id"),
+            {"payload": json.dumps(payload, ensure_ascii=False), "feuille_id": int(row[0])},
+        )
+
+
+def _close_recipe_columns(connection) -> None:
+    if _column_exists(connection, "criteria_pmt_min"):
+        connection.execute(
+            text(
+                f"""
+                UPDATE core.pmt_fiche SET
+                    individuel_pmt_min_mm = COALESCE(
+                        individuel_pmt_min_mm,
+                        {_numeric_json("criteria_pmt_min")}
+                    )
+                WHERE NULLIF(btrim(criteria_pmt_min), '') IS NOT NULL
+                """
+            )
+        )
+    if _column_exists(connection, "constat_description") or _column_exists(connection, "constat_etat_apparent"):
+        description_col = "constat_description" if _column_exists(connection, "constat_description") else "''"
+        etat_col = "constat_etat_apparent" if _column_exists(connection, "constat_etat_apparent") else "''"
+        anomalies_col = "constat_anomalies" if _column_exists(connection, "constat_anomalies") else "''"
+        rows = connection.execute(
+            text(
+                f"""
+                SELECT feuille_id, description_visuelle,
+                       COALESCE({description_col}, ''),
+                       COALESCE({etat_col}, ''),
+                       COALESCE({anomalies_col}, '')
+                FROM core.pmt_fiche
+                """
+            )
+        ).fetchall()
+        for row in rows:
+            merged = _merge_visual(row[1], row[2], row[3], row[4])
+            if merged != str(row[1] or "").strip():
+                connection.execute(
+                    text("UPDATE core.pmt_fiche SET description_visuelle = :description WHERE feuille_id = :feuille_id"),
+                    {"description": merged, "feuille_id": int(row[0])},
+                )
+    connection.execute(
+        text(
+            """
+            UPDATE core.pmt_fiche f
+            SET individuel_pmt_min_mm = 0.4
+            FROM core.feuilles_terrain ft
+            WHERE ft.id = f.feuille_id
+              AND ft.reference = '2026-SP-PMT0003'
+              AND f.individuel_pmt_min_mm = 4
+            """
+        )
+    )
+
+
 def upgrade() -> None:
-    from app.services.pmt_relational_ddl import PMT_FINALISATION_STATEMENTS, PMT_JSONB_DROP_STATEMENTS
+    from app.services.pmt_relational_ddl import (
+        PMT_CLOSURE_DROP_STATEMENTS,
+        PMT_FINALISATION_STATEMENTS,
+        PMT_JSONB_DROP_STATEMENTS,
+    )
 
     for statement in PMT_FINALISATION_STATEMENTS:
         op.execute(statement)
-    _transfer_jsonb(op.get_bind())
+    connection = op.get_bind()
+    _transfer_jsonb(connection)
+    _archive_historical_stats(connection)
     from app.services.pmt_relational_ddl import PMT_FK_STATEMENTS
 
     for statement in PMT_FK_STATEMENTS:
         op.execute(statement)
+    _close_recipe_columns(connection)
     for statement in PMT_JSONB_DROP_STATEMENTS:
+        op.execute(statement)
+    for statement in PMT_CLOSURE_DROP_STATEMENTS:
         op.execute(statement)
 
 
