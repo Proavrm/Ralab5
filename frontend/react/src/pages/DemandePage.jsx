@@ -856,7 +856,7 @@ function FG({ label, children, full }) {
 function buildEditForm(demande) {
   if (!demande) return {}
   return {
-    labo_code: demande.labo_code || 'SP',
+    labo_code: demande.labo_code || '',
     statut: demande.statut || 'À qualifier',
     priorite: demande.priorite || 'Normale',
     type_mission: demande.type_mission || '',
@@ -1016,16 +1016,16 @@ export default function DemandePage() {
   const { user } = useAuth()
   const isAdmin = hasRole(user, ['admin'])
   const { catalog } = useLaboratoireCatalog()
-  const laboSelectOptions = useMemo(
-    () => buildLaboSelectOptions(catalog, ['RST']),
-    [catalog],
-  )
   const [isEditing, setIsEditing] = useState(false)
   const [editForm, setEditForm] = useState({})
   const [interventionCreateDraft, setInterventionCreateDraft] = useState(null)
   const [refEditOpen, setRefEditOpen] = useState(false)
   const [refEditVal,  setRefEditVal]  = useState('')
   const [demande, setDemande] = useState(null)
+  const laboSelectOptions = useMemo(
+    () => buildLaboSelectOptions(catalog, demande?.labo_code ? [demande.labo_code] : []),
+    [catalog, demande?.labo_code],
+  )
   const [uiState, setUiState] = useState(() => loadDemandeUiState(uid))
   const uiStateRef = useRef(loadDemandeUiState(uid))
   const hasRestoredScrollRef = useRef(false)
@@ -1172,7 +1172,7 @@ export default function DemandePage() {
 
   const sitePlanCapture = useMemo(() => {
     const affaireUid = demande?.affaire_rst_id
-    const laboCode = (isEditing ? editForm.labo_code : demande?.labo_code) || 'SP'
+    const laboCode = (isEditing ? editForm.labo_code : demande?.labo_code) || ''
     if (!affaireUid) return null
     return {
       laboCode,
@@ -1214,7 +1214,7 @@ export default function DemandePage() {
     }
   }, [demande?.affaire_rst_id, demande?.labo_code, isEditing, editForm.labo_code])
 
-  const demandeLaboCode = (isEditing ? editForm.labo_code : demande?.labo_code) || 'SP'
+  const demandeLaboCode = (isEditing ? editForm.labo_code : demande?.labo_code) || ''
   const { data: linkedAffaire } = useQuery({
     queryKey: ['affaire', String(demande?.affaire_rst_id), demandeLaboCode],
     queryFn: () => affairesApi.get(demande.affaire_rst_id, { labo_code: demandeLaboCode }),
@@ -1533,7 +1533,7 @@ export default function DemandePage() {
             <div>
               <div className="inline-flex items-center gap-2 mb-3.5 rounded-full border border-[rgba(255,204,0,0.55)] bg-[rgba(255,204,0,0.12)] px-2.5 py-1.5 text-[11px] font-black tracking-[.12em] uppercase">
                 <span className="w-[9px] h-[9px] rounded-full bg-[#ffcc00]" style={{ boxShadow: '0 0 0 4px rgba(255,204,0,0.18)' }} />
-                RaLab 5 · Demande RST
+                RaLab 5 · Demande
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-[32px] font-black leading-none tracking-tight m-0">{d.reference}</h1>
@@ -1605,7 +1605,7 @@ export default function DemandePage() {
             <SectionCard
               title="Identité demande"
               subtitle="Affaire rattachée et contexte du projet"
-              chip={<span className="inline-flex items-center rounded-full border border-[#e6b900] bg-[#ffcc00] text-[#003170] px-2.5 py-1.5 text-[11px] font-black leading-none">{(isEditing ? editForm.labo_code : d.labo_code) || 'RST'}</span>}
+              chip={<span className="inline-flex items-center rounded-full border border-[#e6b900] bg-[#ffcc00] text-[#003170] px-2.5 py-1.5 text-[11px] font-black leading-none">{(isEditing ? editForm.labo_code : d.labo_code) || ''}</span>}
             >
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <FieldCard label="Référence" value={d.reference} highlight />

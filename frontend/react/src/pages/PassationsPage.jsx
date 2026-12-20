@@ -242,7 +242,7 @@ export default function PassationsPage() {
                   <thead>
                     <tr>
                       <Th colIdx={0} label="Référence" />
-                      <Th colIdx={1} label="Affaire RST" />
+                      <Th colIdx={1} label="Affaire" />
                       <Th colIdx={2} label="Source" />
                       <Th colIdx={3} label="Type" />
                       <Th colIdx={4} label="Chantier / Client" />

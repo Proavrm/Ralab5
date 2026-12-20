@@ -77,7 +77,7 @@ export default function Concept03AnnexPage({
         <span>
           {`${reference} · Indice ${revisionLabel}`}
           <br />
-          {`Affaire RST : ${affaireRst || ''} · Demande : ${demande || ''}`}
+          {`Affaire : ${affaireRst || ''} · Demande : ${demande || ''}`}
         </span>
         <span>{`Page ${pageNumber} / ${pageCount}`}</span>
       </div>

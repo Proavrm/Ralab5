@@ -101,7 +101,7 @@ function visa(last, total, extra = '', validator = {}) {
 }
 
 function footer(model, pageNumber, total) {
-  return `<div class="footer"><span>${escapeHtml(model.reference)} · Indice ${escapeHtml(model.revisionLabel)}<br>Affaire RST : ${escapeHtml(model.affaireRst)} · Demande : ${escapeHtml(model.demande)}</span><span>Page ${pageNumber} / ${total}</span></div>`
+  return `<div class="footer"><span>${escapeHtml(model.reference)} · Indice ${escapeHtml(model.revisionLabel)}<br>Affaire : ${escapeHtml(model.affaireRst)} · Demande : ${escapeHtml(model.demande)}</span><span>Page ${pageNumber} / ${total}</span></div>`
 }
 
 function visualSection(visuals) {

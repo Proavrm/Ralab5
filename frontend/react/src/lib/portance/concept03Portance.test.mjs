@@ -143,7 +143,7 @@ test('PLD0002 restitue les identifiants enregistrés, le chantier et le critère
   }), points.map((row) => ({ point: row.point_no })), 0, 'final', 1, [])
   assert.match(html, /EDF_ NUC Démolition bassins/)
   assert.match(html, /RAP09A/)
-  assert.match(html, /Affaire RST : 2026-RA-005/)
+  assert.match(html, /Affaire : 2026-RA-005/)
   assert.match(html, /ÉPAISSEUR PRÉVUE \(cm\)/)
   assert.match(html, /12 cm/)
   assert.match(html, /11 cm/)

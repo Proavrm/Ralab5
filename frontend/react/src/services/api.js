@@ -444,7 +444,7 @@ export const demandesApi = {
   create:   (data)        => api.post('/demandes_rst', data),
   update:   (uid, data)   => api.put(`/demandes_rst/${uid}`, data),
   delete:   (uid)         => api.delete(`/demandes_rst/${uid}`),
-  nextRef:  (labo_code = 'SP') => api.get(`/demandes_rst/next-ref?labo_code=${labo_code}`),
+  nextRef:  () => api.get('/demandes_rst/next-ref'),
   filters:  ()            => api.get('/demandes_rst/filters'),
 }
 
