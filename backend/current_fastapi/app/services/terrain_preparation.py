@@ -325,7 +325,7 @@ def pmt_preparation_document(source: dict | None) -> dict:
         "technicien_prevu": technician,
         "validateur_prevu": _text(observations.get("responsable_referent")),
         "equipement_prevu": method.get("equipement_prevu"),
-        "surfaces": method.get("surfaces") or [],
+        "surfaces": (method.get("surfaces") or [])[:1],
         "conditions_particulieres": _text(observations.get("prep_contraintes_acces")),
         "nature_donnees": "prevues",
         "evaluation": "reportee_pmt05",
@@ -815,15 +815,15 @@ def apply_planned_profile(payload: dict, previous_preparation: dict | None) -> N
 def apply_pmt_preparation_edit(existing: dict | None, form: dict | None, *, sheet_date: object = "") -> tuple[dict, list[dict]]:
     """Met à jour uniquement la préparation prévue.
 
-    Les autres surfaces, les résultats, les volumes, la provenance et les
-    documents déjà présents restent en place. Aucun résultat n'est recalculé.
+    Les résultats, les volumes, la provenance et les documents déjà présents
+    restent en place. Une feuille PMT porte une seule surface. Aucun résultat
+    n'est recalculé.
     """
     payload = copy.deepcopy(existing) if isinstance(existing, dict) else {}
     previous = payload.get("preparation") if isinstance(payload.get("preparation"), dict) else {}
     preparation = dict(previous)
     surfaces = [dict(item) if isinstance(item, dict) else {} for item in preparation.get("surfaces") or []]
     first = surfaces[0] if surfaces else {}
-    rest = surfaces[1:]
     submitted = form if isinstance(form, dict) else {}
     previous_meta = copy.deepcopy(payload.get("meta")) if isinstance(payload.get("meta"), dict) else {}
     count = planned_pmt_count(submitted.get("nb_points_prevus"))
@@ -836,7 +836,7 @@ def apply_pmt_preparation_edit(existing: dict | None, form: dict | None, *, shee
             first["plan_reference"] = _text(submitted.get("plan_reference"))
         if not first.get("id"):
             first["id"] = "s1"
-        surfaces = [first, *rest]
+        surfaces = [first]
     preparation.update({
         "code": preparation.get("code") or PMT_CODE,
         "date_prevue": start,

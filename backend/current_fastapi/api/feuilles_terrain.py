@@ -1493,6 +1493,11 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                     feuille_row['code_feuille'],
                     affaire_id=_affaire_id_for_feuille(conn, feuille_row),
                 )
+                stored_meta = merged_payload.get('meta') if isinstance(merged_payload, dict) and isinstance(merged_payload.get('meta'), dict) else {}
+                stored_operator = str(stored_meta.get('operateur') or '').strip()
+                if stored_operator:
+                    operateur = stored_operator
+                    feuille_values['operateur'] = stored_operator
             else:
                 feuille_values['resultats_json'] = _serialize_json(merged_payload)
         feuille_update = {key: value for key, value in feuille_values.items() if key in feuilles_columns}

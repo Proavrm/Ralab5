@@ -77,6 +77,8 @@ ARCHIVE_META_KEYS = (
     "valeurs_heritees",
     "signataire_nom",
     "signataire_fonction",
+    "operateurs_historiques",
+    "techniciens_prevus_historiques",
 )
 LIFECYCLE_JSON_KEYS = (
     "rapport_status",
@@ -176,16 +178,31 @@ def format_measure(value: object) -> str:
     return text
 
 
-def _json_param(value: object) -> str | None:
-    if value is None:
-        return None
-    return json.dumps(value, ensure_ascii=False)
-
-
 def _flag(value: object) -> bool:
     if value is True or value == 1:
         return True
     return _text(value).lower() in {"1", "true", "oui", "actif"}
+
+
+def _int_or_none(value: object) -> int | None:
+    text = _text(value)
+    if not text:
+        return None
+    try:
+        number = int(text)
+    except (TypeError, ValueError):
+        parsed = parse_measure(value)
+        if parsed is None:
+            return None
+        number = int(parsed)
+    return number if number >= 0 else None
+
+
+def _measure_text(value: object) -> str:
+    if value in (None, ""):
+        return ""
+    formatted = format_measure(value)
+    return formatted if formatted else _text(value)
 
 
 def _column_ready(conn, table: str, column: str) -> bool:
@@ -229,16 +246,16 @@ def _criteria_columns(criteria: dict) -> dict[str, object]:
     statistique = source.get("statistique") if isinstance(source.get("statistique"), dict) else {}
     return {
         "individuel_actif": _flag(individuel.get("actif")),
-        "individuel_pmt_min_mm": _text(individuel.get("pmt_min_mm")),
+        "individuel_pmt_min_mm": parse_measure(individuel.get("pmt_min_mm")),
         "individuel_source": _text(individuel.get("source")),
         "individuel_reference": _text(individuel.get("reference")),
         "moyenne_actif": _flag(moyenne.get("actif")),
-        "moyenne_pmt_moyenne_min_mm": _text(moyenne.get("pmt_moyenne_min_mm")),
+        "moyenne_pmt_moyenne_min_mm": parse_measure(moyenne.get("pmt_moyenne_min_mm")),
         "moyenne_source": _text(moyenne.get("source")),
         "moyenne_reference": _text(moyenne.get("reference")),
         "statistique_actif": _flag(statistique.get("actif")),
-        "statistique_seuil_pmt_mm": _text(statistique.get("seuil_pmt_mm")),
-        "statistique_proportion_min_pct": _text(statistique.get("proportion_min_pct")),
+        "statistique_seuil_pmt_mm": parse_measure(statistique.get("seuil_pmt_mm")),
+        "statistique_proportion_min_pct": parse_measure(statistique.get("proportion_min_pct")),
         "statistique_source": _text(statistique.get("source")),
         "statistique_reference": _text(statistique.get("reference")),
     }
@@ -248,20 +265,20 @@ def _criteria_from_row(row: dict) -> dict:
     return {
         "individuel": {
             "actif": bool(row.get("individuel_actif")),
-            "pmt_min_mm": row.get("individuel_pmt_min_mm") or "",
+            "pmt_min_mm": _measure_text(row.get("individuel_pmt_min_mm")),
             "source": row.get("individuel_source") or "",
             "reference": row.get("individuel_reference") or "",
         },
         "moyenne": {
             "actif": bool(row.get("moyenne_actif")),
-            "pmt_moyenne_min_mm": row.get("moyenne_pmt_moyenne_min_mm") or "",
+            "pmt_moyenne_min_mm": _measure_text(row.get("moyenne_pmt_moyenne_min_mm")),
             "source": row.get("moyenne_source") or "",
             "reference": row.get("moyenne_reference") or "",
         },
         "statistique": {
             "actif": bool(row.get("statistique_actif")),
-            "seuil_pmt_mm": row.get("statistique_seuil_pmt_mm") or "",
-            "proportion_min_pct": row.get("statistique_proportion_min_pct") or "",
+            "seuil_pmt_mm": _measure_text(row.get("statistique_seuil_pmt_mm")),
+            "proportion_min_pct": _measure_text(row.get("statistique_proportion_min_pct")),
             "source": row.get("statistique_source") or "",
             "reference": row.get("statistique_reference") or "",
         },
@@ -435,14 +452,13 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             ftp_stored_path, ftp_identifiant, ftp_version, ftp_designation, ftp_produit_id,
             produit_controle, fabricant, lieu_fabrication, numero_formule, couche, epaisseur_couche_cm,
             date_mise_en_oeuvre, atelier_mise_en_oeuvre, volume_commun_mm3, mode_acquisition,
-            criteres, criteria_pmt_min, conclusion, commentaires, date_prevue, date_fin_prevue,
-            heure_debut, heure_fin, nb_points_prevus, instructions, profils_prevus, positions_prevues,
+            criteria_pmt_min, conclusion, commentaires, date_prevue, date_fin_prevue,
+            heure_debut, heure_fin, nb_points_prevus, instructions, profils_prevus,
             plan_uid, plan_reference, representation_id, revision_id, designation_enrobe,
-            nature_revetement, type_enrobe, statistiques_historiques, ftp_lien, ftp_caracteristiques,
-            updated_at
+            nature_revetement, type_enrobe, updated_at
         ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-            ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, now()
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, now()
         )
         ON CONFLICT (feuille_id) DO UPDATE SET
             section_controlee = EXCLUDED.section_controlee,
@@ -464,7 +480,6 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             atelier_mise_en_oeuvre = EXCLUDED.atelier_mise_en_oeuvre,
             volume_commun_mm3 = EXCLUDED.volume_commun_mm3,
             mode_acquisition = EXCLUDED.mode_acquisition,
-            criteres = EXCLUDED.criteres,
             criteria_pmt_min = EXCLUDED.criteria_pmt_min,
             conclusion = EXCLUDED.conclusion,
             commentaires = EXCLUDED.commentaires,
@@ -475,7 +490,6 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             nb_points_prevus = EXCLUDED.nb_points_prevus,
             instructions = EXCLUDED.instructions,
             profils_prevus = EXCLUDED.profils_prevus,
-            positions_prevues = EXCLUDED.positions_prevues,
             plan_uid = EXCLUDED.plan_uid,
             plan_reference = EXCLUDED.plan_reference,
             representation_id = EXCLUDED.representation_id,
@@ -483,9 +497,6 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             designation_enrobe = EXCLUDED.designation_enrobe,
             nature_revetement = EXCLUDED.nature_revetement,
             type_enrobe = EXCLUDED.type_enrobe,
-            statistiques_historiques = EXCLUDED.statistiques_historiques,
-            ftp_lien = EXCLUDED.ftp_lien,
-            ftp_caracteristiques = EXCLUDED.ftp_caracteristiques,
             updated_at = now()
         """,
         (
@@ -509,7 +520,6 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             _text(meta.get("atelier_mise_en_oeuvre")),
             parse_measure(meta.get("volume_materiau_mm3")),
             _text(meta.get("acquisition_pmt")),
-            json.dumps(criteria, ensure_ascii=False),
             _text(meta.get("criteria_pmt_min")),
             _text(meta.get("conclusion_courte") or meta.get("conclusion")),
             _text(meta.get("commentaires")),
@@ -517,10 +527,9 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             _text(preparation.get("date_fin_prevue")),
             _text(preparation.get("heure_debut")),
             _text(preparation.get("heure_fin")),
-            _text(preparation.get("nb_points_prevus") or surface.get("nb_points_prevus")),
+            _int_or_none(preparation.get("nb_points_prevus") or surface.get("nb_points_prevus")),
             _text(preparation.get("instructions") or surface.get("observations")),
             _text(surface.get("profils_prevus")),
-            json.dumps(positions, ensure_ascii=False),
             _text(surface.get("plan_uid")),
             _text(surface.get("plan_reference")),
             int(representation_id) if representation_id is not None else None,
@@ -528,9 +537,6 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             _text(meta.get("designation_enrobe")),
             _text(surface.get("nature_revetement") or meta.get("produit_controle")),
             _text(surface.get("type_enrobe")),
-            _json_param(meta.get("statistiques_historiques") if isinstance(meta.get("statistiques_historiques"), dict) else None),
-            _json_param(meta.get("ftp_lien") if isinstance(meta.get("ftp_lien"), dict) else None),
-            _json_param(meta.get("ftp_caracteristiques") if isinstance(meta.get("ftp_caracteristiques"), list) else None),
         ),
     )
 
@@ -677,19 +683,6 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
                     int(feuille_id),
                 ),
             )
-        if _column_ready(conn, "pmt", "surface_key"):
-            point_id = current_id
-            if point_id is None:
-                stored = conn.execute(
-                    "SELECT id FROM core.pmt WHERE feuille_id = ? AND numero_point = ?",
-                    (int(feuille_id), int(number)),
-                ).fetchone()
-                point_id = int(stored["id"]) if stored is not None else None
-            if point_id is not None:
-                conn.execute(
-                    "UPDATE core.pmt SET surface_key = ? WHERE id = ? AND feuille_id = ?",
-                    (_text(raw.get("surface_id")), int(point_id), int(feuille_id)),
-                )
     _persist_fiche_finale(conn, int(feuille_id), document)
     _persist_common_sheet(conn, int(feuille_id), document)
     return hydrate_pmt_payload(conn, int(feuille_id), document)
@@ -740,7 +733,6 @@ def _point_payload(row: dict) -> dict:
         "moteur_version": row.get("moteur_version") or "",
         "moteur": "pmt-macrotexture-1" if row.get("moteur_version") else "",
         "previsionnel": pmt == "" and not diameters and format_measure(row.get("diametre_moyen_saisi_mm")) == "",
-        "surface_id": row.get("surface_key") or "",
     }
     return payload
 
@@ -781,21 +773,12 @@ def hydrate_pmt_payload(conn, feuille_id: int, payload: dict | None = None) -> d
         "atelier_mise_en_oeuvre": fiche["atelier_mise_en_oeuvre"] or "",
         "volume_materiau_mm3": format_measure(fiche["volume_commun_mm3"]),
         "acquisition_pmt": fiche["mode_acquisition"] or "",
-        "criteres": _object(fiche["criteres"]) or empty_pmt_criteria(),
+        "criteres": empty_pmt_criteria(),
         "criteria_pmt_min": fiche["criteria_pmt_min"] or "",
         "conclusion_courte": fiche["conclusion"] or "",
         "commentaires": fiche["commentaires"] or "",
         "designation_enrobe": fiche["designation_enrobe"] or "",
     })
-    ftp_lien = fiche["ftp_lien"]
-    if ftp_lien:
-        meta["ftp_lien"] = _object(ftp_lien) if not isinstance(ftp_lien, dict) else ftp_lien
-    caracteristiques = fiche["ftp_caracteristiques"]
-    if caracteristiques:
-        meta["ftp_caracteristiques"] = _list(caracteristiques) if not isinstance(caracteristiques, list) else caracteristiques
-    historiques = fiche["statistiques_historiques"]
-    if historiques:
-        meta["statistiques_historiques"] = _object(historiques) if not isinstance(historiques, dict) else historiques
     document["meta"] = meta
     preparation = dict(document.get("preparation") or {}) if isinstance(document.get("preparation"), dict) else {}
     if preparation or fiche["date_prevue"] or fiche["nb_points_prevus"] or fiche["section_controlee"]:
@@ -804,7 +787,7 @@ def hydrate_pmt_payload(conn, feuille_id: int, payload: dict | None = None) -> d
         preparation["date_fin_prevue"] = fiche["date_fin_prevue"] or ""
         preparation["heure_debut"] = fiche["heure_debut"] or ""
         preparation["heure_fin"] = fiche["heure_fin"] or ""
-        preparation["nb_points_prevus"] = fiche["nb_points_prevus"] or ""
+        preparation["nb_points_prevus"] = "" if fiche["nb_points_prevus"] in (None, "") else str(fiche["nb_points_prevus"])
         preparation["instructions"] = fiche["instructions"] or ""
         surfaces = preparation.get("surfaces") if isinstance(preparation.get("surfaces"), list) else []
         surface = dict(surfaces[0]) if surfaces and isinstance(surfaces[0], dict) else {"id": "s1"}
@@ -816,19 +799,19 @@ def hydrate_pmt_payload(conn, feuille_id: int, payload: dict | None = None) -> d
             "type_enrobe": fiche["type_enrobe"] or "",
             "reference_formulation": fiche["numero_formule"] or "",
             "date_mise_en_oeuvre": fiche["date_mise_en_oeuvre"] or "",
-            "nb_points_prevus": fiche["nb_points_prevus"] or "",
+            "nb_points_prevus": "" if fiche["nb_points_prevus"] in (None, "") else str(fiche["nb_points_prevus"]),
             "profils_prevus": fiche["profils_prevus"] or "",
-            "positions_prevues": _list(fiche["positions_prevues"]),
+            "positions_prevues": [],
             "plan_uid": fiche["plan_uid"] or "",
             "plan_reference": fiche["plan_reference"] or "",
-            "criteres": _object(fiche["criteres"]) or empty_pmt_criteria(),
+            "criteres": empty_pmt_criteria(),
             "observations": fiche["instructions"] or surface.get("observations") or "",
         })
         if fiche["representation_id"] is not None:
             surface["representation_id"] = int(fiche["representation_id"])
         if fiche["revision_id"] is not None:
             surface["revision_id"] = int(fiche["revision_id"])
-        preparation["surfaces"] = [surface, *[item for item in surfaces[1:] if isinstance(item, dict)]]
+        preparation["surfaces"] = [surface]
         document["preparation"] = preparation
     document["points_rows"] = [_point_payload(dict(row)) for row in rows]
     _hydrate_fiche_finale(conn, int(feuille_id), document, fiche)
@@ -1022,16 +1005,16 @@ def recover_existing_pmt_sheets(conn) -> dict[str, int]:
             payload = merged
         if existing:
             payload = hydrate_pmt_payload(conn, feuille_id, payload)
-        persist_pmt_payload(conn, feuille_id, payload)
+        hydrated = persist_pmt_payload(conn, feuille_id, payload)
         if existing:
             skipped += 1
-        remapped += remap_pmt_graphic_keys(conn, feuille_id, payload)
-        stripped = strip_pmt_operational_json(hydrate_pmt_payload(conn, feuille_id, payload))
+        remapped += remap_pmt_graphic_keys(conn, feuille_id, hydrated)
+        stripped = strip_pmt_operational_json(hydrated)
         conn.execute(
             "UPDATE feuilles_terrain SET resultats_json = ? WHERE id = ?",
             (json.dumps(stripped, ensure_ascii=False), feuille_id),
         )
-        _strip_series_payload(conn, feuille_id, payload)
+        _strip_series_payload(conn, feuille_id, hydrated)
         recovered += 1
     return {"recovered": recovered, "skipped": skipped, "seen": len(rows), "graphic_remapped": remapped}
 
@@ -1066,8 +1049,6 @@ def _persist_fiche_finale(conn, feuille_id: int, payload: dict) -> None:
             constat_etat_apparent = ?, constat_description = ?, constat_anomalies = ?,
             nature_materiau = ?, volume_materiau_texte = ?, preparation_applied = ?,
             evaluation = ?, famille = ?, indice = ?, titre = ?, nature_donnees = ?,
-            criteres = '{}'::jsonb, positions_prevues = '[]'::jsonb,
-            ftp_lien = NULL, ftp_caracteristiques = NULL, statistiques_historiques = NULL,
             updated_at = now()
         WHERE feuille_id = ?
         """,
@@ -1075,7 +1056,7 @@ def _persist_fiche_finale(conn, feuille_id: int, payload: dict) -> None:
             _text(meta.get("emplacement") or meta.get("section_controlee") or surface.get("identification")),
             _text(meta.get("criteria_source")),
             _text(meta.get("criteria_definition")),
-            _text(meta.get("criteria_conformity_min_pct")),
+            parse_measure(meta.get("criteria_conformity_min_pct")),
             typed["individuel_actif"],
             typed["individuel_pmt_min_mm"],
             typed["individuel_source"],
@@ -1111,67 +1092,6 @@ def _persist_fiche_finale(conn, feuille_id: int, payload: dict) -> None:
             int(feuille_id),
         ),
     )
-    if not _table_ready(conn, "core", "pmt_surface"):
-        return
-    conn.execute("DELETE FROM core.pmt_surface WHERE feuille_id = ?", (int(feuille_id),))
-    stored_surfaces = surfaces or [surface] if (surface or meta.get("section_controlee")) else []
-    for index, item in enumerate(stored_surfaces, start=1):
-        zone = item if isinstance(item, dict) else {}
-        zone_criteria = zone.get("criteres") if isinstance(zone.get("criteres"), dict) else criteria
-        zone_typed = _criteria_columns(zone_criteria)
-        zone_g, zone_a, zone_d = _planned_positions(zone.get("positions_prevues"))
-        representation_id = parse_measure(zone.get("representation_id"))
-        revision_id = parse_measure(zone.get("revision_id"))
-        conn.execute(
-            """
-            INSERT INTO core.pmt_surface (
-                feuille_id, ordre, surface_key, identification, partie_ouvrage, couche, nature_revetement,
-                type_enrobe, reference_formulation, date_mise_en_oeuvre, nb_points_prevus, profils_prevus,
-                position_g, position_a, position_d, plan_uid, plan_reference, representation_id, revision_id,
-                observations, individuel_actif, individuel_pmt_min_mm, individuel_source, individuel_reference,
-                moyenne_actif, moyenne_pmt_moyenne_min_mm, moyenne_source, moyenne_reference,
-                statistique_actif, statistique_seuil_pmt_mm, statistique_proportion_min_pct,
-                statistique_source, statistique_reference
-            ) VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-            )
-            """,
-            (
-                int(feuille_id),
-                index,
-                _text(zone.get("id")) or f"s{index}",
-                _text(zone.get("identification") or meta.get("section_controlee")),
-                _text(zone.get("partie_ouvrage") or meta.get("partie_ouvrage")),
-                _text(zone.get("couche") or meta.get("couche")),
-                _text(zone.get("nature_revetement") or meta.get("produit_controle")),
-                _text(zone.get("type_enrobe")),
-                _text(zone.get("reference_formulation") or meta.get("numero_formule")),
-                _text(zone.get("date_mise_en_oeuvre") or meta.get("date_mise_en_oeuvre")),
-                _text(zone.get("nb_points_prevus") or preparation.get("nb_points_prevus")),
-                _text(zone.get("profils_prevus")),
-                zone_g,
-                zone_a,
-                zone_d,
-                _text(zone.get("plan_uid")),
-                _text(zone.get("plan_reference")),
-                int(representation_id) if representation_id is not None else None,
-                int(revision_id) if revision_id is not None else None,
-                _text(zone.get("observations") or preparation.get("instructions")),
-                zone_typed["individuel_actif"],
-                zone_typed["individuel_pmt_min_mm"],
-                zone_typed["individuel_source"],
-                zone_typed["individuel_reference"],
-                zone_typed["moyenne_actif"],
-                zone_typed["moyenne_pmt_moyenne_min_mm"],
-                zone_typed["moyenne_source"],
-                zone_typed["moyenne_reference"],
-                zone_typed["statistique_actif"],
-                zone_typed["statistique_seuil_pmt_mm"],
-                zone_typed["statistique_proportion_min_pct"],
-                zone_typed["statistique_source"],
-                zone_typed["statistique_reference"],
-            ),
-        )
 
 
 def _persist_common_sheet(conn, feuille_id: int, payload: dict) -> None:
@@ -1186,11 +1106,10 @@ def _persist_common_sheet(conn, feuille_id: int, payload: dict) -> None:
         updates["date_feuille"] = _text(meta.get("date_essai"))
     if "norme" in meta:
         updates["norme"] = _text(meta.get("norme"))
-    from app.services.sujet_commun import persist_equipements, persist_operateurs
+    from app.services.feuille_associations import persist_equipements, persist_operateurs
 
-    operator_text = persist_operateurs(
+    operator_text, historical = persist_operateurs(
         conn,
-        "feuille",
         int(feuille_id),
         "realisation",
         meta,
@@ -1198,9 +1117,11 @@ def _persist_common_sheet(conn, feuille_id: int, payload: dict) -> None:
     )
     if operator_text or "operateur" in meta or "operateurs" in meta or "operateur_identites" in meta:
         updates["operateur"] = operator_text or _text(meta.get("operateur"))
-    persist_operateurs(
+    if historical:
+        meta["operateurs_historiques"] = historical
+        document["meta"] = meta
+    _planned_text, planned_historical = persist_operateurs(
         conn,
-        "feuille",
         int(feuille_id),
         "prevu",
         {
@@ -1210,10 +1131,13 @@ def _persist_common_sheet(conn, feuille_id: int, payload: dict) -> None:
         },
         _text(preparation.get("technicien_prevu")),
     )
+    if planned_historical:
+        meta["techniciens_prevus_historiques"] = planned_historical
+        document["meta"] = meta
     if "equipement_utilise" in meta:
-        persist_equipements(conn, "feuille", int(feuille_id), "utilise", meta.get("equipement_utilise"))
+        persist_equipements(conn, int(feuille_id), "utilise", meta.get("equipement_utilise"))
     if "equipement_prevu" in preparation:
-        persist_equipements(conn, "feuille", int(feuille_id), "prevu", preparation.get("equipement_prevu"))
+        persist_equipements(conn, int(feuille_id), "prevu", preparation.get("equipement_prevu"))
     redacteur = document.get("redacteur") if isinstance(document.get("redacteur"), dict) else {}
     if redacteur and _column_ready(conn, "feuilles_terrain", "redacteur_email"):
         updates["redacteur_email"] = _text(redacteur.get("email")).lower()
@@ -1255,11 +1179,11 @@ def _hydrate_fiche_finale(conn, feuille_id: int, document: dict, fiche) -> None:
     ) or any(typed_criteria[group]["actif"] for group in typed_criteria):
         meta["criteres"] = typed_criteria
     elif not meta.get("criteres"):
-        meta["criteres"] = _object(row.get("criteres")) or empty_pmt_criteria()
+        meta["criteres"] = empty_pmt_criteria()
     meta["emplacement"] = row.get("emplacement") or meta.get("emplacement") or row.get("section_controlee") or ""
     meta["criteria_source"] = row.get("criteria_source") or meta.get("criteria_source") or ""
     meta["criteria_definition"] = row.get("criteria_definition") or meta.get("criteria_definition") or ""
-    meta["criteria_conformity_min_pct"] = row.get("criteria_conformity_min_pct") or meta.get("criteria_conformity_min_pct") or ""
+    meta["criteria_conformity_min_pct"] = _measure_text(row.get("criteria_conformity_min_pct") or meta.get("criteria_conformity_min_pct"))
     meta["nature_materiau"] = row.get("nature_materiau") or meta.get("nature_materiau") or ""
     meta["volume_materiau_texte"] = row.get("volume_materiau_texte") or meta.get("volume_materiau_texte") or ""
     constat = {
@@ -1303,45 +1227,30 @@ def _hydrate_fiche_finale(conn, feuille_id: int, document: dict, fiche) -> None:
     if row.get("nature_donnees"):
         preparation["nature_donnees"] = row.get("nature_donnees")
     planned = _positions_list(row.get("position_prevue_g"), row.get("position_prevue_a"), row.get("position_prevue_d"))
-    surfaces = []
-    if _table_ready(conn, "core", "pmt_surface"):
-        stored = conn.execute(
-            "SELECT * FROM core.pmt_surface WHERE feuille_id = ? ORDER BY ordre, id",
-            (int(feuille_id),),
-        ).fetchall()
-        for item in stored:
-            zone = dict(item)
-            surface = {
-                "id": zone.get("surface_key") or f"s{zone.get('ordre')}",
-                "identification": zone.get("identification") or "",
-                "partie_ouvrage": zone.get("partie_ouvrage") or "",
-                "couche": zone.get("couche") or "",
-                "nature_revetement": zone.get("nature_revetement") or "",
-                "type_enrobe": zone.get("type_enrobe") or "",
-                "reference_formulation": zone.get("reference_formulation") or "",
-                "date_mise_en_oeuvre": zone.get("date_mise_en_oeuvre") or "",
-                "nb_points_prevus": zone.get("nb_points_prevus") or "",
-                "profils_prevus": zone.get("profils_prevus") or "",
-                "positions_prevues": _positions_list(zone.get("position_g"), zone.get("position_a"), zone.get("position_d")),
-                "plan_uid": zone.get("plan_uid") or "",
-                "plan_reference": zone.get("plan_reference") or "",
-                "observations": zone.get("observations") or "",
-                "criteres": _criteria_from_row(zone),
-            }
-            if zone.get("representation_id") is not None:
-                surface["representation_id"] = int(zone["representation_id"])
-            if zone.get("revision_id") is not None:
-                surface["revision_id"] = int(zone["revision_id"])
-            surfaces.append(surface)
-    if not surfaces:
-        existing = preparation.get("surfaces") if isinstance(preparation.get("surfaces"), list) else []
-        first = dict(existing[0]) if existing and isinstance(existing[0], dict) else {"id": "s1"}
-        first["positions_prevues"] = planned or first.get("positions_prevues") or []
-        first["criteres"] = meta.get("criteres") or first.get("criteres") or empty_pmt_criteria()
-        surfaces = [first, *[item for item in existing[1:] if isinstance(item, dict)]]
-    elif planned and not surfaces[0].get("positions_prevues"):
-        surfaces[0]["positions_prevues"] = planned
-    preparation["surfaces"] = surfaces
+    existing = preparation.get("surfaces") if isinstance(preparation.get("surfaces"), list) else []
+    first = dict(existing[0]) if existing and isinstance(existing[0], dict) else {"id": "s1"}
+    first.update({
+        "id": first.get("id") or "s1",
+        "identification": row.get("section_controlee") or first.get("identification") or "",
+        "partie_ouvrage": row.get("partie_ouvrage") or first.get("partie_ouvrage") or "",
+        "couche": row.get("couche") or first.get("couche") or "",
+        "nature_revetement": row.get("nature_revetement") or row.get("produit_controle") or first.get("nature_revetement") or "",
+        "type_enrobe": row.get("type_enrobe") or first.get("type_enrobe") or "",
+        "reference_formulation": row.get("numero_formule") or first.get("reference_formulation") or "",
+        "date_mise_en_oeuvre": row.get("date_mise_en_oeuvre") or first.get("date_mise_en_oeuvre") or "",
+        "nb_points_prevus": "" if row.get("nb_points_prevus") in (None, "") else str(row.get("nb_points_prevus")),
+        "profils_prevus": row.get("profils_prevus") or first.get("profils_prevus") or "",
+        "positions_prevues": planned or first.get("positions_prevues") or [],
+        "plan_uid": row.get("plan_uid") or first.get("plan_uid") or "",
+        "plan_reference": row.get("plan_reference") or first.get("plan_reference") or "",
+        "observations": row.get("instructions") or first.get("observations") or "",
+        "criteres": meta.get("criteres") or first.get("criteres") or empty_pmt_criteria(),
+    })
+    if row.get("representation_id") is not None:
+        first["representation_id"] = int(row["representation_id"])
+    if row.get("revision_id") is not None:
+        first["revision_id"] = int(row["revision_id"])
+    preparation["surfaces"] = [first]
     document["preparation"] = preparation
 
 
@@ -1434,24 +1343,35 @@ def _hydrate_common_sheet(conn, feuille_id: int, document: dict) -> None:
         chantier = _text(context["chantier"])
         if chantier:
             meta["reference_chantier"] = chantier
-    from app.services.sujet_commun import load_equipement, load_operateurs
+    from app.services.feuille_associations import load_equipement, load_operateurs
 
-    identities = load_operateurs(conn, "feuille", int(feuille_id), "realisation")
+    identities = load_operateurs(conn, int(feuille_id), "realisation")
+    historical = meta.get("operateurs_historiques") if isinstance(meta.get("operateurs_historiques"), list) else []
+    stored_operator = _text(row.get("operateur"))
     if identities:
         meta["operateur_identites"] = identities
-        meta["operateurs"] = [item["display_name"] for item in identities if item.get("display_name")]
-        meta["operateur"] = ", ".join(meta["operateurs"])
-    elif _text(row.get("operateur")):
-        meta["operateur"] = _text(row.get("operateur"))
-    equipment = load_equipement(conn, "feuille", int(feuille_id), "utilise")
+    if stored_operator:
+        meta["operateur"] = stored_operator
+        meta["operateurs"] = [part.strip() for part in stored_operator.split(",") if part.strip()]
+    elif identities or historical:
+        names = [item["display_name"] for item in identities if item.get("display_name")]
+        names.extend(_text(item) for item in historical if _text(item))
+        meta["operateurs"] = names
+        meta["operateur"] = ", ".join(names)
+    equipment = load_equipement(conn, int(feuille_id), "utilise", _text(row.get("date_feuille")))
     if equipment:
         meta["equipement_utilise"] = equipment
     preparation = dict(document.get("preparation") or {}) if isinstance(document.get("preparation"), dict) else {}
-    planned = load_operateurs(conn, "feuille", int(feuille_id), "prevu")
+    planned = load_operateurs(conn, int(feuille_id), "prevu")
+    planned_historical = meta.get("techniciens_prevus_historiques") if isinstance(meta.get("techniciens_prevus_historiques"), list) else []
     if planned:
         preparation["techniciens_prevus_identites"] = planned
-        preparation["technicien_prevu"] = ", ".join(item["display_name"] for item in planned if item.get("display_name"))
-    planned_equipment = load_equipement(conn, "feuille", int(feuille_id), "prevu")
+    if planned or planned_historical:
+        planned_names = [item["display_name"] for item in planned if item.get("display_name")]
+        planned_names.extend(_text(item) for item in planned_historical if _text(item))
+        preparation["technicien_prevu"] = ", ".join(planned_names)
+        preparation["techniciens_prevus"] = planned_names
+    planned_equipment = load_equipement(conn, int(feuille_id), "prevu", _text(row.get("date_feuille")))
     if planned_equipment:
         preparation["equipement_prevu"] = planned_equipment
     if preparation:

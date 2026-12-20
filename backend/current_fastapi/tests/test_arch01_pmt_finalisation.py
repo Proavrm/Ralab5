@@ -126,8 +126,8 @@ def test_arch01_finalisation_write_paths_keep_relational_store(monkeypatch):
     feuille, fiche, points, stored, series = _assert_operational_json_stripped(uid)
     assert fiche is not None
     assert fiche["section_controlee"] == "Rue Finale"
-    assert fiche["individuel_pmt_min_mm"] == "0.6"
-    assert fiche["criteres"] in ({}, "{}", None) or fiche["criteres"] == {}
+    assert str(fiche["individuel_pmt_min_mm"]) in {"0.6", "0.60"}
+    assert "criteres" not in fiche
     assert len(points) == 2
     reopened = _get(headers, uid)
     assert reopened["payload"]["meta"]["section_controlee"] == "Rue Finale"
@@ -278,7 +278,7 @@ def test_arch01_finalisation_write_paths_keep_relational_store(monkeypatch):
     _assert_operational_json_stripped(uid)
 
 
-def test_arch01_finalisation_operateurs_et_surfaces(monkeypatch):
+def test_arch01_finalisation_operateurs_et_surface_unique(monkeypatch):
     _activate(monkeypatch)
     headers = _login_headers()
     _affaire, _demande, _campaign, intervention = _context(headers)
@@ -289,16 +289,19 @@ def test_arch01_finalisation_operateurs_et_surfaces(monkeypatch):
         identification="Surface A",
     )
     uid = created["uid"]
+    operator = _pg("SELECT email, display_name FROM security.users WHERE email = %s", ("marco@nge.fr",))
+    equipment = _pg("SELECT id, code, label FROM core.qualite_equipment ORDER BY id LIMIT 1")
     payload = _get(headers, uid)["payload"]
     payload["meta"]["date_essai"] = "2099-06-01"
-    payload["meta"]["operateur"] = "Opérateur A"
-    payload["meta"]["operateurs"] = ["Opérateur A"]
+    payload["meta"]["operateur"] = operator[1]
+    payload["meta"]["operateurs"] = [operator[1]]
     payload["meta"]["operateur_identites"] = [
-        {"email": "zz-operateur@nge.fr", "display_name": "Opérateur A", "source": "officiel"},
+        {"email": operator[0], "display_name": operator[1], "source": "officiel"},
     ]
     payload["meta"]["equipement_utilise"] = {
-        "equipment_code": "PMT-1",
-        "materiel": "Macrotexture",
+        "equipment_id": equipment[0],
+        "equipment_code": equipment[1],
+        "materiel": equipment[2],
         "exterieur": "",
     }
     payload["preparation"]["surfaces"] = [
@@ -317,37 +320,53 @@ def test_arch01_finalisation_operateurs_et_surfaces(monkeypatch):
             "criteres": payload["meta"]["criteres"],
         },
     ]
-    payload["points_rows"][0]["surface_id"] = "s1"
     status, _saved, raw = _put(headers, uid, payload)
     assert status == 200, raw[:400]
     _assert_operational_json_stripped(uid)
     with connect_domain("core") as conn:
         operators = conn.execute(
-            "SELECT display_name, email FROM core.sujet_operateurs WHERE subject_kind = 'feuille' AND subject_id = ? AND role = 'realisation'",
+            "SELECT operateur_id, role, ordre FROM core.feuille_operateurs WHERE feuille_id = ? AND role = 'realisation'",
             (uid,),
         ).fetchall()
-        equipment = conn.execute(
-            "SELECT code, label FROM core.sujet_equipements WHERE subject_kind = 'feuille' AND subject_id = ? AND role = 'utilise'",
+        stored_equipment = conn.execute(
+            "SELECT equipment_id, role FROM core.feuille_equipements WHERE feuille_id = ? AND role = 'utilise'",
             (uid,),
         ).fetchall()
-        surfaces = conn.execute(
-            "SELECT surface_key, identification FROM core.pmt_surface WHERE feuille_id = ? ORDER BY ordre",
-            (uid,),
-        ).fetchall()
-        point = conn.execute(
-            "SELECT surface_key FROM core.pmt WHERE feuille_id = ?",
-            (uid,),
-        ).fetchone()
         fiche = conn.execute(
-            "SELECT position_prevue_g, position_prevue_d, criteres FROM core.pmt_fiche WHERE feuille_id = ?",
+            """
+            SELECT section_controlee, position_prevue_g, position_prevue_d, individuel_actif
+            FROM core.pmt_fiche WHERE feuille_id = ?
+            """,
             (uid,),
         ).fetchone()
-    assert operators[0]["email"] == "zz-operateur@nge.fr"
-    assert equipment[0]["code"] == "PMT-1"
-    assert [row["surface_key"] for row in surfaces] == ["s1", "s2"]
-    assert point["surface_key"] == "s1"
+        leftover = conn.execute(
+            """
+            SELECT table_name FROM information_schema.tables
+            WHERE table_schema = 'core' AND table_name IN ('pmt_surface', 'sujet_operateurs', 'sujet_equipements')
+            """
+        ).fetchall()
+        jsonb = conn.execute(
+            """
+            SELECT column_name FROM information_schema.columns
+            WHERE table_schema = 'core' AND table_name = 'pmt_fiche'
+              AND column_name IN ('criteres', 'positions_prevues', 'statistiques_historiques', 'ftp_lien', 'ftp_caracteristiques')
+            """
+        ).fetchall()
+        surface_key = conn.execute(
+            """
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'core' AND table_name = 'pmt' AND column_name = 'surface_key'
+            """
+        ).fetchone()
+    assert operators[0]["operateur_id"] == "marco@nge.fr"
+    assert stored_equipment[0]["equipment_id"] == equipment[0]
+    assert fiche["section_controlee"] == "Surface A"
     assert fiche["position_prevue_g"] is True
+    assert leftover == []
+    assert jsonb == []
+    assert surface_key is None
     loaded = _get(headers, uid)
-    assert loaded["payload"]["meta"]["operateur_identites"][0]["email"] == "zz-operateur@nge.fr"
-    assert len(loaded["payload"]["preparation"]["surfaces"]) == 2
-    assert loaded["payload"]["preparation"]["surfaces"][1]["identification"] == "Surface B"
+    assert loaded["payload"]["meta"]["operateur_identites"][0]["email"] == "marco@nge.fr"
+    assert loaded["payload"]["meta"]["equipement_utilise"]["equipment_code"] == equipment[1]
+    assert len(loaded["payload"]["preparation"]["surfaces"]) == 1
+    assert loaded["payload"]["preparation"]["surfaces"][0]["identification"] == "Surface A"

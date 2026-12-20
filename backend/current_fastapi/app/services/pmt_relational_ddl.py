@@ -1,7 +1,7 @@
 """Tables relationnelles de la méthodologie PMT.
 
 core.feuilles_terrain reste l'identité de la feuille.
-core.pmt_fiche porte les données de fiche.
+core.pmt_fiche porte les données de fiche, une surface par feuille.
 core.pmt porte une ligne par point de mesure.
 """
 
@@ -99,93 +99,56 @@ PMT_INDEXES = (
 
 PMT_FINALISATION_STATEMENTS = (
     """
-    CREATE TABLE IF NOT EXISTS core.sujet_operateurs (
+    CREATE TABLE IF NOT EXISTS core.feuille_operateurs (
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        subject_kind text NOT NULL,
-        subject_id bigint NOT NULL,
+        feuille_id bigint NOT NULL REFERENCES core.feuilles_terrain(id) ON DELETE CASCADE,
+        operateur_id text NOT NULL REFERENCES security.users(email),
         role text NOT NULL,
         ordre integer NOT NULL DEFAULT 1,
-        email text NOT NULL DEFAULT '',
-        display_name text NOT NULL DEFAULT '',
-        source text NOT NULL DEFAULT '',
-        CONSTRAINT sujet_operateurs_role CHECK (role IN ('realisation', 'prevu')),
-        CONSTRAINT sujet_operateurs_unique UNIQUE (subject_kind, subject_id, role, ordre)
+        CONSTRAINT feuille_operateurs_role CHECK (role IN ('realisation', 'prevu')),
+        CONSTRAINT feuille_operateurs_unique UNIQUE (feuille_id, role, ordre),
+        CONSTRAINT feuille_operateurs_identite UNIQUE (feuille_id, role, operateur_id)
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS core.sujet_equipements (
+    CREATE TABLE IF NOT EXISTS core.feuille_equipements (
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        subject_kind text NOT NULL,
-        subject_id bigint NOT NULL,
+        feuille_id bigint NOT NULL REFERENCES core.feuilles_terrain(id) ON DELETE CASCADE,
+        equipment_id bigint REFERENCES core.qualite_equipment(id),
         role text NOT NULL,
         ordre integer NOT NULL DEFAULT 1,
-        equipment_id bigint REFERENCES core.qualite_equipment(id) ON DELETE SET NULL,
-        code text NOT NULL DEFAULT '',
-        label text NOT NULL DEFAULT '',
         exterieur text NOT NULL DEFAULT '',
-        CONSTRAINT sujet_equipements_role CHECK (role IN ('utilise', 'prevu')),
-        CONSTRAINT sujet_equipements_unique UNIQUE (subject_kind, subject_id, role, ordre)
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS core.pmt_surface (
-        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        feuille_id bigint NOT NULL REFERENCES core.pmt_fiche(feuille_id) ON DELETE CASCADE,
-        ordre integer NOT NULL,
-        surface_key text NOT NULL DEFAULT '',
-        identification text NOT NULL DEFAULT '',
-        partie_ouvrage text NOT NULL DEFAULT '',
-        couche text NOT NULL DEFAULT '',
-        nature_revetement text NOT NULL DEFAULT '',
-        type_enrobe text NOT NULL DEFAULT '',
-        reference_formulation text NOT NULL DEFAULT '',
-        date_mise_en_oeuvre text NOT NULL DEFAULT '',
-        nb_points_prevus text NOT NULL DEFAULT '',
-        profils_prevus text NOT NULL DEFAULT '',
-        position_g boolean NOT NULL DEFAULT false,
-        position_a boolean NOT NULL DEFAULT false,
-        position_d boolean NOT NULL DEFAULT false,
-        plan_uid text NOT NULL DEFAULT '',
-        plan_reference text NOT NULL DEFAULT '',
-        representation_id bigint,
-        revision_id bigint,
-        observations text NOT NULL DEFAULT '',
-        individuel_actif boolean NOT NULL DEFAULT false,
-        individuel_pmt_min_mm text NOT NULL DEFAULT '',
-        individuel_source text NOT NULL DEFAULT '',
-        individuel_reference text NOT NULL DEFAULT '',
-        moyenne_actif boolean NOT NULL DEFAULT false,
-        moyenne_pmt_moyenne_min_mm text NOT NULL DEFAULT '',
-        moyenne_source text NOT NULL DEFAULT '',
-        moyenne_reference text NOT NULL DEFAULT '',
-        statistique_actif boolean NOT NULL DEFAULT false,
-        statistique_seuil_pmt_mm text NOT NULL DEFAULT '',
-        statistique_proportion_min_pct text NOT NULL DEFAULT '',
-        statistique_source text NOT NULL DEFAULT '',
-        statistique_reference text NOT NULL DEFAULT '',
-        CONSTRAINT pmt_surface_ordre UNIQUE (feuille_id, ordre)
+        CONSTRAINT feuille_equipements_role CHECK (role IN ('utilise', 'prevu')),
+        CONSTRAINT feuille_equipements_unique UNIQUE (feuille_id, role, ordre),
+        CONSTRAINT feuille_equipements_parc CHECK (equipment_id IS NOT NULL OR exterieur <> '')
     )
     """,
     "ALTER TABLE core.feuilles_terrain ADD COLUMN IF NOT EXISTS redacteur_email text NOT NULL DEFAULT ''",
     "ALTER TABLE core.feuilles_terrain ADD COLUMN IF NOT EXISTS redacteur_display_name text NOT NULL DEFAULT ''",
     "ALTER TABLE core.feuilles_terrain ADD COLUMN IF NOT EXISTS redacteur_designated_by text NOT NULL DEFAULT ''",
     "ALTER TABLE core.feuilles_terrain ADD COLUMN IF NOT EXISTS redacteur_designated_at text NOT NULL DEFAULT ''",
-    "ALTER TABLE core.pmt ADD COLUMN IF NOT EXISTS surface_key text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS emplacement text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS criteria_source text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS criteria_definition text NOT NULL DEFAULT ''",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS criteria_conformity_min_pct text NOT NULL DEFAULT ''",
+    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS criteria_conformity_min_pct numeric",
+    """
+    ALTER TABLE core.pmt_fiche
+        ALTER COLUMN criteria_conformity_min_pct DROP DEFAULT,
+        ALTER COLUMN criteria_conformity_min_pct TYPE numeric
+            USING NULLIF(btrim(criteria_conformity_min_pct::text), '')::numeric,
+        ALTER COLUMN criteria_conformity_min_pct DROP NOT NULL
+    """,
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS individuel_actif boolean NOT NULL DEFAULT false",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS individuel_pmt_min_mm text NOT NULL DEFAULT ''",
+    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS individuel_pmt_min_mm numeric",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS individuel_source text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS individuel_reference text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS moyenne_actif boolean NOT NULL DEFAULT false",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS moyenne_pmt_moyenne_min_mm text NOT NULL DEFAULT ''",
+    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS moyenne_pmt_moyenne_min_mm numeric",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS moyenne_source text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS moyenne_reference text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS statistique_actif boolean NOT NULL DEFAULT false",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS statistique_seuil_pmt_mm text NOT NULL DEFAULT ''",
-    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS statistique_proportion_min_pct text NOT NULL DEFAULT ''",
+    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS statistique_seuil_pmt_mm numeric",
+    "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS statistique_proportion_min_pct numeric",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS statistique_source text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS statistique_reference text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS position_prevue_g boolean NOT NULL DEFAULT false",
@@ -207,9 +170,23 @@ PMT_FINALISATION_STATEMENTS = (
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS indice text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS titre text NOT NULL DEFAULT ''",
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS nature_donnees text NOT NULL DEFAULT ''",
-    "CREATE INDEX IF NOT EXISTS sujet_operateurs_sujet_idx ON core.sujet_operateurs (subject_kind, subject_id, role)",
-    "CREATE INDEX IF NOT EXISTS sujet_equipements_sujet_idx ON core.sujet_equipements (subject_kind, subject_id, role)",
-    "CREATE INDEX IF NOT EXISTS pmt_surface_feuille_idx ON core.pmt_surface (feuille_id, ordre)",
+    """
+    ALTER TABLE core.pmt_fiche
+        ALTER COLUMN nb_points_prevus DROP DEFAULT,
+        ALTER COLUMN nb_points_prevus TYPE integer
+            USING NULLIF(btrim(nb_points_prevus), '')::integer,
+        ALTER COLUMN nb_points_prevus DROP NOT NULL
+    """,
+    "CREATE INDEX IF NOT EXISTS feuille_operateurs_feuille_idx ON core.feuille_operateurs (feuille_id, role)",
+    "CREATE INDEX IF NOT EXISTS feuille_equipements_feuille_idx ON core.feuille_equipements (feuille_id, role)",
+)
+
+PMT_JSONB_DROP_STATEMENTS = (
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS criteres",
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS positions_prevues",
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS statistiques_historiques",
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS ftp_lien",
+    "ALTER TABLE core.pmt_fiche DROP COLUMN IF EXISTS ftp_caracteristiques",
 )
 
 PMT_RELATIONAL_STATEMENTS = (PMT_FICHE_TABLE, PMT_TABLE, *PMT_INDEXES)

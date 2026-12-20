@@ -328,6 +328,16 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     assert status == 201, raw[:400]
     report = f"PMT:{feuille['uid']}"
     colleague = f"zz-operateur-{feuille['uid']}@nge.fr"
+    with psycopg.connect(_url()) as connection:
+        connection.execute(
+            """
+            INSERT INTO security.users (email, display_name, role_code, service_code, is_active, employment_level_code)
+            VALUES (%s, 'Second opérateur', %s, %s, 1, 'technicien_laboratoire')
+            ON CONFLICT (email) DO NOTHING
+            """,
+            (colleague, role_code, lab),
+        )
+        connection.commit()
 
     def sign(pin, responsibility="realisation", identity=email, auth=headers):
         return _http(
@@ -413,16 +423,6 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     status, signed_again, raw = sign("864209")
     assert status == 200, raw[:400]
     colleague = f"zz-operateur-{feuille['uid']}@nge.fr"
-    with psycopg.connect(_url()) as connection:
-        connection.execute(
-            """
-            INSERT INTO security.users (email, display_name, role_code, service_code, is_active, employment_level_code)
-            VALUES (%s, 'Second opérateur', %s, %s, 1, 'technicien_laboratoire')
-            ON CONFLICT (email) DO NOTHING
-            """,
-            (colleague, role_code, lab),
-        )
-        connection.commit()
     status, colleague_login, raw = _http(
         "POST", "/api/auth/login",
         body=json.dumps({"identifier": colleague}).encode(),
