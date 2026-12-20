@@ -1,6 +1,7 @@
 /** Données Portance pour le générateur Concept03 unique. Aucun HTML de coquille. */
 
 import { concept03Evaluation } from '../concept03Document.js'
+import { combinedVisualDescription, displayedLayerThickness } from '../ftp/sheetCascade.js'
 
 function shown(value) {
   return value != null && String(value).trim() !== ''
@@ -71,6 +72,17 @@ export function portanceSheetIdentity(feuille = {}, payload = {}) {
 }
 
 export function portanceConcept03Model(input = {}) {
+  const thickness = displayedLayerThickness({
+    epaisseur_couche: input.layerThickness,
+    epaisseur_prevue: input.plannedThickness,
+    epaisseur_reelle: input.actualThickness,
+  })
+  const thicknessFields = thickness.conflict
+    ? [
+      { label: 'ÉPAISSEUR PRÉVUE (cm)', value: withUnit(thickness.planned, 'cm') },
+      { label: 'ÉPAISSEUR RÉELLE (cm)', value: withUnit(thickness.actual, 'cm') },
+    ]
+    : [{ label: 'ÉPAISSEUR DE LA COUCHE (cm)', value: withUnit(thickness.value, 'cm') }]
   const criteria = (Array.isArray(input.criteria) ? input.criteria : [])
     .filter((row) => row && row.actif !== false)
     .map((row) => ({
@@ -118,13 +130,16 @@ export function portanceConcept03Model(input = {}) {
           { label: 'VERSION DOCUMENTAIRE', value: input.ftpVersion },
           { label: 'PARTIE D’OUVRAGE', value: input.structurePart },
           { label: 'COUCHE CONTRÔLÉE', value: input.layer },
-          { label: 'ÉPAISSEUR PRÉVUE (cm)', value: withUnit(input.plannedThickness, 'cm') },
-          { label: 'ÉPAISSEUR RÉELLE (cm)', value: withUnit(input.actualThickness, 'cm') },
+          ...thicknessFields,
           { label: 'DIAMÈTRE DE PLAQUE', value: withUnit(input.plateDiameter, 'mm') },
           { label: 'DATE DE MISE EN ŒUVRE', value: frenchDate(input.implementationDate) },
         ],
       },
     ],
+    visuals: [{ description: combinedVisualDescription({
+      description_visuelle: input.visualDescription,
+      constat_visuel: input.constatVisuel,
+    }) }],
     criteria,
     criteriaDefinition: input.criteriaDefinition || '',
     criteriaStandard: input.criteriaStandard || '',

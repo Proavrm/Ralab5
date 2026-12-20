@@ -22,6 +22,18 @@ export default function FtpTrialAssociation({ profile, values, readOnly = false,
         setMessage('Cette fiche n’a pas de version publiée.')
         return
       }
+      if (snapshot.version_id) {
+        await ftpDocumentApi.recordUtilisation({
+          version_id: snapshot.version_id,
+          consommateur: profile,
+          caracteristiques: (product.resultats || []).map((item) => ({
+            id: item.id,
+            libelle: item.libelle,
+            valeur: item.valeur,
+            unite: item.unite,
+          })),
+        })
+      }
       onApply?.(applyFtpTrial(profile, values, snapshot))
       setMessage('')
     } catch (error) {
@@ -56,9 +68,7 @@ export default function FtpTrialAssociation({ profile, values, readOnly = false,
           Référence retenue : {link.identifiant || link.reference}
           {link.version != null ? ` · version ${link.version}` : ''}
         </p>
-      ) : (
-        <p className="text-[12px] text-text-muted">Aucune FTP associée. Les informations peuvent être saisies à la main.</p>
-      )}
+      ) : null}
       {characteristics.length ? (
         <ul className="m-0 list-disc pl-4 text-[12px] text-text-muted">
           {characteristics.slice(0, 8).map((item) => (

@@ -60,7 +60,23 @@ function isKnownLabCode(code, orgRegions = []) {
   const known = new Set(collectAllLabCodes(orgRegions))
   return known.has(normalized) || known.has(normalizeOrgCode(code))
 }
+const RST_POSTS = new Set([
+  'referent_scientifique_technique',
+  'referent_scientifique_technique_adjoint',
+])
+
+export function isRstPost(user) {
+  return RST_POSTS.has(String(user?.employment_level_code || '').trim().toLowerCase())
+}
+
+export function rstRegionCode(user) {
+  const service = normalizeOrgCode(user?.service_code)
+  if (service === ORG_REGION_ARS) return ORG_REGION_ARS
+  return service
+}
+
 export function isRegionalRstUser(user) {
+  if (isRstPost(user)) return Boolean(rstRegionCode(user))
   return normalizeOrgCode(user?.service_code) === ORG_REGION_ARS
 }
 
@@ -100,7 +116,7 @@ export function resolveLabCodesForScope(serviceCode, orgRegions = []) {
 export function getUserOrgScope(user, orgRegions = [], catalog = null) {
   const serviceCode = normalizeOrgCode(user?.service_code)
   const labCodes = resolveLabCodesForScope(serviceCode, orgRegions)
-  const isRegionalRst = serviceCode === ORG_REGION_ARS
+  const isRegionalRst = isRegionalRstUser(user)
 
   let kind = 'none'
   let label = ''

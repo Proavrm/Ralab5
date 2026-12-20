@@ -229,6 +229,14 @@ def _persist_feuille_validation(conn: sqlite3.Connection, feuille_id: int, body:
         return False
 
     payload = _parse_json_dict(row["resultats_json"])
+    feuille = conn.execute(
+        "SELECT code_feuille FROM feuilles_terrain WHERE id = ?",
+        (feuille_id,),
+    ).fetchone()
+    if feuille is not None and str(feuille["code_feuille"] or "").strip().upper() == "PMT":
+        from app.services.pmt_relational import load_pmt_operational_payload
+
+        payload = load_pmt_operational_payload(conn, int(feuille_id), payload, "PMT")
     payload["rapport_status"] = next_status
     payload["validation_status"] = next_status
     payload["report_status"] = next_status
@@ -243,14 +251,23 @@ def _persist_feuille_validation(conn: sqlite3.Connection, feuille_id: int, body:
 
     _append_validation_history(payload, body, next_status)
 
-    conn.execute(
-        """
-        UPDATE feuilles_terrain
-        SET resultats_json = ?, updated_at = datetime('now')
-        WHERE id = ?
-        """,
-        (json.dumps(payload, ensure_ascii=False), feuille_id),
-    )
+    if feuille is not None and str(feuille["code_feuille"] or "").strip().upper() == "PMT":
+        from app.services.pmt_relational import store_pmt_operational_payload
+
+        store_pmt_operational_payload(conn, int(feuille_id), payload, "PMT")
+        conn.execute(
+            "UPDATE feuilles_terrain SET updated_at = datetime('now') WHERE id = ?",
+            (feuille_id,),
+        )
+    else:
+        conn.execute(
+            """
+            UPDATE feuilles_terrain
+            SET resultats_json = ?, updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (json.dumps(payload, ensure_ascii=False), feuille_id),
+        )
     return True
 
 
@@ -870,6 +887,10 @@ def list_validation_reports(
             code = _clean(row["code_feuille"]).upper()
             ref = _clean(row["reference"])
             payload = _parse_json_dict(row["resultats_json"])
+            if code == "PMT":
+                from app.services.pmt_relational import load_pmt_operational_payload
+
+                payload = load_pmt_operational_payload(conn, int(row["id"]), payload, "PMT")
             terrain_validation = _validation_fields_from_payload(payload)
             uid = _clean(row["id"])
             sc_point_uid = (

@@ -113,7 +113,10 @@ def _normalize_scope(raw_scope: str | None, *, has_campagne: bool, has_intervent
 
 
 def _next_nivellement_reference(conn: sqlite3.Connection, year: int, labo_code: str) -> str:
-    prefix = f'{year}-{str(labo_code or "RST").strip().upper()}-NI'
+    labo = str(labo_code or '').strip().upper()
+    if not labo:
+        raise HTTPException(status_code=400, detail='Laboratoire manquant pour le nivellement')
+    prefix = f'{year}-{labo}-NI'
     rows = conn.execute('SELECT reference FROM nivellements WHERE reference IS NOT NULL ORDER BY id ASC').fetchall()
     pattern = re.compile(rf'^{re.escape(prefix)}(\d+)$', re.IGNORECASE)
     next_index = 1
@@ -366,7 +369,7 @@ def ensure_nivellement_for_intervention(conn: sqlite3.Connection, intervention_i
     reference = _next_nivellement_reference(
         conn,
         int(demande['annee'] or datetime.now().year),
-        str(demande['labo_code'] or 'RST'),
+            str((intervention['labo_code'] if intervention and intervention['labo_code'] else '') or ''),
     )
     titre = f"Nivellement {intervention['type_intervention'] or intervention['reference']}"
     payload_json: dict[str, Any] = {
@@ -558,7 +561,7 @@ def create_nivellement(body: NivellementCreatePayload):
         reference = _next_nivellement_reference(
             conn,
             int(demande_row['annee'] or datetime.now().year),
-            str(demande_row['labo_code'] or 'RST'),
+            str((intervention['labo_code'] if intervention and intervention['labo_code'] else '') or ''),
         )
         titre = body.titre.strip() or (f"Nivellement {intervention['type_intervention'] or intervention['reference']}" if intervention else 'Nivellement')
         referentiel = body.referentiel_altimetrique.strip()

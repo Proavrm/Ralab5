@@ -1,10 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
-import Concept03EvaluationMark from '@/components/rapports/Concept03EvaluationMark'
 import Input from '@/components/ui/Input'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
-import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
+import EquipmentMultiSelect from '@/components/essais/EquipmentMultiSelect'
 import PortancePointMeta from '@/components/terrain/PortancePointMeta'
-import { PortanceCriteriaConclusion, PortancePointsFrame, PortanceProduitChantier, PortanceTechnicalValidity } from '@/components/terrain/portance/PortanceFrames'
+import { PortanceAcquisitionMode, PortanceCriteriaConclusion, PortancePointsFrame, PortanceProduitChantier, PortanceTechnicalValidity } from '@/components/terrain/portance/PortanceFrames'
 import {
   PL_ENGINE,
   PL_EV2_EV1_NOTE,
@@ -15,18 +13,14 @@ import {
   unwrapPlPayload,
 } from '@/lib/plEssai'
 import { PORTANCE_FAMILY, PORTANCE_METHODS } from '@/lib/portanceFamily'
+import { combinedVisualDescription } from '@/lib/ftp/sheetCascade'
 import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
-import { applyPlCriterion, availableRequirement, experimentalStdev, plCriteriaRecords, portanceMetaVisibility, portancePointCaption, portanceZoneStats, repeatedValidity, shownTechnicalValidity } from '@/lib/portance/commonSheet'
+import { applyPlCriterion, availableRequirement, experimentalStdev, plCriteriaRecords, portanceMetaVisibility, portancePointCaption, portanceZoneStats, rawAcquisitionOffered, repeatedValidity, shownTechnicalValidity, usablePortanceValues } from '@/lib/portance/commonSheet'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 import { presentStoredCalculations } from '@/lib/storedResults'
-import {
-  combineOperatorEntries,
-  competenceLines,
-  evaluationContext,
-} from '@/lib/equipmentSelection'
+import { evaluationContext } from '@/lib/equipmentSelection'
 import { plEquipmentPatch, plEquipmentValue, plSignedRealisation } from '@/lib/plSheetAlignment'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
-import { qualiteApi } from '@/services/api'
 
 function StructureCard({ title, description, right, children }) {
   return (
@@ -72,20 +66,19 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
   const pointMeta = portanceMetaVisibility(computed.points, zones)
   const criteriaRecords = plCriteriaRecords(computed)
   const validitySummary = repeatedValidity(computed.points, (row) => PL_VALIDITE_LABELS[row.validite] || '')
-  const ev2Values = (computed.points || []).map((row) => Number(row?.ev2_mpa)).filter((value) => Number.isFinite(value))
-  const zoneStats = portanceZoneStats(computed.points, (row) => {
-    const value = Number(row?.ev2_mpa)
-    return Number.isFinite(value) ? value : null
-  })
+  const ev1Values = usablePortanceValues(computed.points, (row) => row?.ev1_mpa)
+  const ev2Values = usablePortanceValues(computed.points, (row) => row?.ev2_mpa)
+  const ratioValues = usablePortanceValues(computed.points, (row) => row?.rapport_ev2_ev1)
+  const zoneStats = portanceZoneStats(computed.points, (row) => row?.ev2_mpa)
   const statsItems = [
-    { label: 'Mesures EV2', value: String(ev2Values.length || 0) },
-    { label: 'EV1 moy.', value: shown(computed.moyenne_ev1_mpa) },
-    { label: 'EV2 moy.', value: shown(computed.moyenne_ev2_mpa) },
-    { label: 'Mini', value: shown(computed.valeur_min_mpa) },
-    { label: 'Maxi', value: shown(computed.valeur_max_mpa) },
+    { label: 'Mesures EV2', value: String(ev2Values.length) },
+    { label: 'EV1 moy.', value: ev1Values.length ? shown(computed.moyenne_ev1_mpa) : '—' },
+    { label: 'EV2 moy.', value: ev2Values.length ? shown(computed.moyenne_ev2_mpa) : '—' },
+    { label: 'Mini', value: ev2Values.length ? shown(computed.valeur_min_mpa) : '—' },
+    { label: 'Maxi', value: ev2Values.length ? shown(computed.valeur_max_mpa) : '—' },
     { label: 'Écart-type', value: ev2Values.length < 2 ? '—' : experimentalStdev(ev2Values).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) },
-    { label: 'EV2/EV1 moy.', value: shown(computed.moyenne_rapport_ev2_ev1) },
-    { label: 'Conformes %', value: shown(computed.taux_conformes_percent) },
+    { label: 'EV2/EV1 moy.', value: ratioValues.length ? shown(computed.moyenne_rapport_ev2_ev1) : '—' },
+    { label: 'Conformes %', value: ev2Values.length ? shown(computed.taux_conformes_percent) : '—' },
   ]
   if (zoneStats.mixed) {
     statsItems.push({ label: 'Zones', value: zoneStats.rows.map((row) => `${row.zone || 'sans zone'}: ${row.count}`).join(' · ') })
@@ -98,25 +91,12 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
   const canRecover = Boolean(requirement.seuil || requirement.reference)
     && (!String(computed.critere_ev2_min_mpa || '').trim() || !String(computed.critere_reference || '').trim())
   const identities = Array.isArray(computed.operateur_identites) ? computed.operateur_identites : []
-  const operatorRows = combineOperatorEntries(String(computed.operateur || '').split(','), identities)
-    .map((item) => ({ ...item, display_name: item.label }))
   const evaluation = evaluationContext({
     dateEssai: computed.date_essai,
     datePrevue: preparation.date_prevue,
   })
-  const emails = operatorRows.map((item) => item.email).filter(Boolean)
   const resolvedIntervention = Number(interventionId || feuille?.intervention_id || computed.intervention_id) || null
   const resolvedDemande = Number(feuille?.demande_id || computed.demande_id) || null
-  const { data: competence } = useQuery({
-    queryKey: ['competency-situation', 'PL', evaluation.onDate, evaluation.evaluationScope, emails.join('|')],
-    queryFn: () => qualiteApi.competencySituation.get({
-      method: 'PL',
-      onDate: evaluation.onDate,
-      evaluationScope: evaluation.evaluationScope,
-      emails,
-    }),
-    enabled: Boolean(feuille?.uid || feuille?.id || resolvedIntervention),
-  })
   const rawMode = computed.mode_acquisition === 'mesures_brutes'
   const signedNames = plSignedRealisation(computed)
 
@@ -212,7 +192,6 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                 operateur_identites: nextIdentities,
               })}
             />
-            <OperatorCompetenceNote lines={competenceLines(competence, operatorRows)} />
           </FieldBox>
           <FieldBox label="Matériel utilisé">
             <EquipmentMultiSelect
@@ -230,6 +209,15 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
           <FieldBox label="Conditions météorologiques">
             <Input value={computed.conditions_meteo || ''} disabled={readOnly} onChange={(event) => setField('conditions_meteo', event.target.value)} />
           </FieldBox>
+          <div className="md:col-span-2 flex flex-col gap-1">
+            <label className="text-[12px] text-text-muted">Description visuelle, état apparent et anomalies visibles</label>
+            <textarea
+              className="min-h-[4.5rem] w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+              value={combinedVisualDescription(computed)}
+              disabled={readOnly}
+              onChange={(event) => setField('description_visuelle', event.target.value)}
+            />
+          </div>
         </div>
         <div className="mt-3 text-[12px] text-text-muted">
           {zones.length ? zones.map((zone) => (
@@ -273,23 +261,14 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
             <FieldBox label="État du support">
               <Input value={computed.etat_support || ''} disabled={readOnly} onChange={(event) => setField('etat_support', event.target.value)} />
             </FieldBox>
-            <FieldBox label="Mode d'acquisition">
-              <select
-                className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-                value={computed.mode_acquisition || 'resultats_mesures'}
-                disabled={readOnly}
-                onChange={(event) => emit(switchPortanceMode(computed, 'PL', event.target.value))}
-              >
-                <option value="resultats_mesures">Résultats saisis</option>
-                <option value="mesures_brutes">Mesures brutes</option>
-              </select>
-            </FieldBox>
-            <PortanceTechnicalValidity
-              labels={PL_VALIDITE_LABELS}
-              documented={computed.validite_documentee || ''}
-              computedLabel={shownTechnicalValidity({ validite: computed.validite }, PL_VALIDITE_LABELS)}
+            <PortanceAcquisitionMode
+              value={computed.mode_acquisition}
               readOnly={readOnly}
-              onDocument={(value) => setField('validite_documentee', value)}
+              rawOffered={rawAcquisitionOffered('PL')}
+              onChange={(value) => emit(switchPortanceMode(computed, 'PL', value))}
+            />
+            <PortanceTechnicalValidity
+              computedLabel={shownTechnicalValidity({ validite: computed.validite }, PL_VALIDITE_LABELS)}
             />
           </div>
         )}
@@ -313,9 +292,7 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                 ) : null}
                 <th className="px-2 py-2 text-right font-medium">{rawMode ? 'EV2 calculé (MPa)' : 'EV2 saisi (MPa)'}</th>
                 <th className="px-2 py-2 text-right font-medium">EV2/EV1 (*)</th>
-                <th className="px-2 py-2 text-left font-medium">Conformité</th>
                 {pointMeta.showZone ? <th className="px-2 py-2 text-left font-medium">Zone</th> : null}
-                {pointMeta.showStatut ? <th className="px-2 py-2 text-left font-medium">Statut</th> : null}
                 <th className="px-2 py-2 text-left font-medium">Observations</th>
                 <th className="w-10 px-2 py-2" />
               </tr>
@@ -365,13 +342,11 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
                       <Input value={row.ev2_mpa ?? ''} inputMode="decimal" disabled={readOnly || rawMode} onChange={(event) => setPoint(index, 'ev2_mpa', event.target.value)} />
                     </td>
                     <td className="px-3 py-1.5 text-right font-bold text-text">{row.rapport_ev2_ev1 ?? '—'}</td>
-                    <td className="px-2 py-1.5 text-sm"><Concept03EvaluationMark state={row.conformite} /></td>
                     <PortancePointMeta
                       row={row}
                       zones={zones}
                       readOnly={readOnly}
                       showZone={pointMeta.showZone}
-                      showStatut={pointMeta.showStatut}
                       onChange={(patch) => patchPoint(index, patch)}
                     />
                     <td className="px-2 py-1.5 align-middle">

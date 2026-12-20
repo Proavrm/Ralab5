@@ -33,7 +33,7 @@ function useStickyHeaderHeight() {
 export function FeuilleHeaderIdentity({ identity, tone = 'default', centered = false }) {
   if (!identity) return null
   const refs = [
-    identity.affaireRst ? `Affaire RST ${identity.affaireRst}` : '',
+    identity.affaireRst ? `Affaire ${identity.affaireRst}` : '',
     identity.demande ? `Demande ${identity.demande}` : '',
     identity.affaireNge ? `N° affaire NGE ${identity.affaireNge}` : '',
     identity.numeroEtude ? `N° étude ${identity.numeroEtude}` : '',
@@ -259,7 +259,7 @@ export function EmptyStateBox({ icon, title, description, action }) {
   )
 }
 
-export function DemandeHero({ demande, badgeLabel = 'RaLab 5 · Demande RST' }) {
+export function DemandeHero({ demande, badgeLabel = 'RaLab 5 · Demande' }) {
   if (!demande) return null
   const urgDate = computeUrgDate(demande)
   return (
@@ -301,7 +301,7 @@ export function DemandeHero({ demande, badgeLabel = 'RaLab 5 · Demande RST' }) 
   )
 }
 
-export function AffaireHero({ affaire, badgeLabel = 'RaLab 5 · Affaire RST' }) {
+export function AffaireHero({ affaire, badgeLabel = 'RaLab 5 · Affaire' }) {
   if (!affaire) return null
   return (
     <section className="overflow-hidden rounded-[26px] border border-[#dbe1ea] bg-white" style={{ boxShadow: '0 10px 34px rgba(0,49,112,0.08)' }}>

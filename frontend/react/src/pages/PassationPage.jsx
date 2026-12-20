@@ -1112,7 +1112,7 @@ export default function PassationPage() {
         return (
             <FichePageShell>
                 <FicheTopbar
-                    backLabel="← Affaires RST"
+                    backLabel="← Affaires"
                     onBack={() => navigate('/passations')}
                     eyebrow="Passation"
                     title={`Passation #${uid}`}
@@ -1151,7 +1151,7 @@ export default function PassationPage() {
                             onClick={() => navigate('/passations')}
                             className="px-3 py-2 rounded-xl text-[#69758a] text-[13px] font-bold hover:bg-[#f3f6fb] hover:text-[#172033] transition-colors shrink-0"
                         >
-                            ← Affaires RST
+                            ← Affaires
                         </button>
                         <div className="flex-1 min-w-[220px]">
                             <div className="text-[#8a95a8] text-[11px] font-bold tracking-[.14em] uppercase">
@@ -1190,7 +1190,7 @@ export default function PassationPage() {
                         onClick={() => navigate(backTarget)}
                         className="px-3 py-2 rounded-xl text-[#69758a] text-[13px] font-bold hover:bg-[#f3f6fb] hover:text-[#172033] transition-colors shrink-0"
                     >
-                        ← Affaires RST
+                        ← Affaires
                     </button>
                     <div className="flex-1 min-w-[220px]">
                         <div className="text-[#8a95a8] text-[11px] font-bold tracking-[.14em] uppercase">

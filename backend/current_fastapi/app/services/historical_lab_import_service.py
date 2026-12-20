@@ -1853,12 +1853,10 @@ class HistoricalLabImportService:
         return f"{year_value}-{labo_code}-E{numero:04d}", numero
 
     def _next_intervention_reference(self, conn: sqlite3.Connection, year_value: int, labo_code: str) -> tuple[str, int]:
-        row = conn.execute(
-            "SELECT COALESCE(MAX(numero), 0) FROM interventions WHERE annee = ? AND labo_code = ?",
-            (year_value, labo_code),
-        ).fetchone()
-        numero = int(row[0]) + 1
-        return f"{year_value}-{labo_code}-I{numero:04d}", numero
+        from app.services.intervention_reference_service import next_intervention_reference
+
+        reference, _, _, allocated = next_intervention_reference(conn, year_value, labo_code)
+        return reference, allocated
 
     def _create_batch(self, conn: sqlite3.Connection, folder_path: Path, total_candidates: int, dry_run: bool) -> int:
         cursor = conn.execute(

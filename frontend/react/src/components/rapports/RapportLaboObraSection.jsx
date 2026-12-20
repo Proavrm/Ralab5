@@ -20,7 +20,7 @@ export default function RapportLaboObraSection({
         <div className="rapport-field-list">
           <div><span>Client / MOA :</span><strong>{valueOrEmpty(ctx.client)}</strong></div>
           <div><span>Chantier :</span><strong>{valueOrEmpty(ctx.chantier)}</strong></div>
-          <div><span>Affaire RST :</span><strong>{valueOrEmpty(ctx.affaire_rst)}</strong></div>
+          <div><span>Affaire :</span><strong>{valueOrEmpty(ctx.affaire_rst)}</strong></div>
           <div><span>Demande :</span><strong>{valueOrEmpty(ctx.demande_ref)}</strong></div>
         </div>
         <div className="rapport-field-list">

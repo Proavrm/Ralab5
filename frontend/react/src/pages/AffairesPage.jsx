@@ -499,7 +499,7 @@ export default function AffairesPage() {
       <FicheTopbar
         backLabel="← Retour"
         onBack={() => navigate('/')}
-        eyebrow="Affaires RST"
+        eyebrow="Affaires"
         title="Portefeuille et suivi"
       >
         <Button type="button" variant="primary" size="sm" onClick={openCreate} className="rounded-xl font-bold">

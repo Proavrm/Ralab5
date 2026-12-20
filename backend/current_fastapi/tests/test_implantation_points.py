@@ -57,6 +57,16 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
         feuille_id = conn.execute(
             "SELECT id FROM feuilles_terrain WHERE reference = '2026-SP-PMT0701'"
         ).fetchone()[0]
+        from app.services.pmt_relational import load_pmt_operational_payload
+
+        load_pmt_operational_payload(conn, feuille_id, payload, "PMT")
+        pmt_ids = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT id FROM core.pmt WHERE feuille_id = ? ORDER BY ordre, id",
+                (feuille_id,),
+            ).fetchall()
+        ]
         terrain_before = conn.execute("SELECT count(*) FROM points_terrain").fetchone()[0]
         legacy_before = conn.execute("SELECT count(*) FROM plan_implantation_points").fetchone()[0]
 
@@ -121,8 +131,8 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
     assert reopened[0]["x"] == 130
     assert reopened[0]["y"] == 44
 
-    linked = associate_point(point["id"], {"feuille_id": feuille_id, "objet_cle": "1"}, "marco@nge.fr")
-    assert linked["identification"] == "S1"
+    linked = associate_point(point["id"], {"feuille_id": feuille_id, "objet_cle": pmt_ids[0]}, "marco@nge.fr")
+    assert linked["identification"].startswith("P")
     assert linked["objet_kind"] == "pmt_ligne"
     assert linked["symbole"] == "localisation"
     assert linked["couleur_texte"] == "#1f8a4c"
@@ -132,19 +142,19 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
 
     other = create_point(created["id"], {"x": 1, "y": 2, "revision_id": revision_id}, "marco@nge.fr")
     with pytest.raises(ImplantationError) as duplicate:
-        associate_point(other["id"], {"feuille_id": feuille_id, "objet_cle": "1"}, "marco@nge.fr")
+        associate_point(other["id"], {"feuille_id": feuille_id, "objet_cle": pmt_ids[0]}, "marco@nge.fr")
     assert duplicate.value.status == 409
     direct = create_point(created["id"], {
-        "x": 5, "y": 6, "feuille_id": feuille_id, "objet_cle": "2", "revision_id": revision_id,
+        "x": 5, "y": 6, "feuille_id": feuille_id, "objet_cle": pmt_ids[1], "revision_id": revision_id,
     }, "marco@nge.fr")
     assert direct["objet_kind"] == "pmt_ligne"
-    assert direct["objet_cle"] == "2"
-    assert direct["identification"] == "S2"
+    assert direct["objet_cle"] == pmt_ids[1]
+    assert direct["identification"].startswith("P")
     assert direct["feuille_id"] == feuille_id
 
     frozen = prepare_restitution(feuille_id, published["publication"]["id"], "marco@nge.fr")
     assert frozen["calages"] == []
-    assert [item["identification"] for item in frozen["restitution"]["points"]] == ["S1", "S2"]
+    assert [item["identification"][:1] for item in frozen["restitution"]["points"]] == ["P", "P"]
     assert frozen["restitution"]["points"][0]["x"] == 130
     assert frozen["restitution"]["points"][0]["symbole"] == "localisation"
     assert frozen["restitution"]["points"][0]["taille"] == 24
@@ -163,7 +173,7 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
             SET resultats_json = ?
             WHERE id = ?
             """,
-            (json.dumps({"rapport_status": "Émis", "points_rows": json.loads(payload)["points_rows"]}), feuille_id),
+            (json.dumps({"rapport_status": "Émis"}), feuille_id),
         )
     with pytest.raises(ImplantationError) as issued:
         prepare_restitution(feuille_id, published["publication"]["id"], "marco@nge.fr")
@@ -174,12 +184,16 @@ def test_un_point_survit_a_une_nouvelle_revision_et_ne_duplique_pas_le_pmt(db_pa
     with connect_db() as conn:
         assert conn.execute("SELECT count(*) FROM points_terrain").fetchone()[0] == terrain_before
         assert conn.execute("SELECT count(*) FROM plan_implantation_points").fetchone()[0] == legacy_before
-        stored = json.loads(conn.execute(
+        stored_json = json.loads(conn.execute(
             "SELECT resultats_json FROM feuilles_terrain WHERE id = ?",
             (feuille_id,),
         ).fetchone()[0])
-    assert [row["point"] for row in stored["points_rows"]] == ["S1", "S2"]
-    assert len(stored["points_rows"]) == 2
+        stored_points = conn.execute(
+            "SELECT count(*) FROM core.pmt WHERE feuille_id = ?",
+            (feuille_id,),
+        ).fetchone()[0]
+    assert "points_rows" not in stored_json
+    assert stored_points == 2
 
 
 def _plan(document_id: int) -> dict:

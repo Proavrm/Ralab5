@@ -63,18 +63,23 @@ export function technicalRole(item) {
   const nature = item?.original?.nature || item?.nature || ''
   if (/vides/.test(label) && /ornier/.test(`${method} ${label}`) && (nature === 'information' || nature === '')) return 'condition-ornierage'
   if (/restriction/.test(label)) return 'restriction'
+  const observation = fold(`${item?.original?.valeur_texte || ''} ${item?.original?.emplacement || ''}`)
+  if (/^observations?$/.test(label) && (nature === 'exigence' || /ne peut pas|restriction|mise en oeuvre/.test(observation))) return 'restriction'
   if (/etude de formulation de niveau|niveau de formulation/.test(label)) return 'formulation'
   if (/^(type de produit|classe|codification europeenne)$/.test(label)) return 'classification'
   if (/^(tel|telephone|fax)$/.test(label)) return 'contact'
   const value = item?.original?.valeur
   const withoutValue = value === null || value === undefined || value === ''
   if (/^bitume\b/.test(label) && nature === 'information' && withoutValue) return 'liant-grade'
-  if (/penetrab|bille|ramoll/.test(label)) return 'liant'
+  if (/penetrab|bille|ramoll|\btba\b|repartition/.test(label)) return 'liant'
   if (/^densite\b/.test(label) && !/1097/.test(method)) return 'liant'
+  if (/^\d+ \d+$/.test(label) && /constituant|formulation|liant/.test(fold(item?.original?.emplacement || ''))) return 'liant-grade'
+  const inTest = /itsr|duriez|pcg|ornier|fatigue|12697 12|12697 22|12697 24|12697 26|12697 31/.test(method)
+  const constituentBound = (item?.original?.conditions || []).some((condition) => fold(condition?.libelle) === 'constituant' && String(condition?.valeur || '').trim())
+  if (!inTest && !constituentBound && (/\bmvrg\b|\bmvre\b|surface specifique|module de richesse|\bmodule k\b|teneur minimale|tl min|teneur totale|liant total/.test(label))) return 'formule'
   if ((/\bmvrg\b/.test(label) || /1097/.test(method)) && !/12697 12|sensibilite a l eau/.test(method)) return 'constituant'
-  if (/teneur en liant|teneur liant|bitume total|apport liant|liant total/.test(label)) return 'constituant'
+  if (/teneur en liant|teneur liant|bitume total|apport liant/.test(label)) return 'constituant'
   if (/^bitume\b/.test(label)) return 'constituant'
-  if (/module de richesse|\bmodule k\b/.test(label)) return 'melange'
   return ''
 }
 
@@ -139,6 +144,9 @@ export function parameterSuggestion(item, parameters = []) {
 export function correspondenceOf(item, series) {
   const resolution = item?.resolution || 'attente'
   const suggestion = parameterSuggestion(item)
+  const category = /^(BNS|B\d+|TL\d*)$/i.test(String(item?.original?.valeur_texte || '').trim())
+    && !(item?.original?.valeur !== null && item?.original?.valeur !== undefined && item?.original?.valeur !== '' && Number.isFinite(Number(String(item.original.valeur).replace(',', '.'))))
+  if (category && !['connu', 'cree', 'synonyme'].includes(resolution)) return { code: '', correspondance: '' }
   if (['connu', 'associe', 'synonyme', 'cree'].includes(resolution)) {
     return { code: item?.parametre_code || suggestion.code || '', correspondance: 'confirmee' }
   }
@@ -500,6 +508,11 @@ function statisticRole(value) {
   return ''
 }
 
+function hasMeasuredValue(value) {
+  if (value?.valeur_bool === true || value?.valeur_bool === false) return true
+  return [value?.valeur, value?.valeur_texte, value?.valeur_min, value?.valeur_max].some((item) => item !== null && item !== undefined && String(item).trim() !== '')
+}
+
 function measuredSignature(value) {
   return canonical({
     operateur: value?.operateur || '',
@@ -520,6 +533,7 @@ function collisionMessages(items) {
     if (resolution === 'cree') code = String(item?.nouveau_parametre?.code || code).trim()
     if (!code) continue
     const value = { ...(item.original || {}), ...(item.corrige || {}) }
+    if (!hasMeasuredValue(value)) continue
     const key = `${code}\n${value.nature || 'information'}\n${contextKey(value)}`
     const entry = { label: item.original?.libelle || item.cle || 'Information', signature: measuredSignature(value) }
     grouped.set(key, [...(grouped.get(key) || []), entry])
@@ -739,11 +753,18 @@ export function compositionTable(series, characteristics = []) {
     const name = original.coordonnees?.constituant || original.libelle || ''
     if (!name || original.valeur === null || original.valeur === undefined || original.valeur === '') continue
     const origin = (original.conditions || []).find((condition) => /origine|provenance|carriere/.test(fold(condition.libelle)))
+    const nature = (original.conditions || []).find((condition) => fold(condition.libelle) === 'nature')
+    const libelle = String(original.libelle || '')
+    const remainder = !nature && fold(libelle).startsWith(`${fold(name)} `) ? libelle.slice(String(name).length).trim() : ''
+    const inferred = remainder && !/total/i.test(remainder) && !remainder.startsWith('-') ? remainder : ''
     rows.push({
       name,
+      nature: nature?.valeur || inferred,
       value: displayValue(original.valeur),
+      numeric: Number(String(original.valeur).replace(',', '.')),
       unit: original.unite_originale || '',
       origin: origin?.valeur || '',
+      base: series?.original?.libelle || '',
       features: {},
       matched: [],
     })
@@ -760,7 +781,24 @@ export function compositionTable(series, characteristics = []) {
     row.features[heading] = shown
     if (item.cle) row.matched.push(item.cle)
   }
-  return rows.length ? rows : null
+  if (!rows.length) return null
+  const units = new Set(rows.map((row) => row.unit || '%'))
+  const numbers = rows.map((row) => row.numeric)
+  if (units.size === 1 && numbers.every((value) => Number.isFinite(value))) {
+    const total = numbers.reduce((sum, value) => sum + value, 0)
+    rows.push({
+      name: 'Total calculé par RaLab5',
+      nature: '',
+      value: displayValue(total),
+      unit: [...units][0],
+      origin: '',
+      base: series?.original?.libelle || '',
+      features: {},
+      matched: [],
+      calculated: true,
+    })
+  }
+  return rows
 }
 
 export function absorbedCharacteristics(seriesList, rows) {
@@ -946,6 +984,8 @@ export function groupSheet(contenu) {
   const formulation = []
   const restrictions = []
   const binder = []
+  const binderSeries = []
+  const formule = []
   const binderIdentity = []
   const classification = []
   const identification = []
@@ -1014,6 +1054,10 @@ export function groupSheet(contenu) {
       binder.push(item)
       continue
     }
+    if (role === 'formule') {
+      formule.push(item)
+      continue
+    }
     if (role === 'classification') {
       classification.push(item)
       continue
@@ -1078,7 +1122,8 @@ export function groupSheet(contenu) {
     else if (SERIES_GROUP[family]) {
       const definition = PERFORMANCE_GROUPS.find((group) => group.id === SERIES_GROUP[family])
       ensureGroup(groups, definition).series.push(series)
-    } else autres.push(series)
+    } else if (binderSeriesOf(series)) binderSeries.push(series)
+    else autres.push(series)
   }
   const performances = [...groups.values()].filter((group) => group.rows.length || group.conditions.length || group.applicability.length || group.series.length)
   const hosted = new Set()
@@ -1098,7 +1143,35 @@ export function groupSheet(contenu) {
     if (symbol || tokens.some((token) => hosted.has(token))) techniques.push(item)
     else remaining.push(item)
   }
-  return { documentary, mixture, constituents, composition, performances, autres, formulation, restrictions, binder, binderIdentity, fractions, classification, identification, employment, normative, periods, signatories, contacts, constituentRows, techniques, ftae, unassigned: remaining }
+  const hostedBinder = new Set()
+  for (const series of binderSeries) {
+    for (const point of series.points || []) {
+      const value = point?.original?.valeur ?? point?.original?.valeur_texte
+      if (value !== null && value !== undefined && value !== '') hostedBinder.add(binderValueKey(point?.original?.coordonnees?.caracteristique || point?.original?.libelle, value))
+    }
+  }
+  const binderRows = binder.filter((item) => !hostedBinder.has(binderValueKey(item?.original?.libelle, item?.original?.valeur ?? item?.original?.valeur_texte)))
+  return { documentary, mixture, constituents, composition, performances, autres, formulation, restrictions, binder: binderRows, binderSeries, formule, binderIdentity, fractions, classification, identification, employment, normative, periods, signatories, contacts, constituentRows, techniques, ftae, unassigned: remaining }
+}
+
+function binderValueKey(label, value) {
+  const symbol = characteristicSymbol(label)
+  const text = symbol || fold(label).replace(/\bc\b/g, '').replace(/\s+/g, ' ').trim()
+  return `${text}|${value}`
+}
+
+export function binderSeriesOf(series) {
+  const axes = series?.original?.axes || []
+  const label = fold(series?.original?.libelle)
+  return axes.some((axis) => fold(axis.nom) === 'liant') || /caracteristiques des liants|liants?\b/.test(label) && axes.some((axis) => /caracteristique|liant/.test(fold(axis.nom)))
+}
+
+export function employmentReading(text) {
+  const original = String(text || '').trim()
+  if (!original) return ''
+  const folded = fold(original)
+  if (/\broul\b/.test(folded) && /\bliai/.test(folded)) return 'Couche de roulement ou couche de liaison'
+  return ''
 }
 
 function sampleCondition(item) {
@@ -1177,6 +1250,8 @@ function columnName(point, axis) {
   if (coordinates.colonne != null && String(coordinates.colonne).trim() !== '') return String(coordinates.colonne).trim()
   const extra = Object.keys(coordinates).find((key) => key !== axis && fold(key) !== 'tamis')
   if (extra && coordinates[extra] != null && String(coordinates[extra]).trim() !== '') return String(coordinates[extra]).trim()
+  const label = String(point?.original?.libelle || '').trim()
+  if (label && !/^\d+([.,]\d+)?$/.test(label)) return label
   return ''
 }
 
@@ -1260,7 +1335,7 @@ export function granulometryLayout(points, axis = 'tamis', chosen = '') {
     .sort((leftItem, rightItem) => leftItem.x - rightItem.x)
   const curves = model.valued.map((column) => ({
     id: column.id,
-    label: column.label,
+    label: displayCurveLabel(column, model.principalId),
     role: curveSemanticRole(column, model.principalId),
     family: column.curveRole === 'limite' || column.curveRole === 'statistique' ? column.curveRole : '',
     samples: place(column.cells),
@@ -1281,7 +1356,7 @@ export function granulometryLayout(points, axis = 'tamis', chosen = '') {
       sieves,
       columns: model.columns.map((column) => ({
         id: column.id,
-        label: column.label,
+        label: displayCurveLabel(column, model.principalId),
         role: curveSemanticRole(column, model.principalId),
         family: column.curveRole === 'limite' || column.curveRole === 'statistique' ? column.curveRole : '',
       })),
@@ -1299,7 +1374,15 @@ export function granulometryLayout(points, axis = 'tamis', chosen = '') {
     bottom,
     ticksX: readableTicks(ticksX.map((value) => ({ value, px: px(value) }))),
     ticksY: [0, 20, 40, 60, 80, 100].map((value) => ({ value, py: py(value) })),
+    ticksYMinor: [10, 30, 50, 70, 90].map((value) => ({ value, py: py(value) })),
   }
+}
+
+function displayCurveLabel(column, principalId) {
+  if (column.id !== principalId || column.curveRole === 'limite' || column.curveRole === 'statistique') return column.label
+  const text = fold(column.label)
+  if (!text || text === 'courbe' || /melange|formule|passant/.test(text)) return 'Courbe de formulation'
+  return column.label
 }
 
 export function unitRecognized(symbol) {
@@ -1348,7 +1431,7 @@ export function sourceReport(contenu, parameters = []) {
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && (item.resolution || 'attente') !== 'attente')
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && parameterSuggestion(item, parameters).code)
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && (documentaryPlacement(item) || aggregateSuggestion(subject.label)))
-      || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && ['classification', 'contact', 'formulation', 'liant-grade', 'restriction'].includes(technicalRole(item)))
+      || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && ['classification', 'contact', 'formulation', 'liant-grade', 'liant', 'formule', 'restriction'].includes(technicalRole(item)))
       || (contenu?.resultats || []).some((item) => item.original?.libelle === subject.label && item.section === 'documentaire')
       || !(contenu?.resultats || []).some((item) => item.original?.libelle === subject.label)
     )

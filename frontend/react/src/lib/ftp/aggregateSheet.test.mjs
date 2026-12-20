@@ -13,8 +13,10 @@ import {
   fuseauGroup,
   passingCurveRole,
   periodKind,
+  seriesParameter,
   suggestedAggregateType,
 } from './aggregateSheet.js'
+import { documentedInterval, engagementStatus } from './documentaryValidity.js'
 import { buildVerificationExport, exportFileOrganisation, exportSituation, verificationReportHtml } from './verificationExport.js'
 import {
   attachmentIssues,
@@ -612,4 +614,67 @@ test('un tableau chimique trop large est scinde en conservant l echantillon', ()
   assert.equal((html.match(/>E1</g) || []).length >= 2, true)
   assert.equal(html.includes('mg/kg MB'), true)
   assert.equal(html.includes('mg/kg MS'), true)
+})
+
+test('la courbe Mélange est la courbe principale lorsqu’elle est seule', () => {
+  const points = [50, 40, 20, 10, 6.3, 4, 2, 0.5, 0.063].map((sieve, index) => ({
+    original: { libelle: 'Mélange (%)', valeur: 100 - index * 8, coordonnees: { tamis: sieve } },
+  }))
+  const layout = granulometryLayout(points)
+  assert.equal(layout.principalId, 'Mélange (%)')
+  assert.equal(layout.curves[0].label, 'Courbe de formulation')
+  assert.equal(layout.curves.length, 1)
+  assert.equal(layout.curves[0].samples.some((sample) => sample.x === 0.063), true)
+})
+
+test('les fines informatives prolongent la série statistique de même provenance', () => {
+  const curve = (stat, values) => ({
+    original: { famille_serie: 'granulometrie', libelle: 'Partie informative - Granulométrie' },
+    points: values.map(([sieve, value]) => ({ original: { valeur: value, libelle: stat, coordonnees: { tamis: sieve, statistique: stat } } })),
+  })
+  const layout = combinedAggregateLayout([
+    {
+      original: { famille_serie: 'granulometrie', libelle: 'Partie normative - Engagement' },
+      points: [
+        { original: { valeur: 8.5, libelle: 'Vsi', coordonnees: { tamis: 4, indicateur: 'Vsi' } } },
+        { original: { valeur: 14.5, libelle: 'Vss', coordonnees: { tamis: 4, indicateur: 'Vss' } } },
+      ],
+    },
+    curve('Maximum', [[0.125, 19], [0.25, 27]]),
+    curve('Moyenne Xf', [[0.125, 16], [0.25, 22]]),
+    {
+      original: { famille_serie: 'autre', libelle: 'Partie informative - f' },
+      points: [
+        { original: { valeur: 14.1, libelle: 'fines - Maximum', coordonnees: { statistique: 'Maximum', caracteristique: 'f' } } },
+        { original: { valeur: 11.9, libelle: 'fines - Moyenne Xf', coordonnees: { statistique: 'Moyenne Xf', caracteristique: 'f' } } },
+      ],
+    },
+  ], granulometryLayout)
+  const maximum = layout.curves.find((item) => item.label.endsWith('Maximum'))
+  assert.equal(maximum.samples.some((sample) => sample.x === 0.063 && sample.y === 14.1), true)
+  assert.equal(maximum.trace, 'courbe')
+  const marker = layout.curves.find((item) => item.label.endsWith('Vss'))
+  assert.equal(marker.trace, 'marqueur')
+  assert.equal(marker.samples.some((sample) => sample.x === 0.063), false)
+})
+
+test('une catégorie B0 n’est pas une mesure de pénétrabilité', () => {
+  const code = seriesParameter({
+    original: { valeur: null, valeur_texte: 'B0', libelle: 'B0', coordonnees: { caracteristique: 'Pénétrabilité ou TBA' } },
+  }, { original: { famille_serie: 'autre', libelle: 'Usage dans la chaussée' } })
+  assert.equal(code, '')
+  const measure = seriesParameter({
+    original: { valeur: 45, libelle: 'Péné', coordonnees: { caracteristique: 'Péné' } },
+  }, null)
+  assert.equal(measure, 'penetrabilite')
+})
+
+test('l’engagement en mois français devient une période ISO expirée', () => {
+  const status = engagementStatus({
+    resultats: [{ original: { libelle: 'Engagement du producteur', valeur_texte: 'du 16 Octobre 2024 au 15 Avril 2025' } }],
+  }, { today: '2026-12-14' })
+  assert.deepEqual(documentedInterval('du 16 Octobre 2024 au 15 Avril 2025'), { debut: '2024-10-16', fin: '2025-04-15' })
+  assert.equal(status.etat, 'expiree')
+  assert.equal(status.libelle, 'Engagement expiré')
+  assert.equal(status.echeance.texte, 'du 16 Octobre 2024 au 15 Avril 2025')
 })

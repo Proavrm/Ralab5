@@ -1,7 +1,7 @@
 """Génération et normalisation des références prélèvement ({année}-{labo}-PRL{0001}).
 
 Règle métier :
-- Le labo dans la référence vient du `labo_code` de la demande (laboratoire RST qui porte le dossier).
+- Le labo dans la référence vient du laboratoire créateur.
 - Le numéro PRL est attribué une seule fois à la création et ne change jamais, même si l'échantillon
   part ensuite vers un autre laboratoire pour exécution d'essais — c'est notre numéro de traçabilité.
 - La séquence numérique est globale par année (0005 RST puis 0006 SP, etc.).
@@ -19,7 +19,9 @@ PRELEVEMENT_REF_SEQUENCE_PATTERN = re.compile(r"^(\d{4})-[A-Z0-9-]+-(?:PRL|P)(\d
 
 def normalize_labo_code(labo_code: object) -> str:
     value = str(labo_code or "").strip().upper()
-    return value or "SP"
+    if not value:
+        raise ValueError("Laboratoire manquant pour la référence de prélèvement.")
+    return value
 
 
 def prelevement_reference_prefix(*, year: int, labo_code: object) -> str:
@@ -53,11 +55,10 @@ def next_prelevement_reference(
             "SELECT annee, labo_code FROM demandes WHERE id = ?",
             (int(demande_id),),
         ).fetchone()
-        if row:
-            if row["annee"] is not None:
-                resolved_year = int(row["annee"])
-            if row["labo_code"]:
-                resolved_labo = normalize_labo_code(row["labo_code"])
+        if row and row["annee"] is not None:
+            resolved_year = int(row["annee"])
+        if not labo_code:
+            raise ValueError("Laboratoire créateur manquant pour le prélèvement.")
 
     prefix = prelevement_reference_prefix(year=resolved_year, labo_code=resolved_labo)
     next_num = _max_prelevement_sequence_for_year(conn, resolved_year) + 1

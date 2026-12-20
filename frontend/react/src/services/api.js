@@ -444,7 +444,7 @@ export const demandesApi = {
   create:   (data)        => api.post('/demandes_rst', data),
   update:   (uid, data)   => api.put(`/demandes_rst/${uid}`, data),
   delete:   (uid)         => api.delete(`/demandes_rst/${uid}`),
-  nextRef:  (labo_code = 'SP') => api.get(`/demandes_rst/next-ref?labo_code=${labo_code}`),
+  nextRef:  () => api.get('/demandes_rst/next-ref'),
   filters:  ()            => api.get('/demandes_rst/filters'),
 }
 
@@ -1402,6 +1402,8 @@ export const ftpDocumentApi = {
   saveVerification: (revisionId, body) => api.put(`/referentiel-ftp/revisions/${revisionId}/verification`, body),
   reinterpretVerification: (revisionId, body) => api.post(`/referentiel-ftp/revisions/${revisionId}/verification/reinterpretation`, body),
   createManualSheet: (designation) => api.post('/referentiel-ftp/fiches-manuelles', { designation }),
+  productExploitation: (id) => api.get(`/referentiel-ftp/produits/${id}/exploitation`),
+  recordUtilisation: (body) => api.post('/referentiel-ftp/utilisations', body),
   beginManualTranscription: (revisionId) => api.post(`/referentiel-ftp/revisions/${revisionId}/saisie-manuelle`, {}),
   deleteUnpublishedDraft: (revisionId) => api.delete(`/referentiel-ftp/revisions/${revisionId}/brouillon`),
   publishVerification: (revisionId, extractionId) => api.post(`/referentiel-ftp/revisions/${revisionId}/verification/publier`, { extraction_id: extractionId }),

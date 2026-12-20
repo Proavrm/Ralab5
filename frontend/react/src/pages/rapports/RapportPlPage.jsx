@@ -19,10 +19,7 @@ export default function RapportPlPage() {
     >
       {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation }) => {
         if (presentationModel === 'concept03') {
-          const stats = portanceReportStats(payload.points || [], (row) => {
-            const value = Number(row?.ev2_mpa)
-            return Number.isFinite(value) ? value : null
-          }, 'MPa')
+          const stats = portanceReportStats(payload.points || [], (row) => row?.ev2_mpa, 'MPa')
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
             ? String(Number(revisionNo)).padStart(2, '0')
             : ''
@@ -60,8 +57,11 @@ export default function RapportPlPage() {
                 ...portanceCatalogPresentation(payload),
                 structurePart: payload.partie_ouvrage || '',
                 layer: payload.couche || '',
+                layerThickness: payload.epaisseur_couche || '',
                 plannedThickness: payload.epaisseur_prevue || '',
                 actualThickness: payload.epaisseur_reelle || '',
+                visualDescription: payload.description_visuelle || '',
+                constatVisuel: payload.constat_visuel || null,
                 plateDiameter: payload.diametre_plaque_mm || '',
                 implementationDate: payload.date_mise_en_oeuvre || '',
                 criteria: plCriteriaRecords(payload).map((row) => ({

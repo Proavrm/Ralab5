@@ -119,8 +119,8 @@ test('visual findings stay with the controlled surface and out of the conclusion
   }
   const report = presentPmtReport(payload, {})
   assert.deepEqual(report.constats, [
-    { libelle: 'A', description: 'Fermée', etatApparent: '', anomalies: 'Nids' },
-    { libelle: 'B', description: '', etatApparent: 'Ouvert', anomalies: '' },
+    { libelle: 'A', description: 'Fermée\nNids', etatApparent: '', anomalies: '' },
+    { libelle: 'B', description: 'Ouvert', etatApparent: '', anomalies: '' },
   ])
   assert.equal(report.rows[0].observation, 'Note de mesure')
   assert.equal(report.general.weatherConditions, 'Sec')

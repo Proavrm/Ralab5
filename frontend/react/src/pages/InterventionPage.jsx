@@ -54,6 +54,8 @@ import {
 } from '@/lib/missionDocumentEssaiCodes'
 import { formatDate } from '@/lib/utils'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
+import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution } from '@/lib/executionLab'
 import { buildLaboSelectOptions, resolveLaboDisplayName } from '@/lib/laboratoireCatalog'
 import {
   DEMANDE_STAT_CLS,
@@ -1301,6 +1303,7 @@ export default function InterventionPage() {
     const [form, setForm] = useState({
         demande_id: '',
         type_intervention: '',
+        labo_code: '',
         finalite_intervention: '',
         date_intervention: '',
         date_fin: '',
@@ -1393,6 +1396,8 @@ export default function InterventionPage() {
     const [typePickerOpen, setTypePickerOpen] = useState(false)
 
     const { catalog } = useLaboratoireCatalog()
+    const { user } = useAuth()
+    const rstCannotCreateExecution = isCreate && Boolean(user) && !canCreateLabExecution(user)
 
     const demandeId = form.demande_id || ''
     const campaignInfo = useMemo(() => ({
@@ -2166,6 +2171,7 @@ export default function InterventionPage() {
             demande_id: Number(demandeId),
             campaign_id: campaignInfo.uid ? Number(campaignInfo.uid) : null,
             type_intervention: sourceForm.type_intervention,
+            labo_code: sourceForm.labo_code || '',
             sujet: sourceForm.objectif_intervention || sourceForm.type_intervention || '',
             ...interventionCreneauPayload(sourceForm),
             geotechnicien: '',
@@ -2602,6 +2608,10 @@ export default function InterventionPage() {
             setError('Aucune demande liée à cette intervention.')
             return
         }
+        if (rstCannotCreateExecution) {
+            setError('Le laboratoire crée lui-même ses interventions, prélèvements et essais.')
+            return
+        }
 
         try {
             setSaving(true)
@@ -2973,6 +2983,11 @@ export default function InterventionPage() {
                                         placeholder="Intitulé affiché sous le type d'intervention."
                                     />
                                 </FrameField>
+                                {rstCannotCreateExecution ? (
+                                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+                                    Le laboratoire crée lui-même ses interventions, prélèvements et essais.
+                                </div>
+                                ) : null}
                                 <FrameField label="Type d'intervention" wide>
                                     <div className="flex flex-wrap gap-2">
                                         <Select

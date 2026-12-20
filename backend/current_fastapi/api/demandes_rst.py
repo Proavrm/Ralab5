@@ -11,7 +11,10 @@ Endpoints :
 """
 from __future__ import annotations
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from api.auth import get_current_user
+from app.services.actor_identity import identification_http_error, load_actor
+from app.services.identification_codes import IdentificationError, demande_code_for_user
 from pydantic import BaseModel, Field
 from app.models.demande_rst import (
     DemandeRstCreateSchema, DemandeRstResponseSchema, DemandeRstUpdateSchema,
@@ -342,8 +345,14 @@ def list_demandes(
 
 
 @router.get("/next-ref")
-def next_ref(labo_code: str = Query("SP")):
-    return {"reference": _repo.next_reference(labo_code)}
+def next_ref(user: dict = Depends(get_current_user)):
+    actor = load_actor(user)
+    try:
+        with _repo._connect() as conn:
+            labo_code = demande_code_for_user(conn, actor)
+    except IdentificationError as exc:
+        raise identification_http_error(exc) from exc
+    return {"reference": _repo.next_reference(labo_code), "labo_code": labo_code}
 
 
 @router.get("/filters")
@@ -467,7 +476,14 @@ def get_demande_navigation(uid: int):
 
 
 @router.post("", response_model=DemandeRstResponseSchema, status_code=201)
-def create_demande(body: DemandeRstCreateSchema):
+def create_demande(body: DemandeRstCreateSchema, user: dict = Depends(get_current_user)):
+    actor = load_actor(user)
+    try:
+        with _repo._connect() as conn:
+            labo_code = demande_code_for_user(conn, actor)
+    except IdentificationError as exc:
+        raise identification_http_error(exc) from exc
+    body = body.model_copy(update={"labo_code": labo_code})
     r = _repo.add(body)
     if body.documents_fournis:
         _docs_repo.seed_from_documents_fournis(r.uid, body.documents_fournis)
@@ -478,6 +494,8 @@ def create_demande(body: DemandeRstCreateSchema):
 def update_demande(uid: int, body: DemandeRstUpdateSchema):
     if not _repo.get_by_uid(uid): raise HTTPException(404, f"Demande #{uid} introuvable")
     fields = {k: v for k, v in body.model_dump().items() if v is not None}
+    fields.pop("labo_code", None)
+    fields.pop("reference", None)
     return _repo.to_resp(_repo.update(uid, fields))
 
 

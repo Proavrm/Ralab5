@@ -20,9 +20,7 @@ export const CONCEPT03_SURFACE_LABELS = Object.freeze([
 ])
 
 export const CONCEPT03_VISUAL_LABELS = Object.freeze([
-  'DESCRIPTION VISUELLE',
-  'ÉTAT APPARENT',
-  'ANOMALIES VISIBLES',
+  'DESCRIPTION VISUELLE, ÉTAT APPARENT ET ANOMALIES VISIBLES',
 ])
 
 export const CONCEPT03_CRITERIA_FIELDS = Object.freeze([
@@ -62,6 +60,6 @@ export function concept03PmtLabels() {
     visual: CONCEPT03_VISUAL_LABELS,
     criteria: CONCEPT03_CRITERIA_FIELDS,
     statistics: CONCEPT03_STAT_LABELS,
-    footer: ['Affaire RST', 'Demande'],
+    footer: ['Affaire', 'Demande'],
   }
 }

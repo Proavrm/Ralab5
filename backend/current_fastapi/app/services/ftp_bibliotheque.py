@@ -641,33 +641,57 @@ def _entry(row) -> dict:
 
 
 def _attach_validity(connection, entries: list[dict]) -> None:
-    """Calcule l'engagement sur la page affichée. Une fiche expirée reste visible."""
-    revisions = [int(item["revision_id"]) for item in entries if item.get("revision_id")]
+    """Lit d'abord les dates de la version publiée. Le brouillon ne sert qu'aux fiches historiques sans dates."""
+    today = date.today().isoformat()
+    version_ids = [int(item["version_id"]) for item in entries if item.get("version_id")]
+    stored = {}
+    if version_ids:
+        found = connection.execute(
+            """
+            SELECT id, debut_validite, fin_validite
+            FROM referentiel.version_technique
+            WHERE id = ANY(%s)
+            """,
+            (version_ids,),
+        ).fetchall()
+        stored = {int(row[0]): row for row in found}
+    revisions = [
+        int(item["revision_id"])
+        for item in entries
+        if item.get("revision_id") and not (item.get("version_id") and stored.get(int(item["version_id"])) and stored[int(item["version_id"])][2])
+    ]
     texts = {}
     if revisions:
-        try:
-            found = connection.execute(
-                """
-                SELECT DISTINCT ON (brouillon.revision_id)
-                       brouillon.revision_id,
-                       COALESCE(item->'original'->>'valeur_texte', item->'original'->>'valeur', '')
-                FROM referentiel.verification_brouillon brouillon
-                CROSS JOIN LATERAL jsonb_array_elements(COALESCE(brouillon.contenu->'resultats', '[]'::jsonb)) item
-                WHERE brouillon.revision_id = ANY(%s)
-                  AND lower(COALESCE(item->'original'->>'libelle', '')) LIKE '%%engagement du producteur%%'
-                ORDER BY brouillon.revision_id, brouillon.id DESC
-                """,
-                (revisions,),
-            ).fetchall()
-        except Exception:
-            found = []
+        found = connection.execute(
+            """
+            SELECT DISTINCT ON (brouillon.revision_id)
+                   brouillon.revision_id,
+                   COALESCE(item->'original'->>'valeur_texte', item->'original'->>'valeur', '')
+            FROM referentiel.verification_brouillon brouillon
+            CROSS JOIN LATERAL jsonb_array_elements(COALESCE(brouillon.contenu->'resultats', '[]'::jsonb)) item
+            WHERE brouillon.revision_id = ANY(%s)
+              AND lower(COALESCE(item->'original'->>'libelle', '')) LIKE '%%engagement du producteur%%'
+            ORDER BY brouillon.revision_id, brouillon.enregistre_le DESC, brouillon.extraction_id DESC
+            """,
+            (revisions,),
+        ).fetchall()
         texts = {int(item[0]): item[1] for item in found}
-    today = date.today().isoformat()
     for item in entries:
+        version = stored.get(int(item["version_id"])) if item.get("version_id") else None
+        fin = "" if version is None or version[2] is None else version[2].isoformat()
+        debut = "" if version is None or version[1] is None else version[1].isoformat()
         text = texts.get(int(item["revision_id"])) if item.get("revision_id") else ""
-        bounds = documented_interval(text or "")
-        item["engagement_texte"] = text or ""
-        item["validite"] = validity_state(fin=bounds["fin"], today=today) if text else "non_renseignee"
+        if fin:
+            item["engagement_texte"] = text or ""
+            item["debut_validite"] = debut
+            item["fin_validite"] = fin
+            item["validite"] = validity_state(fin=fin, today=today)
+        else:
+            bounds = documented_interval(text or "")
+            item["engagement_texte"] = text or ""
+            item["debut_validite"] = bounds["debut"]
+            item["fin_validite"] = bounds["fin"]
+            item["validite"] = validity_state(fin=bounds["fin"], today=today) if text else "non_renseignee"
         if item["validite"] == "expiree":
             item["selectable"] = False
 

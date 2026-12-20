@@ -1,6 +1,4 @@
-import { PORTANCE_POINT_STATUTS } from '@/lib/portancePreparation'
-
-export default function PortancePointMeta({ row, zones = [], readOnly = false, onChange, showZone = true, showStatut = true }) {
+export default function PortancePointMeta({ row, zones = [], readOnly = false, onChange, showZone = true }) {
   return (
     <>
       {showZone ? <td className="px-1 py-1.5">
@@ -21,19 +19,6 @@ export default function PortancePointMeta({ row, zones = [], readOnly = false, o
           <option value="">{zones.length ? 'Zone' : '—'}</option>
           {zones.map((zone) => (
             <option key={zone.id} value={zone.id}>{zone.identification || zone.id}</option>
-          ))}
-        </select>
-      </td> : null}
-      {showStatut ? <td className="px-1 py-1.5">
-        <select
-          className="w-full rounded border border-border bg-bg px-2 py-1 text-[12px]"
-          value={row.statut_point || ''}
-          disabled={readOnly}
-          onChange={(event) => onChange?.({ statut_point: event.target.value })}
-        >
-          <option value="">—</option>
-          {PORTANCE_POINT_STATUTS.map((item) => (
-            <option key={item.id} value={item.id}>{item.label}</option>
           ))}
         </select>
       </td> : null}

@@ -301,6 +301,7 @@ export default function FtpProduitPage() {
               mode={mode}
               fillViewport
               seed={payload.representation}
+              publishedMeasures={{ series: payload.series || [], resultats: payload.resultats || [] }}
               productId={payload.id}
               dossier={dossier}
               families={families}
@@ -312,6 +313,18 @@ export default function FtpProduitPage() {
               onPublished={() => { setMode('consultation'); setNotice('Correction publiée. Une seule FTP reste en vigueur.'); load() }}
             />
           </div>
+        ) : payload.version?.statut === 'publiee' ? (
+          <FtpVerificationPanel
+            mode="consultation"
+            seed={payload.representation}
+            publishedMeasures={{ series: payload.series || [], resultats: payload.resultats || [] }}
+            productId={payload.id}
+            families={families}
+            parameters={parameters}
+            organisations={organisations}
+            sites={sites}
+            catalogueContext={catalogueContext}
+          />
         ) : <p className="text-sm text-text-muted">Le document original de cette fiche est introuvable.</p>}
         <SectionCard
           title="Documents associés"

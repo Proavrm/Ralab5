@@ -45,6 +45,7 @@ test('BB 0/10 clair n est pas classe BBSG a cause du nom de fichier', () => {
   assert.equal(proposal.certaine, true)
   assert.equal(proposal.bbsg, false)
   assert.equal(proposal.famille, 'bitumineux')
+  assert.equal(proposal.type, 'BB')
   const kept = classificationProposal({
     designation: 'SEC BB 0/10 clair',
     fileName: 'FTP_BBSG_SEC.pdf',
@@ -88,7 +89,7 @@ test('l export publie porte l organisation, l empreinte et la composition', () =
   assert.match(html, /VICAT · Fournisseur/)
   assert.match(html, /Restrictions et conditions d'emploi/)
   assert.match(html, /0\/4c Campagnac/)
-  assert.match(html, /Caractéristiques générales de la formulation/)
+  assert.match(html, /Caractéristiques générales de la formule/)
   assert.equal(groupSheet(contenu).restrictions.length, 1)
   assert.deepEqual(documentaryIdentifiers(contenu.resultats).designation_europeenne, 'BB 0/10')
 })

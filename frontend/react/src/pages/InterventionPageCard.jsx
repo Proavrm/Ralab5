@@ -10,10 +10,12 @@
  * This replaces the previous preview file.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, demandesApi, interventionsApi } from '@/services/api'
+import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution } from '@/lib/executionLab'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import InterventionCreneauField from '@/components/interventions/InterventionCreneauField'
@@ -232,6 +234,7 @@ export default function InterventionPageCard() {
     const [form, setForm] = useState({
         demande_id: '',
         type_intervention: '',
+        labo_code: '',
         finalite_intervention: '',
         date_intervention: '',
         date_fin: '',
@@ -251,6 +254,8 @@ export default function InterventionPageCard() {
     const [saving, setSaving] = useState(false)
     const [editing, setEditing] = useState(isNew)
     const [error, setError] = useState('')
+    const { user } = useAuth()
+    const rstCannotCreateExecution = isNew && Boolean(user) && !canCreateLabExecution(user)
     const [linkKind, setLinkKind] = useState('prelevement')
     const [linkType, setLinkType] = useState('')
 
@@ -323,6 +328,12 @@ export default function InterventionPageCard() {
                 rapport_ref: '',
                 photos_dossier: '',
                 statut: form.statut,
+                labo_code: form.labo_code || '',
+            }
+            if (rstCannotCreateExecution) {
+                setError('Le laboratoire crée lui-même ses interventions, prélèvements et essais.')
+                setSaving(false)
+                return
             }
             if (isNew) {
                 const saved = await interventionsApi.create(payload)
@@ -417,6 +428,11 @@ export default function InterventionPageCard() {
                             <Input value={demande?.affaire_ref || demande?.affaire_reference || ''} readOnly />
                         </FG>
 
+                        {rstCannotCreateExecution ? (
+                        <div className="col-span-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+                            Le laboratoire crée lui-même ses interventions, prélèvements et essais.
+                        </div>
+                        ) : null}
                         <FG label="Type d’intervention">
                             <Select value={form.type_intervention} onChange={(e) => setForm(f => ({ ...f, type_intervention: e.target.value }))}>
                                 <option value="">—</option>

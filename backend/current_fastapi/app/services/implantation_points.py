@@ -310,10 +310,9 @@ def _record_prepared_document(conn, feuille: dict, document: dict, points: list,
     merged = merge_prepared_restitution(payload, previous, prepared)
     if merged is payload:
         return
-    conn.execute(
-        "UPDATE feuilles_terrain SET resultats_json = ? WHERE id = ?",
-        (json.dumps(merged, ensure_ascii=False), int(feuille["id"])),
-    )
+    from app.services.pmt_relational import store_pmt_operational_payload
+
+    store_pmt_operational_payload(conn, int(feuille["id"]), merged, "PMT")
 
 
 def prepare_restitution(feuille_id: int, revision_id: int, actor: str) -> dict:
@@ -924,6 +923,9 @@ def _feuille(conn, feuille_id: int) -> dict:
     if row is None or str(row["code_feuille"] or "").upper() != "PMT":
         raise ImplantationError(404, "Fiche PMT introuvable.")
     payload = _json_object(row["resultats_json"])
+    from app.services.pmt_relational import load_pmt_operational_payload
+
+    payload = load_pmt_operational_payload(conn, int(row["id"]), payload, "PMT")
     affaire_id = None if row["affaire_id"] is None else int(row["affaire_id"])
     if affaire_id is None:
         raise ImplantationError(422, "La fiche PMT n'est pas rattachée à une affaire.")
@@ -945,7 +947,7 @@ def _sondages(payload: dict, intervention_reference: str = "") -> list[dict]:
     for row in rows:
         if not isinstance(row, dict):
             continue
-        cle = str(row.get("id") or "").strip()
+        cle = str(row.get("pmt_id") or row.get("id") or "").strip()
         if not cle:
             continue
         identification = str(row.get("point") or cle).strip() or cle

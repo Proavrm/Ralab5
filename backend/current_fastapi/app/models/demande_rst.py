@@ -86,7 +86,7 @@ class DemandeRstRecord:
 
 class DemandeRstCreateSchema(BaseModel):
     affaire_rst_id:         int            = Field(..., description="ID de l'affaire RST parente")
-    labo_code:              str            = Field("SP")
+    labo_code:              str            = Field("")
     numero_dst:             str            = Field("")
     type_mission:           str            = Field("À définir")
     nature:                 str            = Field("")

@@ -31,6 +31,8 @@ import {
   SectionCard,
 } from '@/components/layout/FicheLayout'
 import LabName from '@/components/laboratoire/LabName'
+import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution } from '@/lib/executionLab'
 
 const PRIORITY_OPTIONS = ['Basse', 'Normale', 'Haute', 'Urgente']
 
@@ -140,6 +142,8 @@ export default function CampaignPage() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const qc = useQueryClient()
+  const { user } = useAuth()
+  const canCreateExecution = canCreateLabExecution(user)
   const returnTo = resolveReturnTo(searchParams.get('return_to'), '/demandes')
   const [result, setResult] = useState(null)
   const [interventionDraft, setInterventionDraft] = useState(null)
@@ -405,10 +409,12 @@ export default function CampaignPage() {
             />
           </>
         ) : null}
+        {canCreateExecution ? (
         <Button size="sm" variant="secondary" onClick={openNewInterventionFromCampaign}>
           <Plus size={13} />
           <span className="ml-1">Nouvelle intervention</span>
         </Button>
+        ) : null}
         {canDeleteCampaign ? (
           <Button size="sm" variant="secondary" onClick={handleDeleteCampaign} disabled={deleteMutation.isPending}>
             <Trash2 size={13} />
@@ -519,12 +525,12 @@ export default function CampaignPage() {
           <SectionCard
             title="Interventions"
             subtitle={`${data.intervention_count || 0} intervention(s) rattachée(s) à cette campagne`}
-            actions={(
+            actions={canCreateExecution ? (
               <Button size="sm" variant="secondary" onClick={openNewInterventionFromCampaign}>
                 <Wrench size={13} />
                 <span className="ml-1">Créer</span>
               </Button>
-            )}
+            ) : null}
           >
             <div className="flex flex-col gap-2">
               {(Array.isArray(data.interventions) ? data.interventions : []).length ? (
@@ -550,11 +556,11 @@ export default function CampaignPage() {
                   icon="🛠️"
                   title="Aucune intervention"
                   description="Créez une intervention rattachée à cette campagne pour démarrer l'exécution terrain."
-                  action={(
+                  action={canCreateExecution ? (
                     <Button size="sm" variant="primary" onClick={openNewInterventionFromCampaign}>
                       Créer une intervention
                     </Button>
-                  )}
+                  ) : null}
                 />
               )}
             </div>

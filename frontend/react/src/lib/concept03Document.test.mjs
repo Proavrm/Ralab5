@@ -13,7 +13,7 @@ const empty = {
 
 test('an empty Concept 03 page keeps the V8 structure and official labels', () => {
   const html = concept03ReportPageHtml(empty, [], 0, true, 1, [])
-  for (const label of ['RENSEIGNEMENTS GÉNÉRAUX', 'SURFACE ET PRODUIT CONTRÔLÉS', 'CRITÈRES DE RÉCEPTION', 'RÉSULTATS', 'CONCLUSION ET OBSERVATIONS', 'VISAS ET VALIDATION', 'ANOMALIES VISIBLES', 'Affaire RST']) {
+  for (const label of ['RENSEIGNEMENTS GÉNÉRAUX', 'SURFACE ET PRODUIT CONTRÔLÉS', 'CRITÈRES DE RÉCEPTION', 'RÉSULTATS', 'CONCLUSION ET OBSERVATIONS', 'VISAS ET VALIDATION', 'ANOMALIES VISIBLES', 'Affaire']) {
     assert.match(html, new RegExp(label))
   }
   assert.match(html, /class="page"|class="head"|class="fields"|class="siggrid"/)

@@ -49,6 +49,13 @@ def test_imp10_conserve_le_calage_sans_rewriter_l_historique(db_path, monkeypatc
             (demande, '{"points_rows":[{"id":1,"point":"S1","previsionnel":true}]}'),
         )
         feuille_id = conn.execute("SELECT id FROM feuilles_terrain WHERE reference = '2026-SP-PMT0720'").fetchone()[0]
+        from app.services.pmt_relational import load_pmt_operational_payload
+
+        load_pmt_operational_payload(conn, feuille_id, '{"points_rows":[{"id":1,"point":"S1","previsionnel":true}]}', "PMT")
+        pmt_cle = str(conn.execute(
+            "SELECT id FROM core.pmt WHERE feuille_id = ? ORDER BY ordre, id",
+            (feuille_id,),
+        ).fetchone()[0])
 
     created = create_assemblage(affaire, _plan(document_id, 12), "marco@nge.fr")
     with pytest.raises(ImplantationError) as missing_origin:
@@ -135,7 +142,7 @@ def test_imp10_conserve_le_calage_sans_rewriter_l_historique(db_path, monkeypatc
     point = create_point(created["id"], {
         "x": 3, "y": 4, "identification": "P1", "revision_id": publication_id,
     }, "marco@nge.fr")
-    associated = associate_point(point["id"], {"feuille_id": feuille_id, "objet_cle": "1"}, "marco@nge.fr")
+    associated = associate_point(point["id"], {"feuille_id": feuille_id, "objet_cle": pmt_cle}, "marco@nge.fr")
     designate_spatial_reference(publication_id, "marco@nge.fr")
     with connect_db() as conn:
         kept = conn.execute(
@@ -146,7 +153,7 @@ def test_imp10_conserve_le_calage_sans_rewriter_l_historique(db_path, monkeypatc
     assert float(kept["y"]) == 4
     assert int(kept["revision_id"]) == publication_id
     assert int(kept["feuille_id"]) == feuille_id
-    assert kept["objet_cle"] == "1"
+    assert kept["objet_cle"] == pmt_cle
     assert kept["objet_kind"] == "pmt_ligne"
     assert associated["feuille_id"] == feuille_id
     listed = list_affaire_points(affaire)

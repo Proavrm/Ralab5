@@ -34,9 +34,12 @@ PNG = base64.b64decode(
 def _login_headers():
     email = _pg(
         """
-        SELECT email FROM security.users
-        WHERE is_active = 1 AND employment_level_code = 'referent_scientifique_technique'
-        ORDER BY email LIMIT 1
+        SELECT u.email FROM security.users u
+        JOIN core.laboratoires l ON upper(u.service_code) = upper(l.code)
+        WHERE u.is_active = 1
+          AND u.employment_level_code IN ('chef_section_laboratoire', 'chef_section_laboratoire_principal')
+        ORDER BY CASE WHEN upper(u.service_code) = 'SP' THEN 0 ELSE 1 END, u.email
+        LIMIT 1
         """
     )[0]
     status, login, raw = _http(
@@ -233,7 +236,7 @@ def test_essai_feuille_and_photo_flow(monkeypatch, tmp_path):
             )
             assert status == 200, raw[:300]
             status, campaign, raw = _post("/api/intervention-campaigns", headers, {
-                "demande_id": demande_id, "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB",
+                "demande_id": demande_id, "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB", "labo_code": "SP",
             })
             assert status == 201, raw[:300]
             status, intervention, raw = _post("/api/interventions", headers, {
@@ -243,6 +246,7 @@ def test_essai_feuille_and_photo_flow(monkeypatch, tmp_path):
                 "date_intervention": "2099-01-04",
                 "statut": "Planifiée",
                 "type_intervention": "Visite de contrôle",
+                "labo_code": "SP",
                 "zone": "Zone beta",
             })
             assert status == 201, raw[:400]

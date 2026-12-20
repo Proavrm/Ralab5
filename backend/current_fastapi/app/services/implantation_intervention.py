@@ -197,6 +197,10 @@ def _feuilles(conn, intervention_id: int) -> list[dict]:
     result = []
     for row in rows:
         payload = _json_object(row["resultats_json"])
+        if str(row["code_feuille"] or "").strip().upper() == "PMT":
+            from app.services.pmt_relational import load_pmt_operational_payload
+
+            payload = load_pmt_operational_payload(conn, int(row["id"]), payload, "PMT")
         result.append({
             "id": int(row["id"]),
             "reference": row["reference"] or "",
@@ -318,10 +322,15 @@ def _protegee(conn, representation_id: int) -> bool:
         if row is not None:
             return True
     feuilles = conn.execute(
-        "SELECT resultats_json FROM feuilles_terrain WHERE resultats_json IS NOT NULL"
+        "SELECT id, code_feuille, resultats_json FROM feuilles_terrain WHERE resultats_json IS NOT NULL"
     ).fetchall()
     for feuille in feuilles:
-        if int(representation_id) in _representation_ids(_json_object(feuille["resultats_json"])):
+        payload = _json_object(feuille["resultats_json"])
+        if str(feuille["code_feuille"] or "").strip().upper() == "PMT":
+            from app.services.pmt_relational import load_pmt_operational_payload
+
+            payload = load_pmt_operational_payload(conn, int(feuille["id"]), payload, "PMT")
+        if int(representation_id) in _representation_ids(payload):
             return True
     return False
 

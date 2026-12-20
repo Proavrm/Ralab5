@@ -486,6 +486,8 @@ def add_parameter(connection, payload: dict) -> dict:
         if fold_label(existing[2]) == fold_label(libelle):
             for family_code in families:
                 link_family(connection, code, family_code)
+            for category_code in payload.get("categories") or []:
+                link_category(connection, code, str(category_code or "").strip())
             return {"id": int(existing[0]), "code": existing[1], "libelle": existing[2]}
         raise FtpDocumentError(
             f"La désignation « {libelle} » correspond au code « {code} », déjà utilisé par « {existing[2]} ». "
@@ -506,9 +508,29 @@ def add_parameter(connection, payload: dict) -> dict:
     parameter_id = int(row[0])
     for family_code in payload.get("familles") or []:
         link_family(connection, code, family_code)
+    for category_code in payload.get("categories") or []:
+        link_category(connection, code, str(category_code or "").strip())
     if payload.get("unite"):
         add_unit(connection, code, str(payload["unite"]), str(payload.get("grandeur") or kind), True)
     return {"id": parameter_id, "code": code, "libelle": libelle}
+
+
+def link_category(connection, parametre_code: str, categorie_code: str) -> None:
+    if not categorie_code:
+        return
+    parameter_id = _one(connection, "SELECT id FROM referentiel.parametre WHERE code = %s", (parametre_code,))
+    category_id = _one(connection, "SELECT id FROM referentiel.categorie WHERE code = %s", (categorie_code,))
+    if parameter_id is None or category_id is None:
+        raise FtpDocumentError("Paramètre ou catégorie introuvable.")
+    _execute(
+        connection,
+        """
+        INSERT INTO referentiel.parametre_categorie (parametre_id, categorie_id)
+        VALUES (%s, %s)
+        ON CONFLICT DO NOTHING
+        """,
+        (parameter_id, category_id),
+    )
 
 
 def link_family(connection, parametre_code: str, famille_code: str) -> None:
@@ -700,11 +722,12 @@ def list_catalogue(connection, query: str = "", famille: str = "", actif: str = 
     }
 
 
-def proposals_for(label: str) -> list[dict]:
+def proposals_for(label: str, connection=None) -> list[dict]:
     keys = set(label_keys(label))
     if not keys:
         return []
     found = []
+    seen = set()
     for item in PARAMETRES:
         names = set()
         for name in (item["libelle"], item["code"], *(synonym_label(synonym) for synonym in item["synonymes"])):
@@ -715,6 +738,27 @@ def proposals_for(label: str) -> list[dict]:
             if symbol:
                 proposal["symbole"] = symbol
             found.append(proposal)
+            seen.add(item["code"])
+    if connection is not None:
+        rows = _execute(
+            connection,
+            """
+            SELECT p.code, p.libelle, p.libelle
+            FROM referentiel.parametre p
+            WHERE COALESCE(p.actif, true) IS TRUE
+            UNION ALL
+            SELECT p.code, p.libelle, s.libelle
+            FROM referentiel.parametre_synonyme s
+            JOIN referentiel.parametre p ON p.id = s.parametre_id
+            WHERE COALESCE(p.actif, true) IS TRUE
+            """,
+        ).fetchall()
+        for code, libelle, name in rows:
+            if code in seen or not name:
+                continue
+            if keys & set(label_keys(name)):
+                found.append({"code": code, "libelle": libelle, "statut": "propose"})
+                seen.add(code)
     if not any(item.get("code") for item in found):
         symbol = aggregate_symbol(label)
         named = next((item for item in PARAMETRES if item["code"] == symbol), None)

@@ -934,7 +934,7 @@ def _find_or_create_intervention(
     }
     override_ref = _clean(reference_override)
     if override_ref:
-        match = re.match(r"^(\d{4})-([A-Za-z0-9]+)-I(\d+)$", override_ref)
+        match = re.match(r"^(\d{4})-([A-Za-z0-9]+)-(?:INT|I)(\d+)$", override_ref)
         if not match:
             raise HTTPException(status_code=400, detail=f"Référence Intervention invalide: {override_ref}")
         annee = int(match.group(1))
@@ -1070,25 +1070,25 @@ def _build_wbs(
       - numeric parts stripped of leading zeros for readability
     """
     # ── extract affaire lab + num ──────────────────────────────────────────
-    m_aff = re.match(r"\d{4}-([A-Z]+)-(\d+)", affaire_ref)
+    m_aff = re.match(r"\d{4}-([A-Z0-9]+)-(\d+)", affaire_ref)
     affaire_lab = m_aff.group(1) if m_aff else ""
     affaire_num = str(int(m_aff.group(2))) if m_aff else "0"
 
     # ── extract demande lab + num ──────────────────────────────────────────
-    m_dem = re.match(r"\d{4}-([A-Z]+)-D(\d+)", demande_ref)
+    m_dem = re.match(r"\d{4}-([A-Z0-9]+)-D(\d+)", demande_ref)
     demande_lab = m_dem.group(1) if m_dem else ""
     demande_num = str(int(m_dem.group(2))) if m_dem else "0"
 
     # ── extract campagne num ───────────────────────────────────────────────
-    m_cam = re.match(r"\d{4}-[A-Z]+-C(\d+)", campagne_ref)
+    m_cam = re.match(r"\d{4}-[A-Z0-9]+-C(\d+)", campagne_ref)
     camp_num = str(int(m_cam.group(1))) if m_cam else "0"
 
     # ── extract intervention num ───────────────────────────────────────────
-    m_int = re.match(r"\d{4}-[A-Z]+-I(\d+)", intervention_ref)
+    m_int = re.match(r"\d{4}-[A-Z0-9]+-(?:INT|I)(\d+)", intervention_ref)
     int_num = str(int(m_int.group(1))) if m_int else "0"
 
     wbs_full = f"{affaire_ref}-{demande_ref}-{campagne_ref}-{intervention_ref}-{demande_lab}{essai_code}{essai_id:04d}"
-    wbs_short = f"{affaire_lab}-{demande_lab}-A{affaire_num}-D{demande_num}-C{camp_num}-I{int_num}-E{essai_id}"
+    wbs_short = f"{affaire_lab}-{demande_lab}-A{affaire_num}-D{demande_num}-C{camp_num}-INT{int_num}-E{essai_id}"
     return wbs_full, wbs_short
 
 
@@ -1100,12 +1100,12 @@ def _build_de_essai_reference(
 ) -> str:
     """Build DE essai reference in format YYYY-LAB-DE####."""
     year = datetime.now().year
-    labo = "SP"
+    labo = ""
 
     try:
         i_row = conn.execute("SELECT reference FROM interventions WHERE id = ?", (intervention_id,)).fetchone()
         i_ref = _clean(i_row[0] if i_row and not isinstance(i_row, sqlite3.Row) else (i_row["reference"] if i_row else ""))
-        match = re.match(r"^(\d{4})-([A-Z]+)-I\d+$", i_ref)
+        match = re.match(r"^(\d{4})-([A-Z0-9]+)-(?:INT|I)\d+$", i_ref)
         if match:
             year = int(match.group(1))
             labo = match.group(2)
@@ -1118,6 +1118,8 @@ def _build_de_essai_reference(
         if parsed and len(parsed) >= 4 and parsed[:4].isdigit():
             year = int(parsed[:4])
 
+    if not labo or labo.startswith("RST"):
+        raise HTTPException(status_code=400, detail="Laboratoire de l'intervention manquant")
     return f"{year}-{labo}-DE{int(essai_id):04d}"
 
 
@@ -1127,10 +1129,10 @@ def _build_de_essai_reference_from_intervention_ref(
     essai_id: int,
 ) -> str:
     year = datetime.now().year
-    labo = "SP"
+    labo = ""
 
     ref = _clean(intervention_reference)
-    match = re.match(r"^(\d{4})-([A-Z]+)-I\d+$", ref)
+    match = re.match(r"^(\d{4})-([A-Z0-9]+)-(?:INT|I)\d+$", ref)
     if match:
         year = int(match.group(1))
         labo = match.group(2)
@@ -1139,6 +1141,8 @@ def _build_de_essai_reference_from_intervention_ref(
         if parsed and len(parsed) >= 4 and parsed[:4].isdigit():
             year = int(parsed[:4])
 
+    if not labo or labo.startswith("RST"):
+        raise HTTPException(status_code=400, detail="Laboratoire de l'intervention manquant")
     return f"{year}-{labo}-DE{int(essai_id):04d}"
 
 
@@ -1286,9 +1290,11 @@ def _find_or_create_de_terrain_point(
         raise HTTPException(status_code=404, detail=f"Intervention #{intervention_id} introuvable")
 
     year_ref = datetime.now().year
-    labo_ref = str(intervention_row["labo_code"] or "SP").strip().upper() or "SP"
+    labo_ref = str(intervention_row["labo_code"] or "").strip().upper()
+    if not labo_ref:
+        raise HTTPException(status_code=400, detail="Laboratoire de l'intervention manquant")
     i_ref = _clean(intervention_row["reference"])
-    m = re.match(r"^(\d{4})-([A-Z]+)-I\d+$", i_ref)
+    m = re.match(r"^(\d{4})-([A-Z0-9]+)-(?:INT|I)\d+$", i_ref)
     if m:
         year_ref = int(m.group(1))
         labo_ref = m.group(2)

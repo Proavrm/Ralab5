@@ -274,6 +274,7 @@ export default function PreparationPage() {
       label: template?.label || 'Campagne',
       designation: '',
       date_debut_prevue: isoDateOnly(nav?.affaire_date_debut_travaux_prevue || originalPrep.date_prevue),
+      labo_code: template?.labo_code || '',
     }),
     onSuccess: async () => {
       setBoardError('')

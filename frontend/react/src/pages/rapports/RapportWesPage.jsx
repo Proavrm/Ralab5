@@ -27,10 +27,7 @@ export default function RapportWesPage() {
     >
       {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation }) => {
         if (presentationModel === 'concept03') {
-          const stats = portanceReportStats(payload.points || [], (row) => {
-            const value = Number(row?.kw_mpa_m)
-            return Number.isFinite(value) ? value : null
-          }, 'MPa/m')
+          const stats = portanceReportStats(payload.points || [], (row) => row?.kw_mpa_m, 'MPa/m')
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
             ? String(Number(revisionNo)).padStart(2, '0')
             : ''
@@ -66,8 +63,11 @@ export default function RapportWesPage() {
                 ...portanceCatalogPresentation(payload),
                 structurePart: payload.partie_ouvrage || '',
                 layer: payload.couche || '',
+                layerThickness: payload.epaisseur_couche || '',
                 plannedThickness: payload.epaisseur_prevue || '',
                 actualThickness: payload.epaisseur_reelle || '',
+                visualDescription: payload.description_visuelle || '',
+                constatVisuel: payload.constat_visuel || null,
                 implementationDate: payload.date_mise_en_oeuvre || '',
                 criteria: wesCriteriaRecords(payload).map((row) => ({
                   ...row,

@@ -303,7 +303,7 @@ def _resolve_year_labo_for_point_reference(feuille_row: sqlite3.Row) -> tuple[in
     if match:
         return int(match.group(1)), match.group(2)
 
-    return datetime.now().year, 'SP'
+    raise HTTPException(status_code=400, detail='Laboratoire de la feuille introuvable')
 
 
 def _next_point_reference(conn: sqlite3.Connection, feuille_row: sqlite3.Row) -> str:
@@ -1111,6 +1111,13 @@ def get_feuille_terrain(uid: int):
     payload = dict(row)
     payload['uid'] = int(payload.pop('id'))
     payload['payload'] = _parse_payload(payload.pop('resultats_json', None))
+    if str(payload.get('code_feuille') or '').strip().upper() == 'PMT':
+        from app.services.pmt_relational import load_pmt_operational_payload
+        with _connect() as pmt_conn:
+            payload['payload'] = load_pmt_operational_payload(
+                pmt_conn, uid, payload['payload'], payload.get('code_feuille'),
+            )
+            pmt_conn.commit()
     if isinstance(payload['payload'], dict):
         from app.services.document_signature_flow import attach_document_signatures
         from app.services.essai_lifecycle import KIND_FEUILLE
@@ -1175,7 +1182,10 @@ def _initial_feuille_payload(intervention, code_feuille: str, creation: dict | N
 
 
 @router.post('', status_code=201)
-def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
+def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depends(get_current_user)):
+    from app.services.actor_identity import require_lab_execution_actor
+
+    require_lab_execution_actor(user)
     code_feuille = _normalize_feuille_code(body.code_feuille)
     if not code_feuille:
         raise HTTPException(status_code=400, detail='Code feuille manquant')
@@ -1193,7 +1203,7 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
                 i.type_intervention,
                 i.observations,
                 d.annee,
-                d.labo_code,
+                i.labo_code,
                 d.reference AS demande_reference,
                 a.reference AS affaire_reference,
                 a.chantier AS chantier,
@@ -1215,7 +1225,9 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
 
         # Manual flow rule: year is based on creation date.
         year_ref = datetime.now().year
-        labo_ref = str(intervention['labo_code'] or 'SP').strip().upper() or 'SP'
+        labo_ref = str(intervention['labo_code'] or '').strip().upper()
+        if not labo_ref:
+            raise HTTPException(status_code=400, detail='Laboratoire de l\'intervention manquant')
         reference = _next_feuille_reference(conn, year_ref, labo_ref, code_feuille)
         now_sql = _now_sql()
 
@@ -1301,6 +1313,15 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
             f'INSERT INTO feuilles_terrain ({feuille_sql}) VALUES ({feuille_placeholders})',
             tuple(feuille_insert.values()),
         ).lastrowid
+        if code_feuille == 'PMT':
+            from app.services.pmt_relational import store_pmt_operational_payload
+            store_pmt_operational_payload(
+                conn,
+                int(feuille_id),
+                initial_payload,
+                code_feuille,
+                affaire_id=_affaire_id_for_feuille(conn, {'id': int(feuille_id)}),
+            )
         conn.commit()
 
     return get_feuille_terrain(int(feuille_id))
@@ -1313,6 +1334,9 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
         code = str(feuille_row['code_feuille'] or '').strip().upper()
         row = assert_subject_writable(conn, KIND_FEUILLE, uid, action='modifier la préparation')
         existing_payload = parse_resultats_payload(feuille_row['resultats_json'])
+        if code == 'PMT':
+            from app.services.pmt_relational import load_pmt_operational_payload
+            existing_payload = load_pmt_operational_payload(conn, uid, existing_payload, code)
         submitted = body.model_dump()
         motif = str(submitted.get('motif') or '').strip()
         if code == 'PMT':
@@ -1348,9 +1372,13 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
             now_sql = _now_sql()
             meta = edited.get('meta') if isinstance(edited.get('meta'), dict) else {}
             if code == 'PMT':
+                from app.services.pmt_relational import store_pmt_operational_payload
+                store_pmt_operational_payload(
+                    conn, uid, edited, code, affaire_id=_affaire_id_for_feuille(conn, feuille_row),
+                )
                 conn.execute(
-                    'UPDATE feuilles_terrain SET resultats_json = ?, operateur = ?, updated_at = ? WHERE id = ?',
-                    (_serialize_json(edited), str(meta.get('operateur') or ''), now_sql, uid),
+                    'UPDATE feuilles_terrain SET operateur = ?, updated_at = ? WHERE id = ?',
+                    (str(meta.get('operateur') or ''), now_sql, uid),
                 )
             else:
                 conn.execute(
@@ -1382,6 +1410,11 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
         existing_payload = parse_resultats_payload(feuille_row['resultats_json'])
+        if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+            from app.services.pmt_relational import load_pmt_operational_payload
+            existing_payload = load_pmt_operational_payload(
+                conn, uid, existing_payload, feuille_row['code_feuille'],
+            )
         assert_subject_writable(
             conn,
             KIND_FEUILLE,
@@ -1435,7 +1468,17 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                     feuille_row['code_feuille'],
                     merged_payload,
                 )
-            feuille_values['resultats_json'] = _serialize_json(merged_payload)
+            if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+                from app.services.pmt_relational import store_pmt_operational_payload
+                merged_payload = store_pmt_operational_payload(
+                    conn,
+                    uid,
+                    merged_payload,
+                    feuille_row['code_feuille'],
+                    affaire_id=_affaire_id_for_feuille(conn, feuille_row),
+                )
+            else:
+                feuille_values['resultats_json'] = _serialize_json(merged_payload)
         feuille_update = {key: value for key, value in feuille_values.items() if key in feuilles_columns}
         if feuille_update:
             clause = ', '.join(f'{key} = ?' for key in feuille_update)
@@ -1455,7 +1498,11 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                 'updated_at': now_sql,
             }
             if body.payload is not None:
-                series_values['payload_json'] = _serialize_json(body.payload)
+                series_payload = body.payload
+                if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+                    from app.services.pmt_relational import strip_pmt_operational_json
+                    series_payload = strip_pmt_operational_json(body.payload if isinstance(body.payload, dict) else {})
+                series_values['payload_json'] = _serialize_json(series_payload)
             series_update = {key: value for key, value in series_values.items() if key in series_columns}
             if series_update:
                 clause = ', '.join(f'{key} = ?' for key in series_update)
@@ -1928,7 +1975,16 @@ def delete_sondage_couche(uid: int, point_uid: int, couche_uid: int):
     return get_feuille_terrain(uid)
 
 @router.post('/{uid}/points/{point_uid}/couches/{couche_uid}/prelevements', status_code=201)
-def create_prelevement_for_couche(uid: int, point_uid: int, couche_uid: int, body: PrelevementFromCouchePayload):
+def create_prelevement_for_couche(
+    uid: int,
+    point_uid: int,
+    couche_uid: int,
+    body: PrelevementFromCouchePayload,
+    user: dict = Depends(get_current_user),
+):
+    from app.services.actor_identity import require_lab_execution_actor
+
+    require_lab_execution_actor(user)
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
         assert_subject_writable(conn, KIND_FEUILLE, uid, action='ajouter un prélèvement')
@@ -1941,7 +1997,16 @@ def create_prelevement_for_couche(uid: int, point_uid: int, couche_uid: int, bod
         intervention_id = feuille_row['intervention_id']
         now = _now_sql()
 
-        reference = next_prelevement_reference(conn, demande_id=demande_id)
+        labo_prelevement = ""
+        if intervention_id:
+            intervention_labo = conn.execute(
+                "SELECT labo_code FROM interventions WHERE id = ?",
+                (int(intervention_id),),
+            ).fetchone()
+            labo_prelevement = str((intervention_labo["labo_code"] if intervention_labo else "") or "").strip().upper()
+        if not labo_prelevement:
+            raise HTTPException(status_code=400, detail="Laboratoire créateur manquant pour le prélèvement")
+        reference = next_prelevement_reference(conn, demande_id=demande_id, labo_code=labo_prelevement)
         row_dem = conn.execute('SELECT annee FROM demandes WHERE id = ?', (demande_id,)).fetchone() if demande_id else None
         annee = row_dem['annee'] if row_dem else datetime.now().year
 

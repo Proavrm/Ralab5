@@ -376,7 +376,7 @@ export default function AffairePage() {
   return (
     <FichePageShell>
       <FicheTopbar
-        backLabel="← Affaires RST"
+        backLabel="← Affaires"
         onBack={() => navigate('/affaires')}
         eyebrow="Fiche affaire"
         title={a.reference}
@@ -428,7 +428,7 @@ export default function AffairePage() {
             <div className="min-w-0 flex-1 basis-[280px]">
               <div className="inline-flex items-center gap-2 mb-3.5 rounded-full border border-[rgba(255,204,0,0.55)] bg-[rgba(255,204,0,0.12)] px-2.5 py-1.5 text-[11px] font-black tracking-[.12em] uppercase">
                 <span className="w-[9px] h-[9px] rounded-full bg-[#ffcc00]" style={{ boxShadow: '0 0 0 4px rgba(255,204,0,0.18)' }} />
-                RaLab 5 · Affaire RST
+                RaLab 5 · Affaire
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-[32px] font-black leading-none tracking-tight m-0">{a.reference}</h1>

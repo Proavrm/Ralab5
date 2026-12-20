@@ -59,7 +59,7 @@ def build_preparation_reference(
     demande_reference: str = "",
     *,
     annee: int | None = None,
-    labo_code: str = "SP",
+    labo_code: str = "",
     numero: int | None = None,
 ) -> str:
     ref = str(demande_reference or "").strip().upper()
@@ -67,7 +67,9 @@ def build_preparation_reference(
     if match:
         return f"{match.group(1)}-{match.group(2)}-PR{match.group(3)}"
     year = int(annee or datetime.now().year)
-    labo = str(labo_code or "SP").strip().upper() or "SP"
+    labo = str(labo_code or "").strip().upper()
+    if not labo:
+        return ""
     num = int(numero or 0)
     if num > 0:
         return f"{year}-{labo}-PR{num:04d}"
@@ -148,7 +150,7 @@ class DemandePreparationRepository:
         return {
             "demande_reference": row["reference"] or "",
             "annee": row["annee"],
-            "labo_code": row["labo_code"] or "SP",
+            "labo_code": row["labo_code"] or "",
             "numero": row["numero"],
         }
 
@@ -163,7 +165,7 @@ class DemandePreparationRepository:
         reference = build_preparation_reference(
             parts.get("demande_reference", ""),
             annee=parts.get("annee"),
-            labo_code=parts.get("labo_code", "SP"),
+            labo_code=parts.get("labo_code", ""),
             numero=parts.get("numero"),
         )
         existing = str(row["reference"] or "").strip().upper()

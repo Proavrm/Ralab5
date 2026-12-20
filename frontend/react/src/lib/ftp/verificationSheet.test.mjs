@@ -67,9 +67,11 @@ test('les métadonnées documentaires ne sont pas des paramètres', () => {
   assert.equal(isDocumentary('Date étude'), true)
   assert.equal(isDocumentary('Module de richesse K'), false)
   const sheet = groupSheet({ resultats: hydrovia, series: [] })
-  assert.equal(sheet.documentary.length, 7)
+  assert.equal(sheet.documentary.length, 6)
+  assert.equal(sheet.normative.some((item) => item.original.libelle === 'Norme produit'), true)
   assert.equal(validateRow(sheet.documentary[0]).resolution, 'documentaire')
-  assert.equal(sheet.mixture.some((item) => item.original.libelle === 'Module de richesse K'), true)
+  assert.equal(sheet.formule.some((item) => item.original.libelle === 'Module de richesse K'), true)
+  assert.equal(sheet.formule.some((item) => item.original.libelle === 'Liant total'), true)
 })
 
 test('les essais Hydrovia sont regroupés et une exigence absente de mesure reste visible', () => {
@@ -328,7 +330,8 @@ test('060 P classe le niveau, le grade, la densité et la condition d orniérage
   assert.equal(sheet.binderIdentity[0].cle, 'grade')
   assert.equal(sheet.binder[0].cle, 'densite')
   assert.equal(sheet.constituentRows.some((item) => item.cle === 'dosage'), true)
-  assert.equal(sheet.constituentRows.some((item) => item.cle === 'mvrg'), true)
+  assert.equal(sheet.formule.some((item) => item.cle === 'mvrg'), true)
+  assert.equal(sheet.constituentRows.some((item) => item.cle === 'mvrg'), false)
   assert.equal(sheet.performances.find((item) => item.id === 'ornierage').conditions[0].cle, 'vides')
   assert.equal(sheet.fractions[0].cle, 'mv')
   assert.equal(technicalRole(sheet.formulation[0]), 'formulation')

@@ -29,9 +29,12 @@ from tests.test_postgres_operational import (
 def _login_headers():
     email = _pg(
         """
-        SELECT email FROM security.users
-        WHERE is_active = 1 AND employment_level_code = 'referent_scientifique_technique'
-        ORDER BY email LIMIT 1
+        SELECT u.email FROM security.users u
+        JOIN core.laboratoires l ON upper(u.service_code) = upper(l.code)
+        WHERE u.is_active = 1
+          AND u.employment_level_code IN ('chef_section_laboratoire', 'chef_section_laboratoire_principal')
+        ORDER BY CASE WHEN upper(u.service_code) = 'SP' THEN 0 ELSE 1 END, u.email
+        LIMIT 1
         """
     )[0]
     status, login, raw = _http(
@@ -85,11 +88,11 @@ def _cleanup_phase6() -> None:
             """
             DELETE FROM core.task_notifications
             WHERE assignment_uid IN (
-                SELECT id FROM core.task_assignments WHERE object_reference LIKE '2099-ZZ-INT%'
+                SELECT id FROM core.task_assignments WHERE object_reference LIKE '2099-%-INT%'
             )
             """
         )
-        connection.execute("DELETE FROM core.task_assignments WHERE object_reference LIKE '2099-ZZ-INT%'")
+        connection.execute("DELETE FROM core.task_assignments WHERE object_reference LIKE '2099-%-INT%'")
         connection.execute("DELETE FROM core.interventions WHERE sujet = 'ZZ-BETA'")
         connection.execute(
             """
@@ -275,7 +278,7 @@ def test_remaining_operational_and_intervention_flow(monkeypatch, tmp_path):
             status, campaign, raw = _http(
                 "POST", "/api/intervention-campaigns", headers=headers,
                 body=json.dumps({
-                    "demande_id": demande_id, "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB",
+                    "demande_id": demande_id, "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB", "labo_code": "SP",
                 }).encode(),
                 content_type="application/json",
             )
@@ -289,6 +292,7 @@ def test_remaining_operational_and_intervention_flow(monkeypatch, tmp_path):
                     "date_intervention": "2099-01-04",
                     "statut": "Planifiée",
                     "type_intervention": "Visite de contrôle",
+                    "labo_code": "SP",
                 }).encode(),
                 content_type="application/json",
             )

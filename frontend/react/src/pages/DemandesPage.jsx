@@ -134,7 +134,7 @@ function mapDstPriorite(row) {
 }
 
 const EMPTY_FORM = {
-  affaire_rst_id: '', labo_code: 'SP', statut: 'À qualifier', priorite: 'Normale',
+  affaire_rst_id: '', labo_code: '', statut: 'À qualifier', priorite: 'Normale',
   type_mission: 'À définir', nature: '', numero_dst: '',
   numero_etude: '', affaire_nge_ref: '',
   domaine_etude: '', type_prestation_attendue: '', documents_fournis: '',
@@ -148,8 +148,6 @@ const EMPTY_FORM = {
 // ── Modal créer / modifier ────────────────────────────────────────────────────
 function DemandeModal({ open, onClose, prefill, sourceMeta, affaires = [], editDemande = null, nextRef, initialAffaireId = '' }) {
   const qc = useQueryClient()
-  const { catalog } = useLaboratoireCatalog()
-  const laboSelectOptions = useMemo(() => buildLaboSelectOptions(catalog), [catalog])
   const [form, setForm] = useState(EMPTY_FORM)
 
   // Init form
@@ -158,7 +156,7 @@ function DemandeModal({ open, onClose, prefill, sourceMeta, affaires = [], editD
     if (editDemande) {
       setForm({
         affaire_rst_id: String(editDemande.affaire_rst_id || ''),
-        labo_code: editDemande.labo_code || 'SP',
+        labo_code: editDemande.labo_code || '',
         statut: editDemande.statut || 'À qualifier',
         priorite: editDemande.priorite || 'Normale',
         type_mission: editDemande.type_mission || 'À définir',
@@ -208,7 +206,7 @@ function DemandeModal({ open, onClose, prefill, sourceMeta, affaires = [], editD
 
     setForm({
       affaire_rst_id,
-      labo_code: d.labo_code || 'SP',
+      labo_code: d.labo_code || '',
       statut: d.statut || 'À qualifier',
       priorite: d.priorite || 'Normale',
       type_mission: d.type_mission || 'À définir',
@@ -298,16 +296,14 @@ function DemandeModal({ open, onClose, prefill, sourceMeta, affaires = [], editD
             {STATUTS.map(s => <option key={s}>{s}</option>)}
           </Select>
         </FG>
-        <FG label="Affaire RST *">
+        <FG label="Affaire *">
           <Select value={form.affaire_rst_id} onChange={e => set('affaire_rst_id', e.target.value)} className="w-full">
             <option value="">— Sélectionner —</option>
             {affaires.map(a => <option key={a.uid} value={a.uid}>{a.reference} — {a.chantier || a.client}</option>)}
           </Select>
         </FG>
-        <FG label="Laboratoire">
-          <Select value={form.labo_code} onChange={e => set('labo_code', e.target.value)} className="w-full">
-            {laboSelectOptions.map(({ code, label }) => <option key={code} value={code}>{label}</option>)}
-          </Select>
+        <FG label="Rattachement">
+          <Input value={isNew ? (nextRef?.labo_code || form.labo_code || '…') : (form.labo_code || '')} readOnly className="w-full text-text-muted" />
         </FG>
         {form.numero_etude && (
           <FG label="N° étude (source)">
@@ -397,7 +393,7 @@ export default function DemandesPage() {
   const [searchParams] = useSearchParams()
   const qc        = useQueryClient()
   const { catalog } = useLaboratoireCatalog()
-  const laboSelectOptions = useMemo(() => buildLaboSelectOptions(catalog), [catalog])
+  const laboSelectOptions = useMemo(() => buildLaboSelectOptions(catalog, ['RSTARS']), [catalog])
 
   const filterAffaireId = searchParams.get('affaire_id') || null
   const autoCreate      = searchParams.get('create') === '1'
@@ -532,7 +528,7 @@ export default function DemandesPage() {
       <FicheTopbar
         backLabel="← Retour"
         onBack={() => navigate(filterAffaireId ? `/affaires/${filterAffaireId}` : '/')}
-        eyebrow="Demandes RST"
+        eyebrow="Demandes"
         title={filterAffaireRef ? `Affaire ${filterAffaireRef}` : 'Liste des demandes'}
       >
         <Button type="button" variant="primary" size="sm" onClick={openCreate} className="rounded-xl font-bold">

@@ -70,7 +70,7 @@ test('the report reads official sheet data and does not promote a provisional co
   assert.equal(report.criteria.active[0].reference, '§4')
   assert.equal(report.conclusionLabel, 'Synthèse provisoire')
   assert.equal(report.surfaceSummaries[0].libelle, 'Voie droite')
-  assert.equal(report.constats[0].description, 'Fermée')
+  assert.equal(report.constats[0].description, 'Fermée\nNids')
   const conclusion = pmtConclusion({
     meta: report && { conclusion_courte: 'Complément', commentaires: 'Commentaire' },
     resume: { conformite: 'provisoire', portee: 'provisoire' },

@@ -124,6 +124,7 @@ class InterventionCreate(BaseModel):
     zone: str = Field("")
     heure_debut: str = Field("")
     heure_fin: str = Field("")
+    labo_code: str = Field("")
 
 
 class InterventionUpdate(BaseModel):
@@ -276,7 +277,7 @@ def _demande_ref_context(conn: sqlite3.Connection, demande_id: int) -> tuple[int
         (demande_id,),
     ).fetchone()
     annee = int(row["annee"]) if row and row["annee"] else datetime.now().year
-    labo = str(row["labo_code"] or "SP").strip().upper() if row else "SP"
+    labo = str(row["labo_code"] or "").strip().upper() if row else ""
     region = str(row["region"] or "").strip().upper() if row else ""
     if not region and row and row["affaire_reference"]:
         match = re.match(r"^\d+-([A-Z0-9]+)-", str(row["affaire_reference"]))
@@ -287,17 +288,11 @@ def _demande_ref_context(conn: sqlite3.Connection, demande_id: int) -> tuple[int
     return annee, region, labo
 
 
-def _next_ref(conn, demande_id: int) -> tuple[str, int, str, int]:
-    annee, _, labo = _demande_ref_context(conn, demande_id)
-    prefix = f"{annee}-{labo}-INT"
-    rows = conn.execute("SELECT reference FROM interventions WHERE reference LIKE ?", (f"{prefix}%",)).fetchall()
-    nums = []
-    for row in rows:
-        match = re.match(rf"^{re.escape(prefix)}(\d+)$", row[0])
-        if match:
-            nums.append(int(match.group(1)))
-    number = max(nums, default=0) + 1
-    return f"{prefix}{number:04d}", annee, labo, number
+def _next_ref(conn, demande_id: int, labo_code: str) -> tuple[str, int, str, int]:
+    from app.services.intervention_reference_service import next_intervention_reference
+
+    annee, _, _ = _demande_ref_context(conn, demande_id)
+    return next_intervention_reference(conn, annee, labo_code)
 
 
 def _next_nt_ref(conn, demande_id: int) -> tuple[str, int, str, int]:
@@ -708,7 +703,9 @@ def _linked_feuilles_terrain(conn: sqlite3.Connection, intervention_uid: int) ->
         }
         for row in rows
     ]
-    return [present_terrain_feuille(item) for item in built]
+    from app.services.pmt_relational import hydrate_feuille_rows
+
+    return [present_terrain_feuille(item) for item in hydrate_feuille_rows(conn, built)]
 
 
 def _support_scope(campagne_id: Optional[int], intervention_id: Optional[int]) -> str:
@@ -1011,7 +1008,7 @@ def get_intervention_linked_chain(uid: int):
 
 
 @router.post("", status_code=201)
-def create_intervention(body: InterventionCreate):
+def create_intervention(body: InterventionCreate, user: dict = Depends(get_current_user)):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if _requires_technicien(body.statut) and not str(body.technicien or "").strip():
         raise HTTPException(
@@ -1041,9 +1038,16 @@ def create_intervention(body: InterventionCreate):
             ref, annee, labo, numero = _next_nt_ref(conn, body.demande_id)
             nature_reelle = NOTE_TECHNIQUE_NATURE
         else:
+            from app.services.actor_identity import identification_http_error, load_actor
+            from app.services.identification_codes import IdentificationError, executing_lab_for_user
+
             requested_campaign_id = body.campagne_id or body.campaign_id
             campagne_id = _resolve_campaign_id(conn, requested_campaign_id, body.demande_id)
-            ref, annee, labo, numero = _next_ref(conn, body.demande_id)
+            try:
+                labo = executing_lab_for_user(conn, load_actor(user), body.labo_code)
+            except IdentificationError as exc:
+                raise identification_http_error(exc) from exc
+            ref, annee, labo, numero = _next_ref(conn, body.demande_id, labo)
             nature_reelle = DEFAULT_NATURE_REELLE
         conn.execute(
             """
@@ -1100,17 +1104,22 @@ def _intervention_date_ecarts(conn: sqlite3.Connection, intervention_id: int, sl
     found: list[dict] = []
     feuilles = conn.execute(
         """
-        SELECT id, reference, resultats_json, date_feuille
+        SELECT id, reference, code_feuille, resultats_json, date_feuille
         FROM feuilles_terrain
         WHERE intervention_id = ?
         """,
         (intervention_id,),
     ).fetchall()
+    from app.services.pmt_relational import load_pmt_operational_payload
+
     for row in feuilles:
+        payload = _json_dict(row["resultats_json"])
+        if str(row["code_feuille"] or "").strip().upper() == "PMT":
+            payload = load_pmt_operational_payload(conn, int(row["id"]), payload, "PMT")
         found.extend(coherence_ecarts(
             chrono=str(row["reference"] or row["id"]),
             intervention=slot,
-            payload=_json_dict(row["resultats_json"]),
+            payload=payload,
             sheet_date=row["date_feuille"],
         ))
     essais = conn.execute(
@@ -1247,13 +1256,20 @@ def update_intervention(uid: int, body: InterventionUpdate, actor=Depends(get_cu
 def delete_intervention(uid: int):
     with _conn() as conn:
         row = conn.execute(
-            "SELECT demande_id, type_intervention, nature_reelle FROM interventions WHERE id = ?",
+            "SELECT demande_id, type_intervention, nature_reelle, reference, annee, labo_code, numero FROM interventions WHERE id = ?",
             (uid,),
         ).fetchone()
         if row is None:
             raise HTTPException(404, f"Intervention #{uid} introuvable")
         demande_id = int(row["demande_id"])
         _require_intervention_access(conn, row)
+        from app.services.intervention_reference_service import parse_intervention_reference, remember_intervention_number
+
+        parsed = parse_intervention_reference(row["reference"])
+        if parsed:
+            remember_intervention_number(conn, parsed[0], parsed[1], parsed[2])
+        elif row["annee"] and row["labo_code"] and row["numero"]:
+            remember_intervention_number(conn, int(row["annee"]), str(row["labo_code"]), int(row["numero"]))
         cur = conn.execute("DELETE FROM interventions WHERE id = ?", (uid,))
     if not cur.rowcount:
         raise HTTPException(404, f"Intervention #{uid} introuvable")

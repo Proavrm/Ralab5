@@ -187,7 +187,7 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
         versions = [row[0] for row in connection.execute("SELECT version_num FROM public.alembic_version ORDER BY 1")]
         labs = [row[0] for row in connection.execute("SELECT code FROM core.laboratoires ORDER BY code")]
         already = connection.execute("SELECT 1 FROM security.users WHERE lower(email) = lower(%s)", (HOLDER,)).fetchone()
-    assert "0036_pin_security" in versions
+    assert "0040_pmt_relationnel" in versions
     assert "0028_core_point_metier" not in versions
     assert already is None
     role_code = _pg("SELECT role_code FROM security.roles ORDER BY role_code LIMIT 1")[0]
@@ -311,11 +311,14 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
             (email,),
         )
         connection.commit()
-    _affaire, demande, _campaign, intervention = _context(headers)
+    from tests.test_postgres_phase7c import _login_headers
+
+    lab_headers = _login_headers()
+    _affaire, demande, _campaign, intervention = _context(lab_headers)
     with psycopg.connect(_url()) as connection:
         connection.execute("UPDATE core.demandes SET labo_code = %s WHERE id = %s", (lab, int(demande["uid"])))
         connection.commit()
-    status, feuille, raw = _post("/api/feuilles-terrain", headers, {
+    status, feuille, raw = _post("/api/feuilles-terrain", lab_headers, {
         "intervention_id": intervention["uid"],
         "code_feuille": "PMT",
         "label": "Signature",
@@ -337,7 +340,7 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     assert status == 403, raw[:300]
     assert "Seul un opérateur réel identifié peut signer sa propre participation." in raw.decode()
     status, _recorded, raw = _http(
-        "PUT", f"/api/feuilles-terrain/{feuille['uid']}", headers=headers,
+        "PUT", f"/api/feuilles-terrain/{feuille['uid']}", headers=lab_headers,
         body=json.dumps({
             "payload": {
                 "meta": {
@@ -382,7 +385,7 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     editorial.pop("document_signatures", None)
     editorial.setdefault("meta", {})["conclusion_courte"] = "B"
     status, _saved, raw = _http(
-        "PUT", f"/api/feuilles-terrain/{feuille['uid']}", headers=headers,
+        "PUT", f"/api/feuilles-terrain/{feuille['uid']}", headers=lab_headers,
         body=json.dumps({"payload": editorial}).encode(),
         content_type="application/json",
     )
@@ -398,7 +401,7 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     else:
         measured_body["points_rows"] = [{"point": "P1", "profondeur_macrotexture_mm": 0.7}]
     status, _measured, raw = _http(
-        "PUT", f"/api/feuilles-terrain/{feuille['uid']}", headers=headers,
+        "PUT", f"/api/feuilles-terrain/{feuille['uid']}", headers=lab_headers,
         body=json.dumps({"payload": measured_body}).encode(),
         content_type="application/json",
     )

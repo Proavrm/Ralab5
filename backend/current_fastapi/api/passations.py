@@ -11,7 +11,8 @@ from pathlib import Path
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from api.auth import get_current_user
 
 from app.models.demande_rst import DemandeRstCreateSchema, DemandeRstResponseSchema
 from app.models.passation import (
@@ -711,7 +712,7 @@ def link_existing_demande(uid: int, body: PassationLinkDemandeSchema):
 
 
 @router.post("/{uid}/demandes-generate")
-def demandes_generate(uid: int):
+def demandes_generate(uid: int, user: dict = Depends(get_current_user)):
     row = _repo.get_by_uid(uid)
     if not row:
         raise HTTPException(404, f"Passation #{uid} introuvable")
@@ -754,10 +755,19 @@ def demandes_generate(uid: int):
             "demande_reference": existing_reference,
         }
 
+    from app.services.actor_identity import identification_http_error, load_actor
+    from app.services.identification_codes import IdentificationError, demande_code_for_user
+
+    try:
+        with _demandes_repo._connect() as conn:
+            labo_code = demande_code_for_user(conn, load_actor(user))
+    except IdentificationError as exc:
+        raise identification_http_error(exc) from exc
+
     demande = _demandes_repo.add(
         DemandeRstCreateSchema(
             affaire_rst_id=payload["affaire_rst_id"],
-            labo_code=payload["labo_code"],
+            labo_code=labo_code,
             numero_dst=payload["numero_dst"],
             type_mission=payload["type_mission"],
             nature=payload["nature"],

@@ -15,7 +15,7 @@ function buildDashboardDescription(roleCode, serviceCode) {
   }
 
   if (roleCode === 'labo') {
-    return serviceCode && !['RST', 'ARS'].includes(serviceCode)
+    return serviceCode && !['RST', 'ARS'].includes(serviceCode) && !serviceCode.startsWith('RST')
       ? `Portail du laboratoire ${serviceCode} centre sur les arrivages, la reception et les essais.`
       : 'Portail de production et coordination laboratoire.'
   }
@@ -34,7 +34,7 @@ function buildDashboardDescription(roleCode, serviceCode) {
 function buildDashboardTitle(roleCode, serviceCode) {
   if (isRegionalRstUser({ service_code: serviceCode })) return getRegionalRstTitle()
   if (roleCode === 'admin') return 'Dashboard de pilotage'
-  if (roleCode === 'labo' && serviceCode && !['RST', 'ARS'].includes(serviceCode)) return `Laboratoire ${serviceCode}`
+  if (roleCode === 'labo' && serviceCode && !['RST', 'ARS'].includes(serviceCode) && !serviceCode.startsWith('RST')) return `Laboratoire ${serviceCode}`
   if (roleCode === 'labo') return 'Portail laboratoire'
   if (roleCode === 'etudes') return 'Dashboard etudes'
   if (roleCode === 'consult') return 'Dashboard consultation'
@@ -70,7 +70,7 @@ export function getUserHomeConfig(user) {
   }
 
   if (LAB_SECTION_CHIEF_POSTS.has(postCode)) {
-    const lab = serviceCode && !['RST', 'ARS'].includes(serviceCode) ? serviceCode : ''
+    const lab = serviceCode && !['RST', 'ARS'].includes(serviceCode) && !serviceCode.startsWith('RST') ? serviceCode : ''
     return {
       path: '/dashboard',
       navLabel: 'Mon dashboard',

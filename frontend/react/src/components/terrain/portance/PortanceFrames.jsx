@@ -1,4 +1,5 @@
-import FtpTrialAssociation from '@/components/ftp/FtpTrialAssociation'
+import FtpSheetSelect from '@/components/ftp/FtpSheetSelect'
+import { displayedLayerThickness } from '@/lib/ftp/sheetCascade'
 import Input from '@/components/ui/Input'
 import { IMPLANTATION_PORTANCE_NOTE } from '@/lib/portance/commonSheet'
 import { PMT_CRITERION_SOURCES } from '@/lib/terrainPreparation'
@@ -39,6 +40,8 @@ export function PortanceIdentification({
   onMeteo,
   section,
   onSection,
+  visual,
+  onVisual,
   readOnly,
 }) {
   return (
@@ -58,6 +61,14 @@ export function PortanceIdentification({
         </PortanceField>
         <PortanceField label="Section contrôlée" span="md:col-span-2">
           <Input value={section || ''} disabled={readOnly} onChange={(event) => onSection?.(event.target.value)} />
+        </PortanceField>
+        <PortanceField label="Description visuelle, état apparent et anomalies visibles" span="md:col-span-2">
+          <textarea
+            className="min-h-[4.5rem] w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+            value={visual || ''}
+            disabled={readOnly}
+            onChange={(event) => onVisual?.(event.target.value)}
+          />
         </PortanceField>
       </div>
     </PortanceStructureCard>
@@ -80,40 +91,28 @@ export function PortanceImplantationPlaceholder() {
 }
 
 export function PortanceProduitChantier({ values, onChange, readOnly, profile = 'pl', onApply }) {
-  const linked = Boolean(values?.ftp_lien && typeof values.ftp_lien === 'object' && (values.ftp_lien.identifiant || values.ftp_lien.reference || values.ftp_lien.version != null))
+  const thickness = displayedLayerThickness(values)
   const field = (key, label, extra = {}) => (
     <PortanceField label={label}>
       <Input
         type={extra.type || 'text'}
-        value={values?.[key] || ''}
+        value={extra.value ?? values?.[key] ?? ''}
         disabled={readOnly || extra.locked}
         onChange={(event) => onChange?.(key, event.target.value)}
       />
     </PortanceField>
   )
+  const apply = (patch) => {
+    if (onApply) onApply(patch)
+    else Object.entries(patch).forEach(([key, value]) => onChange?.(key, value))
+  }
   return (
-    <PortanceStructureCard title="Produit / chantier">
+    <PortanceStructureCard title="Support contrôlé">
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <FtpTrialAssociation
-          profile={profile}
-          values={values}
-          readOnly={readOnly}
-          onApply={(patch) => {
-            if (onApply) onApply(patch)
-            else Object.entries(patch).forEach(([key, value]) => onChange?.(key, value))
-          }}
-        />
-        {field('lieu_production', 'Lieu de production ou carrière')}
-        {linked ? null : field('ftp_identifiant', 'Référence FTP')}
-        {field('ftp_version', 'Version documentaire', { locked: linked })}
-        {field('produit_controle', 'Produit contrôlé')}
-        {field('formulation_produit', 'Référence ou formulation')}
-        {field('nature_materiau', 'Nature du matériau')}
-        {field('granularite', 'Granularité')}
+        <FtpSheetSelect profile={profile} values={values} readOnly={readOnly} onApply={apply} />
         {field('partie_ouvrage', 'Partie d’ouvrage')}
-        {field('couche', 'Couche contrôlée')}
-        {field('epaisseur_prevue', 'Épaisseur prévue (cm)')}
-        {field('epaisseur_reelle', 'Épaisseur réelle (cm)')}
+        {field('couche', 'Couche')}
+        {field('epaisseur_couche', 'Épaisseur de la couche (cm)', { value: thickness.value })}
         {field('date_mise_en_oeuvre', 'Date de mise en œuvre', { type: 'date' })}
         <PortanceImplantationPlaceholder />
       </div>
@@ -121,20 +120,29 @@ export function PortanceProduitChantier({ values, onChange, readOnly, profile = 
   )
 }
 
-export function PortanceTechnicalValidity({ labels, documented = '', computedLabel = '', readOnly = false, onDocument }) {
-  const entries = Object.entries(labels || {})
+export function PortanceTechnicalValidity({ computedLabel = '' }) {
   return (
     <PortanceField label="Validité technique">
+      <p className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-text">
+        {computedLabel || 'Validité non vérifiée'}
+      </p>
+    </PortanceField>
+  )
+}
+
+export function PortanceAcquisitionMode({ value, readOnly = false, rawOffered = false, onChange }) {
+  const current = value === 'mesures_brutes' ? 'mesures_brutes' : 'resultats_mesures'
+  const showRaw = rawOffered || current === 'mesures_brutes'
+  return (
+    <PortanceField label="Mode d'acquisition">
       <select
         className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-        value={documented || ''}
+        value={current}
         disabled={readOnly}
-        onChange={(event) => onDocument?.(event.target.value)}
+        onChange={(event) => onChange?.(event.target.value)}
       >
-        <option value="">{computedLabel || 'Non documentée'}</option>
-        {entries.map(([value, label]) => (
-          <option key={value} value={value}>{label}</option>
-        ))}
+        <option value="resultats_mesures">Résultats saisis</option>
+        {showRaw ? <option value="mesures_brutes">Mesures brutes</option> : null}
       </select>
     </PortanceField>
   )

@@ -126,7 +126,8 @@ export default function FtpReferentielPage() {
   const [newFamily, setNewFamily] = useState('')
   const [newCategory, setNewCategory] = useState('')
   const [categoryFamily, setCategoryFamily] = useState('')
-  const [newParameter, setNewParameter] = useState({ libelle: '', unite: '', famille: '' })
+  const [newParameter, setNewParameter] = useState({ libelle: '', unite: '', famille: '', categorie: '' })
+  const [newSynonym, setNewSynonym] = useState({ code: '', libelle: '' })
   const [documentsReady, setDocumentsReady] = useState(false)
   const depositContext = useMemo(() => readDepositContext(searchParams), [searchParams])
   const storedContext = useMemo(() => contextFromDocument(dossier), [dossier])
@@ -461,8 +462,9 @@ export default function FtpReferentielPage() {
         type_donnee: 'numerique',
         unite: newParameter.unite,
         familles: newParameter.famille ? [newParameter.famille] : [],
+        categories: newParameter.categorie ? [newParameter.categorie] : [],
       })
-      setNewParameter({ libelle: '', unite: '', famille: '' })
+      setNewParameter({ libelle: '', unite: '', famille: '', categorie: '' })
       setRefreshKey((value) => value + 1)
     } catch (reason) {
       setLoadError(reason?.message || 'Le paramètre n’a pas été créé.')
@@ -918,14 +920,36 @@ export default function FtpReferentielPage() {
                   <Input value={newCategory} onChange={(event) => setNewCategory(event.target.value)} placeholder="Nouvelle catégorie" aria-label="Nouvelle catégorie" />
                   <Button type="submit" disabled={!access.canCreate || !categoryFamily || !newCategory.trim()}>Ajouter la catégorie</Button>
                 </form>
-                <form className="grid gap-2 rounded border border-border bg-surface p-3 md:grid-cols-4" onSubmit={createParameter}>
+                <form className="grid gap-2 rounded border border-border bg-surface p-3 md:grid-cols-5" onSubmit={createParameter}>
                   <Input value={newParameter.libelle} onChange={(event) => setNewParameter({ ...newParameter, libelle: event.target.value })} placeholder="Nouveau paramètre" aria-label="Nouveau paramètre" />
                   <Input value={newParameter.unite} onChange={(event) => setNewParameter({ ...newParameter, unite: event.target.value })} placeholder="Unité de référence" aria-label="Unité de référence" />
-                  <Select value={newParameter.famille} onChange={(event) => setNewParameter({ ...newParameter, famille: event.target.value })} aria-label="Famille du nouveau paramètre">
+                  <Select value={newParameter.famille} onChange={(event) => setNewParameter({ ...newParameter, famille: event.target.value, categorie: '' })} aria-label="Famille du nouveau paramètre">
                     <option value="">Famille</option>
                     {families.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
                   </Select>
+                  <Select value={newParameter.categorie} onChange={(event) => setNewParameter({ ...newParameter, categorie: event.target.value })} aria-label="Catégorie du nouveau paramètre">
+                    <option value="">Catégorie</option>
+                    {(families.find((item) => item.code === newParameter.famille)?.categories || []).map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
+                  </Select>
                   <Button type="submit" disabled={!access.canCreate || !newParameter.libelle.trim()}>Créer le paramètre</Button>
+                </form>
+                <form className="grid gap-2 rounded border border-border bg-surface p-3 md:grid-cols-3" onSubmit={async (event) => {
+                  event.preventDefault()
+                  setLoadError('')
+                  try {
+                    await ftpDocumentApi.addSynonym(newSynonym.code, { libelle: newSynonym.libelle })
+                    setNewSynonym({ code: '', libelle: '' })
+                    setRefreshKey((value) => value + 1)
+                  } catch (reason) {
+                    setLoadError(reason?.message || 'Le synonyme n’a pas été créé.')
+                  }
+                }}>
+                  <Select value={newSynonym.code} onChange={(event) => setNewSynonym({ ...newSynonym, code: event.target.value })} aria-label="Paramètre du synonyme">
+                    <option value="">Paramètre</option>
+                    {parameters.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
+                  </Select>
+                  <Input value={newSynonym.libelle} onChange={(event) => setNewSynonym({ ...newSynonym, libelle: event.target.value })} placeholder="Nouveau synonyme" aria-label="Nouveau synonyme" />
+                  <Button type="submit" disabled={!access.canUpdate || !newSynonym.code || !newSynonym.libelle.trim()}>Créer le synonyme</Button>
                 </form>
               </div>
             ) : null}

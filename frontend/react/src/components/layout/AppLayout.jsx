@@ -46,7 +46,7 @@ import { FtpDemoProvider } from '@/lib/ftp/FtpDemoProvider'
 
 const SECTION_MODULE = {
     Pilotage: 'pilotage',
-    'Affaires RST': 'affaires_rst',
+    'Affaires': 'affaires_rst',
     'Affaires NGE & études': 'referentiels',
     G3: 'g3_calculs',
     Calculs: 'g3_calculs',
@@ -288,7 +288,7 @@ export default function AppLayout() {
             ],
         },
         {
-            section: 'Affaires RST',
+            section: 'Affaires',
             items: [
                 { to: '/affaires', icon: Briefcase, label: 'Affaires' },
                 { to: '/demandes', icon: FolderOpen, label: 'Demandes', permission: 'view_demandes' },

@@ -60,6 +60,7 @@ export function ftpTrialSnapshot(payload, selection = null) {
     }))
   return {
     produit_id: Number(payload.id),
+    version_id: version.id == null ? null : Number(version.id),
     identifiant: firstText(model.product.identifiant, payload.identifiant, model.product.documentaryNumber),
     reference: firstText(model.product.reference, model.product.documentaryNumber),
     version: version.numero ?? null,
@@ -126,6 +127,7 @@ export function applyFtpTrial(profile, current, snapshot) {
   })
   patch.ftp_lien = {
     produit_id: snapshot.produit_id,
+    version_id: snapshot.version_id,
     identifiant: snapshot.identifiant,
     reference: snapshot.reference,
     version: snapshot.version,

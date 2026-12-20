@@ -80,11 +80,19 @@ const SPECIAL_LABO_LABELS = {
   RST: 'RST / G3',
 }
 
+function rstRegionalLabel(code) {
+  const raw = String(code || '').trim().toUpperCase()
+  if (raw.startsWith('RST') && raw.length > 3) return `RST · ${raw.slice(3)}`
+  return ''
+}
+
 /** Nom affiché d'un code labo (alias AUV → PDC, libellés fonctionnels RST). */
 export function resolveLaboDisplayName(code, catalog) {
   const raw = String(code || '').trim().toUpperCase()
   if (!raw) return ''
   if (SPECIAL_LABO_LABELS[raw]) return SPECIAL_LABO_LABELS[raw]
+  const rstLabel = rstRegionalLabel(raw)
+  if (rstLabel) return rstLabel
   if (raw === 'AUV') return labDisplayName('PDC', catalog) || raw
   return labDisplayName(code, catalog) || raw
 }
