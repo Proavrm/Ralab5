@@ -6,6 +6,7 @@ réalisation en DATE/TIME. Les colonnes historiques correspondantes sont
 converties puis retirées. Les valeurs ambiguës sont listées à part.
 """
 from collections.abc import Sequence
+from pathlib import Path
 
 from alembic import op
 from sqlalchemy import text
@@ -14,6 +15,22 @@ revision: str = "0042_arch_temps"
 down_revision: str | Sequence[str] | None = "0041_pmt_finalisation"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
+
+POSTGRES = Path(__file__).resolve().parents[2] / "postgres"
+ARCH_TEMPS_VIEWS = POSTGRES / "operational_views_0042.sql"
+TEMPORAL_COLUMNS = (
+    ("interventions", "date_intervention"),
+    ("interventions", "date_fin"),
+    ("interventions", "heure_debut"),
+    ("interventions", "heure_fin"),
+    ("feuilles_terrain", "date_feuille"),
+    ("essais", "date_debut"),
+    ("essais", "date_fin"),
+    ("pmt_fiche", "date_prevue"),
+    ("pmt_fiche", "date_fin_prevue"),
+    ("pmt_fiche", "heure_debut"),
+    ("pmt_fiche", "heure_fin"),
+)
 
 ADD_STATEMENTS = (
     """
@@ -267,69 +284,130 @@ def _transfer(connection) -> None:
         )
 
 
+def _split_sql(script: str) -> list[str]:
+    statements: list[str] = []
+    current: list[str] = []
+    inside_dollar = False
+    for line in script.splitlines(keepends=True):
+        stripped = line.strip()
+        if not inside_dollar and (not stripped or stripped.startswith("--")):
+            continue
+        current.append(line)
+        if "$$" in line:
+            inside_dollar = (int(inside_dollar) + line.count("$$")) % 2 == 1
+        if not inside_dollar and stripped.endswith(";"):
+            statements.append("".join(current).strip())
+            current = []
+    tail = "".join(current).strip()
+    if tail:
+        statements.append(tail)
+    return statements
+
+
+def _dependent_views(connection) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for table, column in TEMPORAL_COLUMNS:
+        rows = connection.execute(
+            text(
+                """
+                SELECT DISTINCT n.nspname, c.relname
+                FROM pg_depend d
+                JOIN pg_rewrite r ON r.oid = d.objid
+                JOIN pg_class c ON c.oid = r.ev_class
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                JOIN pg_class src ON src.oid = d.refobjid
+                JOIN pg_namespace sn ON sn.oid = src.relnamespace
+                JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+                WHERE c.relkind = 'v'
+                  AND sn.nspname = 'core'
+                  AND src.relname = :table
+                  AND a.attname = :column
+                ORDER BY 1, 2
+                """
+            ),
+            {"table": table, "column": column},
+        ).fetchall()
+        for schema, name in rows:
+            key = (str(schema), str(name))
+            if key not in seen:
+                seen.add(key)
+                found.append(key)
+    return found
+
+
+def _view_dependents(connection, schema: str, name: str) -> list[tuple[str, str]]:
+    rows = connection.execute(
+        text(
+            """
+            SELECT DISTINCT n.nspname, c.relname
+            FROM pg_depend d
+            JOIN pg_rewrite r ON r.oid = d.objid
+            JOIN pg_class c ON c.oid = r.ev_class
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_class v ON v.oid = d.refobjid
+            JOIN pg_namespace vn ON vn.oid = v.relnamespace
+            WHERE vn.nspname = :schema
+              AND v.relname = :name
+              AND c.oid <> v.oid
+            ORDER BY 1, 2
+            """
+        ),
+        {"schema": schema, "name": name},
+    ).fetchall()
+    return [(str(schema_name), str(relname)) for schema_name, relname in rows]
+
+
+def _view_grants(connection, schema: str, name: str) -> list[tuple[str, str]]:
+    rows = connection.execute(
+        text(
+            """
+            SELECT grantee, privilege_type
+            FROM information_schema.role_table_grants
+            WHERE table_schema = :schema
+              AND table_name = :name
+              AND grantee <> current_user
+            ORDER BY 1, 2
+            """
+        ),
+        {"schema": schema, "name": name},
+    ).fetchall()
+    return [(str(grantee), str(privilege)) for grantee, privilege in rows]
+
+
+def _drop_dependent_views(connection) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    grants: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for schema, name in _dependent_views(connection):
+        dependents = _view_dependents(connection, schema, name)
+        if dependents:
+            listed = ", ".join(f"{item[0]}.{item[1]}" for item in dependents)
+            raise RuntimeError(
+                f"La vue {schema}.{name} a des dépendances non gérées : {listed}. "
+                "Aucun DROP CASCADE n'est utilisé."
+            )
+        grants[(schema, name)] = _view_grants(connection, schema, name)
+        op.execute(f'DROP VIEW IF EXISTS "{schema}"."{name}"')
+    return grants
+
+
+def _install_arch_temps_views(grants: dict[tuple[str, str], list[tuple[str, str]]]) -> None:
+    script = ARCH_TEMPS_VIEWS.read_text(encoding="utf-8")
+    for statement in _split_sql(script):
+        op.execute(statement)
+    for (schema, name), items in grants.items():
+        for grantee, privilege in items:
+            op.execute(f'GRANT {privilege} ON TABLE "{schema}"."{name}" TO "{grantee}"')
+
+
 def upgrade() -> None:
     connection = op.get_bind()
     for statement in ADD_STATEMENTS:
         op.execute(statement)
     _transfer(connection)
-    op.execute("DROP VIEW IF EXISTS core.vw_intervention_creation_candidates")
+    grants = _drop_dependent_views(connection)
     for statement in DROP_STATEMENTS:
         op.execute(statement)
-    op.execute(
-        """
-        CREATE OR REPLACE VIEW core.vw_intervention_creation_candidates AS
-        SELECT
-            'prelevement' AS candidate_type,
-            p.id AS candidate_id,
-            p.reference AS reference,
-            p.demande_id AS demande_id,
-            p.date_prelevement AS candidate_date,
-            p.zone AS zone,
-            p.technicien AS technicien,
-            p.finalite AS finalite,
-            p.notes AS notes,
-            (
-                SELECT COUNT(i.id)
-                FROM core.interventions AS i
-                WHERE i.prelevement_id = p.id
-            ) AS source_count
-        FROM core.prelevements AS p
-        WHERE p.intervention_reelle_id IS NULL
-        UNION ALL
-        SELECT
-            'raw_intervention' AS candidate_type,
-            i.id AS candidate_id,
-            i.reference AS reference,
-            i.demande_id AS demande_id,
-            i.date_debut_prevue::text AS candidate_date,
-            COALESCE(
-                CASE
-                    WHEN i.observations IS NOT NULL
-                     AND btrim(i.observations) <> ''
-                     AND pg_input_is_valid(i.observations, 'jsonb')
-                    THEN i.observations::jsonb ->> 'zone_intervention'
-                    ELSE NULL
-                END,
-                ''
-            ) AS zone,
-            i.technicien AS technicien,
-            COALESCE(
-                CASE
-                    WHEN i.observations IS NOT NULL
-                     AND btrim(i.observations) <> ''
-                     AND pg_input_is_valid(i.observations, 'jsonb')
-                    THEN i.observations::jsonb ->> 'finalite_intervention'
-                    ELSE NULL
-                END,
-                ''
-            ) AS finalite,
-            i.tri_comment AS notes,
-            1 AS source_count
-        FROM core.interventions AS i
-        WHERE i.nature_reelle IN ('Essai terrain', 'Sondage', 'Intervention')
-          AND COALESCE(i.intervention_reelle_id, 0) = 0
-        """
-    )
+    _install_arch_temps_views(grants)
 
 
 def downgrade() -> None:

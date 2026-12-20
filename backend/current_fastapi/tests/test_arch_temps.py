@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import psycopg
+
+BACKEND = Path(__file__).resolve().parents[1]
 
 from app.services.temporal_parse import parse_period
 from tests.postgres_isolation import activate_disposable_postgres
@@ -91,6 +94,15 @@ def test_arch_temps_schema_uses_date_time_columns(monkeypatch):
         """
     )
     assert leftover == []
+    historical = (BACKEND / "postgres" / "operational_views.sql").read_text(encoding="utf-8")
+    current = (BACKEND / "postgres" / "operational_views_0042.sql").read_text(encoding="utf-8")
+    assert "i.date_intervention AS candidate_date" in historical
+    assert "date_debut_prevue" not in historical
+    assert "i.date_debut_prevue::text AS candidate_date" in current
+    definition = _one("SELECT pg_get_viewdef('core.vw_intervention_creation_candidates'::regclass, true)")
+    assert definition is not None
+    assert "date_debut_prevue" in str(definition[0])
+    assert "date_intervention" not in str(definition[0])
 
 
 def test_arch_temps_intervention_and_independent_essais(monkeypatch):

@@ -13,6 +13,7 @@ Au moment de la rédaction, trois têtes partent de `0017_ftp_extraction_documen
 - Ne pas fusionner la tête d'un autre module dans son chantier.
 - Ne pas modifier une migration déjà appliquée.
 - Ne pas réécrire une migration d'un autre module.
+- Les ressources SQL lues par une migration publiée restent compatibles avec le schéma de cette migration. Une évolution ultérieure qui exige une autre structure utilise une ressource versionnée distincte. La migration non publiée qui change le schéma gère alors la transition des vues, sans `DROP CASCADE` non maîtrisé.
 - Tester une migration sur une base isolée `ralab5_beta_tmp_*`.
 - Toute migration de `ralab5_beta` passe par `scripts\ralab5_officiel.ps1 -Action Migrate -Revision <id>`, qui prend le verrou `Local\RaLab5BetaEnv`.
 - Ne pas lancer `alembic upgrade` directement sur la base partagée.

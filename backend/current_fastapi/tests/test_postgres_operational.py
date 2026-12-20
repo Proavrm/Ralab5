@@ -102,7 +102,20 @@ def _rows(connection, sql: str) -> list[tuple]:
 
 
 def _apply_views() -> None:
-    script = (BACKEND / "postgres" / "operational_views.sql").read_text(encoding="utf-8")
+    views = BACKEND / "postgres" / "operational_views.sql"
+    with psycopg.connect(_url()) as probe:
+        evolved = probe.execute(
+            """
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_schema = 'core'
+              AND table_name = 'interventions'
+              AND column_name = 'date_debut_prevue'
+            """
+        ).fetchone()
+    if evolved:
+        views = BACKEND / "postgres" / "operational_views_0042.sql"
+    script = views.read_text(encoding="utf-8")
     statements: list[str] = []
     buffer: list[str] = []
     inside_body = False

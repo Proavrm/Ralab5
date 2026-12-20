@@ -103,4 +103,6 @@ Les protections sont appliquées côté serveur, y compris pour un appel API dir
 
 Révision Alembic : `0042_arch_temps`, parent `0041_pmt_finalisation`.
 
+`postgres/operational_views.sql` reste la ressource de `0003_install_objects` et conserve `interventions.date_intervention`. Les vues du schéma ARCH-TEMPS sont dans `postgres/operational_views_0042.sql`. La révision `0042` identifie les vues dépendantes des colonnes temporelles historiques, les supprime sans `CASCADE` si elles n'ont pas d'autre dépendant, retire les anciennes colonnes, puis recrée les vues depuis la ressource versionnée.
+
 La session Planning ne doit pas créer de colonnes temporelles parallèles. Elle lit et écrit ce socle.
