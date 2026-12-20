@@ -896,3 +896,98 @@ def test_snapshot_immuable_transactionnel():
     finally:
         atelier_spatial.ecrire_snapshot = original
         _unbind(previous, purpose)
+
+
+def test_retablir_conserve_identite_et_etats():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    try:
+        document = _preparer_espace(atelier_plans, "Redo reperes")
+        plan_id = document["plans"][0]["id"]
+        document = atelier_spatial.creer_repere(
+            plan_id, "Regard EP", 4, 5, {"symbol": "circle", "stroke": "#112233"}, "test", document["espace"]["write_version"]
+        )
+        cree = document["spatial"]["reperes"][0]
+        document = atelier_spatial.annuler_operation_repere(
+            document["espace"]["id"],
+            {"type": "create", "plan_id": plan_id, "apres": cree},
+            document["espace"]["write_version"],
+        )
+        assert document["spatial"]["reperes"] == []
+        document = atelier_spatial.retablir_operation_repere(
+            document["espace"]["id"],
+            {"type": "create", "plan_id": plan_id, "apres": cree},
+            document["espace"]["write_version"],
+        )
+        retabli = document["spatial"]["reperes"][0]
+        assert retabli["id"] == cree["id"]
+        assert retabli["identite"] == cree["identite"]
+        assert retabli["nom"] == "Regard EP"
+        assert retabli["x"] == 4
+        assert retabli["y"] == 5
+        assert retabli["symbole_id"] == cree["symbole_id"]
+        assert retabli["style"] == cree["style"]
+
+        document = atelier_spatial.creer_repere(
+            plan_id, "Borne", 1, 1, None, "test", document["espace"]["write_version"]
+        )
+        autre = next(item for item in document["spatial"]["reperes"] if item["nom"] == "Borne")
+        avant = next(item for item in document["spatial"]["reperes"] if item["id"] == cree["id"])
+        document = atelier_spatial.modifier_repere(
+            cree["id"],
+            {"plan_id": plan_id, "nom": "Regard EU", "x": 7, "y": 8, "style": {**cree["style"], "size": 30}},
+            "test",
+            document["espace"]["write_version"],
+        )
+        apres = next(item for item in document["spatial"]["reperes"] if item["id"] == cree["id"])
+        operation = {"type": "update", "plan_id": plan_id, "avant": avant, "apres": apres}
+        document = atelier_spatial.annuler_operation_repere(
+            document["espace"]["id"], operation, document["espace"]["write_version"]
+        )
+        restaure = next(item for item in document["spatial"]["reperes"] if item["id"] == cree["id"])
+        assert restaure["nom"] == "Regard EP"
+        assert restaure["x"] == 4
+        document = atelier_spatial.retablir_operation_repere(
+            document["espace"]["id"], operation, document["espace"]["write_version"]
+        )
+        refait = next(item for item in document["spatial"]["reperes"] if item["id"] == cree["id"])
+        assert refait["nom"] == "Regard EU"
+        assert refait["x"] == 7
+        assert refait["style"]["size"] == 30
+        assert next(item for item in document["spatial"]["reperes"] if item["id"] == autre["id"])["nom"] == "Borne"
+
+        document = atelier_spatial.supprimer_repere(cree["id"], document["espace"]["write_version"])
+        suppression = {"type": "delete", "plan_id": plan_id, "avant": apres, "apres": None}
+        document = atelier_spatial.annuler_operation_repere(
+            document["espace"]["id"], suppression, document["espace"]["write_version"]
+        )
+        assert any(item["id"] == cree["id"] for item in document["spatial"]["reperes"])
+        document = atelier_spatial.retablir_operation_repere(
+            document["espace"]["id"], suppression, document["espace"]["write_version"]
+        )
+        assert all(item["id"] != cree["id"] for item in document["spatial"]["reperes"])
+        assert any(item["id"] == autre["id"] for item in document["spatial"]["reperes"])
+
+        version = document["espace"]["write_version"]
+        with pytest.raises(AtelierError, match="Conflit"):
+            atelier_spatial.retablir_operation_repere(
+                document["espace"]["id"],
+                {"type": "create", "plan_id": plan_id, "apres": cree},
+                version - 1,
+            )
+        assert atelier_plans.lire(document["espace"]["id"])["espace"]["write_version"] == version
+    finally:
+        _unbind(previous, purpose)
+        admin = _admin(psycopg, values)
+        admin.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
+            (TMP_NAME,),
+        )
+        admin.execute(f'DROP DATABASE IF EXISTS "{TMP_NAME}"')
+        admin.close()

@@ -20,6 +20,15 @@ import {
 import { bustSource, clearImageStore, syncSourceUrls } from './atelierImageStore'
 import { LandmarkOverlay, LandmarkPanel } from './AtelierLandmarks'
 import { refStyle } from './atelierSymbolCatalog'
+import {
+  abandonLandmarkState,
+  canConfirmLandmark,
+  fitViewKeepingRotation,
+  landmarkHitRadiusPx,
+  layerWorldCorners,
+  libreSessionIds,
+  zoomToHundred,
+} from './atelierB21'
 import './atelier.css'
 
 const EMPTY_VUE = { zoom: 1, cx: 0, cy: 0, rotation: 0 }
@@ -195,14 +204,22 @@ export default function AtelierPlansPage() {
   const [publishBusy, setPublishBusy] = useState(false)
   const [persistedAt, setPersistedAt] = useState('')
   const [libreMode, setLibreMode] = useState(false)
-  const [openLibreIds, setOpenLibreIds] = useState([])
+  const [openLibreIds, setOpenLibreIdsState] = useState([])
   const [libreCatalogOpen, setLibreCatalogOpen] = useState(false)
   const [consultRevision, setConsultRevision] = useState(null)
   const [planOptLevel, setPlanOptLevel] = useState(100)
   const [opacityDraft, setOpacityDraft] = useState(null)
   const [libreCatalogQuery, setLibreCatalogQuery] = useState('')
+  function setOpenLibreIds(next) {
+    setOpenLibreIdsState((current) => {
+      const value = typeof next === 'function' ? next(current) : next
+      openLibreIdsRef.current = value
+      return value
+    })
+  }
   const libreDocsRef = useRef({})
   const libreSessionsRef = useRef({})
+  const openLibreIdsRef = useRef([])
   const metierDocRef = useRef(null)
   const metierSessionRef = useRef(null)
   const pendingImportRef = useRef(null)
@@ -227,7 +244,10 @@ export default function AtelierPlansPage() {
   const [landmarkName, setLandmarkName] = useState('')
   const [landmarkDraft, setLandmarkDraft] = useState(null)
   const [landmarkEditing, setLandmarkEditing] = useState(null)
+  const [landmarkSelected, setLandmarkSelected] = useState(null)
+  const [landmarkMoving, setLandmarkMoving] = useState(false)
   const [landmarkStyle, setLandmarkStyle] = useState(() => refStyle())
+  const [viewRotate, setViewRotate] = useState(null)
   const localUndo = useRef([])
   const localRedo = useRef([])
   const sizeRef = useRef(size)
@@ -348,8 +368,9 @@ export default function AtelierPlansPage() {
     }
     const nextLibreMode = next.espace?.kind === 'libre'
     const nextOpenLibreIds = nextLibreMode
-      ? Array.from(new Set([...(openLibreIds || []), next.espace.id]))
+      ? Array.from(new Set([...(openLibreIdsRef.current || []), next.espace.id]))
       : []
+    if (nextLibreMode) openLibreIdsRef.current = nextOpenLibreIds
     writeSession({
       espaceId: next.espace?.id || null,
       planId: chosen?.id || null,
@@ -446,6 +467,7 @@ export default function AtelierPlansPage() {
       const remaining = openLibreIds.filter((id) => id !== espaceId)
       delete libreDocsRef.current[espaceId]
       delete libreSessionsRef.current[espaceId]
+      openLibreIdsRef.current = remaining
       setOpenLibreIds(remaining)
       if (remaining.length) {
         activateLibreEspace(remaining[remaining.length - 1])
@@ -467,7 +489,16 @@ export default function AtelierPlansPage() {
     }
     delete libreDocsRef.current[espaceId]
     delete libreSessionsRef.current[espaceId]
-    setOpenLibreIds((current) => current.filter((id) => id !== espaceId))
+    const remaining = openLibreIdsRef.current.filter((id) => id !== espaceId)
+    openLibreIdsRef.current = remaining
+    setOpenLibreIds(remaining)
+    writeSession({
+      espaceId: doc?.espace?.id || null,
+      planId: plan?.id || null,
+      kind: 'libre',
+      libreMode: true,
+      openLibreIds: remaining,
+    })
   }
 
   function guardProvisional(action) {
@@ -504,19 +535,36 @@ export default function AtelierPlansPage() {
         // L’URL métier a priorité sur une session libre orpheline (libreMode sans document).
         const restoreLibre = !urlAffaire && (session?.libreMode || session?.kind === 'libre')
         if (restoreLibre) {
-          const ids = Array.isArray(session.openLibreIds) && session.openLibreIds.length
-            ? session.openLibreIds.filter(Boolean)
-            : (session.espaceId ? [session.espaceId] : [])
-          setOpenLibreIds(ids)
-          if (session.espaceId) {
+          const ids = libreSessionIds(session)
+          const kept = []
+          for (const id of ids) {
             try {
-              const next = await atelierPlansApi.open(session.espaceId)
+              const opened = await atelierPlansApi.open(id)
               if (cancelled) return
-              await openDoc(next, {
+              libreDocsRef.current[id] = opened
+              kept.push(id)
+            } catch {
+              /* Un plan libre disparu n'empêche pas de restaurer les autres. */
+            }
+          }
+          openLibreIdsRef.current = kept
+          setOpenLibreIds(kept)
+          const activeId = kept.includes(session.espaceId) ? session.espaceId : kept[0]
+          if (activeId) {
+            try {
+              await openDoc(libreDocsRef.current[activeId], {
                 preserveView: false,
-                planId: session.planId,
+                planId: activeId === session.espaceId ? session.planId : null,
                 markPersisted: true,
                 track: { message: 'Ouverture du plan…', blocking: true },
+              })
+              setOpenLibreIds(kept)
+              writeSession({
+                espaceId: activeId,
+                planId: activeId === session.espaceId ? session.planId : libreDocsRef.current[activeId]?.plans?.[0]?.id || null,
+                kind: 'libre',
+                libreMode: true,
+                openLibreIds: kept,
               })
             } catch (error) {
               if (cancelled) return
@@ -526,7 +574,7 @@ export default function AtelierPlansPage() {
               setMessage(error.message || 'Plan libre introuvable.')
               writeSession({
                 libreMode: true,
-                openLibreIds: ids.filter((id) => id !== session.espaceId),
+                openLibreIds: kept.filter((id) => id !== activeId),
                 espaceId: null,
                 planId: null,
                 kind: 'libre',
@@ -589,10 +637,22 @@ export default function AtelierPlansPage() {
     }
     function onKey(event) {
       if (typing(event)) return
+      if (event.key === 'Escape' && viewRotate) {
+        event.preventDefault()
+        setVue((current) => ({ ...current, rotation: viewRotate.origin }))
+        setViewRotate(null)
+        return
+      }
       if (event.key === 'Escape' && mode === 'crop') {
         event.preventDefault()
         setCropDraft(null)
         setCropPan(false)
+        setMode('select')
+        return
+      }
+      if (event.key === 'Escape' && mode === 'landmark') {
+        event.preventDefault()
+        abandonLandmark()
         setMode('select')
         return
       }
@@ -756,10 +816,50 @@ export default function AtelierPlansPage() {
   }
 
   function resetLandmarkDraft() {
-    setLandmarkDraft(null)
+    abandonLandmark()
+  }
+
+  function abandonLandmark() {
+    const current = landmarkSelected
+      ? (currentReperes().find((item) => item.id === landmarkSelected.id) || landmarkSelected)
+      : null
+    const next = abandonLandmarkState(current)
+    setLandmarkDraft(next.draft)
+    setLandmarkEditing(next.editing)
+    setLandmarkMoving(next.moving)
+    setLandmarkSelected(next.selected)
+    setLandmarkName(next.nom)
+    setLandmarkStyle(next.selected ? refStyle(next.selected.style) : refStyle())
+  }
+
+  function selectLandmark(item) {
+    if (!item) return
+    setLandmarkSelected(item)
     setLandmarkEditing(null)
-    setLandmarkName('')
-    setLandmarkStyle(refStyle())
+    setLandmarkMoving(false)
+    setLandmarkDraft(null)
+    setLandmarkName(item.nom)
+    setLandmarkStyle(refStyle(item.style))
+  }
+
+  function editLandmark(item) {
+    if (!item) return
+    setLandmarkSelected(item)
+    setLandmarkEditing(item)
+    setLandmarkMoving(false)
+    setLandmarkDraft({ x: item.x, y: item.y })
+    setLandmarkName(item.nom)
+    setLandmarkStyle(refStyle(item.style))
+  }
+
+  function moveLandmark(item) {
+    if (!item) return
+    setLandmarkSelected(item)
+    setLandmarkEditing(item)
+    setLandmarkMoving(true)
+    setLandmarkDraft({ x: item.x, y: item.y })
+    setLandmarkName(item.nom)
+    setLandmarkStyle(refStyle(item.style))
   }
 
   function currentReperes() {
@@ -785,7 +885,11 @@ export default function AtelierPlansPage() {
       notify('Fixer la position du Plan général, ou le publier.')
       return
     }
-    if (!landmarkDraft || !pointOnCurrentPlan(landmarkDraft)) {
+    const editing = landmarkEditing || (landmarkMoving ? landmarkSelected : null)
+    const position = landmarkMoving || !editing
+      ? landmarkDraft
+      : { x: editing.x, y: editing.y }
+    if (!position || !pointOnCurrentPlan(position)) {
       notify('Positionner le repère sur le plan.')
       return
     }
@@ -794,8 +898,17 @@ export default function AtelierPlansPage() {
       notify('Renseigner une identification.')
       return
     }
+    if (!canConfirmLandmark({
+      nom,
+      draft: position,
+      editing,
+      moving: landmarkMoving,
+      selected: landmarkSelected,
+    })) {
+      return
+    }
     const writeVersion = doc?.espace?.write_version
-    const avant = landmarkEditing
+    const avant = editing
     try {
       const next = await apply(() => (
         avant
@@ -803,15 +916,15 @@ export default function AtelierPlansPage() {
             write_version: writeVersion,
             plan_id: plan.id,
             nom,
-            x: landmarkDraft.x,
-            y: landmarkDraft.y,
+            x: position.x,
+            y: position.y,
             style: landmarkStyle,
           })
           : atelierPlansApi.createRepere(plan.id, {
             write_version: writeVersion,
             nom,
-            x: landmarkDraft.x,
-            y: landmarkDraft.y,
+            x: position.x,
+            y: position.y,
             style: landmarkStyle,
           })
       ), { markPersisted: true })
@@ -827,25 +940,53 @@ export default function AtelierPlansPage() {
       })
       spatialRedoRef.current = []
       lastHistoryRef.current = 'spatial'
-      resetLandmarkDraft()
+      const saved = (next?.spatial?.reperes || []).find((item) => item.id === apres?.id) || apres
+      setLandmarkSelected(saved || null)
+      setLandmarkEditing(null)
+      setLandmarkMoving(false)
+      setLandmarkDraft(null)
+      setLandmarkName(saved?.nom || '')
+      setLandmarkStyle(saved ? refStyle(saved.style) : refStyle())
       setHistoryTick((value) => value + 1)
     } catch (error) {
       notify(error.message)
     }
   }
 
-  async function deleteLandmark(item) {
+  async function performDeleteLandmark(item) {
     try {
       const avant = { ...item, style: item.style || {} }
       await apply(() => atelierPlansApi.deleteRepere(item.id, doc?.espace?.write_version), { markPersisted: true })
       spatialUndoRef.current.push({ type: 'delete', plan_id: plan.id, avant, apres: null })
       spatialRedoRef.current = []
       lastHistoryRef.current = 'spatial'
-      if (landmarkEditing?.id === item.id) resetLandmarkDraft()
+      if (landmarkSelected?.id === item.id || landmarkEditing?.id === item.id) {
+        setLandmarkSelected(null)
+        setLandmarkEditing(null)
+        setLandmarkMoving(false)
+        setLandmarkDraft(null)
+        setLandmarkName('')
+        setLandmarkStyle(refStyle())
+      }
       setHistoryTick((value) => value + 1)
     } catch (error) {
       notify(error.message)
     }
+  }
+
+  function deleteLandmark(item) {
+    const libre = doc?.espace?.kind === 'libre'
+    const scope = libre
+      ? `Le repère « ${item.nom} » sera supprimé de l’espace libre « ${doc?.espace?.nom || 'plan libre'} ».`
+      : `Le repère « ${item.nom} » sera supprimé de l’ensemble des plans de travail partageant le même référentiel.`
+    setInfo({
+      title: 'Supprimer le repère',
+      text: `${scope}\nLes publications historiques restent inchangées.\nVous pourrez annuler cette opération.`,
+      actions: [
+        { label: 'Annuler', run: () => {} },
+        { label: 'Supprimer', primary: true, run: () => performDeleteLandmark(item) },
+      ],
+    })
   }
 
   async function undo() {
@@ -859,7 +1000,7 @@ export default function AtelierPlansPage() {
         }), { markPersisted: true })
         spatialUndoRef.current.pop()
         spatialRedoRef.current.push(operation)
-        lastHistoryRef.current = spatialUndoRef.current.length ? 'spatial' : 'b1'
+        lastHistoryRef.current = (spatialUndoRef.current.length || spatialRedoRef.current.length) ? 'spatial' : 'b1'
         setHistoryTick((value) => value + 1)
       } catch (error) {
         notify(error.message)
@@ -1267,6 +1408,8 @@ export default function AtelierPlansPage() {
       return
     }
     const chosen = next === mode ? 'select' : next
+    if (mode === 'landmark' && chosen !== 'landmark') abandonLandmark()
+    if (viewRotate && chosen !== mode) setViewRotate(null)
     if (mode === 'crop' && cropDraft && chosen !== 'crop') {
       guardCropLeave(() => enterMode(chosen === mode ? 'select' : chosen))
       return
@@ -1380,9 +1523,20 @@ export default function AtelierPlansPage() {
     setMessage('')
   }
 
+  function pointerAngle(event) {
+    const rect = stageRef.current?.getBoundingClientRect()
+    if (!rect) return 0
+    return Math.atan2(event.clientY - (rect.top + rect.height / 2), event.clientX - (rect.left + rect.width / 2)) * 180 / Math.PI
+  }
+
   function onPointerDown(event) {
     if (event.target.closest('.split')) return
     if (event.button !== 0 && event.button !== 1) return
+    if (viewRotate && event.button === 0) {
+      setViewRotate({ origin: viewRotate.origin, startRotation: vue.rotation || 0, startAngle: pointerAngle(event) })
+      dragRef.current = { kind: 'view-rotate', sx: event.clientX, sy: event.clientY }
+      return
+    }
     const handle = event.target.closest('[data-handle]')
     const cropHandle = event.target.closest('[data-crop-handle]')
     const layerNode = event.target.closest('[data-layer-id]')
@@ -1412,15 +1566,22 @@ export default function AtelierPlansPage() {
         notify('Choisir un point sur un plan calé.')
         return
       }
-      const near = currentReperes().find((item) => Math.hypot(item.x - world.x, item.y - world.y) * screen.z < 14)
-      if (near && !landmarkDraft) {
-        setLandmarkEditing(near)
-        setLandmarkName(near.nom)
-        setLandmarkDraft({ x: near.x, y: near.y })
-        setLandmarkStyle(refStyle(near.style))
-      } else {
-        setLandmarkDraft({ x: world.x, y: world.y })
+      const near = currentReperes().find((item) => Math.hypot(item.x - world.x, item.y - world.y) * screen.z < landmarkHitRadiusPx(screen.z))
+      if (near && !landmarkMoving) {
+        if (landmarkEditing && near.id === landmarkSelected?.id) return
+        if (landmarkEditing || (landmarkDraft && !landmarkSelected)) abandonLandmark()
+        selectLandmark(near)
+        return
       }
+      if (landmarkEditing && !landmarkMoving) return
+      if (landmarkSelected && !landmarkMoving) {
+        setLandmarkSelected(null)
+        setLandmarkName('')
+        setLandmarkStyle(refStyle())
+        setLandmarkDraft(null)
+        return
+      }
+      setLandmarkDraft({ x: world.x, y: world.y })
       dragRef.current = { kind: 'landmark', sx: event.clientX, sy: event.clientY }
       return
     }
@@ -1544,6 +1705,19 @@ export default function AtelierPlansPage() {
       setVue(vueFromView(nextScreen, sizeRef.current))
       return
     }
+    if (drag.kind === 'view-rotate' && viewRotate) {
+      const delta = pointerAngle(event) - viewRotate.startAngle
+      setVue((current) => ({ ...current, rotation: viewRotate.startRotation + delta }))
+      return
+    }
+    if (drag.kind === 'landmark') {
+      if (!landmarkMoving && landmarkEditing) return
+      const world = eventWorld(event)
+      if (pointOnCurrentPlan(world) && (landmarkMoving || !landmarkEditing)) {
+        setLandmarkDraft({ x: world.x, y: world.y })
+      }
+      return
+    }
     if (Math.hypot(event.clientX - drag.sx, event.clientY - drag.sy) < 4 && drag.kind !== 'crop-handle') return
     drag.moved = true
     const world = eventWorld(event)
@@ -1644,8 +1818,15 @@ export default function AtelierPlansPage() {
       return
     }
     if (drag.kind === 'landmark') {
+      if (!landmarkMoving && landmarkEditing) return
       const world = eventWorld(event)
-      if (pointOnCurrentPlan(world)) setLandmarkDraft({ x: world.x, y: world.y })
+      if (pointOnCurrentPlan(world) && (landmarkMoving || !landmarkEditing)) {
+        setLandmarkDraft({ x: world.x, y: world.y })
+      }
+      return
+    }
+    if (drag.kind === 'view-rotate') {
+      dragRef.current = null
       return
     }
     if (drag.kind === 'click' && Math.hypot(event.clientX - drag.sx, event.clientY - drag.sy) < 6) {
@@ -2142,23 +2323,8 @@ export default function AtelierPlansPage() {
       setVue((current) => ({ ...current, zoom: 1, cx: 0, cy: 0 }))
       return
     }
-    let minX = Infinity
-    let minY = Infinity
-    let maxX = -Infinity
-    let maxY = -Infinity
-    entries.forEach((entry) => {
-      const source = sourceOf(doc, entry.source_id)
-      const width = (entry.crop?.w || source?.largeur || 1) * (entry.scale || 1)
-      const height = (entry.crop?.h || source?.hauteur || 1) * (entry.scale || 1)
-      minX = Math.min(minX, entry.x)
-      minY = Math.min(minY, entry.y)
-      maxX = Math.max(maxX, entry.x + width)
-      maxY = Math.max(maxY, entry.y + height)
-    })
-    const spanX = Math.max(1, maxX - minX)
-    const spanY = Math.max(1, maxY - minY)
-    const zoom = Math.max(0.025, Math.min(15, Math.min(size.w / spanX, size.h / spanY) * 0.9))
-    setVue({ zoom, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, rotation: 0 })
+    const corners = entries.flatMap((entry) => layerWorldCorners(entry, sourceOf(doc, entry.source_id)))
+    setVue((current) => fitViewKeepingRotation(corners, size, current.rotation))
   }
 
   function startResize(side, event) {
@@ -2965,7 +3131,7 @@ export default function AtelierPlansPage() {
       <section className="section"><h3>Cadrage</h3>
         <div className="row"><span>Zoom</span><span className="spacer" /><strong>{zoomLabel}</strong></div>
         <button type="button" className="btn wide" onClick={fitView}>Ajuster les calques visibles</button>
-        <button type="button" className="btn wide" onClick={() => setVue((current) => ({ ...current, zoom: 1 }))}>Vue à 100 %</button>
+        <button type="button" className="btn wide" onClick={() => setVue((current) => zoomToHundred(current))}>Vue à 100 %</button>
         <p className="help">Molette pour zoomer autour du curseur. Glisser pour déplacer la vue. Espace + glisser fonctionne dans les autres outils.</p>
       </section>
     </>
@@ -3067,18 +3233,17 @@ export default function AtelierPlansPage() {
       nom={landmarkName}
       draft={landmarkDraft}
       editing={landmarkEditing}
+      moving={landmarkMoving}
+      selected={landmarkSelected}
       reperes={currentReperes()}
       style={landmarkStyle}
       titreListe={doc?.espace?.kind === 'libre' ? 'Repères du plan libre' : 'Repères de l’affaire'}
       onNom={setLandmarkName}
       onConfirm={confirmLandmark}
       onCancel={resetLandmarkDraft}
-      onEdit={(item) => {
-        setLandmarkEditing(item)
-        setLandmarkName(item.nom)
-        setLandmarkDraft({ x: item.x, y: item.y })
-        setLandmarkStyle(refStyle(item.style))
-      }}
+      onSelect={selectLandmark}
+      onEdit={editLandmark}
+      onMove={moveLandmark}
       onDelete={deleteLandmark}
       onStyle={(patch) => setLandmarkStyle((current) => (patch ? refStyle({ ...current, ...patch }) : refStyle()))}
     />
@@ -3107,7 +3272,7 @@ export default function AtelierPlansPage() {
       <button type="button" className="btn primary" onClick={validateCalage}>Valider</button>
     </div>
   ) : mode === 'measure' || mode === 'landmark' || mode === 'calibrate' ? (
-    <button type="button" className="btn wide" onClick={() => setMode('select')}>{mode === 'calibrate' ? 'Fermer' : 'Terminer'}</button>
+    <button type="button" className="btn wide" onClick={() => { if (mode === 'landmark') abandonLandmark(); setMode('select') }}>{mode === 'calibrate' ? 'Fermer' : 'Terminer'}</button>
   ) : null
 
   const canvas = (
@@ -3122,7 +3287,8 @@ export default function AtelierPlansPage() {
               draft={mode === 'landmark' ? landmarkDraft : null}
               draftName={landmarkName}
               draftStyle={landmarkStyle}
-              editingId={landmarkEditing?.id}
+              editingId={landmarkMoving || landmarkEditing ? landmarkEditing?.id : null}
+              selectedId={landmarkSelected?.id}
               zoom={screen.z}
               showNames={showNames}
             />
@@ -3285,7 +3451,7 @@ export default function AtelierPlansPage() {
         : <span className={`tag${planFixed || plan.publications?.length ? ' ok' : ''}`}>{planFixed ? 'Référentiel fixé' : (plan.publications?.length ? `Rév. ${plan.publications.at(-1).numero} publiée` : 'Brouillon')}</span>) : null)}
       canvasHint={readingPublication
         ? (`Consultation — Révision ${consultRevision.numero} — Lecture seule`)
-        : (mode === 'landmark' ? (landmarkDraft ? 'Ajuster la position, puis confirmer dans le panneau.' : 'Cliquer pour positionner un repère provisoire.') : mode === 'calage' ? (calage.split ? 'Placer les repères homologues dans les deux vues.' : 'Placer un point sur chaque document. Deux paires au minimum.') : mode === 'crop' ? (cropPan ? 'Glisser pour déplacer la vue. Reprendre le recadrage quand le cadrage convient.' : 'Tracer le rectangle. Poignées aux coins. Espace + glisser pour déplacer la vue.') : '')}
+        : (viewRotate ? (`Rotation libre · ${Number(vue.rotation || 0).toFixed(1)}°. Glisser pour orienter. Échap annule le geste.`) : mode === 'landmark' ? (landmarkMoving ? 'Déplacer le repère, puis enregistrer.' : landmarkSelected ? 'Repère sélectionné. Modifier ou Déplacer le repère pour changer son état.' : landmarkDraft ? 'Ajuster la position, puis confirmer dans le panneau.' : 'Cliquer pour positionner un repère provisoire, ou sélectionner un repère existant.') : mode === 'calage' ? (calage.split ? 'Placer les repères homologues dans les deux vues.' : 'Placer un point sur chaque document. Deux paires au minimum.') : mode === 'crop' ? (cropPan ? 'Glisser pour déplacer la vue. Reprendre le recadrage quand le cadrage convient.' : 'Tracer le rectangle. Poignées aux coins. Espace + glisser pour déplacer la vue.') : '')}
       footerRef={planFixed ? 'Référentiel fixé · non calibré' : 'Référentiel graphique · non calibré'}
       footerMode={{ icon: panelMeta[1], label: panelMeta[0] }}
       footerCoords="X — · Y —"
@@ -3309,7 +3475,8 @@ export default function AtelierPlansPage() {
         { action: 'left', icon: 'undo', label: 'Rotation −90°', run: () => { setMenu(null); setVue((current) => ({ ...current, rotation: current.rotation - 90 })) } },
         { action: 'right', icon: 'redo', label: 'Rotation +90°', run: () => { setMenu(null); setVue((current) => ({ ...current, rotation: current.rotation + 90 })) } },
         { action: 'angle', icon: 'angle', label: 'Angle de rotation…', run: () => { setMenu(null); ask('Angle de la vue (°)', [{ name: 'angle', label: 'Angle', value: String(vue.rotation || 0) }], (values) => setVue((current) => ({ ...current, rotation: Number(values.angle) }))) } },
-        { action: 'reset', icon: 'fit', label: 'Orientation initiale', run: () => { setMenu(null); setVue((current) => ({ ...current, rotation: 0 })) } },
+        { action: 'free', icon: 'angle', label: 'Rotation libre', run: () => { setMenu(null); setViewRotate({ origin: vue.rotation || 0, startRotation: vue.rotation || 0, startAngle: 0 }) } },
+        { action: 'reset', icon: 'fit', label: 'Orientation initiale', run: () => { setMenu(null); setViewRotate(null); setVue((current) => ({ ...current, rotation: 0 })) } },
       ])}
       onUndo={undo}
       onRedo={redo}
