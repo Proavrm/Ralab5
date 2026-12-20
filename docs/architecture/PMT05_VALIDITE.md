@@ -26,10 +26,10 @@ Les trois critères, leur activation, leur source et leur référence sont lus e
 - PMT moyenne minimale ;
 - proportion minimale de mesures atteignant un seuil.
 
-Aucun seuil n'est imposé par défaut. Un critère inactif est non applicable. Un critère actif incomplet, ou sans mesure exploitable, est non évalué. L'égalité au seuil est conforme. `criteria_pmt_min` et les critères copiés sur une surface sont conservés. Une divergence avec la source officielle est signalée sur la feuille. Aucune de ces valeurs n'est supprimée. Neuf feuilles historiques conservent le seuil `0,4` sans critères officiels de fiche. Ce seuil n'est pas recopié dans un critère actif.
+Aucun seuil n'est imposé par défaut. Un critère inactif est non applicable. Un critère actif incomplet, ou sans mesure exploitable, est non évalué. L'égalité au seuil est conforme. Les critères officiels sont ceux de la fiche PMT. `criteria_pmt_min` est conservé. Une divergence avec la source officielle est signalée sur la feuille. Aucune de ces valeurs n'est supprimée. Neuf feuilles historiques conservent le seuil `0,4` sans critères officiels de fiche. Ce seuil n'est pas recopié dans un critère actif.
 
 ## Statistiques et conclusion
 
-Pour chaque surface identifiée : nombre de mesures exploitables, moyenne arithmétique, minimum, maximum, écart-type expérimental de diviseur n − 1. L'écart-type est absent lorsque n est inférieur à 2. Les surfaces distinctes ne sont pas fusionnées. Les mesures exploitables non conformes restent dans les statistiques. Les statistiques historiques importées ne sont pas recalculées.
+Pour la surface unique de la feuille : nombre de mesures exploitables, moyenne arithmétique, minimum, maximum, écart-type expérimental de diviseur n − 1. L'écart-type est absent lorsque n est inférieur à 2. Une autre surface indépendante fait l'objet d'une autre feuille. Les mesures exploitables non conformes restent dans les statistiques. Les statistiques historiques importées ne sont pas recalculées.
 
 La conclusion est non conforme dès qu'un critère actif l'est. Sans critère non conforme, un critère actif non évalué empêche une conclusion conforme. Sans critère actif, la conclusion est non évaluée. Si des lignes prévues sont encore vides et que les critères renseignés seraient conformes, la feuille affiche une synthèse provisoire.
