@@ -226,6 +226,7 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
         "criteres_controle": "EV2 ≥ 80 MPa",
         "livrables_attendus": "Rapport PL NF P 94-117-1",
         "responsable_technique": TECHNICIEN,
+        "labo_code": "SP",
     })
     assert status == 201, raw[:400]
     campagne_id = campagne["uid"]
@@ -239,6 +240,7 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
         "statut": "En cours",
         "technicien": "",
         "date_intervention": "2099-06-15",
+        "labo_code": "SP",
     })
     assert status == 400, raw[:300]
 
@@ -250,6 +252,7 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
         "statut": "Planifiée",
         "technicien": TECHNICIEN,
         "date_intervention": "2099-06-15",
+        "labo_code": "SP",
         "zone": "PK 12+100 à 12+180",
     })
     assert status == 201, raw[:400]
@@ -264,6 +267,7 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
         "statut": "Planifiée",
         "technicien": TECHNICIEN,
         "date_intervention": "2099-06-16",
+        "labo_code": "SP",
         "zone": "PK 12+200",
     })
     assert status == 201, raw[:400]

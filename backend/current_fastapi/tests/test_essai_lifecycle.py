@@ -94,12 +94,13 @@ def _context(headers, marker=None):
     )
     assert status == 200, raw[:300]
     status, campaign, raw = _post("/api/intervention-campaigns", headers, {
-        "demande_id": demande_id, "label": "ZZ-BETA", "code": "ZZL",
+        "demande_id": demande_id, "label": "ZZ-BETA", "code": "ZZL", "labo_code": "SP",
     })
     assert status == 201, raw[:300]
     status, intervention, raw = _post("/api/interventions", headers, {
         "demande_id": demande_id, "campagne_id": campaign["uid"], "sujet": "ZZ-BETA",
         "date_intervention": "2099-01-04", "statut": "Planifiée", "type_intervention": "Visite de contrôle",
+        "labo_code": "SP",
     })
     assert status == 201, raw[:400]
     return affaire, demande, campaign, intervention

@@ -196,7 +196,7 @@ def test_sample_and_prelevement_flow(monkeypatch):
             assert {"interventions", "echantillons"} <= enabled
 
             status, campaign, raw = _post("/api/intervention-campaigns", headers, {
-                "demande_id": demande_id, "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB",
+                "demande_id": demande_id, "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB", "labo_code": "SP",
             })
             assert status == 201, raw[:400]
             status, intervention, raw = _post("/api/interventions", headers, {
@@ -206,6 +206,7 @@ def test_sample_and_prelevement_flow(monkeypatch):
                 "date_intervention": "2099-01-04",
                 "statut": "Planifiée",
                 "type_intervention": "Visite de contrôle",
+                "labo_code": "SP",
                 "zone": "Zone beta",
             })
             assert status == 201, raw[:500]
@@ -216,6 +217,7 @@ def test_sample_and_prelevement_flow(monkeypatch):
                 "date_intervention": "2099-01-04",
                 "statut": "Planifiée",
                 "type_intervention": "Visite de contrôle",
+                "labo_code": "SP",
             })
             assert status == 201, raw[:400]
 

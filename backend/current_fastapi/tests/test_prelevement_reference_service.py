@@ -41,10 +41,10 @@ class PrelevementReferenceServiceTests(unittest.TestCase):
             "INSERT INTO demandes (id, reference, annee, labo_code) VALUES (9002, '2026-SP-D0052', 2026, 'SP')"
         )
         conn.commit()
-        self.assertEqual(next_prelevement_reference(conn, demande_id=9001), "2026-RST-PRL0001")
-        conn.execute("INSERT INTO prelevements (reference) VALUES ('2026-RST-PRL0001')")
+        self.assertEqual(next_prelevement_reference(conn, demande_id=9001, labo_code="SP"), "2026-SP-PRL0001")
+        conn.execute("INSERT INTO prelevements (reference) VALUES ('2026-SP-PRL0001')")
         conn.commit()
-        self.assertEqual(next_prelevement_reference(conn, demande_id=9002), "2026-SP-PRL0002")
+        self.assertEqual(next_prelevement_reference(conn, demande_id=9002, labo_code="SP"), "2026-SP-PRL0002")
 
     def test_global_year_sequence_across_labo_prefixes(self):
         conn = sqlite3.connect(":memory:")
@@ -75,10 +75,10 @@ class PrelevementReferenceServiceTests(unittest.TestCase):
             "INSERT INTO demandes (id, reference, annee, labo_code) VALUES (421, '2026-SP-D0052', 2026, 'SP')"
         )
         conn.commit()
-        self.assertEqual(next_prelevement_reference(conn, demande_id=421), "2026-SP-PRL0006")
+        self.assertEqual(next_prelevement_reference(conn, demande_id=421, labo_code="SP"), "2026-SP-PRL0006")
         conn.execute("INSERT INTO prelevements (reference) VALUES ('2026-SP-PRL0006')")
         conn.commit()
-        self.assertEqual(next_prelevement_reference(conn, demande_id=421), "2026-SP-PRL0007")
+        self.assertEqual(next_prelevement_reference(conn, demande_id=421, labo_code="SP"), "2026-SP-PRL0007")
 
     def test_next_prelevement_reference_counts_legacy_and_prl(self):
         conn = sqlite3.connect(":memory:")
@@ -105,7 +105,7 @@ class PrelevementReferenceServiceTests(unittest.TestCase):
         conn.execute("INSERT INTO prelevements (reference) VALUES ('2026-SP-PRL0002')")
         conn.commit()
 
-        self.assertEqual(next_prelevement_reference(conn, demande_id=9001), "2026-RST-PRL0005")
+        self.assertEqual(next_prelevement_reference(conn, demande_id=9001, labo_code="SP"), "2026-SP-PRL0005")
 
 
 if __name__ == "__main__":

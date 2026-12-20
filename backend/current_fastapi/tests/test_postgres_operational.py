@@ -450,7 +450,7 @@ def test_fastapi_operational_flow_rolls_back(monkeypatch):
             status, campaign, raw = _http(
                 "POST", "/api/intervention-campaigns", headers=headers,
                 body=json.dumps({
-                    "demande_id": demande["uid"], "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB",
+                    "demande_id": demande["uid"], "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB", "labo_code": "SP",
                 }).encode(),
                 content_type="application/json",
             )

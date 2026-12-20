@@ -303,7 +303,7 @@ def _resolve_year_labo_for_point_reference(feuille_row: sqlite3.Row) -> tuple[in
     if match:
         return int(match.group(1)), match.group(2)
 
-    return datetime.now().year, 'SP'
+    raise HTTPException(status_code=400, detail='Laboratoire de la feuille introuvable')
 
 
 def _next_point_reference(conn: sqlite3.Connection, feuille_row: sqlite3.Row) -> str:
@@ -1215,7 +1215,9 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
 
         # Manual flow rule: year is based on creation date.
         year_ref = datetime.now().year
-        labo_ref = str(intervention['labo_code'] or 'SP').strip().upper() or 'SP'
+        labo_ref = str(intervention['labo_code'] or '').strip().upper()
+        if not labo_ref:
+            raise HTTPException(status_code=400, detail='Laboratoire de l\'intervention manquant')
         reference = _next_feuille_reference(conn, year_ref, labo_ref, code_feuille)
         now_sql = _now_sql()
 
@@ -1941,7 +1943,16 @@ def create_prelevement_for_couche(uid: int, point_uid: int, couche_uid: int, bod
         intervention_id = feuille_row['intervention_id']
         now = _now_sql()
 
-        reference = next_prelevement_reference(conn, demande_id=demande_id)
+        labo_prelevement = ""
+        if intervention_id:
+            intervention_labo = conn.execute(
+                "SELECT labo_code FROM interventions WHERE id = ?",
+                (int(intervention_id),),
+            ).fetchone()
+            labo_prelevement = str((intervention_labo["labo_code"] if intervention_labo else "") or "").strip().upper()
+        if not labo_prelevement:
+            raise HTTPException(status_code=400, detail="Laboratoire créateur manquant pour le prélèvement")
+        reference = next_prelevement_reference(conn, demande_id=demande_id, labo_code=labo_prelevement)
         row_dem = conn.execute('SELECT annee FROM demandes WHERE id = ?', (demande_id,)).fetchone() if demande_id else None
         annee = row_dem['annee'] if row_dem else datetime.now().year
 

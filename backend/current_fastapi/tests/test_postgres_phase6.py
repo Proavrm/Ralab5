@@ -275,7 +275,7 @@ def test_remaining_operational_and_intervention_flow(monkeypatch, tmp_path):
             status, campaign, raw = _http(
                 "POST", "/api/intervention-campaigns", headers=headers,
                 body=json.dumps({
-                    "demande_id": demande_id, "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB",
+                    "demande_id": demande_id, "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB", "labo_code": "SP",
                 }).encode(),
                 content_type="application/json",
             )
@@ -289,6 +289,7 @@ def test_remaining_operational_and_intervention_flow(monkeypatch, tmp_path):
                     "date_intervention": "2099-01-04",
                     "statut": "Planifiée",
                     "type_intervention": "Visite de contrôle",
+                    "labo_code": "SP",
                 }).encode(),
                 content_type="application/json",
             )

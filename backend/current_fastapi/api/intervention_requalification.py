@@ -362,7 +362,10 @@ def create_prelevement(payload: CreatePrelevementPayload) -> dict:
         if not first:
             raise HTTPException(404, "Intervention source introuvable")
         demande_id = int(first["demande_id"]) if first["demande_id"] is not None else None
-        reference = next_prelevement_reference(conn, demande_id=demande_id or 0)
+        labo_prelevement = str(first["labo_code"] or "").strip().upper()
+        if not labo_prelevement:
+            raise HTTPException(400, "Laboratoire créateur manquant pour le prélèvement")
+        reference = next_prelevement_reference(conn, demande_id=demande_id or 0, labo_code=labo_prelevement)
         now = _now_sql()
         conn.execute(
             """

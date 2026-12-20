@@ -10,7 +10,8 @@ import sqlite3
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from api.auth import get_current_user
 from pydantic import BaseModel, Field
 
 from app.core.database import ensure_ralab4_schema, get_db_path
@@ -49,6 +50,7 @@ class InterventionCampaignCreate(BaseModel):
     date_fin_prevue: str = Field("")
     priorite: str = Field("Normale")
     responsable_technique: str = Field("")
+    labo_code: str = Field("")
     attribue_a: str = Field("")
     criteres_controle: str = Field("")
     livrables_attendus: str = Field("")
@@ -111,10 +113,12 @@ def _conn():
     return connect_domain("core")
 
 
-def _next_reference(conn: sqlite3.Connection, demande_id: int) -> str:
+def _next_reference(conn: sqlite3.Connection, demande_id: int, labo_code: str) -> str:
     row = conn.execute("SELECT annee, labo_code FROM demandes WHERE id = ?", (demande_id,)).fetchone()
     annee = row["annee"] if row else datetime.now().year
-    labo = row["labo_code"] if row else "SP"
+    labo = str(labo_code or "").strip().upper()
+    if not labo:
+        raise HTTPException(400, "Laboratoire d'exécution manquant pour la campagne")
     prefix = f"{annee}-{labo}-C"
     rows = conn.execute("SELECT reference FROM campagnes WHERE reference LIKE ?", (f"{prefix}%",)).fetchall()
     numbers = []
@@ -155,13 +159,20 @@ def _default_date_debut_prevue(conn: sqlite3.Connection, demande_id: int, provid
 
 
 @router.post("", status_code=201)
-def create_intervention_campaign(body: InterventionCampaignCreate):
+def create_intervention_campaign(body: InterventionCampaignCreate, user: dict = Depends(get_current_user)):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with _conn() as conn:
         demande = conn.execute("SELECT id FROM demandes WHERE id = ?", (body.demande_id,)).fetchone()
         if not demande:
             raise HTTPException(404, f"Demande #{body.demande_id} introuvable")
-        reference = _next_reference(conn, body.demande_id)
+        from app.services.actor_identity import identification_http_error, load_actor
+        from app.services.identification_codes import IdentificationError, executing_lab_for_user
+
+        try:
+            labo_code = executing_lab_for_user(conn, load_actor(user), body.labo_code)
+        except IdentificationError as exc:
+            raise identification_http_error(exc) from exc
+        reference = _next_reference(conn, body.demande_id, labo_code)
         date_debut_prevue = _default_date_debut_prevue(conn, body.demande_id, body.date_debut_prevue)
         conn.execute(
             """

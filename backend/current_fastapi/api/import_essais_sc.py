@@ -347,29 +347,70 @@ def _next_sc_point_reference(conn: sqlite3.Connection, year: int, labo_code: str
     return f"{prefix}{max(numbers, default=0) + 1:04d}"
 
 
+def _execution_lab_from_reference(reference: Any) -> str:
+    ref = _clean(reference).upper()
+    match = re.match(r"^\d{4}-([A-Z0-9]+)-", ref)
+    if not match:
+        return ""
+    labo = _clean(match.group(1))
+    if not labo or labo.startswith("RST"):
+        return ""
+    return labo
+
+
 def _extract_year_labo_for_sc_reference(payload: dict[str, Any], hierarchy: dict[str, Any]) -> tuple[int, str]:
     """Resolve year/labo for SC feuille reference.
 
-    Rule:
-    - Year comes from Excel sheet date (meta.date_sondage) when available.
-    - Labo comes from demande reference when available.
+    Year comes from the sheet date. The laboratory comes from the intervention,
+    then from a non-RST demande reference.
     """
     date_sondage = _parse_iso_date((payload.get("meta") or {}).get("date_sondage"))
     year = int(date_sondage.year) if date_sondage else datetime.now().year
 
-    demande_ref = _clean(hierarchy.get("demande_reference"))
-    match_demande = re.match(r"^(\d{4})-([A-Z]+)-D\d+", demande_ref)
-    if match_demande:
-        return year, match_demande.group(2)
+    for candidate in (
+        hierarchy.get("intervention_reference"),
+        hierarchy.get("demande_reference"),
+    ):
+        labo = _execution_lab_from_reference(candidate)
+        if labo:
+            return year, labo
 
-    return year, "SP"
+    raise HTTPException(status_code=400, detail="Laboratoire d'exécution manquant pour la feuille SC")
 
 
 def _extract_labo_from_demande_reference(reference: Any) -> str:
-    ref = _clean(reference)
-    match = re.match(r"^\d{4}-([A-Z]+)-D\d+", ref)
-    if match:
-        return _clean(match.group(1)) or "SP"
+    return _execution_lab_from_reference(reference)
+
+
+def _sc_execution_lab(conn, demande_id: Optional[int], intervention_id: Optional[int]) -> str:
+    if intervention_id:
+        row = conn.execute(
+            "SELECT labo_code, reference FROM interventions WHERE id = ?",
+            (int(intervention_id),),
+        ).fetchone()
+        if row:
+            labo = _clean(row["labo_code"] if isinstance(row, sqlite3.Row) else row[0]).upper()
+            if labo and not labo.startswith("RST"):
+                return labo
+            labo = _execution_lab_from_reference(row["reference"] if isinstance(row, sqlite3.Row) else row[1])
+            if labo:
+                return labo
+    if demande_id:
+        row = conn.execute(
+            "SELECT labo_code, reference FROM demandes WHERE id = ?",
+            (int(demande_id),),
+        ).fetchone()
+        if row:
+            labo = _clean(row["labo_code"] if isinstance(row, sqlite3.Row) else row[0]).upper()
+            if labo and not labo.startswith("RST"):
+                return labo
+            labo = _execution_lab_from_reference(row["reference"] if isinstance(row, sqlite3.Row) else row[1])
+            if labo:
+                return labo
+            raise HTTPException(
+                status_code=400,
+                detail="Indiquez l'intervention du laboratoire d'exécution",
+            )
     return "SP"
 
 
@@ -471,19 +512,21 @@ def _preview_sc_workbook(
         # Build per-sheet SC preview identifiers:
         # - predicted_sc_reference: future feuille ref (...-SCxxxx)
         # - predicted_point_code: future point code (SCx) when sheet carries an SC number
-        resolved_labo = "SP"
+        resolved_labo = ""
         hierarchy_demandes = (existing_hierarchy.get(cache_key or "", {}) or {}).get("demandes") or []
         if hierarchy_demandes:
             resolved_labo = _extract_labo_from_demande_reference(hierarchy_demandes[0].get("reference"))
-        else:
+        if not resolved_labo:
             resolved_labo = _extract_labo_from_demande_reference(selected_affaire.get("reference"))
+        if not resolved_labo:
+            resolved_labo = "SP"
 
         seq_cache: dict[tuple[int, str], int] = {}
 
         def _next_preview_sc_reference(date_sondage: Any) -> str:
             parsed = _parse_iso_date(date_sondage)
             year = int(parsed.year) if parsed else datetime.now().year
-            labo = resolved_labo or "SP"
+            labo = resolved_labo
             key = (year, labo)
             if key not in seq_cache:
                 prefix = f"{year}-{labo}-SC"
@@ -1168,7 +1211,7 @@ def _materialize_sc_sheet(
             demande_id=demande_id,
             campagne_id=campagne_id,
             intervention_id=intervention_id,
-            labo_code="SP",
+            labo_code=_sc_execution_lab(conn, demande_id, intervention_id),
             import_profile_label="Sondage carotté",
         )
         _enrich_hierarchy_references(conn, hierarchy)
@@ -1448,7 +1491,7 @@ def _materialize_sc_payloads(
             demande_id=demande_id,
             campagne_id=campagne_id,
             intervention_id=intervention_id,
-            labo_code="SP",
+            labo_code=_sc_execution_lab(conn, demande_id, intervention_id),
             import_profile_label="Sondage carotté",
         )
         _enrich_hierarchy_references(conn, hierarchy)

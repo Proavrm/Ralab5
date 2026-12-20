@@ -822,10 +822,14 @@ def _intervention_import_entries(intervention_row: sqlite3.Row) -> list[dict]:
     """Les observations historiques ne sont plus une file de création."""
     return []
 
-def _next_ech_ref(conn, demande_id: int) -> tuple[str, int, str, int]:
+def _next_ech_ref(conn, demande_id: int, labo_code: str | None = None) -> tuple[str, int, str, int]:
+    from app.services.identification_codes import lab_from_reference
+
     row = conn.execute("SELECT annee, labo_code FROM demandes WHERE id = ?", (demande_id,)).fetchone()
     annee = row["annee"] if row else datetime.now().year
-    labo = row["labo_code"] if row else "SP"
+    labo = str(labo_code or "").strip().upper()
+    if not labo:
+        raise HTTPException(400, "Laboratoire d'origine manquant pour l'échantillon.")
     prefix = f"{annee}-{labo}-E"
     rows = conn.execute("SELECT reference FROM echantillons WHERE reference LIKE ?", (f"{prefix}%",)).fetchall()
     nums = []
@@ -1070,7 +1074,7 @@ def get_echantillon(uid: int):
 
 
 @router.post("/echantillons", status_code=201)
-def create_echantillon(body: EchantillonCreate):
+def create_echantillon(body: EchantillonCreate, user: dict = Depends(get_current_user)):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with _sample_conn() as conn:
         _require_echantillons_enabled(conn, body.demande_id)
@@ -1087,7 +1091,25 @@ def create_echantillon(body: EchantillonCreate):
             body.intervention_reelle_id,
         )
 
-        ref, annee, labo, numero = _next_ech_ref(conn, body.demande_id)
+        from app.services.actor_identity import identification_http_error, load_actor
+        from app.services.identification_codes import IdentificationError, executing_lab_for_user, lab_from_reference
+
+        origin_lab = ""
+        if linked_prelevement:
+            origin_lab = lab_from_reference(linked_prelevement["reference"] if "reference" in linked_prelevement.keys() else "")
+        if not origin_lab and linked_intervention_id:
+            intervention_row = conn.execute(
+                "SELECT labo_code, reference FROM interventions WHERE id = ?",
+                (int(linked_intervention_id),),
+            ).fetchone()
+            if intervention_row:
+                origin_lab = str(intervention_row["labo_code"] or "").strip().upper() or lab_from_reference(intervention_row["reference"])
+        if not origin_lab:
+            try:
+                origin_lab = executing_lab_for_user(conn, load_actor(user))
+            except IdentificationError as exc:
+                raise identification_http_error(exc) from exc
+        ref, annee, labo, numero = _next_ech_ref(conn, body.demande_id, origin_lab)
         conn.execute(
             """
             INSERT INTO echantillons

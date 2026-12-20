@@ -605,7 +605,10 @@ class DemandesRstRepository:
             'feuilles_terrain': feuilles_terrain_data,
         }
 
-    def next_reference(self, labo_code: str = 'SP', annee: int | None = None) -> str:
+    def next_reference(self, labo_code: str, annee: int | None = None) -> str:
+        code = str(labo_code or '').strip().upper()
+        if not code:
+            raise ValueError('Code de rattachement manquant pour la demande.')
         year = annee or datetime.now().year
         global_prefix = f'{year}-'
         with self._connect() as conn:
@@ -619,7 +622,7 @@ class DemandesRstRepository:
             if m:
                 numbers.append(int(m.group(1)))
         next_num = max(numbers, default=0) + 1
-        return f'{year}-{labo_code}-D{next_num:04d}'
+        return f'{year}-{code}-D{next_num:04d}'
 
     def distinct_values(self, column: str) -> list[str]:
         allowed = {'statut', 'type_mission', 'priorite', 'labo_code', 'demandeur'}
@@ -703,11 +706,10 @@ class DemandesRstRepository:
         if 'labo_code' in fields and fields['labo_code']:
             current = self.get_by_uid(uid)
             if current and fields['labo_code'] != current.labo_code:
-                new_ref = self.next_reference(fields['labo_code'], current.annee)
-                m = re.match(r'^\d{4}-[^-]+-D(\d+)$', new_ref)
-                fields['reference'] = new_ref
-                if m:
-                    fields['numero'] = int(m.group(1))
+                kept_numero = int(current.numero or 0)
+                fields['labo_code'] = str(fields['labo_code']).strip().upper()
+                fields['reference'] = f'{current.annee}-{fields["labo_code"]}-D{kept_numero:04d}'
+                fields['numero'] = kept_numero
         fields['updated_at'] = now
         clause = ', '.join(f'{k} = ?' for k in fields)
         with self._connect() as conn:
