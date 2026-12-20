@@ -57,7 +57,14 @@ def test_realisation_date_ignores_planned_and_feuille_copy():
             "preparation": {"date_prevue": "2026-12-01"},
         }),
     }
+    assert realisation_date("feuille", row) == "2026-12-01"
+    row["date_feuille"] = ""
+    row["resultats_json"] = json.dumps({
+        "meta": {"date_essai": ""},
+        "preparation": {"date_prevue": "2026-12-01"},
+    })
     assert realisation_date("feuille", row) == ""
+    row["date_feuille"] = "2026-11-26"
     row["resultats_json"] = json.dumps({
         "meta": {"date_essai": "2026-11-26"},
         "preparation": {"date_prevue": "2026-12-01"},

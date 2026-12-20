@@ -1,6 +1,7 @@
 import { storedPmtConstats } from '../constatVisuel.js'
 import { combinedVisualDescription } from '../ftp/sheetCascade.js'
 import { businessPointLabel } from '../pointMetier.js'
+import { summarizePmtRows } from './compute.js'
 
 const ROWS_PER_PAGE = 22
 
@@ -194,9 +195,18 @@ export function pmtControlledSurface(payload) {
   return text(meta.section_controlee)
 }
 
+function operationalResume(payload) {
+  const source = payload && typeof payload === 'object' ? payload : {}
+  const rows = Array.isArray(source.points_rows) ? source.points_rows : []
+  return summarizePmtRows(rows, source.meta?.criteres, {
+    surfaces: source.preparation?.surfaces,
+    commonVolume: source.meta?.volume_materiau_mm3,
+  })
+}
+
 export function presentPmtReport(payload, feuille) {
   const meta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {}
-  const resume = payload?.resume && typeof payload.resume === 'object' ? payload.resume : {}
+  const resume = operationalResume(payload)
   const rows = pmtMeasurementRows(payload, feuille).filter(rowHasResult).map((row) => ({
     point: businessPointLabel({
       method: 'PMT',
@@ -277,7 +287,7 @@ export function presentPmtReport(payload, feuille) {
 
 export function pmtConclusion(payload) {
   const meta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {}
-  const resume = payload?.resume && typeof payload.resume === 'object' ? payload.resume : {}
+  const resume = operationalResume(payload)
   const official = pmtConclusionLabel(resume)
   return {
     controlLabel: official || 'Contrôle',

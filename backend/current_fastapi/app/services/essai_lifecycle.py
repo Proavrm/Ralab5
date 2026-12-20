@@ -399,6 +399,9 @@ def load_subject(conn: Any, kind: str, subject_id: int, *, for_update: bool = Fa
         import json
 
         payload = load_pmt_operational_payload(conn, int(subject_id), row.get("resultats_json"), "PMT")
+        from app.services.document_signature_flow import attach_document_signatures
+
+        attach_document_signatures(conn, kind, int(subject_id), payload)
         row["resultats_json"] = json.dumps(payload, ensure_ascii=False)
     return row
 

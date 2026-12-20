@@ -1160,7 +1160,10 @@ def get_feuille_terrain(uid: int):
 
     payload['points'] = points
     payload['prelevements'] = prelevements
-    payload.update(public_lifecycle(KIND_FEUILLE, dict(row)))
+    lifecycle_row = dict(row)
+    if str(payload.get('code_feuille') or '').strip().upper() == 'PMT' and isinstance(payload.get('payload'), dict):
+        lifecycle_row['resultats_json'] = _serialize_json(payload['payload'])
+    payload.update(public_lifecycle(KIND_FEUILLE, lifecycle_row))
     return payload
 
 
@@ -1473,8 +1476,9 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                 )
             if feuille_code == 'PMT':
                 meta = merged_payload.get('meta') if isinstance(merged_payload, dict) and isinstance(merged_payload.get('meta'), dict) else {}
-                date_feuille = str(meta.get('date_essai') or '').strip()
-                feuille_values['date_feuille'] = date_feuille
+                if 'date_essai' in meta:
+                    date_feuille = str(meta.get('date_essai') or '').strip()
+                    feuille_values['date_feuille'] = date_feuille
             elif feuille_code in {'PL', 'PLD', 'WES', 'FWD'} and isinstance(merged_payload, dict):
                 operational = str(merged_payload.get('date_essai') or '').strip()
                 if operational:

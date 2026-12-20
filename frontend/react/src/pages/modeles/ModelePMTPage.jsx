@@ -40,16 +40,11 @@ import {
 import { normalizePmtRuntimeValues } from '../../lib/pmt/normalize'
 import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
 import { businessPointLabel } from '@/lib/pointMetier'
-import { presentStoredSummary } from '@/lib/storedResults'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
 
 function hydratePmtDraft(values) {
   const source = values && typeof values === 'object' ? values : {}
-  const storedResume = source.resume && typeof source.resume === 'object' && !Array.isArray(source.resume)
-    ? source.resume
-    : null
-  const normalized = normalizePmtRuntimeValues(source)
-  return storedResume ? { ...normalized, resume: storedResume } : normalized
+  return normalizePmtRuntimeValues(source)
 }
 import { individualPmtForDisplay, sanitizePmtNumberFieldInput, summarizePmtRows } from '../../lib/pmt/compute'
 import { pmtConstatTargets } from '@/lib/constatVisuel'
@@ -277,7 +272,7 @@ export default function ModelePMTPage() {
     draft: draft || {},
   }), [reference, draft])
   const hasUnsavedChanges = Boolean(savedSnapshot) && currentSnapshot !== savedSnapshot
-  const summary = presentStoredSummary(draft?.resume, liveSummary, !hasUnsavedChanges)
+  const summary = liveSummary
   const computedConformite = liveSummary?.conformite || 'non_evaluee'
   const validationInfo = useMemo(
     () => getPmtValidationInfo(pmtValidationMeta),

@@ -187,7 +187,7 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
         versions = [row[0] for row in connection.execute("SELECT version_num FROM public.alembic_version ORDER BY 1")]
         labs = [row[0] for row in connection.execute("SELECT code FROM core.laboratoires ORDER BY code")]
         already = connection.execute("SELECT 1 FROM security.users WHERE lower(email) = lower(%s)", (HOLDER,)).fetchone()
-    assert "0040_pmt_relationnel" in versions
+    assert "0041_pmt_finalisation" in versions
     assert "0028_core_point_metier" not in versions
     assert already is None
     role_code = _pg("SELECT role_code FROM security.roles ORDER BY role_code LIMIT 1")[0]

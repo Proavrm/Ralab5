@@ -120,6 +120,11 @@ def attach_document_signatures(conn: Any, kind: str, subject_id: int, payload: d
 
 
 def _write_payload(conn: Any, kind: str, row: dict, payload: dict) -> None:
+    if kind == KIND_FEUILLE and str(row.get("code_feuille") or "").strip().upper() == "PMT":
+        from app.services.pmt_relational import store_pmt_operational_payload
+
+        store_pmt_operational_payload(conn, int(row["id"]), payload, "PMT")
+        return
     column = SUBJECT_PAYLOAD_COLUMN[kind]
     table = {"essai": "essais", "feuille": "feuilles_terrain", "tv": "echantillons"}[kind]
     conn.execute(
