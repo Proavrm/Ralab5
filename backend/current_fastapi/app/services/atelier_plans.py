@@ -2102,13 +2102,17 @@ def lire_publication(plan_id: int, revision_id: int) -> dict:
     return _run(work)
 
 
-def restaurer_publication(plan_id: int, revision_id: int, confirm: bool, actor: str) -> dict:
+def restaurer_publication(plan_id: int, revision_id: int, confirm: bool, actor: str, write_version=None) -> dict:
     """Recopie une révision publiée dans le brouillon. La publication originale reste intacte."""
     if not confirm:
         raise AtelierError(422, "Confirmer la restauration dans le brouillon.")
 
     def work(connection):
         draft = _draft(connection, plan_id)
+        from app.services.atelier_spatial import controler_write_version, schema_b2_present
+
+        if schema_b2_present(connection):
+            controler_write_version(connection, int(draft["espace_id"]), write_version)
         published = _one(
             connection,
             """
@@ -2233,10 +2237,11 @@ def restaurer_publication(plan_id: int, revision_id: int, confirm: bool, actor: 
         from app.services.atelier_spatial import restaurer_points_plan
 
         analyse = restaurer_points_plan(connection, int(plan_id), int(published["id"]), actor)
-        connection.execute(
-            "UPDATE atelier.espace SET write_version = write_version + 1 WHERE id = ?",
-            (draft["espace_id"],),
-        )
+        if not schema_b2_present(connection):
+            connection.execute(
+                "UPDATE atelier.espace SET write_version = write_version + 1 WHERE id = ?",
+                (draft["espace_id"],),
+            )
         return int(draft["espace_id"]), analyse
 
     espace_id, analyse = _run(work)
@@ -2245,7 +2250,7 @@ def restaurer_publication(plan_id: int, revision_id: int, confirm: bool, actor: 
     return document
 
 
-def previsualiser_restauration(plan_id: int, revision_id: int) -> dict:
+def previsualiser_restauration(plan_id: int, revision_id: int, write_version=None) -> dict:
     def work(connection):
         published = _one(
             connection,
@@ -2260,6 +2265,28 @@ def previsualiser_restauration(plan_id: int, revision_id: int) -> dict:
         analyse = analyser_restauration_spatiale(connection, int(plan_id), int(published["id"]))
         analyse["revision_id"] = int(published["id"])
         analyse["numero"] = int(published["numero"])
+        plan = _one(connection, "SELECT espace_id FROM atelier.plan WHERE id = ?", (int(plan_id),))
+        version = connection.execute(
+            "SELECT write_version FROM atelier.espace WHERE id = ?",
+            (int(plan["espace_id"]),),
+        ).fetchone()
+        actuelle = int(version["write_version"])
+        from app.services.atelier_spatial import schema_b2_present
+
+        if schema_b2_present(connection):
+            if write_version is None:
+                raise AtelierError(422, "Version d'écriture attendue absente.", "write_version")
+            try:
+                attendue = int(write_version)
+            except (TypeError, ValueError) as exc:
+                raise AtelierError(422, "Version d'écriture attendue invalide.", "write_version") from exc
+            if attendue != actuelle:
+                raise AtelierError(
+                    409,
+                    "Conflit d'écriture : les données ont changé. Recharger sans fusion automatique.",
+                    "conflit_write_version",
+                )
+        analyse["write_version"] = actuelle
         return analyse
 
     return _run(work)

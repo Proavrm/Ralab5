@@ -131,6 +131,27 @@ export function libreSessionIds(session) {
   return session?.espaceId ? [session.espaceId] : []
 }
 
+export function organisationPanneauReperes() {
+  return {
+    liste: { role: 'selection', actions: [] },
+    detailSelection: {
+      consultation: true,
+      actions: ['Modifier', 'Déplacer', 'Supprimer'],
+    },
+    graphiquesEditables: ['creation', 'modification'],
+  }
+}
+
+export function activationActionVue() {
+  return {
+    mode: 'pan',
+    outil: 'Déplacer la vue',
+    panneau: 'Vue',
+    deplierPanneauDroit: true,
+    clicSupplementaire: false,
+  }
+}
+
 export function abandonLandmarkState(selected) {
   if (!selected) {
     return { draft: null, editing: null, moving: false, nom: '', selected: null }

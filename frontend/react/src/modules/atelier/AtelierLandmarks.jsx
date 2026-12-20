@@ -161,12 +161,6 @@ export function LandmarkPanel({
           <div className={`measure-entry${selected?.id === item.id ? ' selected' : ''}`} key={item.identite || item.id}>
             <div className="row">
               <button type="button" className="btn small" onClick={() => onSelect(item)}>{item.nom}</button>
-              {fixe && !lectureSeule ? (
-                <>
-                  <button type="button" className="btn small" onClick={() => onEdit(item)}>Modifier</button>
-                  <button type="button" className="btn small" onClick={() => onDelete(item)}>Supprimer</button>
-                </>
-              ) : null}
             </div>
           </div>
         )) : <p className="help">Aucun repère.</p>}

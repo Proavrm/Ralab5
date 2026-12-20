@@ -161,6 +161,7 @@ class RepresentationBatchBody(BaseModel):
 class RestorePublicationBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
     confirm: bool = False
+    write_version: int | None = None
 
 
 class RevisionGeneraleBody(BaseModel):
@@ -372,13 +373,21 @@ def publication_read(plan_id: int, revision_id: int, _user: dict = Depends(get_c
 
 
 @router.get("/plans/{plan_id}/publications/{revision_id}/restaurer")
-def publication_restore_preview(plan_id: int, revision_id: int, _user: dict = Depends(get_current_user)):
-    return _call(lambda: previsualiser_restauration(plan_id, revision_id), _user)
+def publication_restore_preview(
+    plan_id: int,
+    revision_id: int,
+    write_version: int | None = Query(None),
+    _user: dict = Depends(get_current_user),
+):
+    return _call(lambda: previsualiser_restauration(plan_id, revision_id, write_version), _user)
 
 
 @router.post("/plans/{plan_id}/publications/{revision_id}/restaurer")
 def publication_restore(plan_id: int, revision_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
-    return _call(lambda: restaurer_publication(plan_id, revision_id, body.confirm, _actor(user)), user)
+    return _call(
+        lambda: restaurer_publication(plan_id, revision_id, body.confirm, _actor(user), body.write_version),
+        user,
+    )
 
 
 @router.get("/plans/{plan_id}/etat")

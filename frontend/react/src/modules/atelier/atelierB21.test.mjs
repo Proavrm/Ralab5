@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   abandonLandmarkState,
   canConfirmLandmark,
@@ -11,7 +14,13 @@ import {
   contexteAtelier,
   sessionKeyFor,
   zoomToHundred,
+  organisationPanneauReperes,
+  activationActionVue,
 } from './atelierB21.js'
+
+const ici = dirname(fileURLToPath(import.meta.url))
+const landmarksSource = readFileSync(join(ici, 'AtelierLandmarks.jsx'), 'utf8').replace(/\r\n/g, '\n')
+const plansSource = readFileSync(join(ici, 'AtelierPlansPage.jsx'), 'utf8').replace(/\r\n/g, '\n')
 
 test('le bouton de confirmation exige identification et position', () => {
   assert.equal(canConfirmLandmark({ nom: '', draft: { x: 1, y: 1 } }), false)
@@ -77,6 +86,47 @@ test('les contextes affaire et libre ont des sessions distinctes', () => {
   assert.equal(contexteAtelier('/atelier/libre'), 'libre')
   assert.equal(contexteAtelier('/atelier/plans'), 'affaire')
   assert.notEqual(sessionKeyFor('libre'), sessionKeyFor('affaire'))
+})
+
+test('la liste des reperes selectionne, les actions restent dans le detail', () => {
+  const organisation = organisationPanneauReperes()
+  assert.deepEqual(organisation.liste.actions, [])
+  assert.equal(organisation.liste.role, 'selection')
+  assert.deepEqual(organisation.detailSelection.actions, ['Modifier', 'Déplacer', 'Supprimer'])
+  assert.equal(organisation.detailSelection.consultation, true)
+  assert.deepEqual(organisation.graphiquesEditables, ['creation', 'modification'])
+  const debutListe = landmarksSource.indexOf("{titreListe || 'Repères de l’affaire'}")
+  const debutDetail = landmarksSource.indexOf("{editing ? 'Modifier le repère' : selected ? 'Repère sélectionné' : 'Nouveau repère'}")
+  const liste = landmarksSource.slice(debutListe, debutDetail)
+  assert.match(liste, /onSelect\(item\)/)
+  assert.equal(liste.includes('Modifier'), false)
+  assert.equal(liste.includes('Supprimer'), false)
+  assert.equal(liste.includes('Déplacer'), false)
+  const detail = landmarksSource.slice(debutDetail, landmarksSource.indexOf('{(editing || draft) ?'))
+  assert.equal((detail.match(/>Modifier</g) || []).length, 1)
+  assert.equal((detail.match(/>Déplacer</g) || []).length, 1)
+  assert.equal((detail.match(/>Supprimer</g) || []).length, 1)
+  assert.match(landmarksSource, /\{\(editing \|\| draft\) \? \(/)
+  assert.match(plansSource, /titreListe=\{doc\?\.espace\?\.kind === 'libre' \? 'Repères du plan libre' : 'Repères de l’affaire'\}/)
+})
+
+test('une action du menu Vue active Deplacer la vue et le panneau Vue', () => {
+  const activation = activationActionVue()
+  assert.equal(activation.mode, 'pan')
+  assert.equal(activation.outil, 'Déplacer la vue')
+  assert.equal(activation.panneau, 'Vue')
+  assert.equal(activation.deplierPanneauDroit, true)
+  assert.equal(activation.clicSupplementaire, false)
+  assert.match(plansSource, /function activerOutilVue\(\) \{\n    setRightCollapsed\(false\)\n    if \(mode === 'pan'\) \{\n      setMessage\(''\)\n      return\n    \}\n    enterMode\('pan'\)/)
+  const debutMenu = plansSource.indexOf('onViewMenu={(event) => openMenu(event, [')
+  const finMenu = plansSource.indexOf('onUndo={undo}', debutMenu)
+  const menuVue = plansSource.slice(debutMenu, finMenu)
+  assert.equal(menuVue.includes("label: 'Déplacer la vue'"), false)
+  for (const libelle of ['Ajuster les calques visibles', 'Vue à 100 %', 'Rotation −90°', 'Rotation +90°', 'Angle de rotation…', 'Rotation libre', 'Orientation initiale']) {
+    const motif = libelle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    assert.match(menuVue, new RegExp(`label: '${motif}'[\\s\\S]*activerOutilVue\\(\\)`))
+  }
+  assert.match(plansSource, /pan: \['Vue', 'hand'\]/)
 })
 
 test('l emprise d un calque tourne utilise les coins monde', () => {
