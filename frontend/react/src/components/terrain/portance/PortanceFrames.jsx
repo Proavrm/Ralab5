@@ -1,4 +1,5 @@
-import FtpTrialAssociation from '@/components/ftp/FtpTrialAssociation'
+import FtpSheetSelect from '@/components/ftp/FtpSheetSelect'
+import { combinedVisualDescription, displayedLayerThickness } from '@/lib/ftp/sheetCascade'
 import Input from '@/components/ui/Input'
 import { IMPLANTATION_PORTANCE_NOTE } from '@/lib/portance/commonSheet'
 import { PMT_CRITERION_SOURCES } from '@/lib/terrainPreparation'
@@ -80,42 +81,38 @@ export function PortanceImplantationPlaceholder() {
 }
 
 export function PortanceProduitChantier({ values, onChange, readOnly, profile = 'pl', onApply }) {
-  const linked = Boolean(values?.ftp_lien && typeof values.ftp_lien === 'object' && (values.ftp_lien.identifiant || values.ftp_lien.reference || values.ftp_lien.version != null))
+  const thickness = displayedLayerThickness(values)
   const field = (key, label, extra = {}) => (
     <PortanceField label={label}>
       <Input
         type={extra.type || 'text'}
-        value={values?.[key] || ''}
+        value={extra.value ?? values?.[key] ?? ''}
         disabled={readOnly || extra.locked}
         onChange={(event) => onChange?.(key, event.target.value)}
       />
     </PortanceField>
   )
+  const apply = (patch) => {
+    if (onApply) onApply(patch)
+    else Object.entries(patch).forEach(([key, value]) => onChange?.(key, value))
+  }
   return (
-    <PortanceStructureCard title="Produit / chantier">
+    <PortanceStructureCard title="Support contrôlé">
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <FtpTrialAssociation
-          profile={profile}
-          values={values}
-          readOnly={readOnly}
-          onApply={(patch) => {
-            if (onApply) onApply(patch)
-            else Object.entries(patch).forEach(([key, value]) => onChange?.(key, value))
-          }}
-        />
-        {field('lieu_production', 'Lieu de production ou carrière')}
-        {linked ? null : field('ftp_identifiant', 'Référence FTP')}
-        {linked ? null : field('ftp_version', 'Version documentaire')}
-        {field('produit_controle', 'Produit contrôlé')}
-        {field('formulation_produit', 'Référence ou formulation')}
-        {field('nature_materiau', 'Nature du matériau')}
-        {field('granularite', 'Granularité')}
+        <FtpSheetSelect profile={profile} values={values} readOnly={readOnly} onApply={apply} />
         {field('partie_ouvrage', 'Partie d’ouvrage')}
-        {field('couche', 'Couche contrôlée')}
-        {field('epaisseur_prevue', 'Épaisseur prévue (cm)')}
-        {field('epaisseur_reelle', 'Épaisseur réelle (cm)')}
+        {field('couche', 'Couche')}
+        {field('epaisseur_couche', 'Épaisseur de la couche (cm)', { value: thickness.value })}
         {field('date_mise_en_oeuvre', 'Date de mise en œuvre', { type: 'date' })}
         <PortanceImplantationPlaceholder />
+        <PortanceField label="Description visuelle, état apparent et anomalies visibles" span="md:col-span-3">
+          <textarea
+            className="min-h-[4.5rem] w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+            value={combinedVisualDescription(values)}
+            disabled={readOnly}
+            onChange={(event) => onChange?.('description_visuelle', event.target.value)}
+          />
+        </PortanceField>
       </div>
     </PortanceStructureCard>
   )

@@ -8,7 +8,8 @@ import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
 import { getPmtValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
-import FtpTrialAssociation from '@/components/ftp/FtpTrialAssociation'
+import FtpSheetSelect from '@/components/ftp/FtpSheetSelect'
+import { combinedVisualDescription } from '@/lib/ftp/sheetCascade'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
@@ -51,7 +52,7 @@ function hydratePmtDraft(values) {
   return storedResume ? { ...normalized, resume: storedResume } : normalized
 }
 import { individualPmtForDisplay, sanitizePmtNumberFieldInput, summarizePmtRows } from '../../lib/pmt/compute'
-import { pmtConstatTargets, writeConstat } from '@/lib/constatVisuel'
+import { pmtConstatTargets } from '@/lib/constatVisuel'
 import { normalizePositionCodes } from '../../lib/positionCodes'
 
 function cleanModelReference(value) {
@@ -483,24 +484,6 @@ export default function ModelePMTPage() {
     })
   }
 
-  function patchConstat(target, slot, value) {
-    setDraft((prev) => {
-      if (target.grain === 'surface') {
-        const surfaces = (Array.isArray(prev?.preparation?.surfaces) ? prev.preparation.surfaces : []).map((surface) => (
-          String(surface?.id || '') === target.id ? writeConstat(surface, { [slot]: value }) : surface
-        ))
-        return normalizePmtRuntimeValues({
-          ...prev,
-          preparation: { ...(prev?.preparation || {}), surfaces },
-        })
-      }
-      return normalizePmtRuntimeValues({
-        ...prev,
-        meta: writeConstat(prev?.meta, { [slot]: value }),
-      })
-    })
-  }
-
   function handleMetaChange(key, value) {
     if (key === 'acquisition_pmt') {
       setDraft((prev) => ({
@@ -842,14 +825,15 @@ export default function ModelePMTPage() {
             </div>
           </StructureCard>
 
-          <StructureCard title="Produit / chantier">
+          <StructureCard title="Produit contrôlé">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <FtpTrialAssociation
+              <FtpSheetSelect
                 profile="pmt"
                 values={{
                   ...(draft?.meta || {}),
                   numero_formule: formuleAffiche,
                   produit_controle: produitAffiche,
+                  designation_enrobe: draft?.meta?.designation_enrobe || produitAffiche,
                 }}
                 readOnly={isModelLocked}
                 onApply={(patch) => setDraft((prev) => normalizePmtRuntimeValues({
@@ -861,33 +845,11 @@ export default function ModelePMTPage() {
                   },
                 }))}
               />
-              <FieldBox plain label="Lieu de fabrication">
-                <Input value={draft?.meta?.lieu_fabrication || ''} onChange={(event) => handleMetaChange('lieu_fabrication', event.target.value)} readOnly={isModelLocked} />
+              <FieldBox plain label="Partie d’ouvrage">
+                <Input value={String(draft?.meta?.partie_ouvrage || '')} onChange={(event) => handleMetaChange('partie_ouvrage', event.target.value)} readOnly={isModelLocked} />
               </FieldBox>
-              <FieldBox plain label="Numéro formule" hint={proposedHint(draft?.meta, 'numero_formule')}>
-                <Input value={formuleAffiche} onChange={(event) => handleMetaChange('numero_formule', event.target.value)} readOnly={isModelLocked} />
-              </FieldBox>
-              <FieldBox plain label="Produit contrôlé" hint={proposedHint(draft?.meta, 'produit_controle')}>
-                <Input value={produitAffiche} onChange={(event) => handleMetaChange('produit_controle', event.target.value)} readOnly={isModelLocked} />
-              </FieldBox>
-              <FieldBox plain label="Désignation de l’enrobé">
-                <Input value={String(draft?.meta?.designation_enrobe || '')} onChange={(event) => handleMetaChange('designation_enrobe', event.target.value)} readOnly={isModelLocked} />
-              </FieldBox>
-              <FieldBox plain label="Granularité">
-                <Input value={String(draft?.meta?.granularite || '')} onChange={(event) => handleMetaChange('granularite', event.target.value)} readOnly={isModelLocked} />
-              </FieldBox>
-              {draft?.meta?.ftp_lien ? null : (
-                <>
-                  <FieldBox plain label="Référence FTP">
-                    <Input value={String(draft?.meta?.ftp_identifiant || '')} onChange={(event) => handleMetaChange('ftp_identifiant', event.target.value)} readOnly={isModelLocked} />
-                  </FieldBox>
-                  <FieldBox plain label="Version publiée">
-                    <Input value={String(draft?.meta?.ftp_version || '')} onChange={(event) => handleMetaChange('ftp_version', event.target.value)} readOnly={isModelLocked} />
-                  </FieldBox>
-                </>
-              )}
               <FieldBox plain label="Couche" hint={proposedHint(draft?.meta, 'couche')}><Input value={coucheAffiche} onChange={(event) => handleMetaChange('couche', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              <FieldBox plain label="Épaisseur couche (cm)"><Input value={String(draft?.meta?.epaisseur_couche_cm || '')} onChange={(event) => handleMetaChange('epaisseur_couche_cm', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Épaisseur de la couche (cm)"><Input value={String(draft?.meta?.epaisseur_couche_cm || '')} onChange={(event) => handleMetaChange('epaisseur_couche_cm', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Date mise en œuvre" hint={proposedHint(draft?.meta, 'date_mise_en_oeuvre')}><Input type={/^\d{4}-\d{2}-\d{2}$/.test(miseEnOeuvreAffiche) || !miseEnOeuvreAffiche ? 'date' : 'text'} value={miseEnOeuvreAffiche} onChange={(event) => handleMetaChange('date_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Atelier mise en œuvre"><Input value={String(draft?.meta?.atelier_mise_en_oeuvre || '')} onChange={(event) => handleMetaChange('atelier_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Implantation" full>
@@ -974,33 +936,15 @@ export default function ModelePMTPage() {
                 ) : null}
               </FieldBox>
             </div>
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[640px] text-sm">
-                <thead>
-                  <tr className="text-xs text-text-muted">
-                    {constatTargets.some((item) => item.grain === 'surface') ? <th className="px-2 py-2 text-left font-medium">Surface</th> : null}
-                    <th className="px-2 py-2 text-left font-medium">Description visuelle</th>
-                    <th className="px-2 py-2 text-left font-medium">État apparent</th>
-                    <th className="px-2 py-2 text-left font-medium">Anomalies visibles</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {constatTargets.map((target) => (
-                    <tr className="border-t border-border" key={target.grain === 'surface' ? target.id || target.libelle : 'fiche'}>
-                      {target.grain === 'surface' ? <td className="px-2 py-1.5 align-middle">{target.libelle}</td> : null}
-                      <td className="px-2 py-1.5 align-middle">
-                        <Input value={target.constat.description} onChange={(event) => patchConstat(target, 'description', event.target.value)} readOnly={isModelLocked} />
-                      </td>
-                      <td className="px-2 py-1.5 align-middle">
-                        <Input value={target.constat.etat_apparent} onChange={(event) => patchConstat(target, 'etat_apparent', event.target.value)} readOnly={isModelLocked} />
-                      </td>
-                      <td className="px-2 py-1.5 align-middle">
-                        <Input value={target.constat.anomalies} onChange={(event) => patchConstat(target, 'anomalies', event.target.value)} readOnly={isModelLocked} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="mt-4">
+              <FieldBox plain label="Description visuelle, état apparent et anomalies visibles" span="md:col-span-3">
+                <textarea
+                  className="min-h-[4.5rem] w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+                  value={combinedVisualDescription(draft?.meta) || constatTargets.map((target) => combinedVisualDescription(target.constat)).filter(Boolean).join('\n')}
+                  readOnly={isModelLocked}
+                  onChange={(event) => handleMetaChange('description_visuelle', event.target.value)}
+                />
+              </FieldBox>
             </div>
           </StructureCard>
 
