@@ -62,6 +62,33 @@ def _admin(database: str):
     )
 
 
+def _create_from_template(connection, name: str) -> None:
+    sessions = connection.execute(
+        "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = 'ralab5_beta_test'"
+    ).fetchone()[0]
+    if sessions:
+        raise RuntimeError("ralab5_beta_test tem sessões; a cópia foi interrompida.")
+    connection.execute(f'CREATE DATABASE "{name}" WITH TEMPLATE ralab5_beta_test OWNER ralab5_beta')
+
+
+def recreate_database(name: str) -> None:
+    if name in {"ralab5_beta", "ralab5_beta_test", "postgres"} or not name.startswith("ralab5_beta_tmp_"):
+        raise RuntimeError(f"Nome de base recusado: {name}")
+    with _admin("postgres") as connection:
+        if connection.execute("SELECT current_database()").fetchone()[0] != "postgres":
+            raise RuntimeError("Ligação de manutenção inesperada.")
+        connection.execute(
+            """
+            SELECT pg_terminate_backend(pid)
+            FROM pg_stat_activity
+            WHERE datname = %s AND pid <> pg_backend_pid()
+            """,
+            (name,),
+        )
+        connection.execute(f'DROP DATABASE IF EXISTS "{name}"')
+        _create_from_template(connection, name)
+
+
 def ensure_database(name: str) -> None:
     if name in {"ralab5_beta", "ralab5_beta_test", "postgres"} or not name.startswith("ralab5_beta_tmp_"):
         raise RuntimeError(f"Nome de base recusado: {name}")
@@ -74,16 +101,40 @@ def ensure_database(name: str) -> None:
         ).fetchone()
         if exists:
             return
-        sessions = connection.execute(
-            "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = 'ralab5_beta_test'"
-        ).fetchone()[0]
-        if sessions:
-            raise RuntimeError("ralab5_beta_test tem sessões; a cópia foi interrompida.")
-        connection.execute(f'CREATE DATABASE "{name}" WITH TEMPLATE ralab5_beta_test OWNER ralab5_beta')
+        _create_from_template(connection, name)
+
+
+def upgrade_disposable_schema(name: str) -> None:
+    if name in {"ralab5_beta", "ralab5_beta_test", "postgres"} or not name.startswith("ralab5_beta_tmp_"):
+        raise RuntimeError(f"Nome de base recusado: {name}")
+    url = preserved_test_url().replace("/ralab5_beta_test", f"/{name}", 1)
+    env = os.environ.copy()
+    env["RALAB_DATABASE_URL"] = url
+    import subprocess
+    import sys
+
+    env["PYTHONIOENCODING"] = "utf-8"
+    completed = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=str(BACKEND),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError((completed.stdout or "") + (completed.stderr or ""))
 
 
 def disposable_sqlalchemy_url(name: str = SUITE_DATABASE) -> str:
     ensure_database(name)
+    try:
+        upgrade_disposable_schema(name)
+    except RuntimeError:
+        recreate_database(name)
+        upgrade_disposable_schema(name)
     return preserved_test_url().replace("/ralab5_beta_test", f"/{name}", 1)
 
 

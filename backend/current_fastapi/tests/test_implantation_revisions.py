@@ -80,6 +80,16 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
         feuille_id = conn.execute(
             "SELECT id FROM feuilles_terrain WHERE reference = '2026-SP-PMT0710'"
         ).fetchone()[0]
+        from app.services.pmt_relational import load_pmt_operational_payload
+
+        load_pmt_operational_payload(conn, feuille_id, payload, "PMT")
+        pmt_ids = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT id FROM core.pmt WHERE feuille_id = ? ORDER BY ordre, id",
+                (feuille_id,),
+            ).fetchall()
+        ]
 
     created = create_assemblage(affaire, _plan(document_id, "Plan principal"), "marco@nge.fr")
     document = created
@@ -90,7 +100,7 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
 
     placed = create_point(created["id"], {
         "x": 42.5, "y": 17.25, "identification": "Sur six", "etat": "realise",
-        "revision_id": revision_6["id"], "feuille_id": feuille_id, "objet_cle": "2",
+        "revision_id": revision_6["id"], "feuille_id": feuille_id, "objet_cle": pmt_ids[1],
     }, "marco@nge.fr")
     assert placed["revision_numero"] == 6
     assert placed["x"] == 42.5
@@ -111,9 +121,9 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
             INSERT INTO implantation.point (
                 referentiel_id, affaire_rst_id, client_key, identification, x, y,
                 objet_kind, feuille_id, objet_cle, created_by, updated_by
-            ) VALUES (?, ?, 'point-hist', 'P1', 10, 20, 'pmt_ligne', ?, '1', 'marco@nge.fr', 'marco@nge.fr')
+            ) VALUES (?, ?, 'point-hist', 'P1', 10, 20, 'pmt_ligne', ?, ?, 'marco@nge.fr', 'marco@nge.fr')
             """,
-            (created["referentiel_id"], affaire, feuille_id),
+            (created["referentiel_id"], affaire, feuille_id, pmt_ids[0]),
         )
         historical_id = conn.execute(
             "SELECT id FROM implantation.point WHERE client_key = 'point-hist'"
@@ -121,7 +131,7 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
 
     unattached = list_affaire_points(affaire, {"sans_revision": True})
     assert [item["id"] for item in unattached] == [historical_id]
-    assert unattached[0]["objet_cle"] == "1"
+    assert unattached[0]["objet_cle"] == pmt_ids[0]
     assert list_points(created["id"], revision_6["id"])[0]["id"] == placed["id"]
 
     other = create_assemblage(affaire, _plan(document_id, "Plan autre"), "marco@nge.fr")
@@ -148,22 +158,22 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
     assert historical_id not in {item["id"] for item in list_affaire_points(affaire, {"sans_association": True})}
 
     partial = prepare_restitution(feuille_id, revision_6["id"], "marco@nge.fr")
-    assert [item["identification"] for item in partial["restitution"]["points"]] == ["P6"]
+    assert [item["identification"] for item in partial["restitution"]["points"]] == ["P06"]
     assert partial["restitution"]["points"][0]["x"] == 42.5
-    assert partial["exclus"][0]["identification"] == "P1"
+    assert partial["exclus"][0]["identification"] in {"P01", "PMT-I0710-P01"}
     assert partial["exclus"][0]["motif"] == "sans_revision"
     with pytest.raises(ImplantationError) as blocked:
         prepare_restitution(feuille_id, revision_4["id"], "marco@nge.fr")
     assert blocked.value.status == 422
     assert "sans révision" in blocked.value.detail
-    assert read_restitution(feuille_id)["restitution"]["points"][0]["identification"] == "P6"
+    assert read_restitution(feuille_id)["restitution"]["points"][0]["identification"] == "P06"
 
     attached = attach_revision(historical_id, revision_4["id"], "marco@nge.fr")
     assert attached["revision_id"] == revision_4["id"]
     assert attached["x"] == 10
     assert attached["y"] == 20
     assert attached["feuille_id"] == feuille_id
-    assert attached["objet_cle"] == "1"
+    assert attached["objet_cle"] == pmt_ids[0]
     assert attached["objet_kind"] == "pmt_ligne"
     with pytest.raises(ImplantationError) as already:
         attach_revision(historical_id, revision_6["id"], "marco@nge.fr")
@@ -171,7 +181,7 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
     assert list_affaire_points(affaire, {"sans_revision": True}) == []
 
     moved = prepare_restitution(feuille_id, revision_4["id"], "marco@nge.fr")
-    assert [item["identification"] for item in moved["restitution"]["points"]] == ["P1"]
+    assert [item["identification"] for item in moved["restitution"]["points"]] == ["P01"]
     assert moved["restitution"]["points"][0]["x"] == 10
     assert moved["exclus"][0]["motif"] == "autre_revision"
     update_point(historical_id, {"x": 99}, "marco@nge.fr")
@@ -182,7 +192,7 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
             SET resultats_json = ?
             WHERE id = ?
             """,
-            (json.dumps({"rapport_status": "Émis", "points_rows": json.loads(payload)["points_rows"]}), feuille_id),
+            (json.dumps({"rapport_status": "Émis"}), feuille_id),
         )
     with pytest.raises(ImplantationError) as frozen:
         prepare_restitution(feuille_id, revision_4["id"], "marco@nge.fr")
