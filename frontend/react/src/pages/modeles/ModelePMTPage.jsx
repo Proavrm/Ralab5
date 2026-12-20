@@ -682,8 +682,6 @@ export default function ModelePMTPage() {
   }, [implantationContextQuery.data])
   const dateEssaiHintText = dateEssaiHint(draft?.meta, dateEssaiStockee, dateDebutPrevue)
   const sectionAffiche = String(draft?.meta?.section_controlee || draft?.meta?.emplacement || plan?.identification || '')
-  const formuleAffiche = String(draft?.meta?.numero_formule || plan?.reference_formulation || '')
-  const produitAffiche = String(draft?.meta?.produit_controle || plan?.nature_revetement || plan?.type_enrobe || '')
   const coucheAffiche = String(draft?.meta?.couche || plan?.couche || '')
   const miseEnOeuvreAffiche = String(draft?.meta?.date_mise_en_oeuvre || plan?.date_mise_en_oeuvre || '')
 
@@ -829,12 +827,7 @@ export default function ModelePMTPage() {
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               <FtpSheetSelect
                 profile="pmt"
-                values={{
-                  ...(draft?.meta || {}),
-                  numero_formule: formuleAffiche,
-                  produit_controle: produitAffiche,
-                  designation_enrobe: draft?.meta?.designation_enrobe || produitAffiche,
-                }}
+                values={draft?.meta || {}}
                 readOnly={isModelLocked}
                 onApply={(patch) => setDraft((prev) => normalizePmtRuntimeValues({
                   ...prev,
@@ -850,8 +843,8 @@ export default function ModelePMTPage() {
               </FieldBox>
               <FieldBox plain label="Couche" hint={proposedHint(draft?.meta, 'couche')}><Input value={coucheAffiche} onChange={(event) => handleMetaChange('couche', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Épaisseur de la couche (cm)"><Input value={String(draft?.meta?.epaisseur_couche_cm || '')} onChange={(event) => handleMetaChange('epaisseur_couche_cm', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              <FieldBox plain label="Date mise en œuvre" hint={proposedHint(draft?.meta, 'date_mise_en_oeuvre')}><Input type={/^\d{4}-\d{2}-\d{2}$/.test(miseEnOeuvreAffiche) || !miseEnOeuvreAffiche ? 'date' : 'text'} value={miseEnOeuvreAffiche} onChange={(event) => handleMetaChange('date_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              <FieldBox plain label="Atelier mise en œuvre"><Input value={String(draft?.meta?.atelier_mise_en_oeuvre || '')} onChange={(event) => handleMetaChange('atelier_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Date de mise en œuvre" hint={proposedHint(draft?.meta, 'date_mise_en_oeuvre')}><Input type={/^\d{4}-\d{2}-\d{2}$/.test(miseEnOeuvreAffiche) || !miseEnOeuvreAffiche ? 'date' : 'text'} value={miseEnOeuvreAffiche} onChange={(event) => handleMetaChange('date_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Atelier de mise en œuvre"><Input value={String(draft?.meta?.atelier_mise_en_oeuvre || '')} onChange={(event) => handleMetaChange('atelier_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Implantation" full>
                 <div className="flex flex-wrap items-center gap-2">
                   <Select

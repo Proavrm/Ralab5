@@ -58,8 +58,11 @@ export default function RapportPldPage() {
                 ...portanceCatalogPresentation(payload),
                 structurePart: payload.partie_ouvrage || '',
                 layer: payload.couche || '',
+                layerThickness: payload.epaisseur_couche || '',
                 plannedThickness: payload.epaisseur_prevue || '',
                 actualThickness: payload.epaisseur_reelle || '',
+                visualDescription: payload.description_visuelle || '',
+                constatVisuel: payload.constat_visuel || null,
                 plateDiameter: payload.diametre_plaque_mm || '',
                 implementationDate: payload.date_mise_en_oeuvre || '',
                 criteria: pldCriteriaRecords(payload).map((row) => ({

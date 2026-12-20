@@ -74,8 +74,22 @@ export function filterCascadeProducts(products, filters = {}) {
   return (Array.isArray(products) ? products : []).filter((product) => productMatches(product, filters))
 }
 
+export function catalogFilters(products, filters = {}) {
+  const next = { ...filters }
+  Object.keys(next).forEach((key) => {
+    if (!text(next[key])) return
+    if (key === 'ftp') {
+      if (!(Array.isArray(products) ? products : []).some((product) => String(product.id) === String(next[key]))) next[key] = ''
+      return
+    }
+    const probe = { lieu: '', designation: '', formule: '', nature: '', ftp: '', [key]: next[key] }
+    if (!filterCascadeProducts(products, probe).length) next[key] = ''
+  })
+  return next
+}
+
 export function cascadeOptions(products, filters, key) {
-  const others = { ...filters, [key]: '' }
+  const others = { ...catalogFilters(products, filters), [key]: '' }
   const matched = filterCascadeProducts(products, others)
   if (key === 'ftp') {
     return matched.map((product) => ({ value: String(product.id), label: product.label }))
@@ -88,7 +102,10 @@ export function cascadeOptions(products, filters, key) {
 }
 
 export function applyCascadeChoice(products, current, key, value) {
-  const next = { ...current, [key]: text(value) }
+  const source = key === 'ftp' && text(value)
+    ? { lieu: '', designation: '', formule: '', nature: '', ftp: '' }
+    : catalogFilters(products, current)
+  const next = { ...source, [key]: text(value) }
   if (!text(value)) return { filters: next, product: null }
   const matched = filterCascadeProducts(products, next)
   const filled = { ...next }

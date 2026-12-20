@@ -63,8 +63,11 @@ export default function RapportWesPage() {
                 ...portanceCatalogPresentation(payload),
                 structurePart: payload.partie_ouvrage || '',
                 layer: payload.couche || '',
+                layerThickness: payload.epaisseur_couche || '',
                 plannedThickness: payload.epaisseur_prevue || '',
                 actualThickness: payload.epaisseur_reelle || '',
+                visualDescription: payload.description_visuelle || '',
+                constatVisuel: payload.constat_visuel || null,
                 implementationDate: payload.date_mise_en_oeuvre || '',
                 criteria: wesCriteriaRecords(payload).map((row) => ({
                   ...row,

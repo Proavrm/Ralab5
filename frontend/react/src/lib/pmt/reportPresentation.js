@@ -1,4 +1,5 @@
 import { storedPmtConstats } from '../constatVisuel.js'
+import { combinedVisualDescription } from '../ftp/sheetCascade.js'
 import { businessPointLabel } from '../pointMetier.js'
 
 const ROWS_PER_PAGE = 22
@@ -236,12 +237,14 @@ export function presentPmtReport(payload, feuille) {
       weatherConditions: text(meta.conditions_meteo),
       implementationWorkshop: text(meta.atelier_mise_en_oeuvre),
     },
-    constats: storedPmtConstats(payload).map((item) => ({
-      libelle: item.libelle,
-      description: item.constat.description || '',
-      etatApparent: item.constat.etat_apparent || '',
-      anomalies: item.constat.anomalies || '',
-    })),
+    constats: text(meta.description_visuelle)
+      ? [{ libelle: '', description: text(meta.description_visuelle), etatApparent: '', anomalies: '' }]
+      : storedPmtConstats(payload).map((item) => ({
+        libelle: item.libelle,
+        description: combinedVisualDescription(item.constat) || item.constat.description || '',
+        etatApparent: '',
+        anomalies: '',
+      })),
     criteria: {
       source: text(meta.criteria_source),
       definition: text(meta.criteria_definition),

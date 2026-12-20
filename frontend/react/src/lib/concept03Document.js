@@ -110,7 +110,8 @@ function visualSection(visuals) {
     const name = shown(item.libelle) && list.length > 1
       ? `<div class="fields paired"><div class="field"><b>${escapeHtml(item.libelle)}</b><span></span></div></div>`
       : ''
-    return `${name}<div class="fields visual-trio paired">${field(CONCEPT03_VISUAL_LABELS[0], item.description)}${field(CONCEPT03_VISUAL_LABELS[1], item.etatApparent)}${field(CONCEPT03_VISUAL_LABELS[2], item.anomalies)}</div>`
+    const visual = [item.description, item.etatApparent, item.anomalies].map((value) => String(value || '').trim()).filter(Boolean).join('\n')
+    return `${name}<div class="fields paired">${field(CONCEPT03_VISUAL_LABELS[0], visual)}</div>`
   }).join('')
 }
 
@@ -131,7 +132,7 @@ function intro(model) {
       const fields = (section.fields || []).map((item) => field(item.label, item.value)).join('')
       return `<h2>${escapeHtml(section.title || '')}</h2><div class="fields paired">${fields}</div>`
     }).join('')
-    return `${sections}${criteriaBlock(model)}`
+    return `${sections}${visualSection(model.visuals)}${criteriaBlock(model)}`
   }
   return `<h2>RENSEIGNEMENTS GÉNÉRAUX</h2><div class="fields paired">${field(CONCEPT03_GENERAL_LABELS[0], model.affaire)}${field(CONCEPT03_GENERAL_LABELS[1], model.chantier)}${field(CONCEPT03_GENERAL_LABELS[2], model.testDate)}${field(CONCEPT03_GENERAL_LABELS[3], model.operators)}${field(CONCEPT03_GENERAL_LABELS[4], model.weather)}</div><h2>SURFACE ET PRODUIT CONTRÔLÉS</h2><div class="fields paired">${field(CONCEPT03_SURFACE_LABELS[0], model.section)}${field(CONCEPT03_SURFACE_LABELS[1], model.layer)}${field(CONCEPT03_SURFACE_LABELS[2], shown(model.thickness) ? `${model.thickness} cm` : '')}${field(CONCEPT03_SURFACE_LABELS[3], model.product)}${field(CONCEPT03_SURFACE_LABELS[4], model.formula)}${field(CONCEPT03_SURFACE_LABELS[5], model.manufacturing)}</div><div class="fields paired">${field(CONCEPT03_SURFACE_LABELS[6], model.implementationDate)}${field(CONCEPT03_SURFACE_LABELS[7], model.workshop)}</div>${visualSection(model.visuals)}${criteriaBlock(model)}`
 }

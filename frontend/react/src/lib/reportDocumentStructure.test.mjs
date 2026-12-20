@@ -12,7 +12,7 @@ test('an empty sheet keeps every Concept 03 label', () => {
   assert.equal(report.affaireNge, '')
   assert.equal(report.affaireRst, '')
   assert.ok(labels.general.includes('AFFAIRE'))
-  assert.ok(labels.visual.includes('ANOMALIES VISIBLES'))
+  assert.ok(labels.visual.includes('DESCRIPTION VISUELLE, ÉTAT APPARENT ET ANOMALIES VISIBLES'))
   assert.equal(labels.statistics.length, 5)
   assert.ok(labels.sections.includes('CRITÈRES DE RÉCEPTION'))
   assert.ok(labels.sections.includes('CONCLUSION ET OBSERVATIONS'))
