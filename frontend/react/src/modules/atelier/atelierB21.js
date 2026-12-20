@@ -112,6 +112,18 @@ export function zoomToHundred(vue) {
   }
 }
 
+export const SESSION_AFFAIRE_KEY = 'ralab5.atelier.session.affaire'
+export const SESSION_LIBRE_KEY = 'ralab5.atelier.session.libre'
+export const SESSION_LEGACY_KEY = 'ralab5.atelier.session'
+
+export function contexteAtelier(pathname) {
+  return String(pathname || '').startsWith('/atelier/libre') ? 'libre' : 'affaire'
+}
+
+export function sessionKeyFor(contexte) {
+  return contexte === 'libre' ? SESSION_LIBRE_KEY : SESSION_AFFAIRE_KEY
+}
+
 export function libreSessionIds(session) {
   if (Array.isArray(session?.openLibreIds) && session.openLibreIds.length) {
     return session.openLibreIds.filter(Boolean)

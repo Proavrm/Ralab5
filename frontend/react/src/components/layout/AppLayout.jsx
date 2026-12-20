@@ -321,9 +321,8 @@ export default function AppLayout() {
         {
             section: 'Implantation',
             items: [
-                { to: '/implantation/plans', icon: Map, label: 'Plans & Calage' },
-                { to: '/atelier/plans', icon: Map, label: 'Plans & Calage V18.7' },
-                { to: '/implantation/registre', icon: Layers, label: 'Implantations' },
+                { to: '/atelier/plans', icon: Layers, label: 'Implantations' },
+                { to: '/atelier/libre', icon: Map, label: 'Implantation libre' },
                 { to: '/implantation/outils', icon: Compass, label: 'Outils d’implantation' },
             ],
         },

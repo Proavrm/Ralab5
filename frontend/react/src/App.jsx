@@ -290,7 +290,8 @@ export default function App() {
                 <Route path="implantation/plans" element={<P><PlansCalagePage /></P>} />
                 <Route path="implantation/registre" element={<P><ImplantationsPage /></P>} />
                 <Route path="implantation/outils" element={<P><OutilsImplantationPage /></P>} />
-                <Route path="atelier/plans" element={<P><AtelierPlansPage /></P>} />
+                <Route path="atelier/plans" element={<P><AtelierPlansPage key="affaire" /></P>} />
+                <Route path="atelier/libre" element={<P><AtelierPlansPage key="libre" /></P>} />
                 <Route path="plans-implantation/:uid" element={<P><PlanImplantationPage /></P>} />
                 <Route path="plans-implantation/:uid/canvas" element={<P><PlanImplantationCanvasPage /></P>} />
                 <Route path="nivellements/:uid" element={<P><NivellementPage /></P>} />
