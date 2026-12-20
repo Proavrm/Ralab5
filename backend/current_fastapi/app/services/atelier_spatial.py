@@ -589,36 +589,33 @@ def annuler_operation_repere(espace_id: int, operation: dict, write_version) -> 
 
 
 def retablir_operation_repere(espace_id: int, operation: dict, write_version) -> dict:
-    inverse = {
-        "create": "delete",
-        "delete": "create",
-        "update": "update",
-    }.get(str(operation.get("type") or ""))
-    if inverse is None:
-        raise AtelierError(422, "Opération de rétablissement inconnue.")
-    swapped = {
-        "type": inverse,
-        "plan_id": operation.get("plan_id"),
-        "avant": operation.get("apres"),
-        "apres": operation.get("avant"),
-    }
-    if inverse == "create":
-        swapped["apres"] = operation.get("avant")
-        swapped["avant"] = None
-        return _recreer_apres_undo(espace_id, operation.get("avant") or {}, operation.get("plan_id"), write_version)
-    if inverse == "delete":
-        swapped["apres"] = operation.get("avant")
-        return annuler_operation_repere(espace_id, {"type": "create", "plan_id": operation.get("plan_id"), "apres": operation.get("avant")}, write_version)
-    return annuler_operation_repere(
-        espace_id,
-        {
-            "type": "update",
-            "plan_id": operation.get("plan_id"),
-            "avant": operation.get("apres"),
-            "apres": operation.get("avant"),
-        },
-        write_version,
-    )
+    """Réapplique l'opération d'origine après une annulation, sans restaurer tout l'espace."""
+
+    kind = str(operation.get("type") or "")
+    plan_id = operation.get("plan_id")
+    if plan_id is None:
+        raise AtelierError(422, "Identité du plan de l'opération absente.")
+    if kind == "create":
+        return _recreer_apres_undo(espace_id, operation.get("apres") or {}, plan_id, write_version)
+    if kind == "delete":
+        avant = operation.get("avant") or {}
+        return annuler_operation_repere(
+            espace_id,
+            {"type": "create", "plan_id": plan_id, "apres": avant},
+            write_version,
+        )
+    if kind == "update":
+        return annuler_operation_repere(
+            espace_id,
+            {
+                "type": "update",
+                "plan_id": plan_id,
+                "avant": operation.get("apres") or {},
+                "apres": operation.get("avant") or {},
+            },
+            write_version,
+        )
+    raise AtelierError(422, "Opération de rétablissement inconnue.")
 
 
 def _recreer_apres_undo(espace_id: int, avant: dict, plan_id, write_version) -> dict:
@@ -644,7 +641,7 @@ def _recreer_apres_undo(espace_id: int, avant: dict, plan_id, write_version) -> 
                 avant["nom"],
                 _finie(avant["x"]),
                 _finie(avant["y"]),
-                avant["symbole_id"],
+                avant.get("symbole_id") or (avant.get("style") or {}).get("symbol") or "repere",
                 avant.get("bibliotheque_version") or BIBLIOTHEQUE_VERSION,
                 json.dumps(style, ensure_ascii=False),
                 "redo",
