@@ -1075,6 +1075,9 @@ def get_echantillon(uid: int):
 
 @router.post("/echantillons", status_code=201)
 def create_echantillon(body: EchantillonCreate, user: dict = Depends(get_current_user)):
+    from app.services.actor_identity import require_lab_execution_actor
+
+    require_lab_execution_actor(user)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with _sample_conn() as conn:
         _require_echantillons_enabled(conn, body.demande_id)
@@ -1387,7 +1390,10 @@ def get_essai(uid: int):
 
 
 @router.post("", status_code=201)
-def create_essai(body: EssaiCreate):
+def create_essai(body: EssaiCreate, user: dict = Depends(get_current_user)):
+    from app.services.actor_identity import require_lab_execution_actor
+
+    require_lab_execution_actor(user)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if _requires_operateur(body.statut) and not str(body.operateur or "").strip():
         raise HTTPException(

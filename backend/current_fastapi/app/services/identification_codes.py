@@ -83,18 +83,16 @@ def demande_code_for_user(conn, user: dict) -> str:
 
 
 def executing_lab_for_user(conn, user: dict, requested_lab: object = None) -> str:
-    """Laboratoire créateur d'une intervention, d'un prélèvement ou d'une campagne."""
-    labs = laboratory_codes(conn)
-    requested = normalize_code(requested_lab)
+    """Laboratoire créateur : uniquement le laboratoire de la personne connectée."""
+    del requested_lab
     if is_rst_post(user.get("employment_level_code")):
-        if requested in labs:
-            return requested
-        raise IdentificationError("Indiquez le laboratoire d'exécution.")
+        raise IdentificationError(
+            "Le laboratoire crée lui-même ses interventions, prélèvements et essais."
+        )
+    labs = laboratory_codes(conn)
     service = normalize_code(user.get("service_code") or user.get("service"))
     if service in labs:
         return service
-    if requested in labs:
-        return requested
     raise IdentificationError("Laboratoire créateur introuvable pour cette personne.")
 
 

@@ -7,6 +7,8 @@ import { buildCreateInterventionHref } from '@/lib/preparationBoard'
 import CreateCampaignModal from '@/components/preparation/CreateCampaignModal'
 import CreateEssaiModal from '@/components/preparation/CreateEssaiModal'
 import SiteAccessRapportButton from '@/components/site/SiteAccessRapportButton'
+import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution } from '@/lib/executionLab'
 
 function BoardRow({
   title,
@@ -36,6 +38,7 @@ function CampaignBoardCard({
   navigate,
   onCreateIntervention,
   onCreateEssai,
+  canCreateExecution = true,
   expanded,
   onToggle,
 }) {
@@ -74,10 +77,12 @@ function CampaignBoardCard({
             >
               Ouvrir campagne
             </Button>
+            {canCreateExecution ? (
             <Button size="sm" onClick={() => onCreateIntervention?.(campaign)}>
               <Plus size={13} />
               <span className="ml-1">Intervention</span>
             </Button>
+            ) : null}
           </div>
 
           {interventions.length ? (
@@ -91,10 +96,12 @@ function CampaignBoardCard({
                   onOpen={() => navigate(buildPathWithReturnTo(`/interventions/${item.uid}`, returnTo))}
                   actions={(
                     <>
+                      {canCreateExecution ? (
                       <Button size="sm" variant="secondary" onClick={() => onCreateEssai?.(item, campaign)}>
                         <FlaskConical size={13} />
                         <span className="ml-1">Essai</span>
                       </Button>
+                      ) : null}
                     </>
                   )}
                 />
@@ -127,6 +134,8 @@ export default function PreparationDossierPanel({
   isCreatingEssai = false,
 }) {
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const canCreateExecution = canCreateLabExecution(user)
   const [campaignModalOpen, setCampaignModalOpen] = useState(false)
   const [essaiModalOpen, setEssaiModalOpen] = useState(false)
   const [essaiDefaults, setEssaiDefaults] = useState({ interventionUid: '', campaignLabel: '' })
@@ -213,6 +222,8 @@ export default function PreparationDossierPanel({
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          {canCreateExecution ? (
+          <>
           <Button size="sm" onClick={() => setCampaignModalOpen(true)} disabled={isCreatingCampaign}>
             {isCreatingCampaign ? 'Création…' : '+ Campagne'}
           </Button>
@@ -229,6 +240,8 @@ export default function PreparationDossierPanel({
             <FlaskConical size={13} />
             <span className="ml-1">Essai</span>
           </Button>
+          </>
+          ) : null}
           {demandeUid ? (
             <SiteAccessRapportButton
               demandeUid={demandeUid}
@@ -285,16 +298,19 @@ export default function PreparationDossierPanel({
             ))}
             onCreateIntervention={openInterventionFlow}
             onCreateEssai={openEssaiFlow}
+            canCreateExecution={canCreateExecution}
           />
         )) : (
           <div className="rounded-[16px] border border-dashed border-[#dbe1ea] bg-white px-5 py-8 text-center">
             <div className="text-[14px] font-bold text-[#003170]">Aucune campagne</div>
             <div className="mt-1 text-[13px] text-[#69758a]">Commencez par un type du catalogue (DIAG-CH, Visite chantier, TOPO…) ou une campagne vierge.</div>
+            {canCreateExecution ? (
             <div className="mt-4">
               <Button size="sm" onClick={() => setCampaignModalOpen(true)} disabled={isCreatingCampaign}>
                 {isCreatingCampaign ? 'Création…' : 'Créer la première campagne'}
               </Button>
             </div>
+            ) : null}
           </div>
         )}
       </section>

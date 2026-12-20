@@ -1,4 +1,7 @@
+import pytest
+
 from app.services.identification_codes import (
+    IdentificationError,
     demande_code_for_user,
     executing_lab_for_user,
     is_rst_post,
@@ -46,11 +49,13 @@ def test_lab_user_keeps_lab_code():
     user = {"employment_level_code": "technicien_laboratoire", "service_code": "PDC"}
     assert demande_code_for_user(FakeConn(), user) == "PDC"
     assert executing_lab_for_user(FakeConn(), user) == "PDC"
+    assert executing_lab_for_user(FakeConn(), user, "SP") == "PDC"
 
 
-def test_rst_execution_requires_real_lab():
+def test_rst_cannot_choose_execution_lab():
     user = {"employment_level_code": "referent_scientifique_technique", "service_code": "ARS"}
-    assert executing_lab_for_user(FakeConn(), user, "SP") == "SP"
+    with pytest.raises(IdentificationError, match="laboratoire crée lui-même"):
+        executing_lab_for_user(FakeConn(), user, "SP")
 
 
 def test_rst_helpers():

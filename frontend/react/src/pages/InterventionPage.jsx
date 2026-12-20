@@ -55,7 +55,7 @@ import {
 import { formatDate } from '@/lib/utils'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
 import { useAuth } from '@/hooks/useAuth'
-import { needsExecutionLabChoice } from '@/lib/executionLab'
+import { canCreateLabExecution } from '@/lib/executionLab'
 import { buildLaboSelectOptions, resolveLaboDisplayName } from '@/lib/laboratoireCatalog'
 import {
   DEMANDE_STAT_CLS,
@@ -1397,7 +1397,7 @@ export default function InterventionPage() {
 
     const { catalog } = useLaboratoireCatalog()
     const { user } = useAuth()
-    const rstMustChooseLab = isCreate && needsExecutionLabChoice(user)
+    const rstCannotCreateExecution = isCreate && Boolean(user) && !canCreateLabExecution(user)
 
     const demandeId = form.demande_id || ''
     const campaignInfo = useMemo(() => ({
@@ -2608,8 +2608,8 @@ export default function InterventionPage() {
             setError('Aucune demande liée à cette intervention.')
             return
         }
-        if (isCreate && rstMustChooseLab && !form.labo_code) {
-            setError('Indiquez le laboratoire d\'exécution.')
+        if (rstCannotCreateExecution) {
+            setError('Le laboratoire crée lui-même ses interventions, prélèvements et essais.')
             return
         }
 
@@ -2983,19 +2983,10 @@ export default function InterventionPage() {
                                         placeholder="Intitulé affiché sous le type d'intervention."
                                     />
                                 </FrameField>
-                                {rstMustChooseLab ? (
-                                <FrameField label="Laboratoire d'exécution" wide>
-                                    <Select
-                                        value={form.labo_code}
-                                        onChange={(e) => setField('labo_code', e.target.value)}
-                                        className="min-w-[220px] flex-1"
-                                    >
-                                        <option value="">— Choisir —</option>
-                                        {laboSelectOptions.filter(({ code }) => !String(code).startsWith('RST') && code !== 'AUV').map(({ code, label }) => (
-                                            <option key={code} value={code}>{label}</option>
-                                        ))}
-                                    </Select>
-                                </FrameField>
+                                {rstCannotCreateExecution ? (
+                                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+                                    Le laboratoire crée lui-même ses interventions, prélèvements et essais.
+                                </div>
                                 ) : null}
                                 <FrameField label="Type d'intervention" wide>
                                     <div className="flex flex-wrap gap-2">

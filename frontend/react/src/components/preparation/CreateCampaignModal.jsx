@@ -4,10 +4,6 @@ import Modal from '@/components/ui/Modal'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import { interventionCampaignsApi } from '@/services/api'
-import { useAuth } from '@/hooks/useAuth'
-import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
-import { buildLaboSelectOptions } from '@/lib/laboratoireCatalog'
-import { needsExecutionLabChoice } from '@/lib/executionLab'
 
 const NO_TEMPLATE = ''
 
@@ -37,11 +33,6 @@ export default function CreateCampaignModal({ open, onClose, onConfirm, existing
   const [draftDescription, setDraftDescription] = useState('')
   const [draftCategory, setDraftCategory] = useState('')
   const [formError, setFormError] = useState('')
-  const [laboCode, setLaboCode] = useState('')
-  const { user } = useAuth()
-  const { catalog } = useLaboratoireCatalog()
-  const rstMustChooseLab = needsExecutionLabChoice(user)
-  const laboSelectOptions = useMemo(() => buildLaboSelectOptions(catalog), [catalog])
 
   const { data: catalogRows = [], isLoading, error: catalogError } = useQuery({
     queryKey: ['campaign-type-catalog'],
@@ -101,7 +92,6 @@ export default function CreateCampaignModal({ open, onClose, onConfirm, existing
     setDraftDescription('')
     setDraftCategory('')
     setFormError('')
-    setLaboCode('')
   }, [open])
 
   useEffect(() => {
@@ -114,15 +104,10 @@ export default function CreateCampaignModal({ open, onClose, onConfirm, existing
 
   function handleConfirm() {
     if (!selectedTemplate || templateTaken) return
-    if (rstMustChooseLab && !laboCode) {
-      setFormError('Indiquez le laboratoire d\'exécution.')
-      return
-    }
     onConfirm?.({
       ...selectedTemplate,
       label: selectedTemplate.label,
       description: '',
-      labo_code: laboCode,
     })
     onClose?.()
   }
@@ -182,25 +167,6 @@ export default function CreateCampaignModal({ open, onClose, onConfirm, existing
             ))}
           </Select>
         </label>
-
-        {rstMustChooseLab ? (
-          <label className="flex flex-col gap-1">
-            <span className="text-[12px] font-semibold text-[#003170]">Laboratoire d'exécution</span>
-            <Select
-              value={laboCode}
-              onChange={(event) => {
-                setLaboCode(event.target.value)
-                setFormError('')
-              }}
-              className="w-full py-2.5"
-            >
-              <option value="">— Choisir —</option>
-              {laboSelectOptions.filter(({ code }) => !String(code).startsWith('RST') && code !== 'AUV').map(({ code, label }) => (
-                <option key={code} value={code}>{label}</option>
-              ))}
-            </Select>
-          </label>
-        ) : null}
 
         {isLoading ? (
           <div className="text-[12px] text-[#69758a]">Chargement du catalogue…</div>

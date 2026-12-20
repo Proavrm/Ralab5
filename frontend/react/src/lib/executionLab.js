@@ -1,5 +1,5 @@
 import { isRstPost } from '@/lib/userOrgScope'
 
-export function needsExecutionLabChoice(user) {
-  return isRstPost(user)
+export function canCreateLabExecution(user) {
+  return Boolean(user) && !isRstPost(user)
 }

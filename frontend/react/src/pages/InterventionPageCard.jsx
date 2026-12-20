@@ -10,14 +10,12 @@
  * This replaces the previous preview file.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, demandesApi, interventionsApi } from '@/services/api'
 import { useAuth } from '@/hooks/useAuth'
-import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
-import { buildLaboSelectOptions } from '@/lib/laboratoireCatalog'
-import { needsExecutionLabChoice } from '@/lib/executionLab'
+import { canCreateLabExecution } from '@/lib/executionLab'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import InterventionCreneauField from '@/components/interventions/InterventionCreneauField'
@@ -257,9 +255,7 @@ export default function InterventionPageCard() {
     const [editing, setEditing] = useState(isNew)
     const [error, setError] = useState('')
     const { user } = useAuth()
-    const { catalog } = useLaboratoireCatalog()
-    const rstMustChooseLab = isNew && needsExecutionLabChoice(user)
-    const laboSelectOptions = useMemo(() => buildLaboSelectOptions(catalog), [catalog])
+    const rstCannotCreateExecution = isNew && Boolean(user) && !canCreateLabExecution(user)
     const [linkKind, setLinkKind] = useState('prelevement')
     const [linkType, setLinkType] = useState('')
 
@@ -334,8 +330,8 @@ export default function InterventionPageCard() {
                 statut: form.statut,
                 labo_code: form.labo_code || '',
             }
-            if (isNew && rstMustChooseLab && !form.labo_code) {
-                setError('Indiquez le laboratoire d\'exécution.')
+            if (rstCannotCreateExecution) {
+                setError('Le laboratoire crée lui-même ses interventions, prélèvements et essais.')
                 setSaving(false)
                 return
             }
@@ -432,15 +428,10 @@ export default function InterventionPageCard() {
                             <Input value={demande?.affaire_ref || demande?.affaire_reference || ''} readOnly />
                         </FG>
 
-                        {rstMustChooseLab ? (
-                        <FG label="Laboratoire d'exécution">
-                            <Select value={form.labo_code || ''} onChange={(e) => setForm(f => ({ ...f, labo_code: e.target.value }))}>
-                                <option value="">— Choisir —</option>
-                                {laboSelectOptions.filter(({ code }) => !String(code).startsWith('RST') && code !== 'AUV').map(({ code, label }) => (
-                                    <option key={code} value={code}>{label}</option>
-                                ))}
-                            </Select>
-                        </FG>
+                        {rstCannotCreateExecution ? (
+                        <div className="col-span-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+                            Le laboratoire crée lui-même ses interventions, prélèvements et essais.
+                        </div>
                         ) : null}
                         <FG label="Type d’intervention">
                             <Select value={form.type_intervention} onChange={(e) => setForm(f => ({ ...f, type_intervention: e.target.value }))}>

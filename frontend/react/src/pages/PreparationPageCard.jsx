@@ -14,6 +14,8 @@ import { api } from '@/services/api'
 import Button from '@/components/ui/Button'
 import InterventionTypeModal, { applyInterventionTypeToPath, buildInterventionTypeOptions } from '@/components/interventions/InterventionTypeModal'
 import Input, { Select } from '@/components/ui/Input'
+import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution } from '@/lib/executionLab'
 
 function Card({ title, children }) {
     return (
@@ -106,6 +108,8 @@ export default function PreparationPageCard() {
     const navigate = useNavigate()
     const [searchParams] = useSearchParams()
     const qc = useQueryClient()
+    const { user } = useAuth()
+    const canCreateExecution = canCreateLabExecution(user)
 
     const demandeUid = useMemo(() => String(uid || searchParams.get('uid') || ''), [uid, searchParams])
     const demandeReferenceFromQuery = useMemo(
@@ -261,9 +265,11 @@ export default function PreparationPageCard() {
                     </>
                 ) : (
                     <>
+                        {canCreateExecution ? (
                         <Button size="sm" onClick={() => setInterventionModalOpen(true)}>
                             🛠️ Créer une intervention
                         </Button>
+                        ) : null}
                         <Button size="sm" variant="primary" onClick={loadForEdit}>✏️ Modifier</Button>
                     </>
                 )}

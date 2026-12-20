@@ -1175,7 +1175,10 @@ def _initial_feuille_payload(intervention, code_feuille: str, creation: dict | N
 
 
 @router.post('', status_code=201)
-def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
+def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depends(get_current_user)):
+    from app.services.actor_identity import require_lab_execution_actor
+
+    require_lab_execution_actor(user)
     code_feuille = _normalize_feuille_code(body.code_feuille)
     if not code_feuille:
         raise HTTPException(status_code=400, detail='Code feuille manquant')
@@ -1930,7 +1933,16 @@ def delete_sondage_couche(uid: int, point_uid: int, couche_uid: int):
     return get_feuille_terrain(uid)
 
 @router.post('/{uid}/points/{point_uid}/couches/{couche_uid}/prelevements', status_code=201)
-def create_prelevement_for_couche(uid: int, point_uid: int, couche_uid: int, body: PrelevementFromCouchePayload):
+def create_prelevement_for_couche(
+    uid: int,
+    point_uid: int,
+    couche_uid: int,
+    body: PrelevementFromCouchePayload,
+    user: dict = Depends(get_current_user),
+):
+    from app.services.actor_identity import require_lab_execution_actor
+
+    require_lab_execution_actor(user)
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
         assert_subject_writable(conn, KIND_FEUILLE, uid, action='ajouter un prélèvement')

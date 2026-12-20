@@ -23,6 +23,8 @@ import CopyCopilotPromptButton from '@/components/copilot/CopyCopilotPromptButto
 import CopilotImportPanel from '@/components/copilot/CopilotImportPanel'
 import LabName from '@/components/laboratoire/LabName'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
+import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution } from '@/lib/executionLab'
 import { resolveLaboDisplayName } from '@/lib/laboratoireCatalog'
 import DocumentTrackingTable from '@/components/demande/DocumentTrackingTable'
 import { DEFAULT_DOCUMENT_DROP_TYPES } from '@/lib/documentDropCatalog'
@@ -704,6 +706,7 @@ function CampaignAccordion({
   setExpandedState,
   onDeleteSupportObject = null,
   deletingSupportKey = '',
+  canCreateIntervention = true,
 }) {
   const accordionKey = `campaign:${campaign?.uid || campaign?.reference || 'unknown'}`
   const isOpen = getExpandedState(accordionKey, false)
@@ -815,9 +818,11 @@ function CampaignAccordion({
               Configurer la campagne
             </Button>
           ) : null}
+          {canCreateIntervention ? (
           <Button size="sm" variant="primary" onClick={() => onCreateIntervention?.(campaign)}>
             Créer une intervention
           </Button>
+          ) : null}
         </div>
 
         {(campaign.interventions || []).length > 0 ? (
@@ -1012,6 +1017,8 @@ export default function DemandePage() {
   const [searchParams] = useSearchParams()
   const qc = useQueryClient()
   const { catalog } = useLaboratoireCatalog()
+  const { user } = useAuth()
+  const canCreateExecution = canCreateLabExecution(user)
   const [isEditing, setIsEditing] = useState(false)
   const [editForm, setEditForm] = useState({})
   const [interventionCreateDraft, setInterventionCreateDraft] = useState(null)
@@ -1498,7 +1505,9 @@ export default function DemandePage() {
               <Button size="sm" variant="primary" onClick={startEditing}>Modifier</Button>
               <Button size="sm" onClick={openPreparationPage}>Préparation</Button>
               <Button size="sm" onClick={openCampaignPage}>Campagnes</Button>
+              {canCreateExecution ? (
               <Button size="sm" variant="primary" onClick={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, null, d, detailReturnTo), null)}>+ Intervention</Button>
+              ) : null}
               <Button size="sm" onClick={openInterventionPage}>Interventions</Button>
               <CopyCopilotPromptButton
                 affaireRef={d.affaire_ref}
@@ -1936,7 +1945,9 @@ export default function DemandePage() {
             subtitle={campaigns.length ? `${campaigns.length} campagne${campaigns.length > 1 ? 's' : ''} cadrée${campaigns.length > 1 ? 's' : ''}` : 'Aucune campagne'}
             actions={(
               <div className="flex flex-wrap items-center gap-2">
+                {canCreateExecution ? (
                 <Button size="sm" variant="primary" onClick={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, null, d, detailReturnTo), null)}>+ Intervention</Button>
+                ) : null}
                 <Button size="sm" onClick={openPreparationPage}>Créer via la préparation</Button>
               </div>
             )}
@@ -1951,6 +1962,7 @@ export default function DemandePage() {
                     detailReturnTo={detailReturnTo}
                     navigate={navigate}
                     onEditCampaign={openCampaignFiche}
+                    canCreateIntervention={canCreateExecution}
                     onCreateIntervention={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, campaign.is_virtual ? null : campaign, d, detailReturnTo), campaign.is_virtual ? null : campaign)}
                     getExpandedState={getExpandedState}
                     setExpandedState={setExpandedState}
@@ -1978,7 +1990,9 @@ export default function DemandePage() {
             title="Interventions hors campagne"
             subtitle={`${standaloneInterventions.length} intervention${standaloneInterventions.length > 1 ? 's' : ''}`}
             actions={(
+              {canCreateExecution ? (
               <Button size="sm" variant="primary" onClick={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, null, d, detailReturnTo), null)}>+ Intervention</Button>
+              ) : null}
             )}
           >
             <div className="flex flex-col gap-2">

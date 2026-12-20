@@ -9,7 +9,8 @@ import sqlite3
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from api.auth import get_current_user
 from pydantic import BaseModel, Field
 
 from app.core.database import ensure_ralab4_schema, get_db_path
@@ -350,7 +351,10 @@ def update_prelevement(uid: int, payload: UpdatePrelevementPayload) -> dict:
 
 
 @router.post("/prelevements", status_code=201)
-def create_prelevement(payload: CreatePrelevementPayload) -> dict:
+def create_prelevement(payload: CreatePrelevementPayload, user: dict = Depends(get_current_user)) -> dict:
+    from app.services.actor_identity import require_lab_execution_actor
+
+    require_lab_execution_actor(user)
     raw_ids = [int(value) for value in payload.raw_ids if value]
     if not raw_ids:
         raise HTTPException(400, "Aucune intervention source fournie")

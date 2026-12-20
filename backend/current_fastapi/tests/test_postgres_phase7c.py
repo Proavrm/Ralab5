@@ -56,9 +56,12 @@ FEUILLES = {
 def _login_headers():
     email = _pg(
         """
-        SELECT email FROM security.users
-        WHERE is_active = 1 AND employment_level_code = 'referent_scientifique_technique'
-        ORDER BY email LIMIT 1
+        SELECT u.email FROM security.users u
+        JOIN core.laboratoires l ON upper(u.service_code) = upper(l.code)
+        WHERE u.is_active = 1
+          AND u.employment_level_code IN ('chef_section_laboratoire', 'chef_section_laboratoire_principal')
+        ORDER BY CASE WHEN upper(u.service_code) = 'SP' THEN 0 ELSE 1 END, u.email
+        LIMIT 1
         """
     )[0]
     status, login, raw = _http(
