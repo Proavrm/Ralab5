@@ -51,6 +51,7 @@ export default function FtpProduitPage() {
   const [parameters, setParameters] = useState([])
   const [organisations, setOrganisations] = useState([])
   const [sites, setSites] = useState([])
+  const [laboratories, setLaboratories] = useState([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -80,6 +81,7 @@ export default function FtpProduitPage() {
       setParameters(parameterList.parametres || [])
       setOrganisations(organisationList.organisations || [])
       setSites(organisationList.sites || [])
+      setLaboratories(organisationList.laboratoires || [])
     }).catch((reason) => {
       if (!cancelled) setError(reason?.message || 'La fiche est indisponible.')
     })
@@ -293,6 +295,7 @@ export default function FtpProduitPage() {
             parameters={parameters}
             organisations={organisations}
             sites={sites}
+            laboratories={laboratories}
             catalogueContext={catalogueContext}
           />
         ) : dossier ? (
@@ -308,6 +311,7 @@ export default function FtpProduitPage() {
               parameters={parameters}
               organisations={organisations}
               sites={sites}
+              laboratories={laboratories}
               catalogueContext={catalogueContext}
               onReturn={() => { setMode('consultation'); load() }}
               onPublished={() => { setMode('consultation'); setNotice('Correction publiée. Une seule FTP reste en vigueur.'); load() }}
@@ -323,6 +327,7 @@ export default function FtpProduitPage() {
             parameters={parameters}
             organisations={organisations}
             sites={sites}
+            laboratories={laboratories}
             catalogueContext={catalogueContext}
           />
         ) : <p className="text-sm text-text-muted">Le document original de cette fiche est introuvable.</p>}

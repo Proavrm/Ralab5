@@ -197,7 +197,9 @@ def _merged(item: dict) -> dict:
 
 def _human_correction(item: dict) -> bool:
     corrected = item.get("corrige") or {}
-    return any(corrected.get(key) not in (None, "", {}, []) for key in ("valeur", "valeur_texte", "valeur_min", "valeur_max", "coordonnees"))
+    if any(key in corrected for key in ("valeur", "valeur_texte", "valeur_min", "valeur_max", "unite_originale", "operateur", "methode", "conditions")):
+        return True
+    return any(corrected.get(key) not in (None, "", {}, []) for key in ("coordonnees",))
 
 
 _HUMAN_RESOLUTION = {"associe", "connu", "synonyme", "cree", "ecarte", "documentaire"}
@@ -875,6 +877,12 @@ def _insert_result(connection, version_id: int, revision_id: int, parameter_id: 
     value = _merged(item)
     presence = value.get("presence") or "inconnue"
     kind = value.get("type_donnee") or "numerique"
+    if kind == "numerique" and value.get("valeur") == "":
+        value["valeur"] = None
+        presence = "absente"
+    if kind in {"texte", "classification"} and value.get("valeur_texte") == "":
+        value["valeur_texte"] = None
+        presence = "absente"
     if kind == "serie":
         kind = "numerique"
     operator = value.get("operateur")
@@ -1134,6 +1142,18 @@ def _laboratory(connection, actor: dict) -> tuple[int | None, int | None]:
     action = actor.get("action") or "attente"
     if action == "ecarter":
         return None, None
+    explicit = actor.get("laboratoire_id")
+    if explicit:
+        interne = actor.get("laboratoire_interne")
+        if interne is not False:
+            found = _one(connection, "SELECT id FROM core.laboratoires WHERE id = %s", (int(explicit),))
+            if found is not None:
+                return int(found), None
+        if interne is not True:
+            found = _one(connection, "SELECT id FROM referentiel.laboratoire_externe WHERE id = %s", (int(explicit),))
+            if found is not None:
+                return None, int(found)
+        raise FtpDocumentError(f"Le laboratoire « {name} » est introuvable.")
     if _is_lc2(name):
         row = _execute(
             connection,
@@ -2001,6 +2021,8 @@ def product_sheet(connection, product_id: int) -> dict:
         identification = {**identification, "reference": grouped["reference"][-1]}
     if grouped.get("numero_document") and not (identification.get("numero_document") or identification.get("numero_ftp")):
         identification = {**identification, "numero_document": grouped["numero_document"][-1]}
+    if "designation_commerciale" in grouped:
+        identification = {**identification, "designation_commerciale": grouped["designation_commerciale"][-1]}
     from app.services.ftp_annuaire import _product_organisations
     fabricants = _product_organisations(connection, int(product_id), "fabricant")
     fournisseurs = _product_organisations(connection, int(product_id), "fournisseur")
@@ -2262,6 +2284,7 @@ def product_sheet(connection, product_id: int) -> dict:
         "categorie_code": row[6],
         "categorie_libelle": row[7],
         "reference": identification.get("reference") or "",
+        "designation_commerciale": (grouped.get("designation_commerciale") or [identification.get("designation_commerciale") or ""])[-1].strip(),
         "numero_document": _documentary_number(
             identification.get("numero_ftp") or identification.get("numero_document") or "",
             row[11],
@@ -2856,12 +2879,28 @@ def list_organisations(connection) -> dict:
     sites = _execute(
         connection,
         """
-        SELECT s.id, s.nom, COALESCE(o.nom, ''), s.type_site
+        SELECT s.id, s.nom, COALESCE(o.nom, ''), s.type_site, COALESCE(o.sigle, ''), s.organisation_id, COALESCE(s.adresse, '')
         FROM referentiel.site s
         LEFT JOIN referentiel.organisation o ON o.id = s.organisation_id
         ORDER BY s.nom
         """,
     ).fetchall()
+    links: dict[int, list] = {}
+    for row in _execute(
+        connection,
+        """
+        SELECT lien.site_id, o.id, o.nom, COALESCE(o.sigle, ''), lien.role
+        FROM referentiel.site_organisation lien
+        JOIN referentiel.organisation o ON o.id = lien.organisation_id
+        ORDER BY lien.site_id, lien.role, o.nom
+        """,
+    ).fetchall():
+        links.setdefault(int(row[0]), []).append({
+            "id": int(row[1]),
+            "nom": row[2],
+            "sigle": row[3] or "",
+            "role": row[4] or "",
+        })
     laboratories = _execute(
         connection,
         """
@@ -2871,9 +2910,30 @@ def list_organisations(connection) -> dict:
         ORDER BY 3
         """,
     ).fetchall()
+    sites_payload = []
+    for row in sites:
+        attached = list(links.get(int(row[0]), []))
+        organisation_id = None if row[5] is None else int(row[5])
+        if organisation_id and not any(item["id"] == organisation_id for item in attached):
+            attached.insert(0, {
+                "id": organisation_id,
+                "nom": row[2],
+                "sigle": row[4] or "",
+                "role": "",
+            })
+        sites_payload.append({
+            "id": int(row[0]),
+            "nom": row[1],
+            "organisation": row[2],
+            "type_site": row[3],
+            "sigle": row[4] or "",
+            "organisation_id": organisation_id,
+            "organisations": attached,
+            "adresse": row[6] or "",
+        })
     return {
         "organisations": list(grouped.values()),
-        "sites": [{"id": int(row[0]), "nom": row[1], "organisation": row[2], "type_site": row[3]} for row in sites],
+        "sites": sites_payload,
         "laboratoires": [
             {"id": int(row[0]), "code": row[1] or "", "nom": row[2], "interne": bool(row[3])}
             for row in laboratories

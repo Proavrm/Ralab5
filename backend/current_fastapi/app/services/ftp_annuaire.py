@@ -423,6 +423,7 @@ def list_directory(connection) -> dict:
             "sigle": row[6] or "",
             "raison_sociale": row[7] or "",
             "organisation_id": None if row[8] is None else int(row[8]),
+            "organisations": [],
         }
         for row in _rows(
             connection,
@@ -434,6 +435,36 @@ def list_directory(connection) -> dict:
             """,
         )
     ]
+    links = {}
+    for row in _rows(
+        connection,
+        """
+        SELECT lien.site_id, o.id, o.nom, o.sigle, o.raison_sociale, lien.role
+        FROM referentiel.site_organisation lien
+        JOIN referentiel.organisation o ON o.id = lien.organisation_id
+        ORDER BY lien.site_id, lien.role, o.nom
+        """,
+    ):
+        links.setdefault(int(row[0]), []).append({
+            "id": int(row[1]),
+            "nom": row[2],
+            "sigle": row[3] or "",
+            "raison_sociale": row[4] or "",
+            "libelle": organisation_label(row[2], row[3], row[4]),
+            "role": row[5] or "",
+        })
+    for site in sites:
+        attached = list(links.get(site["id"], []))
+        if site["organisation_id"] and not any(item["id"] == site["organisation_id"] for item in attached):
+            attached.insert(0, {
+                "id": site["organisation_id"],
+                "nom": site["raison_sociale"] or site["organisation"],
+                "sigle": site["sigle"],
+                "raison_sociale": site["raison_sociale"],
+                "libelle": site["organisation"],
+                "role": "",
+            })
+        site["organisations"] = attached
     laboratories = [
         {"id": int(row[0]), "code": row[1] or "", "nom": row[2], "interne": bool(row[3])}
         for row in _rows(
@@ -1826,6 +1857,8 @@ def _entry_kept(entry: dict | None) -> bool:
     if provenance not in PROVENANCES:
         return False
     if provenance in {"inconnue", "non_applicable"}:
+        return True
+    if provenance == "manuelle" and "valeur" in entry:
         return True
     return bool(_text(entry.get("valeur")) or entry.get("entite_id") or entry.get("reference_id"))
 

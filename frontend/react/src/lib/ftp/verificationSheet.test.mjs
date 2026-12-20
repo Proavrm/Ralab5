@@ -32,6 +32,8 @@ import {
   restoreEntry,
   rowEditors,
   retainValue,
+  retainedValue,
+  originalValue,
   updateConditions,
   sourceReport,
   validateRow,
@@ -282,6 +284,10 @@ test('modifier la valeur retenue annule la validation', () => {
   assert.equal(next.corrige.valeur, '80')
   assert.equal(next.original.valeur, 82)
   assert.equal(pendingLabels({ resultats: [next], series: [] }).length, 0)
+  const cleared = retainValue(item, '')
+  assert.equal(cleared.corrige.valeur, '')
+  assert.equal(retainedValue(cleared), '')
+  assert.equal(originalValue(cleared), '82')
 })
 
 test('la granulométrie SEG 060 P sépare la formule des constituants', () => {

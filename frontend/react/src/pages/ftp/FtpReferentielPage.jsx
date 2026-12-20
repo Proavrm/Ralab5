@@ -107,6 +107,7 @@ export default function FtpReferentielPage() {
   const [found, setFound] = useState([])
   const [organisations, setOrganisations] = useState([])
   const [sites, setSites] = useState([])
+  const [laboratories, setLaboratories] = useState([])
   const [catalogueNote, setCatalogueNote] = useState('')
   const [catalogueTitle, setCatalogueTitle] = useState('')
   const [catalogueManual, setCatalogueManual] = useState(false)
@@ -145,6 +146,7 @@ export default function FtpReferentielPage() {
       setFamilies(familyList.familles || parameterList?.familles || [])
       setOrganisations(organisationList.organisations || [])
       setSites(organisationList.sites || [])
+      setLaboratories(organisationList.laboratoires || [])
       setDirectory(directoryList || { organisations: [], sites: [], laboratoires: [], catalogues: [] })
       if (listed) {
         setDocuments(listed.documents || [])
@@ -562,6 +564,7 @@ export default function FtpReferentielPage() {
                 parameters={parameters}
                 organisations={organisations}
                 sites={sites}
+                laboratories={laboratories}
                 catalogueContext={catalogueContext}
                 onOpenProduct={(productId) => navigate(`/ftp/produits/${productId}`)}
                 onReturn={() => {
