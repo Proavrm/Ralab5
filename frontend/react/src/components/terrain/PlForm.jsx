@@ -13,6 +13,7 @@ import {
   unwrapPlPayload,
 } from '@/lib/plEssai'
 import { PORTANCE_FAMILY, PORTANCE_METHODS } from '@/lib/portanceFamily'
+import { combinedVisualDescription } from '@/lib/ftp/sheetCascade'
 import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
 import { applyPlCriterion, availableRequirement, experimentalStdev, plCriteriaRecords, portanceMetaVisibility, portancePointCaption, portanceZoneStats, rawAcquisitionOffered, repeatedValidity, shownTechnicalValidity, usablePortanceValues } from '@/lib/portance/commonSheet'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
@@ -208,6 +209,15 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
           <FieldBox label="Conditions météorologiques">
             <Input value={computed.conditions_meteo || ''} disabled={readOnly} onChange={(event) => setField('conditions_meteo', event.target.value)} />
           </FieldBox>
+          <div className="md:col-span-2 flex flex-col gap-1">
+            <label className="text-[12px] text-text-muted">Description visuelle, état apparent et anomalies visibles</label>
+            <textarea
+              className="min-h-[4.5rem] w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+              value={combinedVisualDescription(computed)}
+              disabled={readOnly}
+              onChange={(event) => setField('description_visuelle', event.target.value)}
+            />
+          </div>
         </div>
         <div className="mt-3 text-[12px] text-text-muted">
           {zones.length ? zones.map((zone) => (

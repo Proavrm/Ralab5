@@ -1,5 +1,5 @@
 import FtpSheetSelect from '@/components/ftp/FtpSheetSelect'
-import { combinedVisualDescription, displayedLayerThickness } from '@/lib/ftp/sheetCascade'
+import { displayedLayerThickness } from '@/lib/ftp/sheetCascade'
 import Input from '@/components/ui/Input'
 import { IMPLANTATION_PORTANCE_NOTE } from '@/lib/portance/commonSheet'
 import { PMT_CRITERION_SOURCES } from '@/lib/terrainPreparation'
@@ -40,6 +40,8 @@ export function PortanceIdentification({
   onMeteo,
   section,
   onSection,
+  visual,
+  onVisual,
   readOnly,
 }) {
   return (
@@ -59,6 +61,14 @@ export function PortanceIdentification({
         </PortanceField>
         <PortanceField label="Section contrôlée" span="md:col-span-2">
           <Input value={section || ''} disabled={readOnly} onChange={(event) => onSection?.(event.target.value)} />
+        </PortanceField>
+        <PortanceField label="Description visuelle, état apparent et anomalies visibles" span="md:col-span-2">
+          <textarea
+            className="min-h-[4.5rem] w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+            value={visual || ''}
+            disabled={readOnly}
+            onChange={(event) => onVisual?.(event.target.value)}
+          />
         </PortanceField>
       </div>
     </PortanceStructureCard>
@@ -105,14 +115,6 @@ export function PortanceProduitChantier({ values, onChange, readOnly, profile = 
         {field('epaisseur_couche', 'Épaisseur de la couche (cm)', { value: thickness.value })}
         {field('date_mise_en_oeuvre', 'Date de mise en œuvre', { type: 'date' })}
         <PortanceImplantationPlaceholder />
-        <PortanceField label="Description visuelle, état apparent et anomalies visibles" span="md:col-span-3">
-          <textarea
-            className="min-h-[4.5rem] w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-            value={combinedVisualDescription(values)}
-            disabled={readOnly}
-            onChange={(event) => onChange?.('description_visuelle', event.target.value)}
-          />
-        </PortanceField>
       </div>
     </PortanceStructureCard>
   )

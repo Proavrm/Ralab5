@@ -14,34 +14,137 @@ function unique(values) {
   return result
 }
 
+function organisationLabels(product) {
+  const fromRows = (rows) => (Array.isArray(rows) ? rows : [])
+    .map((item) => text(item?.libelle || item?.nom || item))
+    .filter(Boolean)
+  const fabricants = fromRows(product.fabricants)
+  if (fabricants.length) return unique(fabricants)
+  const fournisseurs = fromRows(product.fournisseurs)
+  if (fournisseurs.length) return unique(fournisseurs)
+  const listed = text(product.fournisseur).split(' · ').map(text).filter(Boolean)
+  if (listed.length) return unique(listed)
+  const organisation = text(product.organisation)
+  return organisation ? [organisation] : []
+}
+
+function siteNamesOf(product) {
+  if (Array.isArray(product.sites)) {
+    return unique(product.sites.map((item) => text(item?.nom || item)))
+  }
+  return unique(text(product.centrale).split(' · '))
+}
+
+export function lieuLabelsForProduct(product) {
+  const organisations = organisationLabels(product)
+  const sites = siteNamesOf(product)
+  if (organisations.length && sites.length) {
+    if (organisations.length === 1) return sites.map((site) => `${organisations[0]} — ${site}`)
+    if (sites.length === 1) return organisations.map((organisation) => `${organisation} — ${sites[0]}`)
+    return organisations.flatMap((organisation) => sites.map((site) => `${organisation} — ${site}`))
+  }
+  if (organisations.length) return organisations
+  return sites
+}
+
+export const FTP_METHODOLOGY_SCOPE = {
+  pmt: {
+    familles: ['bitumineux'],
+    categories: ['enrobes'],
+    familleLibelle: 'Matériaux bitumineux',
+    categorieLibelle: 'Enrobés',
+  },
+  portance: {
+    familles: ['sols', 'granulats', 'materiaux_traites', 'materiaux_alternatifs', 'bitumineux', 'betons', 'produits_routiers'],
+    categories: [],
+  },
+}
+
+export function methodologyScope(profile) {
+  return profile === 'pmt' ? FTP_METHODOLOGY_SCOPE.pmt : FTP_METHODOLOGY_SCOPE.portance
+}
+
+export function productAllowedForMethodology(product, profile) {
+  const scope = methodologyScope(profile)
+  const famille = text(product?.famille_code)
+  const categorie = text(product?.categorie_code)
+  if (!famille) return false
+  if (scope.familles.length && !scope.familles.includes(famille)) return false
+  if (scope.categories.length && !scope.categories.includes(categorie)) return false
+  return true
+}
+
+export function productsForMethodology(products, profile) {
+  return (Array.isArray(products) ? products : []).filter((product) => productAllowedForMethodology(product, profile))
+}
+
+export function catalogContextForMethodology(profile) {
+  const scope = methodologyScope(profile)
+  const context = {
+    label: 'Feuille d’essai',
+    familles: scope.familles,
+    categories: scope.categories,
+  }
+  if (scope.familles.length === 1) {
+    context.famille = scope.familles[0]
+    context.familleLibelle = scope.familleLibelle || scope.familles[0]
+  }
+  if (scope.categories.length === 1) {
+    context.categorie = scope.categories[0]
+    context.categorieLibelle = scope.categorieLibelle || scope.categories[0]
+  }
+  return context
+}
+
+export function libraryItemAllowed(item, context, dimension = '') {
+  const families = Array.isArray(context?.familles) ? context.familles.filter(Boolean) : []
+  const categories = Array.isArray(context?.categories) ? context.categories.filter(Boolean) : []
+  if (!families.length && !categories.length) return true
+  if (dimension === 'family') {
+    const code = text(item?.code || item?.famille_code)
+    return Boolean(code) && (!families.length || families.includes(code))
+  }
+  if (dimension === 'category') {
+    const code = text(item?.code || item?.categorie_code)
+    return Boolean(code) && (!categories.length || categories.includes(code))
+  }
+  const famille = text(item?.famille_code)
+  const categorie = text(item?.categorie_code)
+  if (families.length && (!famille || !families.includes(famille))) return false
+  if (categories.length && (!categorie || !categories.includes(categorie))) return false
+  return true
+}
+
 export function ftpCascadeProduct(product) {
   if (!product || typeof product !== 'object') return null
-  const sites = Array.isArray(product.sites)
-    ? product.sites.map((item) => text(item?.nom || item)).filter(Boolean)
-    : text(product.centrale).split(' · ').map(text).filter(Boolean)
+  const siteNames = siteNamesOf(product)
+  const sites = lieuLabelsForProduct(product)
   const formulations = text(product.formulation).split(' · ').map(text).filter(Boolean)
   return {
     id: Number(product.id) || null,
     identifiant: text(product.identifiant) || text(product.reference) || text(product.nom),
     designation: text(product.nom),
     sites,
+    siteNames,
     formulations,
     nature: text(product.categorie_libelle) || text(product.famille_libelle),
+    famille_code: text(product.famille_code),
+    categorie_code: text(product.categorie_code),
     label: [text(product.identifiant), text(product.nom)].filter(Boolean).join(' — '),
   }
 }
 
 export const FTP_CASCADE_FIELDS = {
   pmt: [
-    { key: 'lieu', label: 'Lieu de fabrication', manual: true },
-    { key: 'designation', label: 'Désignation de l’enrobé', manual: true },
-    { key: 'formule', label: 'Numéro de formule', manual: false },
-    { key: 'ftp', label: 'FTP', manual: false },
+    { key: 'lieu', label: 'Lieu de fabrication' },
+    { key: 'designation', label: 'Désignation de l’enrobé' },
+    { key: 'formule', label: 'Numéro de formule' },
+    { key: 'ftp', label: 'FTP' },
   ],
   portance: [
-    { key: 'lieu', label: 'Origine du matériau', manual: true },
-    { key: 'nature', label: 'Nature du matériau', manual: true },
-    { key: 'ftp', label: 'FTP', manual: false },
+    { key: 'lieu', label: 'Origine du matériau' },
+    { key: 'nature', label: 'Nature du matériau' },
+    { key: 'ftp', label: 'FTP' },
   ],
 }
 
@@ -61,9 +164,14 @@ export function cascadeValuesFromSheet(profile, values = {}) {
   }
 }
 
+function lieuMatches(product, lieu) {
+  if (!lieu) return true
+  return product.sites.includes(lieu) || product.siteNames.includes(lieu)
+}
+
 function productMatches(product, filters) {
   if (filters.ftp && String(product.id) !== String(filters.ftp)) return false
-  if (filters.lieu && !product.sites.includes(filters.lieu)) return false
+  if (filters.lieu && !lieuMatches(product, filters.lieu)) return false
   if (filters.designation && product.designation !== filters.designation) return false
   if (filters.formule && !product.formulations.includes(filters.formule)) return false
   if (filters.nature && product.nature !== filters.nature) return false
@@ -86,6 +194,16 @@ export function catalogFilters(products, filters = {}) {
     if (!filterCascadeProducts(products, probe).length) next[key] = ''
   })
   return next
+}
+
+export function resolveCascadeLieu(products, lieu) {
+  const current = text(lieu)
+  if (!current) return ''
+  const rows = Array.isArray(products) ? products : []
+  if (rows.some((product) => product.sites.includes(current))) return current
+  const matched = rows.filter((product) => product.siteNames.includes(current))
+  const labels = unique(matched.flatMap((product) => product.sites))
+  return labels.length === 1 ? labels[0] : current
 }
 
 export function cascadeOptions(products, filters, key) {
@@ -135,6 +253,28 @@ export function sheetPatchFromCascade(profile, filters, linked) {
     lieu_production: filters.lieu || '',
     nature_materiau: filters.nature || '',
     ftp_lien: linked ? { produit_id: linked.id } : null,
+  }
+}
+
+export function clearedFtpSelection(profile) {
+  const cascade = profile === 'pmt'
+    ? {
+      lieu_fabrication: '',
+      designation_enrobe: '',
+      produit_controle: '',
+      numero_formule: '',
+    }
+    : {
+      lieu_production: '',
+      nature_materiau: '',
+    }
+  return {
+    ...cascade,
+    ftp_lien: null,
+    ftp_caracteristiques: [],
+    ftp_identifiant: '',
+    ftp_version: '',
+    ftp_designation: '',
   }
 }
 

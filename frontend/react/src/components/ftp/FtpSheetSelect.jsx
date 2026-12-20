@@ -7,19 +7,14 @@ import {
   applyCascadeChoice,
   cascadeOptions,
   cascadeValuesFromSheet,
+  catalogContextForMethodology,
+  clearedFtpSelection,
   ftpCascadeProduct,
+  productAllowedForMethodology,
+  productsForMethodology,
+  resolveCascadeLieu,
   sheetPatchFromCascade,
 } from '@/lib/ftp/sheetCascade'
-
-function clearedAssociation() {
-  return {
-    ftp_lien: null,
-    ftp_caracteristiques: [],
-    ftp_identifiant: '',
-    ftp_version: '',
-    ftp_designation: '',
-  }
-}
 
 export default function FtpSheetSelect({ profile = 'pl', values, readOnly = false, onApply }) {
   const cascadeProfile = profile === 'pmt' ? 'pmt' : 'portance'
@@ -28,11 +23,14 @@ export default function FtpSheetSelect({ profile = 'pl', values, readOnly = fals
   const [filters, setFilters] = useState(() => cascadeValuesFromSheet(cascadeProfile, values))
   const [catalogOpen, setCatalogOpen] = useState(false)
   const linked = Boolean(values?.ftp_lien?.produit_id || values?.ftp_lien?.identifiant)
+  const catalogContext = catalogContextForMethodology(cascadeProfile)
 
   useEffect(() => {
-    setFilters(cascadeValuesFromSheet(cascadeProfile, values))
+    const next = cascadeValuesFromSheet(cascadeProfile, values)
+    setFilters({ ...next, lieu: resolveCascadeLieu(products, next.lieu) })
   }, [
     cascadeProfile,
+    products,
     values?.lieu_fabrication,
     values?.lieu_production,
     values?.designation_enrobe,
@@ -48,11 +46,11 @@ export default function FtpSheetSelect({ profile = 'pl', values, readOnly = fals
       .then((response) => {
         if (cancelled) return
         const rows = Array.isArray(response?.produits) ? response.produits : (Array.isArray(response) ? response : [])
-        setProducts(rows.map(ftpCascadeProduct).filter((item) => item?.id))
+        setProducts(productsForMethodology(rows.map(ftpCascadeProduct).filter((item) => item?.id), cascadeProfile))
       })
       .catch(() => { if (!cancelled) setProducts([]) })
     return () => { cancelled = true }
-  }, [])
+  }, [cascadeProfile])
 
   const options = useMemo(
     () => Object.fromEntries(fields.map((field) => [field.key, cascadeOptions(products, filters, field.key)])),
@@ -61,6 +59,7 @@ export default function FtpSheetSelect({ profile = 'pl', values, readOnly = fals
 
   async function applyProduct(productId, selection = null, chosenFilters = null) {
     const listed = products.find((item) => String(item.id) === String(productId)) || null
+    if (!listed) return
     const nextFilters = chosenFilters || {
       ...filters,
       ftp: String(productId),
@@ -70,7 +69,7 @@ export default function FtpSheetSelect({ profile = 'pl', values, readOnly = fals
       nature: listed?.nature || filters.nature || '',
     }
     setFilters(nextFilters)
-    const patch = sheetPatchFromCascade(cascadeProfile, nextFilters, listed || { id: Number(productId) })
+    const patch = sheetPatchFromCascade(cascadeProfile, nextFilters, listed)
     try {
       const product = await ftpDocumentApi.product(productId)
       const snapshot = ftpTrialSnapshot(product, selection)
@@ -97,33 +96,20 @@ export default function FtpSheetSelect({ profile = 'pl', values, readOnly = fals
       const patch = sheetPatchFromCascade(cascadeProfile, chosen.filters, null)
       onApply?.({
         ...patch,
-        ...(chosen.filters.ftp ? {} : clearedAssociation()),
         ftp_lien: chosen.filters.ftp ? values?.ftp_lien || null : null,
         ftp_caracteristiques: chosen.filters.ftp ? values?.ftp_caracteristiques || [] : [],
+        ...(chosen.filters.ftp ? {} : { ftp_identifiant: '', ftp_version: '', ftp_designation: '' }),
       })
       return
     }
     await applyProduct(chosen.product.id, null, chosen.filters)
   }
 
-  function manual(key, value) {
-    const known = (options[key] || []).some((item) => item.value === value)
-    if (known) {
-      void choose(key, value)
-      return
-    }
-    const next = { ...filters, [key]: value, ftp: '' }
-    setFilters(next)
-    onApply?.({
-      ...sheetPatchFromCascade(cascadeProfile, next, null),
-      ...clearedAssociation(),
-    })
-  }
-
   async function chosenFromCatalog(result) {
     const selection = result?.selection?.[0]
     if (!selection?.product_id) return
     const listed = products.find((item) => String(item.id) === String(selection.product_id))
+    if (!listed || !productAllowedForMethodology(listed, cascadeProfile)) return
     const filled = applyCascadeChoice(products, {
       lieu: '',
       designation: '',
@@ -140,10 +126,16 @@ export default function FtpSheetSelect({ profile = 'pl', values, readOnly = fals
     })
   }
 
+  function removeFtp() {
+    setFilters(cascadeProfile === 'pmt'
+      ? { lieu: '', designation: '', formule: '', ftp: '' }
+      : { lieu: '', nature: '', ftp: '' })
+    onApply?.(clearedFtpSelection(cascadeProfile))
+  }
+
   return (
     <>
       {fields.map((field) => {
-        const manualEntry = Boolean(field.manual && !linked)
         const current = filters[field.key] || ''
         const known = (options[field.key] || []).some((item) => item.value === current)
         return (
@@ -151,26 +143,18 @@ export default function FtpSheetSelect({ profile = 'pl', values, readOnly = fals
             <span className="text-[12px] text-text-muted">{field.label}</span>
             <select
               className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-              value={manualEntry && current && !known ? '' : current}
+              value={current}
               disabled={readOnly}
               onChange={(event) => { void choose(field.key, event.target.value) }}
             >
               <option value=""></option>
-              {current && !known && field.key === 'ftp' ? (
-                <option value={current}>{values?.ftp_lien?.identifiant || current}</option>
+              {current && !known ? (
+                <option value={current}>{field.key === 'ftp' ? (values?.ftp_lien?.identifiant || current) : current}</option>
               ) : null}
               {(options[field.key] || []).map((item) => (
                 <option key={item.value} value={item.value}>{item.label}</option>
               ))}
             </select>
-            {manualEntry ? (
-              <input
-                className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-                value={current}
-                disabled={readOnly}
-                onChange={(event) => manual(field.key, event.target.value)}
-              />
-            ) : null}
           </label>
         )
       })}
@@ -188,10 +172,7 @@ export default function FtpSheetSelect({ profile = 'pl', values, readOnly = fals
             type="button"
             className="rounded-lg border border-border px-3 py-1.5 text-sm disabled:opacity-40"
             disabled={readOnly}
-            onClick={() => {
-              setFilters(cascadeValuesFromSheet(cascadeProfile, { ...values, ftp_lien: null }))
-              onApply?.(clearedAssociation())
-            }}
+            onClick={removeFtp}
           >
             Retirer la FTP
           </button>
@@ -200,7 +181,7 @@ export default function FtpSheetSelect({ profile = 'pl', values, readOnly = fals
       <FtpPicker
         open={catalogOpen}
         mode="single"
-        context={{ label: 'Feuille d’essai' }}
+        context={catalogContext}
         onClose={() => setCatalogOpen(false)}
         onSelect={chosenFromCatalog}
       />

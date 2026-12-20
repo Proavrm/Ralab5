@@ -820,6 +820,14 @@ export default function ModelePMTPage() {
               </FieldBox>
               <FieldBox plain label="Conditions météo"><Input value={String(draft?.meta?.conditions_meteo || '')} onChange={(event) => handleMetaChange('conditions_meteo', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Section contrôlée" full hint={proposedHint(draft?.meta, 'section_controlee')}><Input value={sectionAffiche} onChange={(event) => handleMetaChange('section_controlee', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Description visuelle, état apparent et anomalies visibles" full>
+                <textarea
+                  className="min-h-[4.5rem] w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+                  value={combinedVisualDescription(draft?.meta) || constatTargets.map((target) => combinedVisualDescription(target.constat)).filter(Boolean).join('\n')}
+                  readOnly={isModelLocked}
+                  onChange={(event) => handleMetaChange('description_visuelle', event.target.value)}
+                />
+              </FieldBox>
             </div>
           </StructureCard>
 
@@ -844,7 +852,7 @@ export default function ModelePMTPage() {
               <FieldBox plain label="Couche" hint={proposedHint(draft?.meta, 'couche')}><Input value={coucheAffiche} onChange={(event) => handleMetaChange('couche', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Épaisseur de la couche (cm)"><Input value={String(draft?.meta?.epaisseur_couche_cm || '')} onChange={(event) => handleMetaChange('epaisseur_couche_cm', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Date de mise en œuvre" hint={proposedHint(draft?.meta, 'date_mise_en_oeuvre')}><Input type={/^\d{4}-\d{2}-\d{2}$/.test(miseEnOeuvreAffiche) || !miseEnOeuvreAffiche ? 'date' : 'text'} value={miseEnOeuvreAffiche} onChange={(event) => handleMetaChange('date_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              <FieldBox plain label="Atelier de mise en œuvre"><Input value={String(draft?.meta?.atelier_mise_en_oeuvre || '')} onChange={(event) => handleMetaChange('atelier_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Atelier de mise en œuvre" span="md:col-span-2"><Input value={String(draft?.meta?.atelier_mise_en_oeuvre || '')} onChange={(event) => handleMetaChange('atelier_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Implantation" full>
                 <div className="flex flex-wrap items-center gap-2">
                   <Select
@@ -927,16 +935,6 @@ export default function ModelePMTPage() {
                 {plan?.plan_reference ? (
                   <p className="mt-1 text-[11px] text-text-muted">Plan historique conservé : {plan.plan_reference}</p>
                 ) : null}
-              </FieldBox>
-            </div>
-            <div className="mt-4">
-              <FieldBox plain label="Description visuelle, état apparent et anomalies visibles" span="md:col-span-3">
-                <textarea
-                  className="min-h-[4.5rem] w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-                  value={combinedVisualDescription(draft?.meta) || constatTargets.map((target) => combinedVisualDescription(target.constat)).filter(Boolean).join('\n')}
-                  readOnly={isModelLocked}
-                  onChange={(event) => handleMetaChange('description_visuelle', event.target.value)}
-                />
               </FieldBox>
             </div>
           </StructureCard>

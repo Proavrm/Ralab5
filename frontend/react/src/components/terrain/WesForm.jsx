@@ -13,6 +13,7 @@ import {
   PortanceTechnicalValidity,
 } from '@/components/terrain/portance/PortanceFrames'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
+import { combinedVisualDescription } from '@/lib/ftp/sheetCascade'
 import {
   availableRequirement,
   experimentalStdev,
@@ -230,6 +231,8 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
         onMeteo={(value) => setField('conditions_meteo', value)}
         section={computed.section_controlee || ''}
         onSection={(value) => setField('section_controlee', value)}
+        visual={combinedVisualDescription(computed)}
+        onVisual={(value) => setField('description_visuelle', value)}
         readOnly={readOnly}
       />
 
