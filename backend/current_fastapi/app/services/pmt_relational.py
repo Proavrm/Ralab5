@@ -1079,7 +1079,7 @@ def _persist_fiche_finale(conn, feuille_id: int, payload: dict) -> None:
             _text(historiques.get("profondeur_moyenne_mm") or historiques.get("pmt_moyenne_mm")),
             _text(historiques.get("interpretation")),
             _text(constat.get("etat_apparent")),
-            _text(constat.get("description") or meta.get("description_visuelle")),
+            _text(constat.get("description")),
             _text(constat.get("anomalies")),
             _text(meta.get("nature_materiau")),
             _text(meta.get("volume_materiau_texte")),

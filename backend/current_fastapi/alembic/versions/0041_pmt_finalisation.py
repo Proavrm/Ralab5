@@ -31,27 +31,31 @@ def _column_exists(connection, column: str) -> bool:
     return row is not None
 
 
+def _numeric_json(expression: str) -> str:
+    return f"NULLIF(replace(btrim({expression}), ',', '.'), '')::numeric"
+
+
 def _transfer_jsonb(connection) -> None:
     if not _column_exists(connection, "criteres"):
         return
     connection.execute(
         text(
-            """
+            f"""
             UPDATE core.pmt_fiche SET
                 individuel_actif = COALESCE((criteres->'individuel'->>'actif') IN ('true', 't', '1'), individuel_actif),
-                individuel_pmt_min_mm = COALESCE(NULLIF(btrim(criteres->'individuel'->>'pmt_min_mm'), '')::numeric, individuel_pmt_min_mm),
+                individuel_pmt_min_mm = COALESCE({_numeric_json("criteres->'individuel'->>'pmt_min_mm'")}, individuel_pmt_min_mm),
                 individuel_source = COALESCE(NULLIF(criteres->'individuel'->>'source', ''), individuel_source),
                 individuel_reference = COALESCE(NULLIF(criteres->'individuel'->>'reference', ''), individuel_reference),
                 moyenne_actif = COALESCE((criteres->'moyenne'->>'actif') IN ('true', 't', '1'), moyenne_actif),
-                moyenne_pmt_moyenne_min_mm = COALESCE(NULLIF(btrim(criteres->'moyenne'->>'pmt_moyenne_min_mm'), '')::numeric, moyenne_pmt_moyenne_min_mm),
+                moyenne_pmt_moyenne_min_mm = COALESCE({_numeric_json("criteres->'moyenne'->>'pmt_moyenne_min_mm'")}, moyenne_pmt_moyenne_min_mm),
                 moyenne_source = COALESCE(NULLIF(criteres->'moyenne'->>'source', ''), moyenne_source),
                 moyenne_reference = COALESCE(NULLIF(criteres->'moyenne'->>'reference', ''), moyenne_reference),
                 statistique_actif = COALESCE((criteres->'statistique'->>'actif') IN ('true', 't', '1'), statistique_actif),
-                statistique_seuil_pmt_mm = COALESCE(NULLIF(btrim(criteres->'statistique'->>'seuil_pmt_mm'), '')::numeric, statistique_seuil_pmt_mm),
-                statistique_proportion_min_pct = COALESCE(NULLIF(btrim(criteres->'statistique'->>'proportion_min_pct'), '')::numeric, statistique_proportion_min_pct),
+                statistique_seuil_pmt_mm = COALESCE({_numeric_json("criteres->'statistique'->>'seuil_pmt_mm'")}, statistique_seuil_pmt_mm),
+                statistique_proportion_min_pct = COALESCE({_numeric_json("criteres->'statistique'->>'proportion_min_pct'")}, statistique_proportion_min_pct),
                 statistique_source = COALESCE(NULLIF(criteres->'statistique'->>'source', ''), statistique_source),
                 statistique_reference = COALESCE(NULLIF(criteres->'statistique'->>'reference', ''), statistique_reference)
-            WHERE criteres IS NOT NULL AND criteres <> '{}'::jsonb
+            WHERE criteres IS NOT NULL AND criteres <> '{{}}'::jsonb
             """
         )
     )
@@ -102,6 +106,10 @@ def upgrade() -> None:
     for statement in PMT_FINALISATION_STATEMENTS:
         op.execute(statement)
     _transfer_jsonb(op.get_bind())
+    from app.services.pmt_relational_ddl import PMT_FK_STATEMENTS
+
+    for statement in PMT_FK_STATEMENTS:
+        op.execute(statement)
     for statement in PMT_JSONB_DROP_STATEMENTS:
         op.execute(statement)
 

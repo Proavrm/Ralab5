@@ -122,7 +122,7 @@ def test_arch01_pmt_relational_lifecycle(monkeypatch):
         "acquisition_pmt": "diametres_individuels",
         "conclusion_courte": "Conforme",
         "commentaires": "RAS",
-        "ftp_lien": {"produit_id": 1},
+        "ftp_lien": {},
         "ftp_identifiant": "FTP-1",
         "ftp_version": "2",
     })

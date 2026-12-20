@@ -370,3 +370,51 @@ def test_arch01_finalisation_operateurs_et_surface_unique(monkeypatch):
     assert loaded["payload"]["meta"]["equipement_utilise"]["equipment_code"] == equipment[1]
     assert len(loaded["payload"]["preparation"]["surfaces"]) == 1
     assert loaded["payload"]["preparation"]["surfaces"][0]["identification"] == "Surface A"
+
+
+def test_arch01_finalisation_decimal_comma_and_foreign_keys(monkeypatch):
+    _activate(monkeypatch)
+    headers = _login_headers()
+    _affaire, _demande, _campaign, intervention = _context(headers)
+    created = _create_pmt(
+        headers,
+        intervention["uid"],
+        date_prevue="2099-06-01",
+        nb_points_prevus="1",
+        identification="Rue Virgule",
+        criteres={
+            "individuel": {"actif": True, "pmt_min_mm": "0,4", "source": "CCTP", "reference": "A1"},
+            "moyenne": {"actif": True, "pmt_moyenne_min_mm": "0,6", "source": "NORME", "reference": ""},
+            "statistique": {"actif": True, "seuil_pmt_mm": "0,5", "proportion_min_pct": "90", "source": "CLIENT", "reference": ""},
+        },
+    )
+    uid = created["uid"]
+    _feuille, fiche, _points, _stored, _series = _assert_operational_json_stripped(uid)
+    assert str(fiche["individuel_pmt_min_mm"]) in {"0.4", "0.40"}
+    assert str(fiche["moyenne_pmt_moyenne_min_mm"]) in {"0.6", "0.60"}
+    assert str(fiche["statistique_seuil_pmt_mm"]) in {"0.5", "0.50"}
+    reopened = _get(headers, uid)
+    assert reopened["payload"]["meta"]["criteres"]["individuel"]["pmt_min_mm"] == "0.4"
+    payload = reopened["payload"]
+    payload["meta"]["criteres"]["individuel"]["pmt_min_mm"] = "0,40"
+    payload["meta"]["description_visuelle"] = "Homogène"
+    status, _saved, raw = _put(headers, uid, payload)
+    assert status == 200, raw[:400]
+    _feuille, fiche, _points, _stored, _series = _assert_operational_json_stripped(uid)
+    assert str(fiche["individuel_pmt_min_mm"]) in {"0.4", "0.40"}
+    assert fiche["description_visuelle"] == "Homogène"
+    assert fiche["constat_description"] == ""
+    with connect_domain("core") as conn:
+        constraints = {
+            row["conname"]
+            for row in conn.execute(
+                """
+                SELECT conname FROM pg_constraint
+                WHERE conrelid = 'core.pmt_fiche'::regclass AND contype = 'f'
+                """
+            ).fetchall()
+        }
+    assert "pmt_fiche_ftp_produit_id_fkey" in constraints
+    assert "pmt_fiche_ftp_version_id_fkey" in constraints
+    assert "pmt_fiche_representation_id_fkey" in constraints
+    assert "pmt_fiche_revision_id_fkey" in constraints

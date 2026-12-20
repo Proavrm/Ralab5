@@ -10,6 +10,7 @@ import { competenceLines, evaluationContext } from '@/lib/equipmentSelection'
 import { TERRAIN_FABRICATION_SITE_SELECT_OPTIONS, renderTerrainSelectOptionExtras } from '@/lib/terrainEssaiSelectOptions'
 import { PLANS_TYPE } from '@/lib/documentDropCatalog'
 import { hasPositionCode, togglePositionCode } from '@/lib/positionCodes'
+import { sanitizePmtNumberFieldInput } from '@/lib/pmt/compute'
 import { PMT_CRITERION_SOURCES, PMT_RECOMMANDATION } from '@/lib/terrainPreparation'
 import InterventionCreneauField from '@/components/interventions/InterventionCreneauField'
 import { formatInterventionCreneau, programmationOutside } from '@/lib/interventionCreneau'
@@ -135,7 +136,12 @@ export default function FeuilleCreationModal({
   }
 
   function patchCriterion(key, next) {
-    patch({ criteres: { ...criteres, [key]: { ...criteres[key], ...next } } })
+    const numericKeys = new Set(['pmt_min_mm', 'pmt_moyenne_min_mm', 'seuil_pmt_mm', 'proportion_min_pct'])
+    const sanitized = { ...next }
+    Object.entries(sanitized).forEach(([field, fieldValue]) => {
+      if (numericKeys.has(field)) sanitized[field] = sanitizePmtNumberFieldInput(fieldValue)
+    })
+    patch({ criteres: { ...criteres, [key]: { ...criteres[key], ...sanitized } } })
   }
 
   async function addFtp(file) {

@@ -135,7 +135,7 @@ PMT_FINALISATION_STATEMENTS = (
     ALTER TABLE core.pmt_fiche
         ALTER COLUMN criteria_conformity_min_pct DROP DEFAULT,
         ALTER COLUMN criteria_conformity_min_pct TYPE numeric
-            USING NULLIF(btrim(criteria_conformity_min_pct::text), '')::numeric,
+            USING NULLIF(replace(btrim(criteria_conformity_min_pct::text), ',', '.'), '')::numeric,
         ALTER COLUMN criteria_conformity_min_pct DROP NOT NULL
     """,
     "ALTER TABLE core.pmt_fiche ADD COLUMN IF NOT EXISTS individuel_actif boolean NOT NULL DEFAULT false",
@@ -179,6 +179,34 @@ PMT_FINALISATION_STATEMENTS = (
     """,
     "CREATE INDEX IF NOT EXISTS feuille_operateurs_feuille_idx ON core.feuille_operateurs (feuille_id, role)",
     "CREATE INDEX IF NOT EXISTS feuille_equipements_feuille_idx ON core.feuille_equipements (feuille_id, role)",
+)
+
+PMT_FK_STATEMENTS = (
+    """
+    DO $$
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pmt_fiche_ftp_produit_id_fkey') THEN
+            ALTER TABLE core.pmt_fiche
+                ADD CONSTRAINT pmt_fiche_ftp_produit_id_fkey
+                FOREIGN KEY (ftp_produit_id) REFERENCES referentiel.produit(id);
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pmt_fiche_ftp_version_id_fkey') THEN
+            ALTER TABLE core.pmt_fiche
+                ADD CONSTRAINT pmt_fiche_ftp_version_id_fkey
+                FOREIGN KEY (ftp_version_id) REFERENCES referentiel.version_technique(id);
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pmt_fiche_representation_id_fkey') THEN
+            ALTER TABLE core.pmt_fiche
+                ADD CONSTRAINT pmt_fiche_representation_id_fkey
+                FOREIGN KEY (representation_id) REFERENCES implantation.representation(id);
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pmt_fiche_revision_id_fkey') THEN
+            ALTER TABLE core.pmt_fiche
+                ADD CONSTRAINT pmt_fiche_revision_id_fkey
+                FOREIGN KEY (revision_id) REFERENCES implantation.revision(id);
+        END IF;
+    END $$;
+    """,
 )
 
 PMT_JSONB_DROP_STATEMENTS = (
