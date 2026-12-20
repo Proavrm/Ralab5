@@ -78,7 +78,7 @@ def _get(headers, uid):
 def _assert_operational_json_stripped(uid):
     with connect_domain("core") as conn:
         feuille = conn.execute(
-            "SELECT resultats_json, date_feuille, operateur, norme, serie_id FROM feuilles_terrain WHERE id = ?",
+            "SELECT resultats_json, date_feuille, date_fin_reelle, operateur, norme, serie_id FROM feuilles_terrain WHERE id = ?",
             (uid,),
         ).fetchone()
         stored = json.loads(feuille["resultats_json"] or "{}")
@@ -152,13 +152,15 @@ def test_arch01_finalisation_write_paths_keep_relational_store(monkeypatch):
     status, saved, raw = _put(headers, uid, payload)
     assert status == 200, raw[:500]
     feuille, fiche, points, _stored, _series = _assert_operational_json_stripped(uid)
-    assert feuille["date_feuille"] == "04-05/03/2026"
+    assert str(feuille["date_feuille"])[:10] == "2026-03-04"
+    assert str(feuille["date_fin_reelle"] or "")[:10] == "2026-03-05"
     assert fiche["emplacement"] == "Carrefour nord"
     assert fiche["criteria_source"] == "CCTP"
     assert points[0]["pmt_mm"] is not None
     loaded = _get(headers, uid)
-    assert loaded["payload"]["meta"]["date_essai"] == "04-05/03/2026"
-    assert loaded["date_feuille"] == "04-05/03/2026"
+    assert str(loaded["payload"]["meta"]["date_essai"])[:10] == "2026-03-04"
+    assert str(loaded["date_feuille"])[:10] == "2026-03-04"
+    assert str(loaded["payload"]["meta"].get("date_fin_reelle") or "")[:10] == "2026-03-05"
     assert loaded["payload"]["meta"]["emplacement"] == "Carrefour nord"
 
     payload = loaded["payload"]

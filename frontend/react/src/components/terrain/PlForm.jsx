@@ -179,6 +179,15 @@ export default function PlForm({ res = {}, onChange, readOnly = false, norme = '
           <FieldBox label="Date essai">
             <Input type="date" value={computed.date_essai || ''} disabled={readOnly} onChange={(event) => setField('date_essai', event.target.value)} />
           </FieldBox>
+          <FieldBox label="Heure début">
+            <Input type="time" value={computed.heure_debut_reelle || ''} disabled={readOnly} onChange={(event) => setField('heure_debut_reelle', event.target.value)} />
+          </FieldBox>
+          <FieldBox label="Date fin">
+            <Input type="date" value={computed.date_fin_reelle || ''} disabled={readOnly} onChange={(event) => setField('date_fin_reelle', event.target.value)} />
+          </FieldBox>
+          <FieldBox label="Heure fin">
+            <Input type="time" value={computed.heure_fin_reelle || ''} disabled={readOnly} onChange={(event) => setField('heure_fin_reelle', event.target.value)} />
+          </FieldBox>
           <FieldBox label="Opérateurs" hint={preparation.technicien_prevu ? `Technicien prévu : ${preparation.technicien_prevu}` : ''}>
             <OperatorRoster
               names={String(computed.operateur || '').split(',')}

@@ -23,6 +23,7 @@ import {
     formatInterventionCreneau,
     interventionCreneauFromRecord,
     interventionCreneauPayload,
+    interventionProgramMode,
     omitOperationalHours,
 } from '@/lib/interventionCreneau'
 
@@ -450,6 +451,8 @@ export default function InterventionPageCard() {
                             <InterventionCreneauField
                                 value={form}
                                 onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                disabled={interventionProgramMode(form.statut) === 'forbidden'}
+                                endOnly={interventionProgramMode(form.statut) === 'end_only'}
                             />
                         </FG>
                         <FG label="Technicien / opérateur">

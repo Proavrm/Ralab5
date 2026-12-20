@@ -34,6 +34,12 @@ export function PortanceIdentification({
   dateEssai,
   dateHint,
   onDate,
+  heureDebut = '',
+  dateFin = '',
+  heureFin = '',
+  onHeureDebut,
+  onDateFin,
+  onHeureFin,
   operators,
   equipment,
   meteo,
@@ -53,6 +59,15 @@ export function PortanceIdentification({
         </div>
         <PortanceField label="Date essai" hint={dateHint}>
           <Input type="date" value={dateEssai || ''} disabled={readOnly} onChange={(event) => onDate?.(event.target.value)} />
+        </PortanceField>
+        <PortanceField label="Heure début">
+          <Input type="time" value={heureDebut || ''} disabled={readOnly} onChange={(event) => onHeureDebut?.(event.target.value)} />
+        </PortanceField>
+        <PortanceField label="Date fin">
+          <Input type="date" value={dateFin || ''} disabled={readOnly} onChange={(event) => onDateFin?.(event.target.value)} />
+        </PortanceField>
+        <PortanceField label="Heure fin">
+          <Input type="time" value={heureFin || ''} disabled={readOnly} onChange={(event) => onHeureFin?.(event.target.value)} />
         </PortanceField>
         <PortanceField label="Opérateurs">{operators}</PortanceField>
         <PortanceField label="Matériel utilisé">{equipment}</PortanceField>

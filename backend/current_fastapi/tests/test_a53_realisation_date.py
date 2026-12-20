@@ -99,8 +99,8 @@ def test_pmt_save_reopen_and_draft_without_date(monkeypatch):
     assert status == 200
     assert loaded["payload"]["meta"]["date_essai"] == "2099-04-02"
     assert loaded["date_feuille"] == "2099-04-02"
-    stored = _pg("SELECT date_feuille FROM core.feuilles_terrain WHERE id = %s", (uid,))
-    assert stored[0] == "2099-04-02"
+    stored = _pg("SELECT date_debut_reelle FROM core.feuilles_terrain WHERE id = %s", (uid,))
+    assert str(stored[0])[:10] == "2099-04-02"
     with psycopg.connect(_url()) as connection:
         names = {
             row[0]
@@ -108,8 +108,16 @@ def test_pmt_save_reopen_and_draft_without_date(monkeypatch):
                 "SELECT column_name FROM information_schema.columns WHERE table_schema='core' AND table_name='pmt_fiche'"
             )
         }
+        feuille_names = {
+            row[0]
+            for row in connection.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema='core' AND table_name='feuilles_terrain'"
+            )
+        }
     assert "date_essai" not in names
-    assert "date_prevue" in names
+    assert "date_prevue" not in names
+    assert "date_debut_prevue" in feuille_names
+    assert "date_debut_reelle" in feuille_names
 
 
 def test_pmt_forbidden_actions_without_real_date(monkeypatch):
@@ -211,7 +219,7 @@ def test_lab_essai_termine_requires_real_date(monkeypatch):
     _affaire, _demande, _campaign, intervention = _context(headers)
     essai = _create_essai(headers, intervention["uid"], "GR", {"passant_80": 20})
     with psycopg.connect(_url()) as connection:
-        connection.execute("UPDATE core.essais SET date_debut = NULL WHERE id = %s", (essai["uid"],))
+        connection.execute("UPDATE core.essais SET date_debut_reelle = NULL WHERE id = %s", (essai["uid"],))
         connection.commit()
     status, _finished, raw = _http(
         "PUT", f"/api/essais/{essai['uid']}", headers=headers,

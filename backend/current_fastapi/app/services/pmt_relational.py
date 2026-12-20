@@ -499,12 +499,11 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             ftp_stored_path, ftp_identifiant, ftp_version, ftp_designation, ftp_produit_id,
             produit_controle, fabricant, lieu_fabrication, numero_formule, couche, epaisseur_couche_cm,
             date_mise_en_oeuvre, atelier_mise_en_oeuvre, volume_commun_mm3, mode_acquisition,
-            conclusion, commentaires, date_prevue, date_fin_prevue,
-            heure_debut, heure_fin, nb_points_prevus, instructions, profils_prevus,
+            conclusion, commentaires, nb_points_prevus, instructions, profils_prevus,
             plan_uid, plan_reference, representation_id, revision_id, designation_enrobe,
             nature_revetement, type_enrobe, updated_at
         ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, now()
         )
         ON CONFLICT (feuille_id) DO UPDATE SET
@@ -529,10 +528,6 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             mode_acquisition = EXCLUDED.mode_acquisition,
             conclusion = EXCLUDED.conclusion,
             commentaires = EXCLUDED.commentaires,
-            date_prevue = EXCLUDED.date_prevue,
-            date_fin_prevue = EXCLUDED.date_fin_prevue,
-            heure_debut = EXCLUDED.heure_debut,
-            heure_fin = EXCLUDED.heure_fin,
             nb_points_prevus = EXCLUDED.nb_points_prevus,
             instructions = EXCLUDED.instructions,
             profils_prevus = EXCLUDED.profils_prevus,
@@ -568,10 +563,6 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             _text(meta.get("acquisition_pmt")),
             _text(meta.get("conclusion_courte") or meta.get("conclusion")),
             _text(meta.get("commentaires")),
-            _text(preparation.get("date_prevue")),
-            _text(preparation.get("date_fin_prevue")),
-            _text(preparation.get("heure_debut")),
-            _text(preparation.get("heure_fin")),
             _int_or_none(preparation.get("nb_points_prevus") or surface.get("nb_points_prevus")),
             _text(preparation.get("instructions") or surface.get("observations")),
             _text(surface.get("profils_prevus")),
@@ -825,12 +816,28 @@ def hydrate_pmt_payload(conn, feuille_id: int, payload: dict | None = None) -> d
     })
     document["meta"] = meta
     preparation = dict(document.get("preparation") or {}) if isinstance(document.get("preparation"), dict) else {}
-    if preparation or fiche["date_prevue"] or fiche["nb_points_prevus"] or fiche["section_controlee"]:
+    feuille_temporal = conn.execute(
+        """
+        SELECT date_debut_prevue, date_fin_prevue, heure_debut_prevue, heure_fin_prevue,
+               date_debut_reelle, heure_debut_reelle, date_fin_reelle, heure_fin_reelle
+        FROM feuilles_terrain WHERE id = ?
+        """,
+        (int(feuille_id),),
+    ).fetchone()
+    if preparation or (feuille_temporal and feuille_temporal["date_debut_prevue"]) or fiche["nb_points_prevus"] or fiche["section_controlee"]:
         preparation.setdefault("code", PMT_CODE)
-        preparation["date_prevue"] = fiche["date_prevue"] or preparation.get("date_prevue") or ""
-        preparation["date_fin_prevue"] = fiche["date_fin_prevue"] or ""
-        preparation["heure_debut"] = fiche["heure_debut"] or ""
-        preparation["heure_fin"] = fiche["heure_fin"] or ""
+        if feuille_temporal:
+            from app.services.temporal_parse import iso_date, iso_time
+
+            preparation["date_prevue"] = iso_date(feuille_temporal["date_debut_prevue"] or preparation.get("date_prevue"))
+            preparation["date_fin_prevue"] = iso_date(feuille_temporal["date_fin_prevue"])
+            preparation["heure_debut"] = iso_time(feuille_temporal["heure_debut_prevue"])
+            preparation["heure_fin"] = iso_time(feuille_temporal["heure_fin_prevue"])
+            meta["date_essai"] = iso_date(feuille_temporal["date_debut_reelle"] or meta.get("date_essai"))
+            meta["heure_debut_reelle"] = iso_time(feuille_temporal["heure_debut_reelle"])
+            meta["date_fin_reelle"] = iso_date(feuille_temporal["date_fin_reelle"])
+            meta["heure_fin_reelle"] = iso_time(feuille_temporal["heure_fin_reelle"])
+            document["meta"] = meta
         preparation["nb_points_prevus"] = "" if fiche["nb_points_prevus"] in (None, "") else str(fiche["nb_points_prevus"])
         preparation["instructions"] = fiche["instructions"] or ""
         surfaces = preparation.get("surfaces") if isinstance(preparation.get("surfaces"), list) else []
@@ -1153,8 +1160,28 @@ def _persist_common_sheet(conn, feuille_id: int, payload: dict) -> None:
     if feuille is None:
         return
     updates: dict[str, object] = {}
+    from app.services.temporal_socle import persist_feuille_temporal
+
+    persist_feuille_temporal(
+        conn,
+        int(feuille_id),
+        {
+            "date_prevue": preparation.get("date_prevue"),
+            "date_fin_prevue": preparation.get("date_fin_prevue"),
+            "heure_debut": preparation.get("heure_debut"),
+            "heure_fin": preparation.get("heure_fin"),
+            **({
+                key: meta.get(key)
+                for key in ("date_essai", "heure_debut_reelle", "date_fin_reelle", "heure_fin_reelle")
+                if key in meta
+            }),
+        },
+    )
     if "date_essai" in meta:
-        updates["date_feuille"] = _text(meta.get("date_essai"))
+        from app.services.temporal_socle import bind_date
+
+        parsed = bind_date(meta.get("date_essai"))
+        updates["date_feuille"] = parsed.isoformat() if parsed else None
     if "norme" in meta:
         updates["norme"] = _text(meta.get("norme"))
     from app.services.feuille_associations import persist_equipements, persist_operateurs
@@ -1205,7 +1232,7 @@ def _persist_common_sheet(conn, feuille_id: int, payload: dict) -> None:
     if serie_id is not None:
         series_updates = {}
         if "date_feuille" in updates:
-            series_updates["date_essai"] = updates["date_feuille"]
+            series_updates["date_essai"] = updates["date_feuille"] or ""
         if "operateur" in updates:
             series_updates["operateur"] = updates["operateur"]
         if series_updates:

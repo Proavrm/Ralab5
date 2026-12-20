@@ -55,15 +55,18 @@ def realisation_date(kind: str, row: dict[str, Any]) -> str:
     meta = _meta(payload)
     if kind == KIND_FEUILLE:
         code = _text(row.get("code_feuille")).upper()
+        stored = _text(row.get("date_debut_reelle") or row.get("date_feuille"))
+        if stored:
+            return stored
         if code == "PMT":
-            return _text(row.get("date_feuille") or meta.get("date_essai"))
+            return _text(meta.get("date_essai"))
         if code in META_DATE_CODES:
             return _text(meta.get("date_essai"))
         if code in PAYLOAD_DATE_CODES:
             return _text(payload.get("date_essai") or meta.get("date_essai"))
-        return _text(row.get("date_feuille") or payload.get("date_essai") or meta.get("date_essai"))
+        return _text(payload.get("date_essai") or meta.get("date_essai"))
     if kind == KIND_ESSAI:
-        return _text(payload.get("date_essai") or row.get("date_debut"))
+        return _text(row.get("date_debut_reelle") or payload.get("date_essai") or row.get("date_debut"))
     if kind == KIND_TV:
         return _text(payload.get("date_essai") or row.get("date_prelevement"))
     return ""

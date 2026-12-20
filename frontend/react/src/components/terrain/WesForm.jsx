@@ -198,6 +198,12 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
         dateEssai={computed.date_essai}
         dateHint={portanceDateHint(computed.date_essai, preparation.date_prevue)}
         onDate={(value) => setField('date_essai', value)}
+        heureDebut={computed.heure_debut_reelle || ''}
+        dateFin={computed.date_fin_reelle || ''}
+        heureFin={computed.heure_fin_reelle || ''}
+        onHeureDebut={(value) => setField('heure_debut_reelle', value)}
+        onDateFin={(value) => setField('date_fin_reelle', value)}
+        onHeureFin={(value) => setField('heure_fin_reelle', value)}
         operators={(
           <>
             <OperatorRoster

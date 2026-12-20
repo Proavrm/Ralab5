@@ -762,6 +762,30 @@ export default function ModelePMTPage() {
                   readOnly={isModelLocked}
                 />
               </FieldBox>
+              <FieldBox plain label="Heure début">
+                <Input
+                  type="time"
+                  value={String(draft?.meta?.heure_debut_reelle || '')}
+                  onChange={(event) => handleMetaChange('heure_debut_reelle', event.target.value)}
+                  readOnly={isModelLocked}
+                />
+              </FieldBox>
+              <FieldBox plain label="Date fin">
+                <Input
+                  type="date"
+                  value={String(draft?.meta?.date_fin_reelle || '')}
+                  onChange={(event) => handleMetaChange('date_fin_reelle', event.target.value)}
+                  readOnly={isModelLocked}
+                />
+              </FieldBox>
+              <FieldBox plain label="Heure fin">
+                <Input
+                  type="time"
+                  value={String(draft?.meta?.heure_fin_reelle || '')}
+                  onChange={(event) => handleMetaChange('heure_fin_reelle', event.target.value)}
+                  readOnly={isModelLocked}
+                />
+              </FieldBox>
               <FieldBox plain label="Opérateurs" hint={proposedHint(draft?.meta, 'operateur')}>
                 <OperatorRoster
                   names={operatorNames}

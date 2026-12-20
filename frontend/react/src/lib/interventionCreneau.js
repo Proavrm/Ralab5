@@ -37,6 +37,21 @@ export function officialInterventionHours(record = {}, observations = {}) {
   }
 }
 
+export function interventionProgramMode(statut) {
+  const normalized = text(statut).toLowerCase()
+  if (normalized === 'en cours') return 'end_only'
+  if ([
+    'réalisée', 'realisee', 'réalisé', 'realise',
+    'terminée', 'terminee', 'terminé', 'termine',
+    'annulée', 'annulee',
+  ].includes(normalized)) return 'forbidden'
+  return 'full'
+}
+
+export function interventionRealDatesLocked(statut) {
+  return interventionProgramMode(statut) === 'forbidden'
+}
+
 export function interventionCreneauFromRecord(record = {}, observations = {}) {
   const hours = officialInterventionHours(record, observations)
   const dateFin = isoDate(record?.date_fin)

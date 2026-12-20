@@ -19,6 +19,8 @@ import {
   formatInterventionCreneau,
   interventionCreneauFromRecord,
   interventionCreneauPayload,
+  interventionProgramMode,
+  interventionRealDatesLocked,
   omitOperationalHours,
 } from '@/lib/interventionCreneau'
 import InterventionPlansPanel from '@/components/plans/InterventionPlansPanel'
@@ -1135,6 +1137,10 @@ function mergeFormFromIntervention(data) {
         type_intervention: data?.type_intervention || '',
         finalite_intervention: observations.finalite_intervention || '',
         ...interventionCreneauFromRecord(data, observations),
+        date_debut_reelle: String(data?.date_debut_reelle || '').slice(0, 10),
+        heure_debut_reelle: String(data?.heure_debut_reelle || '').slice(0, 5),
+        date_fin_reelle: String(data?.date_fin_reelle || '').slice(0, 10),
+        heure_fin_reelle: String(data?.heure_fin_reelle || '').slice(0, 5),
         technicien: data?.technicien || '',
         zone_intervention: observations.zone_intervention || '',
         nature_materiau: observations.nature_materiau || '',
@@ -1218,6 +1224,10 @@ function prefillFromQuery(searchParams) {
         plusieurs_jours: false,
         heure_debut: '',
         heure_fin: '',
+        date_debut_reelle: '',
+        heure_debut_reelle: '',
+        date_fin_reelle: '',
+        heure_fin_reelle: '',
         technicien: '',
         zone_intervention: campaignPrefill.zone_intervention || searchParams.get('zone') || '',
         nature_materiau: searchParams.get('materiau') || '',
@@ -1310,6 +1320,10 @@ export default function InterventionPage() {
         plusieurs_jours: false,
         heure_debut: '',
         heure_fin: '',
+        date_debut_reelle: '',
+        heure_debut_reelle: '',
+        date_fin_reelle: '',
+        heure_fin_reelle: '',
         technicien: '',
         zone_intervention: '',
         nature_materiau: '',
@@ -2174,6 +2188,10 @@ export default function InterventionPage() {
             labo_code: sourceForm.labo_code || '',
             sujet: sourceForm.objectif_intervention || sourceForm.type_intervention || '',
             ...interventionCreneauPayload(sourceForm),
+            date_debut_reelle: sourceForm.date_debut_reelle || null,
+            heure_debut_reelle: sourceForm.heure_debut_reelle || null,
+            date_fin_reelle: sourceForm.date_fin_reelle || null,
+            heure_fin_reelle: sourceForm.heure_fin_reelle || null,
             geotechnicien: '',
             technicien: sourceForm.technicien,
             observations: buildObservationsPayload(sourceForm, originalObservations),
@@ -2282,7 +2300,7 @@ export default function InterventionPage() {
                 interventionId: Number(uid),
                 code: essaiCode,
                 label: selected.type_essai || template.typeEssai || template.label,
-                dateFeuille: extractIsoDate(form.date_intervention || interventionInfo?.date_intervention),
+                dateFeuille: '',
                 operateur: form.technicien || interventionInfo?.technicien || '',
             })
             await refreshLinkedChain()
@@ -3035,7 +3053,17 @@ export default function InterventionPage() {
                                     <InterventionCreneauField
                                         value={form}
                                         onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                        disabled={interventionProgramMode(form.statut) === 'forbidden'}
+                                        endOnly={interventionProgramMode(form.statut) === 'end_only'}
                                     />
+                                </FrameField>
+                                <FrameField label="Réalisation">
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <input type="date" className="h-8 rounded border border-border px-2 text-sm" value={form.date_debut_reelle || ''} disabled={interventionRealDatesLocked(form.statut)} onChange={(event) => setField('date_debut_reelle', event.target.value)} />
+                                        <input type="time" className="h-8 rounded border border-border px-2 text-sm" value={form.heure_debut_reelle || ''} disabled={interventionRealDatesLocked(form.statut)} onChange={(event) => setField('heure_debut_reelle', event.target.value)} />
+                                        <input type="date" className="h-8 rounded border border-border px-2 text-sm" value={form.date_fin_reelle || ''} disabled={interventionRealDatesLocked(form.statut)} onChange={(event) => setField('date_fin_reelle', event.target.value)} />
+                                        <input type="time" className="h-8 rounded border border-border px-2 text-sm" value={form.heure_fin_reelle || ''} disabled={interventionRealDatesLocked(form.statut)} onChange={(event) => setField('heure_fin_reelle', event.target.value)} />
+                                    </div>
                                 </FrameField>
                                 <FrameField label="Technicien / opérateur">
                                     <PlannedPersonField value={form.technicien} onChange={(value) => setField('technicien', value)} />
@@ -3831,6 +3859,8 @@ export default function InterventionPage() {
                                 <InterventionCreneauField
                                     value={form}
                                     onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                    disabled={interventionProgramMode(form.statut) === 'forbidden'}
+                                    endOnly={interventionProgramMode(form.statut) === 'end_only'}
                                 />
                             </Field>
 
@@ -3924,6 +3954,8 @@ export default function InterventionPage() {
                                 <InterventionCreneauField
                                     value={form}
                                     onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                    disabled={interventionProgramMode(form.statut) === 'forbidden'}
+                                    endOnly={interventionProgramMode(form.statut) === 'end_only'}
                                 />
                             </Field>
 

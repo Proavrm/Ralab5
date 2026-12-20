@@ -86,7 +86,7 @@ SELECT
     i.id AS candidate_id,
     i.reference AS reference,
     i.demande_id AS demande_id,
-    i.date_intervention AS candidate_date,
+    i.date_debut_prevue::text AS candidate_date,
     COALESCE(
         CASE
             WHEN i.observations IS NOT NULL
