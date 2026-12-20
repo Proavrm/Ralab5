@@ -1990,9 +1990,9 @@ export default function DemandePage() {
             title="Interventions hors campagne"
             subtitle={`${standaloneInterventions.length} intervention${standaloneInterventions.length > 1 ? 's' : ''}`}
             actions={(
-              {canCreateExecution ? (
+              canCreateExecution ? (
               <Button size="sm" variant="primary" onClick={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, null, d, detailReturnTo), null)}>+ Intervention</Button>
-              ) : null}
+              ) : null
             )}
           >
             <div className="flex flex-col gap-2">
