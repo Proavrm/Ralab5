@@ -1450,7 +1450,14 @@ export const atelierPlansApi = {
   setRepresentation: (sourceId, niveau) => api.post(`/atelier/sources/${sourceId}/representation`, { niveau }),
   setRepresentationBatch: (sourceIds, niveau) => api.post('/atelier/sources/representation-batch', { source_ids: sourceIds, niveau }),
   readPublication: (planId, revisionId) => api.get(`/atelier/plans/${planId}/publications/${revisionId}`),
+  previewRestorePublication: (planId, revisionId) => api.get(`/atelier/plans/${planId}/publications/${revisionId}/restaurer`),
   restorePublication: (planId, revisionId, confirm = true) => api.post(`/atelier/plans/${planId}/publications/${revisionId}/restaurer`, { confirm }),
+  planState: (planId) => api.get(`/atelier/plans/${planId}/etat`),
+  deletePlan: (planId, confirm = true) => api.post(`/atelier/plans/${planId}/supprimer`, { confirm }),
+  archivePlan: (planId, confirm = true) => api.post(`/atelier/plans/${planId}/archiver`, { confirm }),
+  reactivatePlan: (planId, confirm = true) => api.post(`/atelier/plans/${planId}/reactiver`, { confirm }),
+  previewGeneralRevision: (planId, revisionId) => api.get(`/atelier/plans/${planId}/revision-generale/${revisionId}`),
+  changeGeneralRevision: (planId, revisionId, confirm = true) => api.post(`/atelier/plans/${planId}/revision-generale`, { revision_id: revisionId, confirm }),
   exportProject: (espaceId) => api.get(`/atelier/espaces/${espaceId}/export`),
   exportProjectBlob: async (espaceId) => {
     const headers = {}

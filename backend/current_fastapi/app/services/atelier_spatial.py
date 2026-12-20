@@ -221,6 +221,16 @@ def attacher_lecture(document: dict) -> dict:
     return document
 
 
+def snapshot_spatial_present(connection, revision_id: int) -> bool:
+    if not schema_b2_present(connection):
+        return False
+    row = connection.execute(
+        "SELECT 1 FROM atelier.revision_snapshot_spatial WHERE plan_revision_id = ?",
+        (int(revision_id),),
+    ).fetchone()
+    return row is not None
+
+
 def collections_historiques(connection, revision_id: int) -> dict:
     if not schema_b2_present(connection):
         return dict(VIDE)
@@ -654,32 +664,86 @@ def _recreer_apres_undo(espace_id: int, avant: dict, plan_id, write_version) -> 
     return attacher_lecture(lire(_run(work)))
 
 
+def analyser_restauration_spatiale(connection, plan_id: int, revision_id: int) -> dict:
+    """Prépare les conséquences d'une restauration. N'écrit rien."""
+    if not snapshot_spatial_present(connection, revision_id):
+        return {
+            "snapshot_spatial": False,
+            "historique": False,
+            "incompatibilites": [],
+            "consequences": [
+                "L'état spatial historique n'a pas été enregistré dans cette publication et ne peut donc pas être restauré.",
+                "Les calques, le calage et le référentiel enregistrés seront restaurés.",
+                "Les données spatiales actuelles seront conservées.",
+            ],
+        }
+    snapshot = collections_historiques(connection, revision_id)
+    plan = _espace_du_plan(connection, plan_id)
+    historiques = {str(item.get("identite")): item for item in snapshot.get("reperes") or [] if item.get("identite")}
+    courants = {
+        str(row["identite"]): row
+        for row in connection.execute(
+            "SELECT * FROM atelier.repere_terrain WHERE espace_id = ?",
+            (int(plan["espace_id"]),),
+        ).fetchall()
+    }
+    incompatibilites = []
+    for identite, courant in courants.items():
+        if identite in historiques:
+            continue
+        usages = connection.execute(
+            """
+            SELECT point.nom, point.plan_id
+            FROM atelier.point_libre_repere AS association
+            JOIN atelier.point_libre AS point ON point.id = association.point_libre_id
+            WHERE association.repere_id = ?
+            """,
+            (int(courant["id"]),),
+        ).fetchall()
+        autres = [row for row in usages if int(row["plan_id"]) != int(plan_id)]
+        if autres:
+            noms = ", ".join(str(row["nom"]) for row in autres)
+            incompatibilites.append(
+                f"Repère {courant['nom']} créé après la publication et encore utilisé par {noms}."
+            )
+    for cote in snapshot.get("cotes") or []:
+        cible = connection.execute(
+            "SELECT id FROM atelier.plan WHERE id = ?",
+            (int(cote["plan_id"]),),
+        ).fetchone()
+        if cible is None:
+            incompatibilites.append(
+                f"Cote {cote.get('id')} : le plan {cote.get('plan_id')} n'existe plus."
+            )
+    consequences = [
+        "Le brouillon actuel sera remplacé par l'état enregistré dans cette publication.",
+        "Les modifications effectuées depuis cette publication seront remplacées.",
+        "Les repères et la calibration étant partagés, cette restauration affectera également les brouillons des autres plans.",
+        "Les publications existantes resteront inchangées.",
+        "Aucune donnée métier ne sera supprimée.",
+    ]
+    return {
+        "snapshot_spatial": True,
+        "historique": True,
+        "incompatibilites": incompatibilites,
+        "consequences": consequences,
+        "reperes": len(snapshot.get("reperes") or []),
+        "cotes": len(snapshot.get("cotes") or []),
+        "mesures": len(snapshot.get("mesures") or []),
+    }
+
+
 def verifier_restauration_points(connection, plan_id: int, snapshot: dict) -> None:
+    analyse_inutile = snapshot  # conservé pour compatibilité d'appel interne
+    del analyse_inutile
     associations = snapshot.get("associations") or []
-    points = {item.get("id"): item for item in snapshot.get("points_libres") or []}
     historiques = {item.get("id"): item for item in snapshot.get("reperes") or []}
     incompatibilites = []
     for association in associations:
         historique = historiques.get(association.get("repere_id"))
-        identite = None if historique is None else historique.get("identite")
-        courant = None
-        if identite:
-            courant = connection.execute(
-                "SELECT * FROM atelier.repere_terrain WHERE identite = ?",
-                (str(identite),),
-            ).fetchone()
-        point = points.get(association.get("point_libre_id")) or {}
-        if courant is None:
+        if historique is None or not historique.get("identite"):
             incompatibilites.append(
-                f"Point {point.get('nom') or association.get('point_libre_id')} : repère {identite or association.get('repere_id')} absent."
-            )
-            continue
-        if historique and (
-            abs(float(courant["x"]) - float(historique.get("x"))) > 1e-9
-            or abs(float(courant["y"]) - float(historique.get("y"))) > 1e-9
-        ):
-            incompatibilites.append(
-                f"Point {point.get('nom') or association.get('point_libre_id')} : repère {courant['nom']} incompatible."
+                f"Association : repère {association.get('repere_id')} absent du snapshot."
             )
     if incompatibilites:
         raise AtelierError(
@@ -689,14 +753,210 @@ def verifier_restauration_points(connection, plan_id: int, snapshot: dict) -> No
         )
 
 
-def restaurer_points_plan(connection, plan_id: int, revision_id: int, actor: str) -> None:
+def _aligner_sequence(connection, table: str) -> None:
+    connection.execute(
+        f"""
+        SELECT setval(
+            pg_get_serial_sequence('atelier.{table}', 'id'),
+            COALESCE((SELECT MAX(id) FROM atelier.{table}), 1),
+            true
+        )
+        """
+    )
+
+
+def restaurer_reperes_partages(connection, espace_id: int, snapshot: dict, actor: str) -> None:
+    historiques = list(snapshot.get("reperes") or [])
+    identites = {str(item.get("identite")) for item in historiques if item.get("identite")}
+    courants = connection.execute(
+        "SELECT id, identite FROM atelier.repere_terrain WHERE espace_id = ?",
+        (int(espace_id),),
+    ).fetchall()
+    for row in courants:
+        if str(row["identite"]) not in identites:
+            connection.execute("DELETE FROM atelier.repere_terrain WHERE id = ?", (int(row["id"]),))
+    for item in historiques:
+        identite = str(item.get("identite") or "")
+        if not identite:
+            raise AtelierError(422, "Identité historique de repère absente.")
+        style = json.dumps(item.get("style") or {}, ensure_ascii=False)
+        existant = connection.execute(
+            "SELECT id FROM atelier.repere_terrain WHERE identite = ?",
+            (identite,),
+        ).fetchone()
+        if existant is None:
+            historique_id = item.get("id")
+            if historique_id is not None:
+                occupe = connection.execute(
+                    "SELECT id FROM atelier.repere_terrain WHERE id = ?",
+                    (int(historique_id),),
+                ).fetchone()
+                if occupe is not None:
+                    raise AtelierError(
+                        409,
+                        f"Identifiant historique {historique_id} déjà utilisé.",
+                        "restauration_incompatible",
+                    )
+                connection.execute(
+                    """
+                    INSERT INTO atelier.repere_terrain (
+                        id, espace_id, identite, nom, x, y, symbole_id,
+                        bibliotheque_version, style, created_by
+                    ) OVERRIDING SYSTEM VALUE
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)
+                    """,
+                    (
+                        int(historique_id),
+                        int(espace_id),
+                        identite,
+                        item["nom"],
+                        _finie(item["x"]),
+                        _finie(item["y"]),
+                        item.get("symbole_id") or "circle",
+                        item.get("bibliotheque_version") or BIBLIOTHEQUE_VERSION,
+                        style,
+                        actor,
+                    ),
+                )
+            else:
+                connection.execute(
+                    """
+                    INSERT INTO atelier.repere_terrain (
+                        espace_id, identite, nom, x, y, symbole_id,
+                        bibliotheque_version, style, created_by
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)
+                    """,
+                    (
+                        int(espace_id),
+                        identite,
+                        item["nom"],
+                        _finie(item["x"]),
+                        _finie(item["y"]),
+                        item.get("symbole_id") or "circle",
+                        item.get("bibliotheque_version") or BIBLIOTHEQUE_VERSION,
+                        style,
+                        actor,
+                    ),
+                )
+        else:
+            connection.execute(
+                """
+                UPDATE atelier.repere_terrain
+                SET nom = ?, x = ?, y = ?, symbole_id = ?, bibliotheque_version = ?,
+                    style = ?::jsonb, updated_at = now()
+                WHERE id = ?
+                """,
+                (
+                    item["nom"],
+                    _finie(item["x"]),
+                    _finie(item["y"]),
+                    item.get("symbole_id") or "circle",
+                    item.get("bibliotheque_version") or BIBLIOTHEQUE_VERSION,
+                    style,
+                    int(existant["id"]),
+                ),
+            )
+    _aligner_sequence(connection, "repere_terrain")
+
+
+def restaurer_calibration_et_cotes(connection, espace_id: int, snapshot: dict, actor: str) -> None:
+    calibration = snapshot.get("calibration") or {}
+    etat = calibration.get("etat") or "non_calibree"
+    facteur = calibration.get("facteur_valide")
+    actuel = connection.execute(
+        "SELECT espace_id FROM atelier.calibration_metrique WHERE espace_id = ?",
+        (int(espace_id),),
+    ).fetchone()
+    if etat == "validee" and facteur is not None:
+        if actuel is None:
+            connection.execute(
+                """
+                INSERT INTO atelier.calibration_metrique (
+                    espace_id, facteur_valide, etat, validee_at, validee_by
+                ) VALUES (?, ?, 'validee', now(), ?)
+                """,
+                (int(espace_id), float(facteur), actor),
+            )
+        else:
+            connection.execute(
+                """
+                UPDATE atelier.calibration_metrique
+                SET facteur_valide = ?, etat = 'validee', validee_at = now(),
+                    validee_by = ?, updated_at = now()
+                WHERE espace_id = ?
+                """,
+                (float(facteur), actor, int(espace_id)),
+            )
+    else:
+        if actuel is None:
+            connection.execute(
+                """
+                INSERT INTO atelier.calibration_metrique (espace_id, etat)
+                VALUES (?, 'non_calibree')
+                """,
+                (int(espace_id),),
+            )
+        else:
+            connection.execute(
+                """
+                UPDATE atelier.calibration_metrique
+                SET facteur_valide = NULL, etat = 'non_calibree',
+                    validee_at = NULL, validee_by = NULL, updated_at = now()
+                WHERE espace_id = ?
+                """,
+                (int(espace_id),),
+            )
+    connection.execute("DELETE FROM atelier.cote_calibration WHERE espace_id = ?", (int(espace_id),))
+    for cote in snapshot.get("cotes") or []:
+        cote_id = cote.get("id")
+        params_communs = (
+            int(espace_id),
+            int(cote["plan_id"]),
+            cote.get("role") or "calcul",
+            bool(cote.get("active", True)),
+            _finie(cote["x1"]),
+            _finie(cote["y1"]),
+            _finie(cote["x2"]),
+            _finie(cote["y2"]),
+            float(cote["distance_saisie_m"]),
+            actor,
+        )
+        if cote_id is None:
+            connection.execute(
+                """
+                INSERT INTO atelier.cote_calibration (
+                    espace_id, plan_id, role, active, x1, y1, x2, y2, distance_saisie_m, created_by
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                params_communs,
+            )
+        else:
+            connection.execute(
+                """
+                INSERT INTO atelier.cote_calibration (
+                    id, espace_id, plan_id, role, active, x1, y1, x2, y2, distance_saisie_m, created_by
+                ) OVERRIDING SYSTEM VALUE
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (int(cote_id), *params_communs),
+            )
+    _aligner_sequence(connection, "cote_calibration")
+
+
+def restaurer_points_plan(connection, plan_id: int, revision_id: int, actor: str) -> dict:
     if not schema_b2_present(connection):
-        return
+        return {"snapshot_spatial": False, "historique": False}
+    analyse = analyser_restauration_spatiale(connection, plan_id, revision_id)
+    if not analyse.get("snapshot_spatial"):
+        return analyse
+    if analyse.get("incompatibilites"):
+        raise AtelierError(
+            409,
+            "Restauration refusée : " + " ".join(analyse["incompatibilites"]),
+            "restauration_incompatible",
+        )
     snapshot = collections_historiques(connection, revision_id)
-    if not snapshot.get("historique"):
-        return
     plan = _espace_du_plan(connection, plan_id)
-    verifier_restauration_points(connection, plan_id, snapshot)
     connection.execute(
         """
         DELETE FROM atelier.point_libre_repere
@@ -706,6 +966,9 @@ def restaurer_points_plan(connection, plan_id: int, revision_id: int, actor: str
     )
     connection.execute("DELETE FROM atelier.point_libre WHERE plan_id = ?", (int(plan_id),))
     connection.execute("DELETE FROM atelier.mesure WHERE plan_id = ?", (int(plan_id),))
+    restaurer_reperes_partages(connection, int(plan["espace_id"]), snapshot, actor)
+    restaurer_calibration_et_cotes(connection, int(plan["espace_id"]), snapshot, actor)
+    verifier_restauration_points(connection, plan_id, snapshot)
     id_map = {}
     for point in snapshot.get("points_libres") or []:
         new_id = connection.execute(
@@ -759,6 +1022,7 @@ def restaurer_points_plan(connection, plan_id: int, revision_id: int, actor: str
             """,
             (int(plan["espace_id"]), int(plan_id), mesure["type"], json.dumps(cleaned), actor),
         )
+    return analyse
 
 
 def supprimer_objets_espace(connection, espace_id: int) -> None:

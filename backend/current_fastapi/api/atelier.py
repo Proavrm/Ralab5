@@ -36,9 +36,16 @@ from app.services.atelier_plans import (
     lire_publication,
     liste,
     presentation_reference,
+    previsualiser_restauration,
+    previsualiser_revision_generale,
     publier,
     recadrer,
     recuperer_general,
+    changer_revision_generale,
+    analyser_plan_specifique,
+    archiver_plan_specifique,
+    reactiver_plan_specifique,
+    supprimer_plan_specifique,
     reinitialiser_transformation,
     restaurer_brouillon,
     restaurer_publication,
@@ -153,6 +160,12 @@ class RepresentationBatchBody(BaseModel):
 
 class RestorePublicationBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
+    confirm: bool = False
+
+
+class RevisionGeneraleBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    revision_id: int
     confirm: bool = False
 
 
@@ -358,9 +371,44 @@ def publication_read(plan_id: int, revision_id: int, _user: dict = Depends(get_c
     return _call(lambda: lire_publication(plan_id, revision_id), _user)
 
 
+@router.get("/plans/{plan_id}/publications/{revision_id}/restaurer")
+def publication_restore_preview(plan_id: int, revision_id: int, _user: dict = Depends(get_current_user)):
+    return _call(lambda: previsualiser_restauration(plan_id, revision_id), _user)
+
+
 @router.post("/plans/{plan_id}/publications/{revision_id}/restaurer")
 def publication_restore(plan_id: int, revision_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
     return _call(lambda: restaurer_publication(plan_id, revision_id, body.confirm, _actor(user)), user)
+
+
+@router.get("/plans/{plan_id}/etat")
+def plan_state(plan_id: int, _user: dict = Depends(get_current_user)):
+    return _call(lambda: analyser_plan_specifique(plan_id), _user)
+
+
+@router.post("/plans/{plan_id}/supprimer")
+def plan_delete(plan_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: supprimer_plan_specifique(plan_id, body.confirm, _actor(user)), user)
+
+
+@router.post("/plans/{plan_id}/archiver")
+def plan_archive(plan_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: archiver_plan_specifique(plan_id, body.confirm, _actor(user)), user)
+
+
+@router.post("/plans/{plan_id}/reactiver")
+def plan_reactivate(plan_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: reactiver_plan_specifique(plan_id, body.confirm, _actor(user)), user)
+
+
+@router.get("/plans/{plan_id}/revision-generale/{revision_id}")
+def general_revision_preview(plan_id: int, revision_id: int, _user: dict = Depends(get_current_user)):
+    return _call(lambda: previsualiser_revision_generale(plan_id, revision_id), _user)
+
+
+@router.post("/plans/{plan_id}/revision-generale")
+def general_revision_change(plan_id: int, body: RevisionGeneraleBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: changer_revision_generale(plan_id, body.revision_id, body.confirm), _user)
 
 
 @router.get("/espaces/{espace_id}/export")

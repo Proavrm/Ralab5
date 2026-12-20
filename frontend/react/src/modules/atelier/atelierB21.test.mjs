@@ -8,6 +8,8 @@ import {
   landmarkWorldScale,
   layerWorldCorners,
   libreSessionIds,
+  contexteAtelier,
+  sessionKeyFor,
   zoomToHundred,
 } from './atelierB21.js'
 
@@ -69,6 +71,12 @@ test('la vue a 100 pour cent conserve centre et rotation', () => {
 test('la session restaure tous les plans libres ouverts', () => {
   assert.deepEqual(libreSessionIds({ openLibreIds: [11, 13], espaceId: 13 }), [11, 13])
   assert.deepEqual(libreSessionIds({ espaceId: 7 }), [7])
+})
+
+test('les contextes affaire et libre ont des sessions distinctes', () => {
+  assert.equal(contexteAtelier('/atelier/libre'), 'libre')
+  assert.equal(contexteAtelier('/atelier/plans'), 'affaire')
+  assert.notEqual(sessionKeyFor('libre'), sessionKeyFor('affaire'))
 })
 
 test('l emprise d un calque tourne utilise les coins monde', () => {

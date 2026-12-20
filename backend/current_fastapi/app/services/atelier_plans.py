@@ -196,17 +196,26 @@ def _reference_generale_meta(connection, draft, plan) -> dict | None:
             """,
             (int(linked_id),),
         ).fetchone()
-    latest = connection.execute(
+    publications = connection.execute(
         """
         SELECT revision.id, revision.numero
         FROM atelier.plan AS plan
         JOIN atelier.plan_revision AS revision ON revision.plan_id = plan.id
         WHERE plan.espace_id = ? AND plan.kind = 'general' AND revision.etat = 'publiee'
-        ORDER BY revision.numero DESC
-        LIMIT 1
+        ORDER BY revision.numero
         """,
         (int(plan["espace_id"]),),
-    ).fetchone()
+    ).fetchall()
+    latest = publications[-1] if publications else None
+    revisions = [
+        {
+            "id": int(item["id"]),
+            "numero": int(item["numero"]),
+            "derniere": latest is not None and int(item["id"]) == int(latest["id"]),
+            "actuelle": linked is not None and int(item["id"]) == int(linked["id"]),
+        }
+        for item in publications
+    ]
     if latest is None and linked is None:
         return {
             "liee_id": None,
@@ -215,6 +224,7 @@ def _reference_generale_meta(connection, draft, plan) -> dict | None:
             "derniere_publiee_id": None,
             "derniere_publiee_numero": None,
             "etat": "aucune",
+            "revisions": revisions,
         }
     if linked is None or linked["etat"] != "publiee":
         etat = "mise_a_jour_disponible" if latest is not None else "a_mettre_a_jour"
@@ -229,6 +239,7 @@ def _reference_generale_meta(connection, draft, plan) -> dict | None:
         "derniere_publiee_id": None if latest is None else int(latest["id"]),
         "derniere_publiee_numero": None if latest is None else int(latest["numero"]),
         "etat": etat,
+        "revisions": revisions,
     }
 
 
@@ -391,6 +402,12 @@ def lire(espace_id: int) -> dict:
                     "id": int(plan["id"]),
                     "kind": plan["kind"],
                     "nom": plan["nom"],
+                    "archive": bool(plan["archive"]) if "archive" in plan.keys() else False,
+                    "archived_at": (
+                        plan["archived_at"].isoformat()
+                        if "archived_at" in plan.keys() and hasattr(plan["archived_at"], "isoformat")
+                        else (str(plan["archived_at"]) if "archived_at" in plan.keys() and plan["archived_at"] else None)
+                    ),
                     "vue": {
                         "zoom": float(vue["zoom"]) if vue else 1,
                         "cx": float(vue["centre_x"]) if vue else 0,
@@ -2215,14 +2232,37 @@ def restaurer_publication(plan_id: int, revision_id: int, confirm: bool, actor: 
             )
         from app.services.atelier_spatial import restaurer_points_plan
 
-        restaurer_points_plan(connection, int(plan_id), int(published["id"]), actor)
+        analyse = restaurer_points_plan(connection, int(plan_id), int(published["id"]), actor)
         connection.execute(
             "UPDATE atelier.espace SET write_version = write_version + 1 WHERE id = ?",
             (draft["espace_id"],),
         )
-        return int(draft["espace_id"])
+        return int(draft["espace_id"]), analyse
 
-    return lire(_run(work))
+    espace_id, analyse = _run(work)
+    document = lire(espace_id)
+    document["restauration"] = analyse
+    return document
+
+
+def previsualiser_restauration(plan_id: int, revision_id: int) -> dict:
+    def work(connection):
+        published = _one(
+            connection,
+            """
+            SELECT id, numero FROM atelier.plan_revision
+            WHERE id = ? AND plan_id = ? AND etat = 'publiee'
+            """,
+            (int(revision_id), int(plan_id)),
+        )
+        from app.services.atelier_spatial import analyser_restauration_spatiale
+
+        analyse = analyser_restauration_spatiale(connection, int(plan_id), int(published["id"]))
+        analyse["revision_id"] = int(published["id"])
+        analyse["numero"] = int(published["numero"])
+        return analyse
+
+    return _run(work)
 
 
 def definir_niveau_sources(source_ids: list[int], niveau: int) -> dict:
@@ -2375,6 +2415,389 @@ def renommer_espace_libre(espace_id: int, nom: str) -> dict:
         return int(espace_id)
 
     return lire(_run(work))
+
+
+def _publications_plan(connection, plan_id: int) -> int:
+    return int(
+        connection.execute(
+            "SELECT COUNT(*) AS n FROM atelier.plan_revision WHERE plan_id = ? AND etat = 'publiee'",
+            (int(plan_id),),
+        ).fetchone()["n"]
+        or 0
+    )
+
+
+def analyser_plan_specifique(plan_id: int) -> dict:
+    def work(connection):
+        plan = _one(connection, "SELECT * FROM atelier.plan WHERE id = ?", (int(plan_id),))
+        publications = _publications_plan(connection, int(plan_id))
+        cotes = 0
+        mesures = 0
+        points = 0
+        from app.services.atelier_spatial import schema_b2_present
+
+        if schema_b2_present(connection):
+            cotes = int(
+                connection.execute(
+                    "SELECT COUNT(*) AS n FROM atelier.cote_calibration WHERE plan_id = ?",
+                    (int(plan_id),),
+                ).fetchone()["n"]
+                or 0
+            )
+            mesures = int(
+                connection.execute(
+                    "SELECT COUNT(*) AS n FROM atelier.mesure WHERE plan_id = ?",
+                    (int(plan_id),),
+                ).fetchone()["n"]
+                or 0
+            )
+            points = int(
+                connection.execute(
+                    "SELECT COUNT(*) AS n FROM atelier.point_libre WHERE plan_id = ?",
+                    (int(plan_id),),
+                ).fetchone()["n"]
+                or 0
+            )
+        blocages = []
+        if plan["kind"] == "general":
+            blocages.append("Le Plan général ne peut pas être supprimé.")
+        if publications:
+            blocages.append("Ce plan possède des publications. L'archivage conserve l'historique.")
+        if cotes:
+            blocages.append("Ce plan porte des cotes de calibration.")
+        if points:
+            blocages.append("Ce plan porte des implantations ou points associés.")
+        return {
+            "plan_id": int(plan["id"]),
+            "kind": plan["kind"],
+            "nom": plan["nom"],
+            "archive": bool(plan["archive"]) if "archive" in plan.keys() else False,
+            "publications": publications,
+            "cotes": cotes,
+            "mesures": mesures,
+            "points": points,
+            "suppression_autorisee": plan["kind"] == "specifique" and not publications and not cotes and not points,
+            "archivage_autorise": plan["kind"] == "specifique" and publications > 0 and not bool(plan["archive"] if "archive" in plan.keys() else False),
+            "blocages": blocages,
+        }
+
+    return _run(work)
+
+
+def supprimer_plan_specifique(plan_id: int, confirm: bool, actor: str) -> dict:
+    if not confirm:
+        raise AtelierError(422, "Confirmer la suppression du plan spécifique.")
+
+    def work(connection):
+        plan = _one(connection, "SELECT * FROM atelier.plan WHERE id = ?", (int(plan_id),))
+        if plan["kind"] != "specifique":
+            raise AtelierError(422, "Le Plan général ne peut pas être supprimé.")
+        if _publications_plan(connection, int(plan_id)):
+            raise AtelierError(422, "Ce plan possède des publications. Archiver le plan pour le retirer de l'espace courant.")
+        from app.services.atelier_spatial import refuser_suppression_plan_si_cotes, schema_b2_present
+
+        if schema_b2_present(connection):
+            refuser_suppression_plan_si_cotes(connection, int(plan_id))
+            points = connection.execute(
+                "SELECT COUNT(*) AS n FROM atelier.point_libre WHERE plan_id = ?",
+                (int(plan_id),),
+            ).fetchone()["n"]
+            if int(points or 0) > 0:
+                raise AtelierError(422, "Ce plan possède des associations d'implantation. Résoudre ces associations avant suppression.")
+            connection.execute("DELETE FROM atelier.mesure WHERE plan_id = ?", (int(plan_id),))
+        espace_id = int(plan["espace_id"])
+        connection.execute("DELETE FROM atelier.plan WHERE id = ?", (int(plan_id),))
+        connection.execute(
+            "UPDATE atelier.espace SET write_version = write_version + 1 WHERE id = ?",
+            (espace_id,),
+        )
+        return espace_id, plan["nom"]
+
+    espace_id, nom = _run(work)
+    document = lire(espace_id)
+    document["suppression_plan"] = {"id": int(plan_id), "nom": nom, "actor": actor}
+    return document
+
+
+def archiver_plan_specifique(plan_id: int, confirm: bool, actor: str) -> dict:
+    if not confirm:
+        raise AtelierError(422, "Confirmer l'archivage du plan spécifique.")
+
+    def work(connection):
+        plan = _one(connection, "SELECT * FROM atelier.plan WHERE id = ?", (int(plan_id),))
+        if plan["kind"] != "specifique":
+            raise AtelierError(422, "Le Plan général ne peut pas être archivé.")
+        if not _publications_plan(connection, int(plan_id)):
+            raise AtelierError(422, "Un plan sans publication se retire par suppression, après confirmation.")
+        connection.execute(
+            """
+            UPDATE atelier.plan
+            SET archive = true, archived_at = now(), archived_by = ?
+            WHERE id = ?
+            """,
+            (actor, int(plan_id)),
+        )
+        connection.execute(
+            "UPDATE atelier.espace SET write_version = write_version + 1 WHERE id = ?",
+            (int(plan["espace_id"]),),
+        )
+        return int(plan["espace_id"])
+
+    return lire(_run(work))
+
+
+def reactiver_plan_specifique(plan_id: int, confirm: bool, actor: str) -> dict:
+    if not confirm:
+        raise AtelierError(422, "Confirmer la réactivation du plan spécifique.")
+
+    def work(connection):
+        plan = _one(connection, "SELECT * FROM atelier.plan WHERE id = ?", (int(plan_id),))
+        if plan["kind"] != "specifique":
+            raise AtelierError(422, "Seul un plan spécifique archivé peut être réactivé.")
+        connection.execute(
+            """
+            UPDATE atelier.plan
+            SET archive = false, archived_at = NULL, archived_by = NULL
+            WHERE id = ?
+            """,
+            (int(plan_id),),
+        )
+        connection.execute(
+            "UPDATE atelier.espace SET write_version = write_version + 1 WHERE id = ?",
+            (int(plan["espace_id"]),),
+        )
+        return int(plan["espace_id"])
+
+    document = lire(_run(work))
+    document["reactivation_plan"] = {"id": int(plan_id), "actor": actor}
+    return document
+
+
+def _geometrie_calque(layer: dict) -> tuple:
+    crop = layer.get("crop") or {}
+    return (
+        int(layer["source_id"]),
+        round(float(layer["x"]), 6),
+        round(float(layer["y"]), 6),
+        round(float(layer["rotation"]), 6),
+        round(float(layer["scale"]), 9),
+        None if layer.get("crop") is None else (
+            round(float(crop.get("x") or 0), 6),
+            round(float(crop.get("y") or 0), 6),
+            round(float(crop.get("w") or 0), 6),
+            round(float(crop.get("h") or 0), 6),
+        ),
+    )
+
+
+def _ecarts_revision_generale(connection, draft, target_id: int) -> list[str]:
+    current = _layers(connection, int(draft["id"]))
+    incoming = _layers(connection, int(target_id))
+    incoming_by_source = {int(layer["source_id"]): layer for layer in incoming}
+    ecarts = []
+    for layer in current:
+        if not layer["reprise"]:
+            continue
+        source = incoming_by_source.get(int(layer["source_id"]))
+        if source is None:
+            ecarts.append(f"{layer['nom']} : source absente de la révision générale sélectionnée.")
+    calages_generaux = [
+        item for item in _calages(connection, int(draft["id"])) if item.get("reference_plan_general")
+    ]
+    linked_id = draft["plan_general_revision_id"]
+    if calages_generaux and linked_id is not None and int(linked_id) != int(target_id):
+        actuels = {int(layer["source_id"]): layer for layer in _layers(connection, int(linked_id))}
+        for source_id, actuel in actuels.items():
+            cible = incoming_by_source.get(source_id)
+            if cible is None:
+                ecarts.append(
+                    f"{actuel['nom']} : source de la référence actuelle absente de la révision sélectionnée."
+                )
+                continue
+            if _geometrie_calque(actuel) != _geometrie_calque(cible):
+                ecarts.append(
+                    f"{actuel['nom']} : la géométrie du Plan général a changé. "
+                    "Recaler les calques propres avant d'associer cette révision."
+                )
+    return ecarts
+
+
+def _actualiser_calques_herites(connection, draft_id: int, incoming: list[dict]) -> None:
+    incoming_by_source = {int(layer["source_id"]): layer for layer in incoming}
+    for layer in _layers(connection, int(draft_id)):
+        if not layer["reprise"]:
+            continue
+        source = incoming_by_source.get(int(layer["source_id"]))
+        if source is None:
+            raise AtelierError(
+                409,
+                f"{layer['nom']} : source absente de la révision générale sélectionnée.",
+                "reference_incompatible",
+            )
+        crop = source.get("crop") or {}
+        connection.execute(
+            """
+            UPDATE atelier.calque
+            SET x = ?, y = ?, rotation_deg = ?, scale = ?,
+                crop_x = ?, crop_y = ?, crop_w = ?, crop_h = ?,
+                validated = true, locked = true, ancre = true
+            WHERE id = ?
+            """,
+            (
+                source["x"],
+                source["y"],
+                source["rotation"],
+                source["scale"],
+                None if source.get("crop") is None else crop.get("x"),
+                None if source.get("crop") is None else crop.get("y"),
+                None if source.get("crop") is None else crop.get("w"),
+                None if source.get("crop") is None else crop.get("h"),
+                layer["id"],
+            ),
+        )
+
+
+def previsualiser_revision_generale(plan_id: int, revision_id: int) -> dict:
+    def work(connection):
+        draft = _draft(connection, plan_id)
+        if draft["kind"] != "specifique":
+            raise AtelierError(422, "Le plan général n'a pas de révision générale associée.")
+        target = _one(
+            connection,
+            """
+            SELECT revision.id, revision.numero, revision.etat, plan.espace_id, plan.kind
+            FROM atelier.plan_revision AS revision
+            JOIN atelier.plan AS plan ON plan.id = revision.plan_id
+            WHERE revision.id = ?
+            """,
+            (int(revision_id),),
+        )
+        if target["kind"] != "general" or int(target["espace_id"]) != int(draft["espace_id"]) or target["etat"] != "publiee":
+            raise AtelierError(422, "La révision générale doit être une publication du Plan général de la même affaire.")
+        incoming = _layers(connection, int(target["id"]))
+        ecarts = _ecarts_revision_generale(connection, draft, int(target["id"]))
+        return {
+            "plan_id": int(plan_id),
+            "revision_id": int(target["id"]),
+            "numero": int(target["numero"]),
+            "liee_id": draft["plan_general_revision_id"],
+            "ecarts": ecarts,
+            "compatible": not ecarts,
+            "calques_herites": len(incoming),
+            "sources": [int(layer["source_id"]) for layer in incoming],
+        }
+
+    return _run(work)
+
+
+def changer_revision_generale(plan_id: int, revision_id: int, confirm: bool) -> dict:
+    if not confirm:
+        raise AtelierError(422, "Confirmer le changement de révision générale associée.")
+    preview = previsualiser_revision_generale(plan_id, revision_id)
+    if preview["ecarts"]:
+        raise AtelierError(
+            409,
+            "Association refusée : " + " ".join(preview["ecarts"]),
+            "reference_incompatible",
+        )
+
+    def work(connection):
+        draft = _draft(connection, plan_id)
+        coords_avant = []
+        mesures_avant = []
+        points_avant = []
+        from app.services.atelier_spatial import schema_b2_present
+
+        if schema_b2_present(connection):
+            coords_avant = [
+                (int(row["id"]), float(row["x"]), float(row["y"]))
+                for row in connection.execute(
+                    "SELECT id, x, y FROM atelier.repere_terrain WHERE espace_id = ? ORDER BY id",
+                    (int(draft["espace_id"]),),
+                ).fetchall()
+            ]
+            mesures_avant = [
+                (int(row["id"]), row["points"])
+                for row in connection.execute(
+                    "SELECT id, points FROM atelier.mesure WHERE plan_id = ? ORDER BY id",
+                    (int(plan_id),),
+                ).fetchall()
+            ]
+            points_avant = [
+                (int(row["id"]), float(row["x"]), float(row["y"]))
+                for row in connection.execute(
+                    "SELECT id, x, y FROM atelier.point_libre WHERE plan_id = ? ORDER BY id",
+                    (int(plan_id),),
+                ).fetchall()
+            ]
+        propres = [
+            (layer["id"], layer["x"], layer["y"], layer["rotation"], layer["scale"])
+            for layer in _layers(connection, int(draft["id"]))
+            if not layer["reprise"]
+        ]
+        incoming = _layers(connection, int(revision_id))
+        connection.execute(
+            "UPDATE atelier.plan_revision SET plan_general_revision_id = ? WHERE id = ?",
+            (int(revision_id), int(draft["id"])),
+        )
+        _actualiser_calques_herites(connection, int(draft["id"]), incoming)
+        apres = [
+            (layer["id"], layer["x"], layer["y"], layer["rotation"], layer["scale"])
+            for layer in _layers(connection, int(draft["id"]))
+            if not layer["reprise"]
+        ]
+        if propres != apres:
+            raise AtelierError(500, "Les calques propres du plan spécifique ont été altérés.")
+        if schema_b2_present(connection):
+            coords_apres = [
+                (int(row["id"]), float(row["x"]), float(row["y"]))
+                for row in connection.execute(
+                    "SELECT id, x, y FROM atelier.repere_terrain WHERE espace_id = ? ORDER BY id",
+                    (int(draft["espace_id"]),),
+                ).fetchall()
+            ]
+            if coords_avant != coords_apres:
+                raise AtelierError(500, "Les coordonnées des repères ont été altérées.")
+            mesures_apres = [
+                (int(row["id"]), row["points"])
+                for row in connection.execute(
+                    "SELECT id, points FROM atelier.mesure WHERE plan_id = ? ORDER BY id",
+                    (int(plan_id),),
+                ).fetchall()
+            ]
+            if mesures_avant != mesures_apres:
+                raise AtelierError(500, "Les coordonnées des mesures ont été altérées.")
+            points_apres = [
+                (int(row["id"]), float(row["x"]), float(row["y"]))
+                for row in connection.execute(
+                    "SELECT id, x, y FROM atelier.point_libre WHERE plan_id = ? ORDER BY id",
+                    (int(plan_id),),
+                ).fetchall()
+            ]
+            if points_avant != points_apres:
+                raise AtelierError(500, "Les coordonnées des implantations ont été altérées.")
+        reference = _layers(connection, int(revision_id))
+        if [_geometrie_calque(layer) for layer in reference] != [_geometrie_calque(layer) for layer in incoming]:
+            raise AtelierError(500, "Le fond de la révision générale sélectionnée n'a pas été repris.")
+        connection.execute(
+            "UPDATE atelier.espace SET write_version = write_version + 1 WHERE id = ?",
+            (int(draft["espace_id"]),),
+        )
+        return int(draft["espace_id"])
+
+    document = lire(_run(work))
+    spec = next(item for item in document["plans"] if int(item["id"]) == int(plan_id))
+    reference = spec.get("brouillon", {}).get("reference") or []
+    attendu = None
+    general = next((item for item in document["plans"] if item["kind"] == "general"), None)
+    if general is not None:
+        publication = next((item for item in general.get("publications") or [] if int(item["id"]) == int(revision_id)), None)
+        if publication is not None:
+            attendu = preview["calques_herites"]
+    if attendu is not None and len(reference) != attendu:
+        raise AtelierError(500, "Le plan spécifique n'affiche pas le fond de la révision générale sélectionnée.")
+    document["revision_generale"] = preview
+    return document
 
 
 def supprimer_espace_libre(espace_id: int, confirm: bool, actor: str) -> dict:

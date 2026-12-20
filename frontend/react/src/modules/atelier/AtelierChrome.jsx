@@ -74,7 +74,6 @@ export default function AtelierChrome({
 }) {
   const leftTitle = isLibre ? 'Plans' : 'Plans de l’affaire'
   const importLabel = isLibre ? 'Importer des plans' : 'Importer une image'
-  const freeLabel = isLibre ? 'Retour affaire' : 'Implantation libre'
 
   return (
     <div className={`atelier-root${fullscreen ? ' fullscreen' : ''}`} ref={rootRef} onClick={onCloseMenu}>
@@ -136,7 +135,6 @@ export default function AtelierChrome({
           </div>
           <div className="tool-group">
             <button type="button" className="tool" onClick={onPlanMenu}>{isLibre ? 'Plan ▾' : 'Projet ▾'}</button>
-            <button type="button" className="tool" onClick={onFree}>{freeLabel}</button>
             <button type="button" className="tool" onClick={onImportImage}>{importLabel}</button>
             <button type="button" className="tool hide" onClick={onLayout}>Mise en page</button>
           </div>

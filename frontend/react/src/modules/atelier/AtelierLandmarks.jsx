@@ -161,9 +161,12 @@ export function LandmarkPanel({
           <div className={`measure-entry${selected?.id === item.id ? ' selected' : ''}`} key={item.identite || item.id}>
             <div className="row">
               <button type="button" className="btn small" onClick={() => onSelect(item)}>{item.nom}</button>
-              <span className="spacer" />
-              {!lectureSeule ? <button type="button" className="btn small" onClick={() => onEdit(item)}>Modifier</button> : null}
-              {!lectureSeule ? <button type="button" className="btn small" onClick={() => onDelete(item)}>Supprimer</button> : null}
+              {fixe && !lectureSeule ? (
+                <>
+                  <button type="button" className="btn small" onClick={() => onEdit(item)}>Modifier</button>
+                  <button type="button" className="btn small" onClick={() => onDelete(item)}>Supprimer</button>
+                </>
+              ) : null}
             </div>
           </div>
         )) : <p className="help">Aucun repère.</p>}
@@ -178,8 +181,8 @@ export function LandmarkPanel({
             {fixe && !lectureSeule ? (
               <div className="row">
                 <button type="button" className="btn small" onClick={() => onEdit(selected)}>Modifier</button>
-                <button type="button" className="btn small" onClick={() => onMove(selected)}>Déplacer le repère</button>
-                <button type="button" className="btn small" onClick={onCancel}>Annuler</button>
+                <button type="button" className="btn small" onClick={() => onMove(selected)}>Déplacer</button>
+                <button type="button" className="btn small" onClick={() => onDelete(selected)}>Supprimer</button>
               </div>
             ) : null}
           </>
@@ -208,13 +211,18 @@ export function LandmarkPanel({
           </>
         )}
       </section>
-      {(selected || editing || draft) ? (
+      {(editing || draft) ? (
         <GraphicsPanel
           style={style}
           name={nom || selected?.nom || ''}
           disabled={!fixe || lectureSeule || !(editing || (creating && draft))}
           onChange={onStyle}
         />
+      ) : selected ? (
+        <section className="section">
+          <h3>Propriétés graphiques</h3>
+          <div className="row"><span>Symbole</span><span className="spacer" /><strong>{selected.style?.symbol || '—'}</strong></div>
+        </section>
       ) : null}
     </>
   )
