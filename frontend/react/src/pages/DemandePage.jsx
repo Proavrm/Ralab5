@@ -18,14 +18,12 @@ import { buildEssaiOpenPath } from '@/lib/essaiFeuilleRoutes'
 import { buildTerrainFeuilleOpenPath } from '@/lib/terrainFeuilleFromIntervention'
 import { formatDate } from '@/lib/utils'
 import { formatInterventionCreneau } from '@/lib/interventionCreneau'
-import { useAuth } from '@/hooks/useAuth'
-import { hasRole } from '@/lib/permissions'
 import { MetricCard, FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/components/layout/FicheLayout'
 import CopyCopilotPromptButton from '@/components/copilot/CopyCopilotPromptButton'
 import CopilotImportPanel from '@/components/copilot/CopilotImportPanel'
 import LabName from '@/components/laboratoire/LabName'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
-import { buildLaboSelectOptions, resolveLaboDisplayName } from '@/lib/laboratoireCatalog'
+import { resolveLaboDisplayName } from '@/lib/laboratoireCatalog'
 import DocumentTrackingTable from '@/components/demande/DocumentTrackingTable'
 import { DEFAULT_DOCUMENT_DROP_TYPES } from '@/lib/documentDropCatalog'
 import { validateDemandeSitePlan, ensureSiteCaptureDocumentRows } from '@/lib/sitePlanRequirements'
@@ -1013,19 +1011,11 @@ export default function DemandePage() {
   const location = useLocation()
   const [searchParams] = useSearchParams()
   const qc = useQueryClient()
-  const { user } = useAuth()
-  const isAdmin = hasRole(user, ['admin'])
   const { catalog } = useLaboratoireCatalog()
   const [isEditing, setIsEditing] = useState(false)
   const [editForm, setEditForm] = useState({})
   const [interventionCreateDraft, setInterventionCreateDraft] = useState(null)
-  const [refEditOpen, setRefEditOpen] = useState(false)
-  const [refEditVal,  setRefEditVal]  = useState('')
   const [demande, setDemande] = useState(null)
-  const laboSelectOptions = useMemo(
-    () => buildLaboSelectOptions(catalog, demande?.labo_code ? [demande.labo_code] : []),
-    [catalog, demande?.labo_code],
-  )
   const [uiState, setUiState] = useState(() => loadDemandeUiState(uid))
   const uiStateRef = useRef(loadDemandeUiState(uid))
   const hasRestoredScrollRef = useRef(false)
@@ -1537,14 +1527,6 @@ export default function DemandePage() {
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-[32px] font-black leading-none tracking-tight m-0">{d.reference}</h1>
-                {isAdmin && (
-                  <button
-                    onClick={() => { setRefEditVal(d.reference); setRefEditOpen(true) }}
-                    className="rounded-full border border-white/25 bg-white/10 text-white px-2.5 py-1.5 text-[11px] font-black hover:bg-white/20 transition"
-                  >
-                    Modifier réf.
-                  </button>
-                )}
               </div>
               <div className="mt-3 text-[20px] font-black">{(isEditing ? editForm.nature : d.nature) || (isEditing ? editForm.type_mission : d.type_mission) || '—'}</div>
               <div className="flex flex-wrap gap-x-6 gap-y-1.5 mt-2.5 text-[13px] text-white/80">
@@ -1673,10 +1655,8 @@ export default function DemandePage() {
                 <EditableFieldCard label="Urgence source" editing={isEditing} displayValue={d.urgence_source}>
                   <Input value={editForm.urgence_source || ''} onChange={e => patchEditField('urgence_source', e.target.value)} className={INLINE_INPUT_CLS} />
                 </EditableFieldCard>
-                <EditableFieldCard label="Laboratoire" editing={isEditing} displayValue={resolveLaboDisplayName(d.labo_code, catalog) || d.labo_code}>
-                  <Select value={editForm.labo_code || ''} onChange={e => patchEditField('labo_code', e.target.value)} className={`${INLINE_INPUT_CLS} w-full`}>
-                    {laboSelectOptions.map(({ code, label }) => <option key={code} value={code}>{label}</option>)}
-                  </Select>
+                <EditableFieldCard label="Rattachement" editing={false} displayValue={resolveLaboDisplayName(d.labo_code, catalog) || d.labo_code}>
+                  <Input value={d.labo_code || ''} readOnly className={`${INLINE_INPUT_CLS} w-full`} />
                 </EditableFieldCard>
               </div>
             </SectionCard>
@@ -2046,31 +2026,6 @@ export default function DemandePage() {
         subtitle={interventionCreateDraft?.campaignLabel ? `Campagne: ${interventionCreateDraft.campaignLabel}` : `Demande: ${d.reference}`}
         suggestedFamily={interventionCreateDraft?.suggestedFamily || ''}
       />
-      {refEditOpen && d && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-          <div className="bg-surface border border-border rounded-xl w-[400px] p-6 shadow-2xl">
-            <div className="text-[15px] font-semibold mb-1">Modifier la référence</div>
-            <p className="text-[12px] text-text-muted mb-3">Identifiant unique — ne modifier que si nécessaire.</p>
-            <input value={refEditVal} onChange={e => setRefEditVal(e.target.value)}
-              className="w-full px-3 py-2 border border-border rounded text-sm bg-bg outline-none focus:border-nge font-mono mb-4"
-              placeholder="2026-SP-D0024" />
-            <div className="flex justify-end gap-2">
-              <Button onClick={() => setRefEditOpen(false)}>Annuler</Button>
-              <Button variant="primary"
-                disabled={!refEditVal.trim() || refEditVal === d.reference}
-                onClick={() => demandesApi.update(d.uid, { reference: refEditVal.trim() })
-                  .then((saved) => {
-                    setDemande(saved)
-                    qc.setQueryData(['demande', uid], saved)
-                    qc.invalidateQueries({ queryKey: ['demandes'] })
-                    setRefEditOpen(false)
-                  })}>
-                ✓ Enregistrer
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
     </FichePageShell>
   )
 }

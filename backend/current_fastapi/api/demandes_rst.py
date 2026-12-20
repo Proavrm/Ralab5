@@ -494,6 +494,8 @@ def create_demande(body: DemandeRstCreateSchema, user: dict = Depends(get_curren
 def update_demande(uid: int, body: DemandeRstUpdateSchema):
     if not _repo.get_by_uid(uid): raise HTTPException(404, f"Demande #{uid} introuvable")
     fields = {k: v for k, v in body.model_dump().items() if v is not None}
+    fields.pop("labo_code", None)
+    fields.pop("reference", None)
     return _repo.to_resp(_repo.update(uid, fields))
 
 

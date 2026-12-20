@@ -41,6 +41,11 @@ PREPARATIONS = {
     2203: ("2026-SP-PR0070", "2026-RSTARS-PR0070"),
     2204: ("2026-RST-PR0071", "2026-RSTARS-PR0071"),
 }
+D0060 = {
+    "demande": (430, "2026-AUV-D0060", "2026-PDC-D0060", "AUV", "PDC"),
+    "preparation": (2077, "2026-AUV-PR0060", "2026-PDC-PR0060"),
+    "echantillon": (516, "2026-AUV-E0137", "2026-PDC-E0137", "AUV", "PDC"),
+}
 D0048_DIRECT = [
     ("feuilles_terrain", 1, "reference", "2026-RST-PA0001", "2026-SP-PA0001"),
     ("feuilles_terrain", 2, "reference", "2026-RST-SO0001", "2026-SP-SO0003"),
@@ -206,6 +211,58 @@ def seed_counter(conn) -> None:
     conn.execute(NUMEROTATION_SEED)
 
 
+def apply_d0060(conn) -> None:
+    demande_id, before_ref, after_ref, before_lab, after_lab = D0060["demande"]
+    current = conn.execute(
+        "SELECT reference, labo_code FROM core.demandes WHERE id = %s",
+        (demande_id,),
+    ).fetchone()
+    if current is None:
+        raise RuntimeError("demande 430 introuvable")
+    if (current[0], current[1]) not in {(before_ref, before_lab), (after_ref, after_lab)}:
+        raise RuntimeError(f"demande 430 = {current!r}")
+    if (current[0], current[1]) == (before_ref, before_lab):
+        if conn.execute(
+            "SELECT 1 FROM core.demandes WHERE reference = %s",
+            (after_ref,),
+        ).fetchone():
+            raise RuntimeError(f"{after_ref} déjà utilisée")
+        conn.execute(
+            "UPDATE core.demandes SET reference = %s, labo_code = %s WHERE id = %s",
+            (after_ref, after_lab, demande_id),
+        )
+
+    prep_id, prep_before, prep_after = D0060["preparation"]
+    prep = current_value(conn, "demande_preparations", prep_id, "reference")
+    if prep not in {prep_before, prep_after}:
+        raise RuntimeError(f"preparation#{prep_id} = {prep!r}")
+    if prep == prep_before:
+        conn.execute(
+            "UPDATE core.demande_preparations SET reference = %s WHERE id = %s",
+            (prep_after, prep_id),
+        )
+
+    ech_id, ech_before, ech_after, ech_lab_before, ech_lab_after = D0060["echantillon"]
+    ech = conn.execute(
+        "SELECT reference, labo_code FROM core.echantillons WHERE id = %s",
+        (ech_id,),
+    ).fetchone()
+    if ech is None:
+        raise RuntimeError("echantillon 516 introuvable")
+    if (ech[0], ech[1]) not in {(ech_before, ech_lab_before), (ech_after, ech_lab_after)}:
+        raise RuntimeError(f"echantillon 516 = {ech!r}")
+    if (ech[0], ech[1]) == (ech_before, ech_lab_before):
+        if conn.execute(
+            "SELECT 1 FROM core.echantillons WHERE reference = %s",
+            (ech_after,),
+        ).fetchone():
+            raise RuntimeError(f"{ech_after} déjà utilisée")
+        conn.execute(
+            "UPDATE core.echantillons SET reference = %s, labo_code = %s WHERE id = %s",
+            (ech_after, ech_lab_after, ech_id),
+        )
+
+
 def apply(conn) -> dict:
     i_map = load_i_map()
     apply_schema(conn)
@@ -286,8 +343,12 @@ def apply(conn) -> dict:
             replacements[before] = after
     for _table, _uid, _column, before, after in D0048_DIRECT:
         replacements[before] = after
+    apply_d0060(conn)
     replacements.update(
         {
+            "2026-AUV-D0060": "2026-PDC-D0060",
+            "2026-AUV-PR0060": "2026-PDC-PR0060",
+            "2026-AUV-E0137": "2026-PDC-E0137",
             "2026-RST-D0048": "2026-RSTARS-D0048",
             "2026-RST-P0001": "2026-SP-PRL0001",
             "2026-RST-P0002": "2026-SP-PRL0002",
@@ -358,6 +419,32 @@ def verify(conn) -> dict:
     labs = [row[0] for row in conn.execute("SELECT code FROM core.laboratoires ORDER BY code")]
     if "RSTARS" in labs or "RST" in labs:
         problems.append(f"laboratoire fictif présent: {labs}")
+    demande_id, _before_ref, after_ref, _before_lab, after_lab = D0060["demande"]
+    d0060 = conn.execute(
+        "SELECT reference, labo_code FROM core.demandes WHERE id = %s",
+        (demande_id,),
+    ).fetchone()
+    if not d0060 or d0060[0] != after_ref or d0060[1] != after_lab:
+        problems.append(f"D0060: {d0060}")
+    prep_id, _prep_before, prep_after = D0060["preparation"]
+    prep = current_value(conn, "demande_preparations", prep_id, "reference")
+    if prep != prep_after:
+        problems.append(f"PR0060: {prep}")
+    ech_id, _ech_before, ech_after, _ech_lab_before, ech_lab_after = D0060["echantillon"]
+    ech = conn.execute(
+        "SELECT reference, labo_code FROM core.echantillons WHERE id = %s",
+        (ech_id,),
+    ).fetchone()
+    if not ech or ech[0] != ech_after or ech[1] != ech_lab_after:
+        problems.append(f"E0137: {ech}")
+    auv_left = conn.execute(
+        """
+        SELECT count(*) FROM core.demandes
+        WHERE reference LIKE '%-AUV-%' OR labo_code = 'AUV'
+        """
+    ).fetchone()[0]
+    if auv_left:
+        problems.append(f"demandes AUV restantes: {auv_left}")
     return {
         "problems": problems,
         "nt": [row[0] for row in nt],

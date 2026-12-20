@@ -703,13 +703,9 @@ class DemandesRstRepository:
             fields['a_revoir'] = 1 if fields['a_revoir'] else 0
         if 'rapport_envoye' in fields:
             fields['rapport_envoye'] = 1 if fields['rapport_envoye'] else 0
-        if 'labo_code' in fields and fields['labo_code']:
-            current = self.get_by_uid(uid)
-            if current and fields['labo_code'] != current.labo_code:
-                kept_numero = int(current.numero or 0)
-                fields['labo_code'] = str(fields['labo_code']).strip().upper()
-                fields['reference'] = f'{current.annee}-{fields["labo_code"]}-D{kept_numero:04d}'
-                fields['numero'] = kept_numero
+        fields.pop('labo_code', None)
+        fields.pop('reference', None)
+        fields.pop('numero', None)
         fields['updated_at'] = now
         clause = ', '.join(f'{k} = ?' for k in fields)
         with self._connect() as conn:
