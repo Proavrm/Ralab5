@@ -1,9 +1,9 @@
 """Archivage des plans spécifiques de l'atelier V18.7.
 
-Parent : 0040_pmt_relationnel (tête officielle).
+Parent : 0042_arch_temps.
 0041 est réservé par ARCH01 (0041_pmt_finalisation).
 0042 est réservé par ARCH-TEMPS (0042_arch_temps, parent 0041).
-IMP12 ne fusionne pas ces têtes d'autres chantiers.
+0041 et 0042 ne touchent pas atelier.plan. La tête unique de publication est 0043.
 
 Ne pas appliquer sur ralab5_beta depuis la session IMP12.
 Le retour arrière est refusé : restaurer la sauvegarde locale.
@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0043_atelier_plan_archive"
-down_revision: str | Sequence[str] | None = "0040_pmt_relationnel"
+down_revision: str | Sequence[str] | None = "0042_arch_temps"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

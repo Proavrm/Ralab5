@@ -118,7 +118,7 @@ def test_migration_0043_figee():
     migration = ROOT / "alembic" / "versions" / "0043_atelier_plan_archive.py"
     text = migration.read_text(encoding="utf-8")
     assert 'revision: str = "0043_atelier_plan_archive"' in text
-    assert 'down_revision: str | Sequence[str] | None = "0040_pmt_relationnel"' in text
+    assert 'down_revision: str | Sequence[str] | None = "0042_arch_temps"' in text
     assert "0041" in text
     assert "0042" in text
     spec = importlib.util.spec_from_file_location("migration_0043_atelier", migration)
