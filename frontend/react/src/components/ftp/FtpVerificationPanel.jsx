@@ -323,6 +323,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         type_donnee: 'numerique',
         unite,
         familles: contenu?.famille?.famille_code ? [contenu.famille.famille_code] : [],
+        categories: contenu?.famille?.categorie_code ? [contenu.famille.categorie_code] : [],
       })
       setCatalogue((current) => (
         current.some((item) => item.code === created.code)
@@ -1299,6 +1300,20 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
                       {editors.modifier ? (
                         <div className="grid gap-2 md:grid-cols-2">
                           <Input aria-label={`Valeur retenue ${item.original?.libelle || item.cle}`} value={item.corrige?.valeur ?? ''} placeholder={retainedValue(item)} onChange={(event) => onChange(item.cle, (current) => retainValue(current, event.target.value))} />
+                          <Select aria-label={`Paramètre ${item.original?.libelle || item.cle}`} value={item.parametre_code || ''} onChange={(event) => onChange(item.cle, (current) => ({ ...current, parametre_code: event.target.value, resolution: event.target.value ? 'associe' : 'attente' }))}>
+                            <option value="">Associer un paramètre</option>
+                            {(parameters || []).map((parameter) => <option key={parameter.code} value={parameter.code}>{parameter.libelle}</option>)}
+                          </Select>
+                          <Button size="sm" type="button" disabled={!item.parametre_code} onClick={async () => {
+                            if (!item.parametre_code || !item.original?.libelle) return
+                            await ftpDocumentApi.addSynonym(item.parametre_code, { libelle: item.original.libelle })
+                            onChange(item.cle, (current) => ({ ...current, resolution: 'synonyme', parametre_code: item.parametre_code, synonyme: { libelle: item.original.libelle } }))
+                          }}>Créer le synonyme</Button>
+                          <Button size="sm" type="button" onClick={() => onChange(item.cle, (current) => reclassify(current, 'documentaire'))}>Conserver comme information complémentaire</Button>
+                          {canCreate && onCreateParameter ? <ParameterCreator label={item.original?.libelle || ''} onCreate={async (libelle, unite) => {
+                            const created = await onCreateParameter(libelle, unite)
+                            onChange(item.cle, (current) => ({ ...current, resolution: 'cree', parametre_code: created.code, nouveau_parametre: { code: created.code, libelle, unite, type_donnee: 'numerique' } }))
+                          }} /> : null}
                         </div>
                       ) : null}
                       {editors.conditions ? <ConditionEditor item={item} onChange={onChange} /> : null}

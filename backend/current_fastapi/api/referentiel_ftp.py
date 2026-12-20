@@ -317,6 +317,43 @@ def get_product(product_id: int, current=Depends(get_current_user)):
         connection.close()
 
 
+@router.get("/produits/{product_id}/exploitation")
+def get_product_exploitation(product_id: int, current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_exploitation import product_exploitation
+        return product_exploitation(connection, product_id)
+    except FtpDocumentError as exc:
+        raise HTTPException(status_code=404, detail=exc.message) from exc
+    finally:
+        connection.close()
+
+
+@router.post("/utilisations")
+def post_utilisation(body: dict = Body(...), current=Depends(get_current_user)):
+    ensure_ftp(authorizations_for_user(current), "view")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_exploitation import record_utilisation
+        saved = record_utilisation(
+            connection,
+            int(body.get("version_id")),
+            str(body.get("consommateur") or ""),
+            body.get("caracteristiques") or [],
+        )
+        connection.commit()
+        return saved
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    except (TypeError, ValueError) as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail="Version technique absente.") from exc
+    finally:
+        connection.close()
+
+
 @router.get("/produits/{product_id}/retrait")
 def get_product_withdrawal(product_id: int, current=Depends(get_current_user)):
     ensure_ftp(authorizations_for_user(current), "validate")
@@ -1006,7 +1043,16 @@ def post_deactivate(code: str, current=Depends(get_current_user)):
 @router.post("/fiches-manuelles")
 def post_manual_sheet(body: dict | None = Body(None), current=Depends(get_current_user)):
     ensure_ftp(authorizations_for_user(current), "create")
-    raise HTTPException(status_code=400, detail="La saisie manuelle commence après le dépôt du document original.")
+    connection = open_domain("core")
+    try:
+        from app.services.ftp_verification import create_manual_sheet
+        payload = body or {}
+        return create_manual_sheet(connection, str(current.get("sub") or ""), str(payload.get("designation") or ""))
+    except FtpDocumentError as exc:
+        connection.rollback()
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    finally:
+        connection.close()
 
 
 @router.post("/revisions/{revision_id}/saisie-manuelle")
@@ -1084,7 +1130,7 @@ def post_reinterpret(revision_id: int, body: dict = Body(...), current=Depends(g
         from app.services.ftp_verification import open_verification, refresh_correspondences
         opened = open_verification(connection, revision_id, int(body.get("extraction_id")))
         source = body.get("contenu") if isinstance(body.get("contenu"), dict) else opened["contenu"]
-        return {"contenu": refresh_correspondences(source)}
+        return {"contenu": refresh_correspondences(source, connection)}
     except FtpDocumentError as exc:
         raise HTTPException(status_code=400, detail=exc.message) from exc
     finally:

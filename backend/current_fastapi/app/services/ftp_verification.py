@@ -242,7 +242,7 @@ def _classification_token(item: dict) -> bool:
     return re.fullmatch(r"BNS|B\d+|TL\d*", str(original.get("valeur_texte") or "").strip(), re.IGNORECASE) is not None
 
 
-def _recognized_code(item: dict, series: dict | None = None) -> str:
+def _recognized_code(item: dict, series: dict | None = None, connection=None) -> str:
     from app.services.ftp_catalogue import characteristic_symbol, is_documentary_label, is_series_metadata
     from app.services.ftp_catalogue_store import proposals_for
 
@@ -259,24 +259,44 @@ def _recognized_code(item: dict, series: dict | None = None) -> str:
         return "granulometrie"
     if series is not None:
         return ""
-    proposals = [proposal for proposal in proposals_for(label) if proposal.get("code")]
+    proposals = [proposal for proposal in proposals_for(label, connection) if proposal.get("code")]
     if len(proposals) == 1:
         return str(proposals[0]["code"])
     return ""
 
 
-def _family_allows(code: str, family: str) -> bool:
+def _family_allows(code: str, family: str, connection=None) -> bool:
     from app.services.ftp_catalogue import PARAMETRES
 
     if not family or not code:
         return True
     item = next((entry for entry in PARAMETRES if entry["code"] == code), None)
-    if item is None or not item["familles"]:
+    if item is not None:
+        if not item["familles"]:
+            return True
+        return family in item["familles"]
+    if connection is None:
         return True
-    return family in item["familles"]
+    linked = [
+        str(row[0])
+        for row in _execute(
+            connection,
+            """
+            SELECT f.code
+            FROM referentiel.parametre p
+            JOIN referentiel.parametre_famille lien ON lien.parametre_id = p.id
+            JOIN referentiel.famille f ON f.id = lien.famille_id
+            WHERE p.code = %s
+            """,
+            (code,),
+        ).fetchall()
+    ]
+    if not linked:
+        return True
+    return family in linked
 
 
-def _refresh_item(item: dict, family: str, series: dict | None = None) -> None:
+def _refresh_item(item: dict, family: str, series: dict | None = None, connection=None) -> None:
     from app.services.ftp_catalogue import is_documentary_label, is_series_metadata
     from app.services.ftp_catalogue_store import proposals_for
 
@@ -289,32 +309,33 @@ def _refresh_item(item: dict, family: str, series: dict | None = None) -> None:
         item["parametre_code"] = ""
         item["propositions"] = []
         return
-    code = _recognized_code(item, series)
-    item["propositions"] = [proposal for proposal in proposals_for(label) if proposal.get("code")]
+    code = _recognized_code(item, series, connection)
+    item["propositions"] = [proposal for proposal in proposals_for(label, connection) if proposal.get("code")]
     if not code:
         if item.get("resolution") == "hors_famille":
             item["resolution"] = "attente"
         return
     item["parametre_code"] = code
-    if not _family_allows(code, family):
+    if not _family_allows(code, family, connection):
         item["resolution"] = "hors_famille"
         return
     item["resolution"] = "reconnue"
 
 
-def refresh_correspondences(contenu: dict) -> dict:
+def refresh_correspondences(contenu: dict, connection=None) -> dict:
     """Recalcule les correspondances sans confirmer le résultat et sans toucher au JSON source.
 
     Une correspondance reconnue n'est pas une validation humaine.
     Une information documentaire ne reçoit pas un paramètre d'essai.
+    Les synonymes et paramètres enregistrés dans PostgreSQL sont relus ici.
     """
     fresh = json.loads(json.dumps(contenu, ensure_ascii=False))
     family = str((fresh.get("famille") or {}).get("famille_code") or "")
     for item in fresh.get("resultats") or []:
-        _refresh_item(item, family)
+        _refresh_item(item, family, connection=connection)
     for series in fresh.get("series") or []:
         for point in series.get("points") or []:
-            _refresh_item(point, family, series)
+            _refresh_item(point, family, series, connection)
     kept = []
     for warning in fresh.get("avertissements") or []:
         text = warning if isinstance(warning, str) else str(warning.get("message") or "")
@@ -1280,9 +1301,11 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
         """,
         (int(revision_id),),
     ).fetchone()
-    if stored is None or not str(stored[0] or "").strip() or int(stored[1] or 0) <= 0:
-        raise FtpDocumentError("La publication exige le document original déposé.")
     opened = open_verification(connection, revision_id, extraction_id)
+    manual = str((opened.get("contenu") or {}).get("origine") or "") == "manuelle"
+    has_original = stored is not None and str(stored[0] or "").strip() and int(stored[1] or 0) > 0
+    if stored is None or (not has_original and not manual):
+        raise FtpDocumentError("La publication exige le document original déposé.")
     if opened["brouillon"] is None:
         raise FtpDocumentError("Aucun brouillon de vérification.")
     if opened.get("publie"):
@@ -1465,6 +1488,8 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
             """,
             (int(revision_id), version_id),
         )
+        from app.services.ftp_exploitation import persist_published_snapshot
+        persist_published_snapshot(connection, version_id, int(revision_id), contenu, author)
         _execute(
             connection,
             """
@@ -1498,6 +1523,16 @@ def publish(connection, revision_id: int, extraction_id: int, auteur: str) -> di
                 (version_id, mapped, actor.get("_interne"), actor.get("_externe")),
             )
         apply_complement(connection, product_id, version_id, int(revision_id), formulation_id, contenu, author)
+        if product_choice.get("action") == "rattacher":
+            _execute(
+                connection,
+                """
+                UPDATE referentiel.version_technique
+                SET statut = 'archivee'
+                WHERE produit_id = %s AND statut = 'publiee' AND id <> %s
+                """,
+                (product_id, version_id),
+            )
         rattache = bind_document_reference(connection, int(revision_id), product_id, version_id)
         connection.commit()
     except Exception:
@@ -1959,6 +1994,13 @@ def product_sheet(connection, product_id: int) -> dict:
     draft = published_representation(stored)
     correction_en_cours = bool((stored or {}).get("_correction", {}).get("active"))
     identification = draft.get("identification") or {}
+    from app.services.ftp_exploitation import complements_by_code, documentary_from_complements, version_validity
+    from datetime import date
+    grouped = complements_by_code(connection, version_id)
+    if grouped.get("reference"):
+        identification = {**identification, "reference": grouped["reference"][-1]}
+    if grouped.get("numero_document") and not (identification.get("numero_document") or identification.get("numero_ftp")):
+        identification = {**identification, "numero_document": grouped["numero_document"][-1]}
     from app.services.ftp_annuaire import _product_organisations
     fabricants = _product_organisations(connection, int(product_id), "fabricant")
     fournisseurs = _product_organisations(connection, int(product_id), "fournisseur")
@@ -2052,7 +2094,8 @@ def product_sheet(connection, product_id: int) -> dict:
             "conditions": conditions,
         })
     known = {(item["libelle"], item["valeur"]) for item in results}
-    for extra in documentary_results(draft):
+    extras = documentary_from_complements(grouped) or documentary_results(draft)
+    for extra in extras:
         if (extra["libelle"], extra["valeur"]) in known:
             continue
         results.append(extra)
@@ -2209,7 +2252,7 @@ def product_sheet(connection, product_id: int) -> dict:
                 (int(revision_id), version_id),
             ).fetchall()
         ]
-    return {
+    payload = {
         "id": int(row[0]),
         "nom": row[1],
         "statut": row[2],
@@ -2224,14 +2267,14 @@ def product_sheet(connection, product_id: int) -> dict:
             row[11],
             row[9],
         ),
-        "domaine": " ; ".join(str(item) for item in (draft.get("domaines_emploi") or []) if str(item).strip()),
+        "domaine": " ; ".join(grouped.get("domaine_emploi") or [str(item) for item in (draft.get("domaines_emploi") or []) if str(item).strip()]),
         "numero_ftp": int(row[11]),
         "identifiant": ftp_identifiant(row[11], row[9]),
         "revision_id": None if revision_id is None else int(revision_id),
         "extraction_id": _latest_extraction_id(connection, revision_id),
-        "engagement": engagement_status(draft),
+        "engagement": version_validity(connection, version_id, date.today().isoformat()) if (version_validity(connection, version_id, date.today().isoformat()).get("fin") or grouped.get("engagement")) else engagement_status(draft),
         "empreinte_sha256": documents[0]["empreinte_sha256"] if documents else "",
-        "representation": draft,
+        "representation": draft if draft else None,
         "correction_en_cours": correction_en_cours,
         "disponibilite": _availability(connection, version_id),
         "contexte": _production_context(connection, int(product_id)),
@@ -2277,6 +2320,16 @@ def product_sheet(connection, product_id: int) -> dict:
             ).fetchall()
         ],
     }
+    if not sheet_draft_ready(draft):
+        from app.services.ftp_exploitation import business_representation
+        payload["representation"] = business_representation(payload)
+    return payload
+
+
+def sheet_draft_ready(draft: dict | None) -> bool:
+    if not isinstance(draft, dict) or not draft:
+        return False
+    return bool(draft.get("resultats") or draft.get("series") or draft.get("identification") or draft.get("produit"))
 
 
 def withdrawal_preview(connection, product_id: int) -> dict:
@@ -2573,6 +2626,8 @@ def publish_correction(connection, product_id: int, auteur: str, motif: str) -> 
             """,
             (revision_id, version_id),
         )
+        from app.services.ftp_exploitation import persist_published_snapshot
+        persist_published_snapshot(connection, version_id, revision_id, cleaned, author)
         now = datetime.now(timezone.utc)
         _execute(
             connection,
