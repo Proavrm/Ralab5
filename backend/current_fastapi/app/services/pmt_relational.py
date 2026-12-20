@@ -729,6 +729,98 @@ def hydrate_feuille_rows(conn, rows: list[dict]) -> list[dict]:
     return hydrated
 
 
+def _implantation_points_ready(conn) -> bool:
+    row = conn.execute(
+        """
+        SELECT 1
+        FROM information_schema.tables
+        WHERE table_schema = 'implantation' AND table_name = 'point'
+        """
+    ).fetchone()
+    return row is not None
+
+
+def _graphic_aliases(payload: dict) -> list[tuple[int, set[str]]]:
+    aliases: list[tuple[int, set[str]]] = []
+    rows = payload.get("points_rows") if isinstance(payload.get("points_rows"), list) else []
+    ordre = 0
+    for raw in rows:
+        if not isinstance(raw, dict):
+            continue
+        ordre += 1
+        keys: set[str] = set()
+        for field in ("id", "pmt_id", "point", "numero_permanent"):
+            value = raw.get(field)
+            if value not in (None, ""):
+                keys.add(str(value).strip())
+        aliases.append((ordre, keys))
+    return aliases
+
+
+def remap_pmt_graphic_keys(conn, feuille_id: int, payload: dict) -> int:
+    """Rattache les points graphiques à core.pmt.id après la reprise."""
+    if not _implantation_points_ready(conn):
+        return 0
+    aliases = _graphic_aliases(payload)
+    stored = conn.execute(
+        "SELECT id, ordre FROM core.pmt WHERE feuille_id = ? ORDER BY ordre, id",
+        (int(feuille_id),),
+    ).fetchall()
+    by_ordre = {int(row["ordre"]): str(int(row["id"])) for row in stored}
+    mapping: dict[str, str] = {}
+    for ordre, keys in aliases:
+        target = by_ordre.get(ordre)
+        if not target:
+            continue
+        mapping[target] = target
+        for key in keys:
+            mapping[key] = target
+    graphics = conn.execute(
+        """
+        SELECT id, objet_cle
+        FROM implantation.point
+        WHERE objet_kind = 'pmt_ligne' AND feuille_id = ?
+        """,
+        (int(feuille_id),),
+    ).fetchall()
+    pending: list[tuple[int, str]] = []
+    for row in graphics:
+        current = str(row["objet_cle"] or "").strip()
+        target = mapping.get(current)
+        if target and target != current:
+            pending.append((int(row["id"]), target))
+    for point_id, _target in pending:
+        conn.execute(
+            "UPDATE implantation.point SET objet_cle = ? WHERE id = ?",
+            (f"arch01:{point_id}", point_id),
+        )
+    for point_id, target in pending:
+        conn.execute(
+            "UPDATE implantation.point SET objet_cle = ? WHERE id = ?",
+            (target, point_id),
+        )
+    return len(pending)
+
+
+def _strip_series_payload(conn, feuille_id: int, payload: dict) -> None:
+    row = conn.execute(
+        "SELECT serie_id FROM feuilles_terrain WHERE id = ?",
+        (int(feuille_id),),
+    ).fetchone()
+    if row is None or row["serie_id"] is None:
+        return
+    serie = conn.execute(
+        "SELECT payload_json FROM series_essais_terrain WHERE id = ?",
+        (int(row["serie_id"]),),
+    ).fetchone()
+    source = _object(serie["payload_json"]) if serie is not None else payload
+    stripped = strip_pmt_operational_json(source if source else payload)
+    conn.execute(
+        "UPDATE series_essais_terrain SET payload_json = ? WHERE id = ?",
+        (json.dumps(stripped, ensure_ascii=False), int(row["serie_id"])),
+    )
+
+
 def recover_existing_pmt_sheets(conn) -> dict[str, int]:
     """Reprise ponctuelle des feuilles PMT encore portées par le JSON."""
     if not pmt_relational_ready(conn):
@@ -743,6 +835,7 @@ def recover_existing_pmt_sheets(conn) -> dict[str, int]:
     ).fetchall()
     recovered = 0
     skipped = 0
+    remapped = 0
     for row in rows:
         feuille_id = int(row["id"])
         existing = conn.execute("SELECT 1 FROM core.pmt_fiche WHERE feuille_id = ?", (feuille_id,)).fetchone()
@@ -751,10 +844,12 @@ def recover_existing_pmt_sheets(conn) -> dict[str, int]:
             continue
         payload = _object(row["resultats_json"])
         persist_pmt_payload(conn, feuille_id, payload)
+        remapped += remap_pmt_graphic_keys(conn, feuille_id, payload)
         stripped = strip_pmt_operational_json(hydrate_pmt_payload(conn, feuille_id, payload))
         conn.execute(
             "UPDATE feuilles_terrain SET resultats_json = ? WHERE id = ?",
             (json.dumps(stripped, ensure_ascii=False), feuille_id),
         )
+        _strip_series_payload(conn, feuille_id, payload)
         recovered += 1
-    return {"recovered": recovered, "skipped": skipped, "seen": len(rows)}
+    return {"recovered": recovered, "skipped": skipped, "seen": len(rows), "graphic_remapped": remapped}
