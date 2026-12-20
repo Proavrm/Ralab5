@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
+import EquipmentMultiSelect from '@/components/essais/EquipmentMultiSelect'
 import { qualiteApi } from '@/services/api'
 import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
 import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
@@ -22,7 +22,6 @@ import { feuillesTerrainApi } from '../../services/api'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 import {
   commitSignedEquipment,
-  competenceLines,
   evaluationContext,
   combineOperatorEntries,
   signedEquipmentRecord,
@@ -698,7 +697,6 @@ export default function ModelePMTPage() {
     })
     return [...groups.values()]
   }, [implantationContextQuery.data])
-  const competenceNotes = competenceLines(competence, operatorIdentityRows)
   const dateEssaiHintText = dateEssaiHint(draft?.meta, dateEssaiStockee, dateDebutPrevue)
   const sectionAffiche = String(draft?.meta?.section_controlee || draft?.meta?.emplacement || plan?.identification || '')
   const formuleAffiche = String(draft?.meta?.numero_formule || plan?.reference_formulation || '')
@@ -816,7 +814,6 @@ export default function ModelePMTPage() {
                     }))
                   }}
                 />
-                <OperatorCompetenceNote lines={competenceNotes} />
               </FieldBox>
               <FieldBox plain label="Matériel utilisé" hint={proposedHint(draft?.meta, 'equipement_utilise')}>
                 <EquipmentMultiSelect
@@ -1163,12 +1160,12 @@ export default function ModelePMTPage() {
               <button type="button" className="text-sm font-medium text-[#003170] disabled:opacity-40" onClick={handleAddRow} disabled={isModelLocked}>+ Ajouter un point</button>
             </div>
             <div className="mt-4 flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
-              <span className="whitespace-nowrap"><span className="text-text-muted">Mesures exploitables</span> {liveSummary?.points ? String(liveSummary.points) : '—'}</span>
-              <span className="whitespace-nowrap"><span className="text-text-muted">Profondeur macrotexture générale</span> {formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.profondeur_macrotexture_generale_mm, 'mm') || '—'}</span>
-              <span className="whitespace-nowrap"><span className="text-text-muted">PMT mini</span> {formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.min_pmt_mm, 'mm') || '—'}</span>
-              <span className="whitespace-nowrap"><span className="text-text-muted">PMT maxi</span> {formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.max_pmt_mm, 'mm') || '—'}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">Mesures exploitables</span> {String(Number(liveSummary?.points) || 0)}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">Profondeur macrotexture générale</span> {Number(liveSummary?.points) ? (formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.profondeur_macrotexture_generale_mm, 'mm') || '—') : '—'}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">PMT mini</span> {Number(liveSummary?.points) ? (formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.min_pmt_mm, 'mm') || '—') : '—'}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">PMT maxi</span> {Number(liveSummary?.points) ? (formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.max_pmt_mm, 'mm') || '—') : '—'}</span>
               <span className="whitespace-nowrap"><span className="text-text-muted">Écart-type expérimental</span> {liveSummary?.synthese_unique
-                ? (liveSummary?.ecart_type_mm == null ? (liveSummary?.points ? 'Absent, n < 2' : '—') : formatResult(liveSummary.ecart_type_mm, 'mm'))
+                ? (Number(liveSummary?.points) < 2 ? '—' : (liveSummary?.ecart_type_mm == null ? 'Absent, n < 2' : formatResult(liveSummary.ecart_type_mm, 'mm')))
                 : 'Par surface'}</span>
             </div>
             {!liveSummary?.synthese_unique ? (

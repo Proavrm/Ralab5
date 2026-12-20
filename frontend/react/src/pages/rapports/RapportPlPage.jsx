@@ -19,10 +19,7 @@ export default function RapportPlPage() {
     >
       {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation }) => {
         if (presentationModel === 'concept03') {
-          const stats = portanceReportStats(payload.points || [], (row) => {
-            const value = Number(row?.ev2_mpa)
-            return Number.isFinite(value) ? value : null
-          }, 'MPa')
+          const stats = portanceReportStats(payload.points || [], (row) => row?.ev2_mpa, 'MPa')
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
             ? String(Number(revisionNo)).padStart(2, '0')
             : ''

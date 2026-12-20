@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import Input from '@/components/ui/Input'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
-import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
+import EquipmentMultiSelect from '@/components/essais/EquipmentMultiSelect'
 import {
+  PortanceAcquisitionMode,
   PortanceCriteriaConclusion,
   PortanceField,
   PortanceIdentification,
@@ -20,8 +20,10 @@ import {
   portanceMetaVisibility,
   portancePointCaption,
   portanceZoneStats,
+  rawAcquisitionOffered,
   repeatedValidity,
   shownTechnicalValidity,
+  usablePortanceValues,
 } from '@/lib/portance/commonSheet'
 import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
@@ -35,11 +37,7 @@ import {
   unwrapWesPayload,
 } from '@/lib/wesEssai'
 import { presentStoredCalculations } from '@/lib/storedResults'
-import {
-  combineOperatorEntries,
-  competenceLines,
-  evaluationContext,
-} from '@/lib/equipmentSelection'
+import { evaluationContext } from '@/lib/equipmentSelection'
 import {
   applyWesCriterion,
   wesCriteriaRecords,
@@ -49,7 +47,6 @@ import {
   wesSignedRealisation,
 } from '@/lib/wesSheetAlignment'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
-import { qualiteApi } from '@/services/api'
 
 function labelOf(labels, value) {
   return labels[value] || ''
@@ -107,32 +104,16 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
   const zones = Array.isArray(preparation.zones) ? preparation.zones : []
   const pointMeta = portanceMetaVisibility(computed.points, zones)
   const identities = Array.isArray(computed.operateur_identites) ? computed.operateur_identites : []
-  const operatorRows = combineOperatorEntries(String(computed.operateur || '').split(','), identities)
-    .map((item) => ({ ...item, display_name: item.label }))
   const evaluation = evaluationContext({
     dateEssai: computed.date_essai,
     datePrevue: preparation.date_prevue,
   })
-  const emails = operatorRows.map((item) => item.email).filter(Boolean)
   const resolvedIntervention = Number(interventionId || feuille?.intervention_id || computed.intervention_id) || null
   const resolvedDemande = Number(feuille?.demande_id || computed.demande_id) || null
-  const { data: competence } = useQuery({
-    queryKey: ['competency-situation', 'WES', evaluation.onDate, evaluation.evaluationScope, emails.join('|')],
-    queryFn: () => qualiteApi.competencySituation.get({
-      method: 'WES',
-      onDate: evaluation.onDate,
-      evaluationScope: evaluation.evaluationScope,
-      emails,
-    }),
-    enabled: Boolean(feuille?.uid || feuille?.id || resolvedIntervention),
-  })
   const rawMode = computed.mode_acquisition === 'mesures_brutes'
   const signedNames = wesSignedRealisation(computed)
   const criteriaRecords = wesCriteriaRecords(computed)
-  const zoneStats = portanceZoneStats(computed.points || [], (row) => {
-    const value = Number(row?.kw_mpa_m)
-    return Number.isFinite(value) ? value : null
-  })
+  const zoneStats = portanceZoneStats(computed.points || [], (row) => row?.kw_mpa_m)
   const validity = repeatedValidity(computed.points || [], (row) => labelOf(WES_VALIDITE_LABELS, row.validite))
   const alerts = []
   if (computed.avertissement_mode) alerts.push(computed.avertissement_mode)
@@ -184,21 +165,19 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
     })
   }
 
-  const flatValues = (computed.points || [])
-    .map((row) => Number(row.kw_mpa_m))
-    .filter((value) => Number.isFinite(value))
+  const flatValues = usablePortanceValues(computed.points, (row) => row?.kw_mpa_m)
   const statsItems = zoneStats.mixed
     ? zoneStats.rows.map((row) => ({
       label: row.zone ? `Zone ${row.zone}` : 'Population',
       value: `${row.count} · moy. ${formatStat(row.mean)} · min ${formatStat(row.min)} · max ${formatStat(row.max)}${row.stdev != null ? ` · s ${formatStat(row.stdev)}` : ''}`,
     }))
     : [
-      { label: 'n', value: String(flatValues.length || '—') },
-      { label: 'Moyenne', value: formatStat(computed.moyenne_kw) },
-      { label: 'Mini', value: formatStat(computed.valeur_min) },
-      { label: 'Maxi', value: formatStat(computed.valeur_max) },
-      { label: 's', value: formatStat(experimentalStdev(flatValues)) },
-      { label: 'Conformes %', value: computed.taux_conformes_percent == null ? '—' : String(computed.taux_conformes_percent) },
+      { label: 'n', value: String(flatValues.length) },
+      { label: 'Moyenne', value: flatValues.length ? formatStat(computed.moyenne_kw) : '—' },
+      { label: 'Mini', value: flatValues.length ? formatStat(computed.valeur_min) : '—' },
+      { label: 'Maxi', value: flatValues.length ? formatStat(computed.valeur_max) : '—' },
+      { label: 's', value: flatValues.length < 2 ? '—' : formatStat(experimentalStdev(flatValues)) },
+      { label: 'Conformes %', value: flatValues.length && computed.taux_conformes_percent != null ? String(computed.taux_conformes_percent) : '—' },
     ]
 
   return (
@@ -232,7 +211,6 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                 operateur_identites: nextIdentities,
               })}
             />
-            <OperatorCompetenceNote lines={competenceLines(competence, operatorRows)} />
           </>
         )}
         equipment={(
@@ -272,23 +250,14 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
         toolbar={(
           <>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <PortanceField label="Mode d'acquisition">
-                <select
-                  className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-                  value={computed.mode_acquisition || 'resultats_mesures'}
-                  disabled={readOnly}
-                  onChange={(event) => emit(switchPortanceMode(computed, 'WES', event.target.value))}
-                >
-                  <option value="resultats_mesures">Résultats saisis</option>
-                  <option value="mesures_brutes">Mesures brutes</option>
-                </select>
-              </PortanceField>
-              <PortanceTechnicalValidity
-                labels={WES_VALIDITE_LABELS}
-                documented={computed.validite_documentee || ''}
-                computedLabel={shownTechnicalValidity({ validite: computed.validite }, WES_VALIDITE_LABELS)}
+              <PortanceAcquisitionMode
+                value={computed.mode_acquisition}
                 readOnly={readOnly}
-                onDocument={(value) => setField('validite_documentee', value)}
+                rawOffered={rawAcquisitionOffered('WES')}
+                onChange={(value) => emit(switchPortanceMode(computed, 'WES', value))}
+              />
+              <PortanceTechnicalValidity
+                computedLabel={shownTechnicalValidity({ validite: computed.validite }, WES_VALIDITE_LABELS)}
               />
             </div>
           </>

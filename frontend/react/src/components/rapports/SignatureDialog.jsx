@@ -29,6 +29,7 @@ export default function SignatureDialog({
   const [pinState, setPinState] = useState(null)
 
   useEffect(() => {
+    setPin('')
     if (!open) return undefined
     let cancelled = false
     authApi.signaturePin()
@@ -45,7 +46,9 @@ export default function SignatureDialog({
 
   function confirm() {
     if (busy || !pin.trim()) return
-    onConfirm?.(pin.trim())
+    const entered = pin.trim()
+    setPin('')
+    onConfirm?.(entered)
   }
 
   return (
@@ -63,12 +66,19 @@ export default function SignatureDialog({
         <label className="block">
           Code PIN
           <input
-            type="password"
+            type="text"
             inputMode="numeric"
-            autoComplete="off"
+            autoComplete="one-time-code"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            name="ralab-signature-pin"
+            readOnly
             value={pin}
-            onChange={(event) => setPin(event.target.value)}
+            onFocus={(event) => event.currentTarget.removeAttribute('readonly')}
+            onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
             className="mt-1 w-full rounded border border-border px-2 py-1"
+            style={{ WebkitTextSecurity: 'disc' }}
           />
         </label>
         {pinState && !pinState.configured ? <p className="text-text-muted">Aucun PIN n’est défini. Créez-le dans votre fiche avant de signer.</p> : null}

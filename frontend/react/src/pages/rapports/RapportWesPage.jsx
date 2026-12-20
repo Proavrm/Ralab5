@@ -27,10 +27,7 @@ export default function RapportWesPage() {
     >
       {({ payload, feuille, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation }) => {
         if (presentationModel === 'concept03') {
-          const stats = portanceReportStats(payload.points || [], (row) => {
-            const value = Number(row?.kw_mpa_m)
-            return Number.isFinite(value) ? value : null
-          }, 'MPa/m')
+          const stats = portanceReportStats(payload.points || [], (row) => row?.kw_mpa_m, 'MPa/m')
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
             ? String(Number(revisionNo)).padStart(2, '0')
             : ''

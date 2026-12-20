@@ -121,20 +121,29 @@ export function PortanceProduitChantier({ values, onChange, readOnly, profile = 
   )
 }
 
-export function PortanceTechnicalValidity({ labels, documented = '', computedLabel = '', readOnly = false, onDocument }) {
-  const entries = Object.entries(labels || {})
+export function PortanceTechnicalValidity({ computedLabel = '' }) {
   return (
     <PortanceField label="Validité technique">
+      <p className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-text">
+        {computedLabel || 'Validité non vérifiée'}
+      </p>
+    </PortanceField>
+  )
+}
+
+export function PortanceAcquisitionMode({ value, readOnly = false, rawOffered = false, onChange }) {
+  const current = value === 'mesures_brutes' ? 'mesures_brutes' : 'resultats_mesures'
+  const showRaw = rawOffered || current === 'mesures_brutes'
+  return (
+    <PortanceField label="Mode d'acquisition">
       <select
         className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-        value={documented || ''}
+        value={current}
         disabled={readOnly}
-        onChange={(event) => onDocument?.(event.target.value)}
+        onChange={(event) => onChange?.(event.target.value)}
       >
-        <option value="">{computedLabel || 'Non documentée'}</option>
-        {entries.map(([value, label]) => (
-          <option key={value} value={value}>{label}</option>
-        ))}
+        <option value="resultats_mesures">Résultats saisis</option>
+        {showRaw ? <option value="mesures_brutes">Mesures brutes</option> : null}
       </select>
     </PortanceField>
   )
