@@ -315,6 +315,9 @@ def sign_document(
         raise HTTPException(status_code=403, detail="Seul le rédacteur désigné peut signer la rédaction.")
     if responsibility == "realisation" and _clean(actor_email).lower() not in official_operator_emails(payload):
         raise HTTPException(status_code=403, detail="Seul un opérateur réel identifié peut signer sa propre participation.")
+    from app.services.realisation_date import assert_realisation_date
+
+    assert_realisation_date(kind, row)
     hashes = content_hashes(payload)
     records = _signature_records(conn, kind, subject_id)
     applicable = applicable_signatures(records, hashes, preview=preview)

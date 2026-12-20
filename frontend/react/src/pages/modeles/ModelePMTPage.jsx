@@ -220,15 +220,7 @@ function proposedHint(meta, key) {
   return heritage.includes(key) ? 'Proposé par la préparation' : ''
 }
 
-function frenchDate(value) {
-  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
-  return match ? `${match[3]}/${match[2]}/${match[1]}` : ''
-}
-
-function dateEssaiHint(meta, stored, planned) {
-  const proposed = proposedHint(meta, 'date_essai')
-  if (proposed) return proposed
-  if (!stored && planned) return `Date prévisionnelle ${frenchDate(planned)}. Elle n'est pas la date d'essai.`
+function dateEssaiHint() {
   return ''
 }
 
@@ -723,6 +715,7 @@ export default function ModelePMTPage() {
               if (outcome === 'saved') return 'clean'
               return hasUnsavedChanges ? true : 'clean'
             }}
+            realDate={dateEssaiStockee}
             designatedRedacteur={draft?.document_signatures?.redacteur?.email || draft?.redacteur?.email || ''}
             signedRealisation={(draft?.document_signatures?.applicable?.realisation || []).map((item) => item.signature_display_name || item.email).filter(Boolean).join(', ')}
             beforeSubmit={async () => {

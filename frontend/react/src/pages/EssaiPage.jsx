@@ -887,6 +887,7 @@ export default function EssaiPage() {
               placement="bar"
               validation={validationInfo}
               lifecycle={currentEssai}
+              realDate={currentEssai?.date_debut || ''}
               reportId={uid ? `ESSAI:${uid}` : ''}
               onReload={() => qc.invalidateQueries({ queryKey: ['essai', String(uid)] })}
             />

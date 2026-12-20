@@ -31,6 +31,7 @@ from app.services.essai_lifecycle import (
     record_preparation_change,
     touch_working_copy,
 )
+from app.services.realisation_date import assert_realisation_date
 from app.services.feuille_rapport_validation_service import parse_resultats_payload
 from app.services.temporal_coherence import coherence_ecarts
 from app.services.terrain_preparation import apply_common_preparation_edit
@@ -1568,7 +1569,7 @@ def update_essai(uid: int, body: EssaiUpdate):
     expected_generation = fields.pop("write_generation", None)
     with _conn() as conn:
         current = conn.execute(
-            "SELECT essai_code, type_essai, resultats, echantillon_id, intervention_id, operateur, statut FROM essais WHERE id = ?",
+            "SELECT essai_code, type_essai, resultats, echantillon_id, intervention_id, operateur, statut, date_debut FROM essais WHERE id = ?",
             (uid,),
         ).fetchone()
         if not current:
@@ -1620,6 +1621,22 @@ def update_essai(uid: int, body: EssaiUpdate):
                     status_code=400,
                     detail="Impossible de passer l'essai à ce statut sans opérateur assigné.",
                 )
+        if str(next_status or "") == "Terminé":
+            check_row = dict(current)
+            check_row.update(fields)
+            if "resultats" not in check_row:
+                check_row["resultats"] = current["resultats"]
+            stored_dates = conn.execute(
+                "SELECT date_debut, resultats FROM essais WHERE id = ?",
+                (uid,),
+            ).fetchone()
+            if stored_dates is not None:
+                check_row.setdefault("date_debut", stored_dates["date_debut"])
+                if "date_debut" in fields:
+                    check_row["date_debut"] = fields["date_debut"]
+                if "resultats" not in fields:
+                    check_row["resultats"] = stored_dates["resultats"]
+            assert_realisation_date(KIND_ESSAI, check_row)
 
         stored = conn.execute("SELECT * FROM essais WHERE id = ?", (uid,)).fetchone()
         if stored is not None and not _essai_fields_changed(stored, fields):

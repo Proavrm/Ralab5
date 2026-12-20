@@ -1246,7 +1246,9 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depen
         if code_feuille == 'PMT' and creation is not None:
             people = creation.get('techniciens_prevus') if isinstance(creation.get('techniciens_prevus'), list) else []
             planned_operator = ', '.join(str(item).strip() for item in people if str(item).strip()) or str(creation.get('technicien_prevu') or '').strip()
-            sheet_date = body.date_feuille or ''
+            planned = str(creation.get('date_prevue') or '').strip()
+            incoming = str(body.date_feuille or '').strip()
+            sheet_date = '' if planned and incoming == planned else incoming
             sheet_operator = body.operateur.strip() or planned_operator
             sheet_notes = body.observations.strip() or str(creation.get('instructions') or '').strip()
         else:
@@ -1442,6 +1444,7 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
         operateur = body.operateur.strip() or feuille_row['operateur'] or ''
         observations = body.observations.strip() or feuille_row['observations'] or ''
         now_sql = _now_sql()
+        feuille_code = str(feuille_row['code_feuille'] or '').strip().upper()
 
         feuille_values = {
             'label': label,
@@ -1468,7 +1471,16 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                     feuille_row['code_feuille'],
                     merged_payload,
                 )
-            if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+            if feuille_code == 'PMT':
+                meta = merged_payload.get('meta') if isinstance(merged_payload, dict) and isinstance(merged_payload.get('meta'), dict) else {}
+                date_feuille = str(meta.get('date_essai') or '').strip()
+                feuille_values['date_feuille'] = date_feuille
+            elif feuille_code in {'PL', 'PLD', 'WES', 'FWD'} and isinstance(merged_payload, dict):
+                operational = str(merged_payload.get('date_essai') or '').strip()
+                if operational:
+                    date_feuille = operational
+                    feuille_values['date_feuille'] = date_feuille
+            if feuille_code == 'PMT':
                 from app.services.pmt_relational import store_pmt_operational_payload
                 merged_payload = store_pmt_operational_payload(
                     conn,

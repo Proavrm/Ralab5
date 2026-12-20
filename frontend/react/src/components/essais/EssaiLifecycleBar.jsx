@@ -3,6 +3,7 @@ import { isFeuilleRapportLocked } from '@/lib/essaiValidation'
 import { formatAuditInstant } from '@/lib/auditTime'
 import { authApi, rapportsValidationApi } from '@/services/api'
 import SignatureDialog from '@/components/rapports/SignatureDialog'
+import { REALISATION_DATE_REQUIRED, realisationDateMissing } from '@/lib/realisationDate'
 
 function trialStatusLabel(lifecycle, validation, locked) {
   const operational = String(lifecycle?.operational_status || '').trim()
@@ -23,7 +24,7 @@ function sessionUser() {
   }
 }
 
-export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onReload, placement = 'card', beforeSubmit, prepareSignature, enableDocumentSignatures = false, dirty = false, designatedRedacteur = '', signedRealisation = '' }) {
+export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onReload, placement = 'card', beforeSubmit, prepareSignature, enableDocumentSignatures = false, dirty = false, designatedRedacteur = '', signedRealisation = '', realDate }) {
   const locked = Boolean(lifecycle?.lifecycle_locked) || isFeuilleRapportLocked(validation)
   const status = String(lifecycle?.lifecycle_status || validation?.status || 'Brouillon').trim() || 'Brouillon'
   const revision = Number(lifecycle?.working_revision || 0) || 1
@@ -68,7 +69,15 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
     }
   }
 
+  function assertRealDate() {
+    if (realDate === undefined) return true
+    if (!realisationDateMissing(realDate)) return true
+    setError(REALISATION_DATE_REQUIRED)
+    return false
+  }
+
   async function readyToSign() {
+    if (!assertRealDate()) return false
     if (typeof prepareSignature === 'function') {
       const prepared = await prepareSignature()
       if (prepared === false) {
@@ -107,6 +116,7 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
 
   async function submitToValidation() {
     if (!reportId || busy) return
+    if (!assertRealDate()) return
     if (typeof beforeSubmit === 'function') {
       const allowed = await beforeSubmit()
       if (allowed === false) return

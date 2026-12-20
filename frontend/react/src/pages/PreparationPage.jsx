@@ -307,7 +307,7 @@ export default function PreparationPage() {
         interventionId: Number(pmtCreation.intervention.uid),
         code: 'PMT',
         label: 'Profondeur de macrotexture',
-        dateFeuille: creation.date_prevue,
+        dateFeuille: '',
         operateur: creation.technicien_prevu,
         creation,
       })

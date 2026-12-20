@@ -2375,7 +2375,7 @@ export default function InterventionPage() {
                 interventionId: Number(uid),
                 code: 'PMT',
                 label: feuilleCreation.label,
-                dateFeuille: creation.date_prevue,
+                dateFeuille: '',
                 operateur: creation.technicien_prevu,
                 creation,
             })

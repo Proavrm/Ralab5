@@ -12,11 +12,8 @@ function frenchDate(value) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : ''
 }
 
-export function portanceDateHint(stored, planned) {
-  if (text(stored)) return ''
-  const plannedLabel = frenchDate(planned)
-  if (!plannedLabel) return ''
-  return `Date prévisionnelle ${plannedLabel}. Elle n'est pas la date d'essai.`
+export function portanceDateHint() {
+  return ''
 }
 
 export function portanceConclusionLabel(value) {
