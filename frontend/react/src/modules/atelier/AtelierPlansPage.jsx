@@ -1430,6 +1430,15 @@ export default function AtelierPlansPage() {
     })
   }
 
+  function activerOutilVue() {
+    setRightCollapsed(false)
+    if (mode === 'pan') {
+      setMessage('')
+      return
+    }
+    enterMode('pan')
+  }
+
   function enterMode(next) {
     if (consultRevision && next !== 'select' && next !== 'pan') {
       notify('Consultation en lecture seule. Retournez au brouillon pour modifier.')
@@ -2540,7 +2549,7 @@ export default function AtelierPlansPage() {
   async function confirmRestorePublication(item, entry) {
     let preview
     try {
-      preview = await atelierPlansApi.previewRestorePublication(item.id, entry.id)
+      preview = await atelierPlansApi.previewRestorePublication(item.id, entry.id, doc?.espace?.write_version)
     } catch (error) {
       notify(error.message || 'Prévisualisation de restauration impossible.')
       return
@@ -2562,7 +2571,7 @@ export default function AtelierPlansPage() {
       onConfirm: async () => {
         setLoading({ message: 'Restauration du brouillon…', progress: null, blocking: true })
         try {
-          const next = await commit(() => atelierPlansApi.restorePublication(item.id, entry.id, true))
+          const next = await commit(() => atelierPlansApi.restorePublication(item.id, entry.id, true, preview.write_version))
           setConsultRevision(null)
           if (next?.restauration && next.restauration.snapshot_spatial === false) {
             notify(`Révision ${entry.numero} restaurée. L’état spatial historique n’avait pas été enregistré et n’a pas été restauré.`)
@@ -3288,8 +3297,8 @@ export default function AtelierPlansPage() {
       <div className="intro"><strong>Navigation</strong><div className="name">Les réglages de vue ne modifient pas les plans.</div></div>
       <section className="section"><h3>Cadrage</h3>
         <div className="row"><span>Zoom</span><span className="spacer" /><strong>{zoomLabel}</strong></div>
-        <button type="button" className="btn wide" onClick={fitView}>Ajuster les calques visibles</button>
-        <button type="button" className="btn wide" onClick={() => setVue((current) => zoomToHundred(current))}>Vue à 100 %</button>
+        <button type="button" className="btn wide" onClick={() => { activerOutilVue(); fitView() }}>Ajuster les calques visibles</button>
+        <button type="button" className="btn wide" onClick={() => { activerOutilVue(); setVue((current) => zoomToHundred(current)) }}>Vue à 100 %</button>
         <p className="help">Molette pour zoomer autour du curseur. Glisser pour déplacer la vue. Espace + glisser fonctionne dans les autres outils.</p>
       </section>
     </>
@@ -3641,17 +3650,18 @@ export default function AtelierPlansPage() {
       menu={menu}
       toast={toast}
       onMode={enterMode}
-      onFit={() => { enterMode('pan'); fitView() }}
+      onFit={() => { activerOutilVue(); fitView() }}
       onZoomOut={() => setVue((current) => ({ ...current, zoom: Math.max(0.025, current.zoom / 1.15) }))}
       onZoomIn={() => setVue((current) => ({ ...current, zoom: Math.min(15, current.zoom * 1.15) }))}
       onFull={() => setFullscreen((value) => !value)}
       onViewMenu={(event) => openMenu(event, [
-        { action: 'pan', icon: 'hand', label: 'Déplacer la vue', run: () => { setMenu(null); enterMode('pan') } },
-        { action: 'left', icon: 'undo', label: 'Rotation −90°', run: () => { setMenu(null); enterMode('pan'); setVue((current) => ({ ...current, rotation: current.rotation - 90 })) } },
-        { action: 'right', icon: 'redo', label: 'Rotation +90°', run: () => { setMenu(null); enterMode('pan'); setVue((current) => ({ ...current, rotation: current.rotation + 90 })) } },
-        { action: 'angle', icon: 'angle', label: 'Angle de rotation…', run: () => { setMenu(null); enterMode('pan'); ask('Angle de la vue (°)', [{ name: 'angle', label: 'Angle', value: String(vue.rotation || 0) }], (values) => setVue((current) => ({ ...current, rotation: Number(values.angle) }))) } },
-        { action: 'free', icon: 'angle', label: 'Rotation libre', run: () => { setMenu(null); enterMode('pan'); setViewRotate({ origin: vue.rotation || 0, startRotation: vue.rotation || 0, startAngle: 0 }) } },
-        { action: 'reset', icon: 'fit', label: 'Orientation initiale', run: () => { setMenu(null); enterMode('pan'); setViewRotate(null); setVue((current) => ({ ...current, rotation: 0 })) } },
+        { action: 'fit', icon: 'fit', label: 'Ajuster les calques visibles', run: () => { setMenu(null); activerOutilVue(); fitView() } },
+        { action: 'hundred', icon: 'fit', label: 'Vue à 100 %', run: () => { setMenu(null); activerOutilVue(); setVue((current) => zoomToHundred(current)) } },
+        { action: 'left', icon: 'undo', label: 'Rotation −90°', run: () => { setMenu(null); activerOutilVue(); setVue((current) => ({ ...current, rotation: current.rotation - 90 })) } },
+        { action: 'right', icon: 'redo', label: 'Rotation +90°', run: () => { setMenu(null); activerOutilVue(); setVue((current) => ({ ...current, rotation: current.rotation + 90 })) } },
+        { action: 'angle', icon: 'angle', label: 'Angle de rotation…', run: () => { setMenu(null); activerOutilVue(); ask('Angle de la vue (°)', [{ name: 'angle', label: 'Angle', value: String(vue.rotation || 0) }], (values) => setVue((current) => ({ ...current, rotation: Number(values.angle) }))) } },
+        { action: 'free', icon: 'angle', label: 'Rotation libre', run: () => { setMenu(null); activerOutilVue(); setViewRotate({ origin: vue.rotation || 0, startRotation: vue.rotation || 0, startAngle: 0 }) } },
+        { action: 'reset', icon: 'fit', label: 'Orientation initiale', run: () => { setMenu(null); activerOutilVue(); setViewRotate(null); setVue((current) => ({ ...current, rotation: 0 })) } },
       ])}
       onUndo={undo}
       onRedo={redo}

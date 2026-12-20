@@ -811,7 +811,10 @@ def test_restauration_refuse_repere_incompatible():
             "test",
             published["espace"]["write_version"],
         )
-        restaure = atelier_plans.restaurer_publication(plan_id, publication["id"], True, "test")
+        preview = atelier_plans.previsualiser_restauration(plan_id, publication["id"], moved["espace"]["write_version"])
+        restaure = atelier_plans.restaurer_publication(
+            plan_id, publication["id"], True, "test", preview["write_version"]
+        )
         relu = atelier_plans.lire(moved["espace"]["id"])
         assert relu["spatial"]["reperes"][0]["x"] == 2
         assert relu["spatial"]["reperes"][0]["id"] == published["spatial"]["reperes"][0]["id"]
@@ -1076,10 +1079,12 @@ def test_restauration_integrale_repere_style_et_identite():
             plan_id, "Apres", 1, 1, None, "test", document["espace"]["write_version"]
         )
         document = atelier_spatial.supprimer_repere(cree["id"], document["espace"]["write_version"])
-        preview = atelier_plans.previsualiser_restauration(plan_id, publication["id"])
+        preview = atelier_plans.previsualiser_restauration(plan_id, publication["id"], document["espace"]["write_version"])
         assert preview["snapshot_spatial"] is True
         assert preview["incompatibilites"] == []
-        restaure = atelier_plans.restaurer_publication(plan_id, publication["id"], True, "test")
+        restaure = atelier_plans.restaurer_publication(
+            plan_id, publication["id"], True, "test", preview["write_version"]
+        )
         noms = {item["nom"] for item in restaure["spatial"]["reperes"]}
         assert noms == {"Regard"}
         rendu = restaure["spatial"]["reperes"][0]
@@ -1090,6 +1095,63 @@ def test_restauration_integrale_repere_style_et_identite():
         historique = atelier_plans.lire_publication(plan_id, publication["id"])
         assert historique["spatial"]["reperes"][0]["nom"] == "Regard"
         assert historique["lecture_seule"] is True
+    finally:
+        _unbind(previous, purpose)
+
+
+def test_restauration_refuse_si_donnees_concurrentes():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    try:
+        document = _preparer_espace(atelier_plans, "Restore concurrent")
+        plan_id = document["plans"][0]["id"]
+        document = atelier_spatial.creer_repere(
+            plan_id, "Regard", 4, 5, None, "test", document["espace"]["write_version"]
+        )
+        cree = document["spatial"]["reperes"][0]
+        published = atelier_plans.publier(plan_id, "B2", "test")
+        publication = published["plans"][0]["publications"][-1]
+        document = atelier_spatial.modifier_repere(
+            cree["id"],
+            {"plan_id": plan_id, "x": 9, "y": 8},
+            "test",
+            published["espace"]["write_version"],
+        )
+        version_avant = document["espace"]["write_version"]
+        preview = atelier_plans.previsualiser_restauration(plan_id, publication["id"], version_avant)
+        assert preview["write_version"] == version_avant
+        concurrent = atelier_spatial.modifier_repere(
+            cree["id"],
+            {"plan_id": plan_id, "nom": "Concurrent", "x": 12, "y": 11},
+            "test",
+            version_avant,
+        )
+        with pytest.raises(AtelierError) as preview_conflit:
+            atelier_plans.previsualiser_restauration(plan_id, publication["id"], version_avant)
+        assert preview_conflit.value.status == 409
+        with pytest.raises(AtelierError) as restore_conflit:
+            atelier_plans.restaurer_publication(
+                plan_id, publication["id"], True, "test", preview["write_version"]
+            )
+        assert restore_conflit.value.status == 409
+        relu = atelier_plans.lire(concurrent["espace"]["id"])
+        assert relu["spatial"]["reperes"][0]["nom"] == "Concurrent"
+        assert relu["spatial"]["reperes"][0]["x"] == 12
+        assert relu["espace"]["write_version"] == concurrent["espace"]["write_version"]
+        preview_ok = atelier_plans.previsualiser_restauration(
+            plan_id, publication["id"], relu["espace"]["write_version"]
+        )
+        restaure = atelier_plans.restaurer_publication(
+            plan_id, publication["id"], True, "test", preview_ok["write_version"]
+        )
+        assert restaure["spatial"]["reperes"][0]["nom"] == "Regard"
+        assert restaure["spatial"]["reperes"][0]["x"] == 4
     finally:
         _unbind(previous, purpose)
 
@@ -1137,10 +1199,12 @@ def test_restauration_b1_sans_snapshot_conserve_spatial():
         document = atelier_spatial.creer_repere(
             plan_id, "Actuel", 3, 3, None, "test", document["espace"]["write_version"]
         )
-        preview = atelier_plans.previsualiser_restauration(plan_id, publication_id)
+        preview = atelier_plans.previsualiser_restauration(plan_id, publication_id, document["espace"]["write_version"])
         assert preview["snapshot_spatial"] is False
         assert preview["historique"] is False
-        restaure = atelier_plans.restaurer_publication(plan_id, publication_id, True, "test")
+        restaure = atelier_plans.restaurer_publication(
+            plan_id, publication_id, True, "test", preview["write_version"]
+        )
         assert restaure["restauration"]["snapshot_spatial"] is False
         assert any(item["nom"] == "Actuel" for item in restaure["spatial"]["reperes"])
         historique = atelier_plans.lire_publication(plan_id, publication_id)
