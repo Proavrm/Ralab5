@@ -3,7 +3,7 @@
 **Date :** 29 novembre 2026  
 **Norme :** NF EN 13036-1:2010  
 **Moteur :** `pmt-macrotexture-1`, formule et modes d'acquisition inchangés  
-**Source officielle des critères :** `meta.criteres`
+**Source officielle des critères :** fiche relationnelle PMT, rattachée à `core.feuilles_terrain`. `meta.criteres` reste l'objet d'échange API et d'interface.
 
 ## Distinctions
 
@@ -16,17 +16,17 @@ Le domaine d'application 0,25 à 5 mm, exprimé en PMP, ne rejette pas une PMT e
 
 ## Recommandation et effectif
 
-La recommandation du paragraphe 5.4, au moins quatre mesures ponctuelles sur la surface, est affichée et ne bloque pas la conclusion. Le nombre de points prévu n'est pas utilisé comme minimum. Un minimum contractuel n'est évalué que lorsqu'il est enregistré explicitement dans `meta.criteres.nombre_min_mesures`.
+La recommandation du paragraphe 5.4, au moins quatre mesures ponctuelles sur la surface, est affichée et ne bloque pas la conclusion. Le nombre de points prévu n'est pas utilisé comme minimum. Un minimum contractuel n'est évalué que lorsqu'il est enregistré explicitement dans les critères officiels de la fiche, exposés à l'interface par `meta.criteres.nombre_min_mesures`.
 
 ## Critères
 
-Les trois critères, leur activation, leur source et leur référence sont lus et écrits dans `meta.criteres`, depuis le modal de préparation et depuis la feuille de réalisation. Il n'y a pas de seconde copie éditable.
+Les trois critères, leur activation, leur source et leur référence sont lus et écrits sur la fiche relationnelle, depuis le modal de préparation et depuis la feuille de réalisation. `meta.criteres` n'est que l'objet d'échange. Il n'y a pas de seconde copie éditable.
 
 - seuil individuel minimal ;
 - PMT moyenne minimale ;
 - proportion minimale de mesures atteignant un seuil.
 
-Aucun seuil n'est imposé par défaut. Un critère inactif est non applicable. Un critère actif incomplet, ou sans mesure exploitable, est non évalué. L'égalité au seuil est conforme. `criteria_pmt_min` et les critères copiés sur une surface sont conservés. Une divergence avec la source officielle est signalée sur la feuille. Aucune de ces valeurs n'est supprimée. Neuf feuilles historiques conservent le seuil `0,4` sans objet `meta.criteres`. Ce seuil n'est pas recopié dans un critère actif.
+Aucun seuil n'est imposé par défaut. Un critère inactif est non applicable. Un critère actif incomplet, ou sans mesure exploitable, est non évalué. L'égalité au seuil est conforme. `criteria_pmt_min` et les critères copiés sur une surface sont conservés. Une divergence avec la source officielle est signalée sur la feuille. Aucune de ces valeurs n'est supprimée. Neuf feuilles historiques conservent le seuil `0,4` sans critères officiels de fiche. Ce seuil n'est pas recopié dans un critère actif.
 
 ## Statistiques et conclusion
 
