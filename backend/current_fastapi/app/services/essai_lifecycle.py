@@ -393,6 +393,12 @@ def load_subject(conn: Any, kind: str, subject_id: int, *, for_update: bool = Fa
     row = _select_subject(conn, kind, subject_id, for_update=for_update)
     if not row:
         raise HTTPException(status_code=404, detail="Enregistrement introuvable.")
+    if kind == KIND_FEUILLE and str(row.get("code_feuille") or "").strip().upper() == "PMT":
+        from app.services.pmt_relational import load_pmt_operational_payload
+        import json
+
+        payload = load_pmt_operational_payload(conn, int(subject_id), row.get("resultats_json"), "PMT")
+        row["resultats_json"] = json.dumps(payload, ensure_ascii=False)
     return row
 
 
@@ -752,7 +758,15 @@ def _write_live_status(
     columns = _table_columns(conn, table)
     values: dict[str, Any] = {}
     if column in columns:
-        values[column] = _json_dump(payload)
+        stored = payload
+        if kind == KIND_FEUILLE and str(row.get("code_feuille") or "").strip().upper() == "PMT":
+            from app.services.pmt_relational import store_pmt_operational_payload
+
+            store_pmt_operational_payload(conn, int(row["id"]), payload, "PMT")
+            from app.services.pmt_relational import strip_pmt_operational_json
+
+            stored = strip_pmt_operational_json(payload)
+        values[column] = _json_dump(stored)
     if "updated_at" in columns:
         values["updated_at"] = _now()
     if "lifecycle_status" in columns:

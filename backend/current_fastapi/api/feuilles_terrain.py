@@ -1111,6 +1111,13 @@ def get_feuille_terrain(uid: int):
     payload = dict(row)
     payload['uid'] = int(payload.pop('id'))
     payload['payload'] = _parse_payload(payload.pop('resultats_json', None))
+    if str(payload.get('code_feuille') or '').strip().upper() == 'PMT':
+        from app.services.pmt_relational import load_pmt_operational_payload
+        with _connect() as pmt_conn:
+            payload['payload'] = load_pmt_operational_payload(
+                pmt_conn, uid, payload['payload'], payload.get('code_feuille'),
+            )
+            pmt_conn.commit()
     if isinstance(payload['payload'], dict):
         from app.services.document_signature_flow import attach_document_signatures
         from app.services.essai_lifecycle import KIND_FEUILLE
@@ -1306,6 +1313,15 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depen
             f'INSERT INTO feuilles_terrain ({feuille_sql}) VALUES ({feuille_placeholders})',
             tuple(feuille_insert.values()),
         ).lastrowid
+        if code_feuille == 'PMT':
+            from app.services.pmt_relational import store_pmt_operational_payload
+            store_pmt_operational_payload(
+                conn,
+                int(feuille_id),
+                initial_payload,
+                code_feuille,
+                affaire_id=_affaire_id_for_feuille(conn, {'id': int(feuille_id)}),
+            )
         conn.commit()
 
     return get_feuille_terrain(int(feuille_id))
@@ -1318,6 +1334,9 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
         code = str(feuille_row['code_feuille'] or '').strip().upper()
         row = assert_subject_writable(conn, KIND_FEUILLE, uid, action='modifier la préparation')
         existing_payload = parse_resultats_payload(feuille_row['resultats_json'])
+        if code == 'PMT':
+            from app.services.pmt_relational import load_pmt_operational_payload
+            existing_payload = load_pmt_operational_payload(conn, uid, existing_payload, code)
         submitted = body.model_dump()
         motif = str(submitted.get('motif') or '').strip()
         if code == 'PMT':
@@ -1353,9 +1372,13 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
             now_sql = _now_sql()
             meta = edited.get('meta') if isinstance(edited.get('meta'), dict) else {}
             if code == 'PMT':
+                from app.services.pmt_relational import store_pmt_operational_payload
+                store_pmt_operational_payload(
+                    conn, uid, edited, code, affaire_id=_affaire_id_for_feuille(conn, feuille_row),
+                )
                 conn.execute(
-                    'UPDATE feuilles_terrain SET resultats_json = ?, operateur = ?, updated_at = ? WHERE id = ?',
-                    (_serialize_json(edited), str(meta.get('operateur') or ''), now_sql, uid),
+                    'UPDATE feuilles_terrain SET operateur = ?, updated_at = ? WHERE id = ?',
+                    (str(meta.get('operateur') or ''), now_sql, uid),
                 )
             else:
                 conn.execute(
@@ -1387,6 +1410,11 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
         existing_payload = parse_resultats_payload(feuille_row['resultats_json'])
+        if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+            from app.services.pmt_relational import load_pmt_operational_payload
+            existing_payload = load_pmt_operational_payload(
+                conn, uid, existing_payload, feuille_row['code_feuille'],
+            )
         assert_subject_writable(
             conn,
             KIND_FEUILLE,
@@ -1440,7 +1468,17 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                     feuille_row['code_feuille'],
                     merged_payload,
                 )
-            feuille_values['resultats_json'] = _serialize_json(merged_payload)
+            if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+                from app.services.pmt_relational import store_pmt_operational_payload
+                merged_payload = store_pmt_operational_payload(
+                    conn,
+                    uid,
+                    merged_payload,
+                    feuille_row['code_feuille'],
+                    affaire_id=_affaire_id_for_feuille(conn, feuille_row),
+                )
+            else:
+                feuille_values['resultats_json'] = _serialize_json(merged_payload)
         feuille_update = {key: value for key, value in feuille_values.items() if key in feuilles_columns}
         if feuille_update:
             clause = ', '.join(f'{key} = ?' for key in feuille_update)
@@ -1460,7 +1498,11 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                 'updated_at': now_sql,
             }
             if body.payload is not None:
-                series_values['payload_json'] = _serialize_json(body.payload)
+                series_payload = body.payload
+                if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+                    from app.services.pmt_relational import strip_pmt_operational_json
+                    series_payload = strip_pmt_operational_json(body.payload if isinstance(body.payload, dict) else {})
+                series_values['payload_json'] = _serialize_json(series_payload)
             series_update = {key: value for key, value in series_values.items() if key in series_columns}
             if series_update:
                 clause = ', '.join(f'{key} = ?' for key in series_update)

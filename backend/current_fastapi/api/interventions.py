@@ -703,7 +703,9 @@ def _linked_feuilles_terrain(conn: sqlite3.Connection, intervention_uid: int) ->
         }
         for row in rows
     ]
-    return [present_terrain_feuille(item) for item in built]
+    from app.services.pmt_relational import hydrate_feuille_rows
+
+    return [present_terrain_feuille(item) for item in hydrate_feuille_rows(conn, built)]
 
 
 def _support_scope(campagne_id: Optional[int], intervention_id: Optional[int]) -> str:
@@ -1102,17 +1104,22 @@ def _intervention_date_ecarts(conn: sqlite3.Connection, intervention_id: int, sl
     found: list[dict] = []
     feuilles = conn.execute(
         """
-        SELECT id, reference, resultats_json, date_feuille
+        SELECT id, reference, code_feuille, resultats_json, date_feuille
         FROM feuilles_terrain
         WHERE intervention_id = ?
         """,
         (intervention_id,),
     ).fetchall()
+    from app.services.pmt_relational import load_pmt_operational_payload
+
     for row in feuilles:
+        payload = _json_dict(row["resultats_json"])
+        if str(row["code_feuille"] or "").strip().upper() == "PMT":
+            payload = load_pmt_operational_payload(conn, int(row["id"]), payload, "PMT")
         found.extend(coherence_ecarts(
             chrono=str(row["reference"] or row["id"]),
             intervention=slot,
-            payload=_json_dict(row["resultats_json"]),
+            payload=payload,
             sheet_date=row["date_feuille"],
         ))
     essais = conn.execute(
