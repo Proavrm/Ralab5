@@ -62,7 +62,7 @@ def main() -> None:
     with connect(args.db) as conn:
         report = {
             "demandes": conn.execute(
-                "SELECT id, reference, labo_code FROM core.demandes WHERE id IN (229,388,434,439,440,441) ORDER BY id"
+                "SELECT id, reference, labo_code FROM core.demandes WHERE id IN (229,388,430,434,439,440,441) ORDER BY id"
             ).fetchall(),
             "d0048_interventions": conn.execute(
                 "SELECT id, reference, labo_code FROM core.interventions WHERE demande_id = 388 ORDER BY id"

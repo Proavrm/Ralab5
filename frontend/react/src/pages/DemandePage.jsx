@@ -1553,7 +1553,7 @@ export default function DemandePage() {
                   <span className="inline-flex items-center rounded-full border border-white/20 bg-white text-[#003170] px-2.5 py-1.5 text-[11px] font-black leading-none">DST {isEditing ? editForm.numero_dst : d.numero_dst}</span>
                 )}
               </div>
-              <div className="mt-4 text-white/65 text-[11px] font-black tracking-[.12em] uppercase">Laboratoire</div>
+              <div className="mt-4 text-white/65 text-[11px] font-black tracking-[.12em] uppercase">Rattachement</div>
               <div className="mt-1.5 text-[13px] font-black">
                 <LabName code={isEditing ? editForm.labo_code : d.labo_code} />
               </div>

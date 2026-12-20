@@ -1193,7 +1193,7 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
                 i.type_intervention,
                 i.observations,
                 d.annee,
-                d.labo_code,
+                i.labo_code,
                 d.reference AS demande_reference,
                 a.reference AS affaire_reference,
                 a.chantier AS chantier,

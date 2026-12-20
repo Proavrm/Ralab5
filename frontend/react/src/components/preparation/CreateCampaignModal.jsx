@@ -195,7 +195,7 @@ export default function CreateCampaignModal({ open, onClose, onConfirm, existing
               className="w-full py-2.5"
             >
               <option value="">— Choisir —</option>
-              {laboSelectOptions.map(({ code, label }) => (
+              {laboSelectOptions.filter(({ code }) => !String(code).startsWith('RST') && code !== 'AUV').map(({ code, label }) => (
                 <option key={code} value={code}>{label}</option>
               ))}
             </Select>
