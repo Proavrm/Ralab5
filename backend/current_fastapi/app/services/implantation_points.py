@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 from app.services.feuille_rapport_validation_service import is_feuille_rapport_locked
-from app.services.point_metier import business_point_label, identity_token
+from app.services.point_metier import business_point_label, identity_token, plan_point_label, sheet_point_label
 from app.core.domain_connection import DatabaseIntegrityError
 from app.services.implantation_ddl_graphic import POSITIONS, SYMBOLS
 from app.services.implantation_store import (
@@ -476,16 +476,21 @@ def read_restitution(feuille_id: int) -> dict:
         ).fetchall()
         feuille = _feuille(conn, feuille_id)
         document["calages"] = []
+        frozen = bool(head["figee"])
         document["restitution"] = {
-            "figee": bool(head["figee"]),
+            "figee": frozen,
             "points": [
                 {
                     "id": None if row["point_id"] is None else int(row["point_id"]),
-                    "identification": row["identification"],
-                    "identification_metier": business_point_label(
-                        "PMT",
-                        feuille["intervention_reference"],
-                        row["identification"],
+                    "identification": (
+                        row["identification"]
+                        if frozen
+                        else (sheet_point_label(_live_restitution_label(conn, feuille, row) or row["identification"]) or row["identification"])
+                    ),
+                    "identification_metier": (
+                        row["identification"]
+                        if frozen
+                        else _plan_point_label(_live_restitution_label(conn, feuille, row) or row["identification"])
                     ),
                     "symbole": row["symbole"],
                     "couleur": row["couleur"],
@@ -831,6 +836,23 @@ def _graphic_public(row) -> dict:
         "taille_texte_rapport": None if row["taille_texte_rapport"] is None else float(row["taille_texte_rapport"]),
         "decalage_libelle_rapport": None if row["decalage_libelle_rapport"] is None else float(row["decalage_libelle_rapport"]),
     }
+
+
+def _plan_point_label(point: object) -> str:
+    return plan_point_label(sheet_point_label(point) or point, "PMT")
+
+
+def _live_restitution_label(conn, feuille: dict, row) -> str:
+    point_id = row["point_id"]
+    if point_id is None:
+        return ""
+    linked = conn.execute(
+        "SELECT objet_cle FROM implantation.point WHERE id = ?",
+        (int(point_id),),
+    ).fetchone()
+    if linked is None:
+        return ""
+    return _live_label(conn, feuille["id"], str(linked["objet_cle"] or ""))
 
 
 def _live_label(conn, feuille_id: int, cle: str) -> str:

@@ -20,6 +20,7 @@ export default function RapportToolbar({
     planOrientation = "",
     onPlanOrientationChange = null,
     printHint = "",
+    draftCircuit = false,
 }) {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -93,7 +94,7 @@ export default function RapportToolbar({
                     ? "Aucun document à imprimer"
                     : (dossierPrint ? "Imprime le résumé et toutes les annexes d’essais" : "Imprimer")))}
             >
-                Imprimer
+                {draftCircuit ? "Imprimer le brouillon" : "Imprimer"}
             </button>
             <button
                 type="button"
@@ -107,9 +108,9 @@ export default function RapportToolbar({
                     ? "Ouvre la boîte d’impression du navigateur — résumé TV + annexes, sans menu RaLab"
                     : "Export PDF via dialogue d’impression du navigateur")))}
             >
-                Exporter PDF
+                {draftCircuit ? "Exporter le brouillon PDF" : "Exporter PDF"}
             </button>
-            {context !== "validation" && !hideValidate ? (
+            {context !== "validation" && !hideValidate && !draftCircuit ? (
                 <button type="button" onClick={handleValidate} className="rapport-toolbar-btn-primary">Valider</button>
             ) : null}
             {onPlanOrientationChange ? (

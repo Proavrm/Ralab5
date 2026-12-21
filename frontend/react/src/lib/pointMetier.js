@@ -43,3 +43,16 @@ export function businessPointLabel({ method = 'PMT', interventionReference = '',
 export function shownPointIdentification(point) {
   return String(point?.identification_metier || point?.identification || '').trim()
 }
+
+export function sheetPointLabel(point) {
+  const number = permanentPointNumber(point)
+  if (number == null) return String(point ?? '').trim()
+  return `P${number}`
+}
+
+export function planPointLabel(point, method = 'PMT') {
+  const sheet = sheetPointLabel(point)
+  const code = String(method || 'PMT').trim().toUpperCase() || 'PMT'
+  if (!sheet) return ''
+  return sheet.toUpperCase().startsWith(`${code}-`) ? sheet : `${code}-${sheet}`
+}

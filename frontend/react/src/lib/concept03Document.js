@@ -134,7 +134,7 @@ function intro(model) {
     }).join('')
     return `${sections}${visualSection(model.visuals)}${criteriaBlock(model)}`
   }
-  return `<h2>RENSEIGNEMENTS GÉNÉRAUX</h2><div class="fields paired">${field(CONCEPT03_GENERAL_LABELS[0], model.affaire)}${field(CONCEPT03_GENERAL_LABELS[1], model.chantier)}${field(CONCEPT03_GENERAL_LABELS[2], model.testDate)}${field(CONCEPT03_GENERAL_LABELS[3], model.operators)}${field(CONCEPT03_GENERAL_LABELS[4], model.weather)}</div><h2>SURFACE ET PRODUIT CONTRÔLÉS</h2><div class="fields paired">${field(CONCEPT03_SURFACE_LABELS[0], model.section)}${field(CONCEPT03_SURFACE_LABELS[1], model.layer)}${field(CONCEPT03_SURFACE_LABELS[2], shown(model.thickness) ? `${model.thickness} cm` : '')}${field(CONCEPT03_SURFACE_LABELS[3], model.product)}${field(CONCEPT03_SURFACE_LABELS[4], model.formula)}${field(CONCEPT03_SURFACE_LABELS[5], model.manufacturing)}</div><div class="fields paired">${field(CONCEPT03_SURFACE_LABELS[6], model.implementationDate)}${field(CONCEPT03_SURFACE_LABELS[7], model.workshop)}</div>${visualSection(model.visuals)}${criteriaBlock(model)}`
+  return `<h2>RENSEIGNEMENTS GÉNÉRAUX</h2><div class="fields paired">${field(CONCEPT03_GENERAL_LABELS[0], model.affaire)}${field(CONCEPT03_GENERAL_LABELS[1], model.chantier)}${field(CONCEPT03_GENERAL_LABELS[2], model.testDate)}${field(CONCEPT03_GENERAL_LABELS[3], model.operators)}${field(CONCEPT03_GENERAL_LABELS[4], model.weather)}</div><h2>SURFACE ET PRODUIT CONTRÔLÉS</h2><div class="fields paired">${field(CONCEPT03_SURFACE_LABELS[0], model.section)}${field(CONCEPT03_SURFACE_LABELS[1], model.layer)}${field(CONCEPT03_SURFACE_LABELS[2], shown(model.thickness) ? `${model.thickness} cm` : '')}</div><div class="fields product-line">${field(CONCEPT03_SURFACE_LABELS[3], model.product)}${field(CONCEPT03_SURFACE_LABELS[4], model.formula)}${field(CONCEPT03_SURFACE_LABELS[5], model.manufacturing)}</div><div class="fields workshop-line">${field(CONCEPT03_SURFACE_LABELS[6], model.implementationDate)}${field(CONCEPT03_SURFACE_LABELS[7], model.workshop)}</div>${visualSection(model.visuals)}${criteriaBlock(model)}`
 }
 
 function formatSignatureDate(value) {
@@ -232,9 +232,10 @@ export function concept03ReportPageHtml(model, chunk, index, final, total, next,
   const warning = model.unvalidated && index === 0
     ? '<div class="unvalidated"><strong>Document non validé</strong> — prévisualisation. Ce rapport n’est pas un document techniquement approuvé.</div>'
     : ''
+  const draftMark = model.draft ? '<div class="draft-mark">BROUILLON</div>' : ''
   const documentTitle = model.documentTitle || 'RAPPORT D’ESSAI • PMT'
   const normTitle = model.normTitle || 'Mesurage de la profondeur de macrotexture par technique volumétrique à la tache'
-  return `<div class="head"><img alt="NGE" class="logo" src="/assets/logos/nge-logo.png"><div class="heading"><div class="head-ref">${escapeHtml(model.reference)}<span>Indice ${escapeHtml(model.revisionLabel)}</span></div><strong>${escapeHtml(documentTitle)}</strong><span>${escapeHtml(model.norm)}</span><span class="norm-title">${escapeHtml(normTitle)}</span></div></div><div class="identity"><div><strong>${escapeHtml(model.laboratoryName)}</strong><div class="muted lab-address">${escapeHtml(model.laboratoryAddress)}</div></div></div>${warning}${content}${close}${footer(model, index + 1, total)}`
+  return `${draftMark}<div class="head"><img alt="NGE" class="logo" src="/assets/logos/nge-logo.png"><div class="heading"><div class="head-ref">${escapeHtml(model.reference)}<span>Indice ${escapeHtml(model.revisionLabel)}</span></div><strong>${escapeHtml(documentTitle)}</strong><span>${escapeHtml(model.norm)}</span><span class="norm-title">${escapeHtml(normTitle)}</span></div></div><div class="identity"><div><strong>${escapeHtml(model.laboratoryName)}</strong><div class="muted lab-address">${escapeHtml(model.laboratoryAddress)}</div></div></div>${warning}${content}${close}${footer(model, index + 1, total)}`
 }
 
 function maxThatFits(rows, index, mode, fits) {
@@ -255,6 +256,15 @@ function maxThatFits(rows, index, mode, fits) {
 }
 
 const MAX_RESULT_ROWS = 20
+
+export function concept03PageFits(page) {
+  const foot = page?.querySelector?.('.footer')
+  if (!page || !foot) return false
+  const pageRect = page.getBoundingClientRect()
+  const scale = page.offsetHeight ? pageRect.height / page.offsetHeight : 1
+  const paddingBottom = (parseFloat(getComputedStyle(page).paddingBottom) || 0) * scale
+  return foot.getBoundingClientRect().bottom <= pageRect.bottom - paddingBottom + 0.5
+}
 
 export function splitRowsByFit(rows, fits) {
   const list = Array.isArray(rows) ? rows : []

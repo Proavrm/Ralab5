@@ -1662,8 +1662,9 @@ def update_essai(uid: int, body: EssaiUpdate):
         stored = conn.execute("SELECT * FROM essais WHERE id = ?", (uid,)).fetchone()
         if stored is not None and not _essai_fields_changed(stored, fields):
             return get_essai(uid)
-        real_keys = ("date_debut", "date_fin", "heure_debut_reelle", "heure_fin_reelle", "date_fin_reelle", "date_debut_reelle")
-        if any(key in fields for key in real_keys):
+        from app.services.temporal_socle import essai_real_changed
+
+        if essai_real_changed(stored or current, fields):
             from app.services.essai_lifecycle import lifecycle_status_from_row
             from app.services.temporal_socle import assert_real_write_allowed
 

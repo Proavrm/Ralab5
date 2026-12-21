@@ -95,7 +95,7 @@ test('la présentation approuvée aligne les mesures, le constat et les dates de
   assert.match(html, /<th>Point<\/th><th>Profil<\/th><th class="center">Position<\/th>/)
   assert.match(html, /<td class="center">G<\/td>/)
   assert.match(html, /class="center">200</)
-  assert.match(html, /visual-trio/)
+  assert.match(html, /DESCRIPTION VISUELLE, ÉTAT APPARENT ET ANOMALIES VISIBLES/)
   assert.match(html, /Uniforme et continu/)
   assert.match(html, /volume-inline/)
   assert.doesNotMatch(html, /Opérateur\(s\)/)

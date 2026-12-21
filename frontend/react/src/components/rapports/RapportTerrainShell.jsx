@@ -198,7 +198,8 @@ export default function RapportTerrainShell({
   })
   const embeddedValidation = readRapportEmbedParams(searchParams).isEmbed
   const comparisonPrint = modelChoices.length > 1
-  const distributionAllowed = comparisonPrint || consultedReportIsApproved(approvalContext) || embeddedValidation
+  const draftCircuit = String(searchParams.get('mode') || '').trim() === 'work' && !historicalState.historical
+  const distributionAllowed = draftCircuit || comparisonPrint || consultedReportIsApproved(approvalContext) || embeddedValidation
   const requestedPlan = searchParams.get('plan')
   const suppliedPlan = suppliedPlanOrientation(payload?.implantation_pages || payload?.implantationPages)
   const [frameOrientation, setFrameOrientation] = useState('')
@@ -278,13 +279,14 @@ export default function RapportTerrainShell({
           onModelChange={changePresentationModel}
           modelLocked={!modelChoiceAllowed}
           context={embeddedValidation ? 'validation' : 'consultation'}
-          hideValidate={String(approvalContext.status || '').trim() === 'Émis'}
+          hideValidate={draftCircuit || String(approvalContext.status || '').trim() === 'Émis'}
+          draftCircuit={draftCircuit}
           planOrientation={['PMT', 'PL', 'PLD', 'WES'].includes(normalizedCode) ? planOrientation : ''}
           onPlanOrientationChange={['PMT', 'PL', 'PLD', 'WES'].includes(normalizedCode) ? changePlanOrientation : null}
           returnTarget={returnTarget}
           feuilleTarget={feuilleTarget}
           distributionAllowed={distributionAllowed}
-          printHint={comparisonPrint ? "Essai d'impression : aucun changement de statut, de validation ou d'émission." : ''}
+          printHint={draftCircuit || comparisonPrint ? "Aperçu de travail : aucun changement de statut, de validation ou d'émission." : ''}
         />
       )}
     >
@@ -305,6 +307,7 @@ export default function RapportTerrainShell({
               planOrientation,
               implantationRestitution: frozenImplantation,
               onFrameOrientation: setFrameOrientation,
+              draftCircuit,
               page: null,
               pageIndex: 0,
               pageCount: 1,
@@ -318,6 +321,7 @@ export default function RapportTerrainShell({
         {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
         {pages.map((page, pageIndex) => {
           const isLastPage = pageIndex === pages.length - 1
+          const showPmtConclusion = normalizedCode === 'PMT' ? pageIndex === 0 : isLastPage
           const body = typeof children === 'function'
             ? children({
               feuille,
@@ -329,6 +333,7 @@ export default function RapportTerrainShell({
               planOrientation,
               implantationRestitution: frozenImplantation,
               onFrameOrientation: setFrameOrientation,
+              draftCircuit,
             })
             : children
           return (
@@ -341,6 +346,7 @@ export default function RapportTerrainShell({
               key={`rapport-${normalizedCode.toLowerCase()}-page-${pageIndex + 1}`}
             >
               <div className="rapport-print-frame rapport-de-frame">
+                {draftCircuit ? <div className="rapport-draft-mark">BROUILLON</div> : null}
                 <RapportRevisionBanner
                   historical={historicalState.historical}
                   unvalidated={unvalidated}
@@ -363,7 +369,7 @@ export default function RapportTerrainShell({
                   <div className="text-right text-[11px] text-text-muted">{`Page ${pageIndex + 1}/${sheetCount}`}</div>
                 ) : null}
                 {body}
-                {isLastPage ? (
+                {showPmtConclusion ? (
                   <RapportConclusionBlock
                     controlLabel={conclusion.controlLabel || 'Contrôle'}
                     conformityLabel={conclusion.conformityLabel || ''}
@@ -377,6 +383,7 @@ export default function RapportTerrainShell({
                     name={signature.name}
                     functionName={signature.functionName}
                     visa={signature.visa}
+                    compact={normalizedCode === 'PMT'}
                   />
                 )}
                 {isLastPage ? (
@@ -404,6 +411,7 @@ export default function RapportTerrainShell({
               resultPageCount: pages.length,
               pageNumber: pages.length + 1,
               pageCount: sheetCount,
+              draftCircuit,
             })}
           </div>
         ) : null}

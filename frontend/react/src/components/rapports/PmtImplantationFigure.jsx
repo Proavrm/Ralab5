@@ -6,6 +6,7 @@ import { assemblyFromDocument } from '@/lib/implantation/assemblyPersistence'
 import { readImplantationRestitution } from '@/services/implantationApi'
 import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
 import { pointLegend, publishedViewportLayers } from '@/lib/implantation/publishedView'
+import { planPointLabel } from '@/lib/pointMetier'
 
 export function implantationPlanReference(document) {
   if (!document || typeof document !== 'object') return ''
@@ -61,7 +62,9 @@ export default function PmtImplantationFigure({
   const points = (document?.restitution?.points || []).map((point) => ({
     ...point,
     libelle_visible: true,
-    identification: point.identification_metier || point.identification,
+    identification: frozen
+      ? String(point.identification_metier || point.identification || '').trim()
+      : planPointLabel(point.identification_metier || point.identification),
   }))
   if (!assembly || !points.length) {
     if (reserveFrame) {

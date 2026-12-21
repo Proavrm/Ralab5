@@ -169,6 +169,8 @@ function normalizeReport(rawReport) {
         warnings: Math.max(0, normalizeNumber(rawReport.warnings || rawReport.warning_count || rawReport.alertes, 0)),
         blockers: Math.max(0, normalizeNumber(rawReport.blockers || rawReport.blocking_count || rawReport.bloquants, 0)),
         source: rawReport.source || rawReport.criteria_source || rawReport.source_criteres || "",
+        criterionSources: Array.isArray(rawReport.criterion_sources) ? rawReport.criterion_sources.filter(Boolean) : [],
+        missingCriterionSources: Array.isArray(rawReport.missing_criterion_sources) ? rawReport.missing_criterion_sources.filter(Boolean) : [],
         model: rawReport.model || rawReport.model_version || rawReport.template_version || "",
         previewUrl: rawReport.previewUrl || rawReport.preview_url || rawReport.pdf_url || rawReport.current_pdf_url || "",
         history,
@@ -887,7 +889,7 @@ function QuickControls({ report }) {
         { label: "Version du modèle", state: "ok" },
         { label: "Résultats visibles", state: "ok" },
         { label: "Conclusion présente", state: "ok" },
-        { label: "Critère source", state: report.source ? "ok" : "warning" },
+        { label: "Critère source", state: report.type === "PMT" ? (report.missingCriterionSources?.length ? "warning" : "ok") : (report.source ? "ok" : "warning") },
         { label: "Aucun blocage", state: report.blockers === 0 ? "ok" : "blocked" }
     ];
 
@@ -1412,7 +1414,12 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                         <InfoBox label="Type" value={report.type} />
                         <InfoBox label="Pages" value={presentation?.pages || ""} />
                         <InfoBox label="Rédacteur" value={readablePerson(report.author)} />
-                        <InfoBox label="Source des critères" value={report.source} />
+                        <InfoBox
+                            label="Sources des critères"
+                            value={report.criterionSources?.length
+                                ? report.criterionSources.map((item) => `• ${item}`).join("\n")
+                                : (report.source || "—")}
+                        />
                         <InfoBox label="Modèle" value={selectedModelLabel(report, presentation)} />
                     </div>
                 </section>
@@ -1626,7 +1633,7 @@ function InfoBox({ label, value }) {
     return (
         <div className="vrp-info-box">
             <div>{label}</div>
-            <strong>{value || "-"}</strong>
+            <strong style={{ whiteSpace: "pre-line" }}>{value || "-"}</strong>
         </div>
     );
 }

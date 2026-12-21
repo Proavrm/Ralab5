@@ -158,7 +158,7 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
     assert historical_id not in {item["id"] for item in list_affaire_points(affaire, {"sans_association": True})}
 
     partial = prepare_restitution(feuille_id, revision_6["id"], "marco@nge.fr")
-    assert [item["identification"] for item in partial["restitution"]["points"]] == ["P06"]
+    assert [item["identification"] for item in partial["restitution"]["points"]] == ["P6"]
     assert partial["restitution"]["points"][0]["x"] == 42.5
     assert partial["exclus"][0]["identification"] in {"P01", "PMT-I0710-P01"}
     assert partial["exclus"][0]["motif"] == "sans_revision"
@@ -166,7 +166,7 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
         prepare_restitution(feuille_id, revision_4["id"], "marco@nge.fr")
     assert blocked.value.status == 422
     assert "sans révision" in blocked.value.detail
-    assert read_restitution(feuille_id)["restitution"]["points"][0]["identification"] == "P06"
+    assert read_restitution(feuille_id)["restitution"]["points"][0]["identification"] == "P6"
 
     attached = attach_revision(historical_id, revision_4["id"], "marco@nge.fr")
     assert attached["revision_id"] == revision_4["id"]
@@ -181,7 +181,7 @@ def test_revision_plan_general_et_restitution_compatible(db_path):
     assert list_affaire_points(affaire, {"sans_revision": True}) == []
 
     moved = prepare_restitution(feuille_id, revision_4["id"], "marco@nge.fr")
-    assert [item["identification"] for item in moved["restitution"]["points"]] == ["P01"]
+    assert [item["identification"] for item in moved["restitution"]["points"]] == ["P1"]
     assert moved["restitution"]["points"][0]["x"] == 10
     assert moved["exclus"][0]["motif"] == "autre_revision"
     update_point(historical_id, {"x": 99}, "marco@nge.fr")
