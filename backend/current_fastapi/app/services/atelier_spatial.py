@@ -88,6 +88,12 @@ def _espace_du_plan(connection, plan_id: int):
     )
 
 
+def _exiger_plan_spatial_modifiable(connection, plan_id: int) -> None:
+    from app.services.atelier_plans import exiger_plan_modifiable
+
+    exiger_plan_modifiable(connection, int(plan_id))
+
+
 def _repere_row(row) -> dict:
     return {
         "id": int(row["id"]),
@@ -344,6 +350,7 @@ def creer_mesure_socle(plan_id: int, type_mesure: str, points, actor: str, write
 
     def work(connection):
         plan = _espace_du_plan(connection, plan_id)
+        _exiger_plan_spatial_modifiable(connection, plan_id)
         cleaned = valider_geometrie_mesure(type_mesure, points)
         controler_write_version(connection, int(plan["espace_id"]), write_version)
         connection.execute(
@@ -363,6 +370,7 @@ def creer_point_libre_socle(plan_id: int, nom: str, x, y, actor: str, write_vers
 
     def work(connection):
         plan = _espace_du_plan(connection, plan_id)
+        _exiger_plan_spatial_modifiable(connection, plan_id)
         if plan["espace_kind"] != "libre":
             raise AtelierError(422, "Point libre interdit hors implantation libre.")
         label = str(nom or "").strip()
@@ -400,6 +408,7 @@ def _exiger_referentiel(plan) -> None:
 def creer_repere(plan_id: int, nom: str, x, y, style: dict | None, actor: str, write_version) -> dict:
     def work(connection):
         plan = _espace_du_plan(connection, plan_id)
+        _exiger_plan_spatial_modifiable(connection, plan_id)
         _exiger_referentiel(plan)
         label = str(nom or "").strip()
         if not label:
@@ -437,11 +446,13 @@ def modifier_repere(repere_id: int, payload: dict, actor: str, write_version) ->
     def work(connection):
         row = _one(connection, "SELECT * FROM atelier.repere_terrain WHERE id = ?", (int(repere_id),))
         plan_id = payload.get("plan_id")
-        if plan_id is not None:
-            plan = _espace_du_plan(connection, int(plan_id))
-            if int(plan["espace_id"]) != int(row["espace_id"]):
-                raise AtelierError(422, "Repère hors de l'espace du plan.")
-            _exiger_referentiel(plan)
+        if plan_id is None:
+            raise AtelierError(422, "Identité du plan de l'opération absente.")
+        plan = _espace_du_plan(connection, int(plan_id))
+        _exiger_plan_spatial_modifiable(connection, int(plan_id))
+        if int(plan["espace_id"]) != int(row["espace_id"]):
+            raise AtelierError(422, "Repère hors de l'espace du plan.")
+        _exiger_referentiel(plan)
         nom = row["nom"] if payload.get("nom") is None else str(payload.get("nom") or "").strip()
         if not nom:
             raise AtelierError(422, "Renseigner une identification.")
@@ -466,9 +477,15 @@ def modifier_repere(repere_id: int, payload: dict, actor: str, write_version) ->
     return attacher_lecture(lire(_run(work)))
 
 
-def supprimer_repere(repere_id: int, write_version) -> dict:
+def supprimer_repere(repere_id: int, write_version, plan_id=None) -> dict:
     def work(connection):
         row = _one(connection, "SELECT * FROM atelier.repere_terrain WHERE id = ?", (int(repere_id),))
+        if plan_id is None:
+            raise AtelierError(422, "Identité du plan de l'opération absente.")
+        plan = _espace_du_plan(connection, int(plan_id))
+        _exiger_plan_spatial_modifiable(connection, int(plan_id))
+        if int(plan["espace_id"]) != int(row["espace_id"]):
+            raise AtelierError(422, "Repère hors de l'espace du plan.")
         used = connection.execute(
             "SELECT 1 FROM atelier.point_libre_repere WHERE repere_id = ? LIMIT 1",
             (int(repere_id),),
@@ -518,6 +535,7 @@ def annuler_operation_repere(espace_id: int, operation: dict, write_version) -> 
         if plan_id is None:
             raise AtelierError(422, "Identité du plan de l'opération absente.")
         plan = _espace_du_plan(connection, int(plan_id))
+        _exiger_plan_spatial_modifiable(connection, int(plan_id))
         if int(plan["espace_id"]) != int(espace["id"]):
             raise AtelierError(422, "Opération hors de l'espace.")
         if kind == "create":
@@ -630,6 +648,8 @@ def retablir_operation_repere(espace_id: int, operation: dict, write_version) ->
 
 def _recreer_apres_undo(espace_id: int, avant: dict, plan_id, write_version) -> dict:
     def work(connection):
+        if plan_id is not None:
+            _exiger_plan_spatial_modifiable(connection, int(plan_id))
         row = connection.execute(
             "SELECT id FROM atelier.repere_terrain WHERE identite = ?",
             (str(avant.get("identite") or ""),),

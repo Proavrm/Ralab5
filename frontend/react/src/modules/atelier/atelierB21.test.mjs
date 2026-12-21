@@ -16,6 +16,9 @@ import {
   zoomToHundred,
   organisationPanneauReperes,
   activationActionVue,
+  texteRestaurationPublication,
+  libelleEtatPlan,
+  planEnLectureSeule,
 } from './atelierB21.js'
 
 const ici = dirname(fileURLToPath(import.meta.url))
@@ -102,12 +105,57 @@ test('la liste des reperes selectionne, les actions restent dans le detail', () 
   assert.equal(liste.includes('Modifier'), false)
   assert.equal(liste.includes('Supprimer'), false)
   assert.equal(liste.includes('Déplacer'), false)
-  const detail = landmarksSource.slice(debutDetail, landmarksSource.indexOf('{(editing || draft) ?'))
+  const detail = landmarksSource.slice(debutDetail, landmarksSource.indexOf('{(creating || editing || draft) && !selectedOnly ?'))
   assert.equal((detail.match(/>Modifier</g) || []).length, 1)
   assert.equal((detail.match(/>Déplacer</g) || []).length, 1)
   assert.equal((detail.match(/>Supprimer</g) || []).length, 1)
-  assert.match(landmarksSource, /\{\(editing \|\| draft\) \? \(/)
+  assert.match(landmarksSource, /\{\(creating \|\| editing \|\| draft\) && !selectedOnly \? \(/)
+  assert.match(landmarksSource, /open\n        \/>/)
+  assert.equal(landmarksSource.includes('Symbole'), false)
+  assert.equal((landmarksSource.match(/Propriétés graphiques/g) || []).length, 1)
   assert.match(plansSource, /titreListe=\{doc\?\.espace\?\.kind === 'libre' \? 'Repères du plan libre' : 'Repères de l’affaire'\}/)
+})
+
+test('le dialogue de restauration ne repete pas le remplacement du brouillon', () => {
+  const texte = texteRestaurationPublication({
+    snapshot_spatial: true,
+    consequences: [
+      'Le brouillon actuel sera remplacé par l\'état enregistré dans cette publication.',
+      'Les modifications effectuées depuis cette publication seront remplacées.',
+      'Les repères et la calibration étant partagés, cette restauration affectera également les brouillons des autres plans.',
+      'Les publications existantes resteront inchangées.',
+      'Aucune donnée métier ne sera supprimée.',
+    ],
+  }, 4)
+  assert.equal((texte.match(/brouillon actuel sera remplacé/g) || []).length, 1)
+  assert.match(texte, /publications existantes resteront inchangées/)
+  assert.match(texte, /Aucune donnée métier ne sera supprimée/)
+  assert.match(plansSource, /texteRestaurationPublication\(preview, entry.numero\)/)
+})
+
+test('les libelles distinguent derniere publication et brouillon restaure', () => {
+  assert.equal(
+    libelleEtatPlan({ lastPublication: 5, restoreOrigin: 4 }),
+    'Dernière publication : Révision 5 · Brouillon restauré depuis : Révision 4',
+  )
+  assert.equal(libelleEtatPlan({ archive: true }), 'Archivé — Lecture seule')
+  assert.equal(planEnLectureSeule({ readingPublication: true, archive: false }), true)
+  assert.match(plansSource, /Dernière publication/)
+  assert.match(plansSource, /Brouillon restauré depuis/)
+  assert.match(plansSource, /Archivé — Lecture seule/)
+  assert.match(plansSource, /Préparer l’association/)
+  assert.match(plansSource, /Valider l’association/)
+})
+
+test('les panneaux et plans archives restent utilisables en largeur reduite', () => {
+  const css = readFileSync(join(ici, 'atelier.css'), 'utf8')
+  assert.match(css, /\.atelier-root \.row\{flex-wrap:wrap/)
+  assert.match(css, /\.atelier-root \.btn\{white-space:normal/)
+  assert.match(css, /\.atelier-root \.archived-plan\{/)
+  assert.match(css, /archived-plan \.plan-name\{[^}]*white-space:normal/)
+  assert.match(plansSource, /className="archived-plan"/)
+  assert.match(plansSource, /item.archive \|\| readingPublication \? null/)
+  assert.match(plansSource, /disabled: lectureSeule \|\| preparingAssociation/)
 })
 
 test('une action du menu Vue active Deplacer la vue et le panneau Vue', () => {

@@ -41,3 +41,17 @@
 .atelier-root .field.has-error input{border-color:#b42318}
 .atelier-root .consult-banner{background:#eef5fb;border:1px solid #c5d7ea;border-radius:8px;padding:10px 12px}
 .atelier-root .measure-entry.selected{outline:2px solid #002C77;outline-offset:1px;background:#eef3fb}
+.atelier-root .pane,.atelier-root .pane-body,.atelier-root .tree,.atelier-root .section,.atelier-root .intro,.atelier-root .notice,.atelier-root .stack{min-width:0;max-width:100%}
+.atelier-root .pane-body{overflow-x:hidden;overflow-y:auto}
+.atelier-root .row{flex-wrap:wrap;min-width:0}
+.atelier-root .row > *{min-width:0}
+.atelier-root .btn{white-space:normal;text-align:center;line-height:1.3;max-width:100%}
+.atelier-root .source-row{flex-wrap:wrap;min-width:0}
+.atelier-root .source-row .btn,.atelier-root .source-name{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.atelier-root .fields{grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}
+.atelier-root .archived-plan{display:flex;flex-direction:column;gap:6px;min-width:0;padding:8px;border:1px solid #d7e1eb;border-radius:5px}
+.atelier-root .archived-plan .plan-name{font-weight:700;overflow-wrap:anywhere;white-space:normal;width:100%;justify-content:flex-start;text-align:left}
+.atelier-root .archived-plan .row{width:100%}
+.atelier-root .tabs button{white-space:normal;overflow-wrap:anywhere}
+.atelier-root .v11graphics,.atelier-root .v11gallery,.atelier-root .v11palette{min-width:0;max-width:100%}
+.atelier-root .prep-banner,.atelier-root .archive-banner{background:#fff6df;border:1px solid #e2c56a;border-radius:8px;padding:10px 12px}

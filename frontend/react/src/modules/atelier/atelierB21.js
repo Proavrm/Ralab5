@@ -152,6 +152,31 @@ export function activationActionVue() {
   }
 }
 
+export function texteRestaurationPublication(preview, numero) {
+  if (preview?.snapshot_spatial) {
+    return (preview.consequences || []).join(' ')
+  }
+  return [
+    `Le brouillon actuel sera remplacé par les calques, le calage et le référentiel enregistrés dans la révision ${numero}.`,
+    'L’état spatial historique n’a pas été enregistré dans cette publication et ne peut donc pas être restauré.',
+    'Les données spatiales actuelles seront conservées.',
+    'Les publications existantes resteront inchangées.',
+  ].join(' ')
+}
+
+export function libelleEtatPlan({ readingPublication, consultNumero, archive, restoreOrigin, lastPublication }) {
+  if (readingPublication) return `Consultation — Révision ${consultNumero} — Lecture seule`
+  if (archive) return 'Archivé — Lecture seule'
+  const parts = []
+  if (lastPublication != null) parts.push(`Dernière publication : Révision ${lastPublication}`)
+  if (restoreOrigin != null) parts.push(`Brouillon restauré depuis : Révision ${restoreOrigin}`)
+  return parts.join(' · ')
+}
+
+export function planEnLectureSeule({ readingPublication, archive }) {
+  return Boolean(readingPublication || archive)
+}
+
 export function abandonLandmarkState(selected) {
   if (!selected) {
     return { draft: null, editing: null, moving: false, nom: '', selected: null }

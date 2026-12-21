@@ -42,6 +42,8 @@ from app.services.atelier_plans import (
     recadrer,
     recuperer_general,
     changer_revision_generale,
+    preparer_association_revision_generale,
+    valider_association_preparee,
     analyser_plan_specifique,
     archiver_plan_specifique,
     reactiver_plan_specifique,
@@ -168,6 +170,9 @@ class RevisionGeneraleBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
     revision_id: int
     confirm: bool = False
+    write_version: int | None = None
+    calques: list[dict] = []
+    calages: list[dict] | None = None
 
 
 class CalqueIdBody(BaseModel):
@@ -178,6 +183,7 @@ class CalqueIdBody(BaseModel):
 class WriteVersionBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
     write_version: int
+    plan_id: int | None = None
 
 
 class RepereCreateBody(WriteVersionBody):
@@ -417,7 +423,31 @@ def general_revision_preview(plan_id: int, revision_id: int, _user: dict = Depen
 
 @router.post("/plans/{plan_id}/revision-generale")
 def general_revision_change(plan_id: int, body: RevisionGeneraleBody, _user: dict = Depends(get_current_user)):
-    return _call(lambda: changer_revision_generale(plan_id, body.revision_id, body.confirm), _user)
+    return _call(
+        lambda: changer_revision_generale(plan_id, body.revision_id, body.confirm, body.write_version),
+        _user,
+    )
+
+
+@router.post("/plans/{plan_id}/revision-generale/preparer")
+def general_revision_prepare(plan_id: int, body: RevisionGeneraleBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: preparer_association_revision_generale(plan_id, body.revision_id), _user)
+
+
+@router.post("/plans/{plan_id}/revision-generale/valider")
+def general_revision_validate(plan_id: int, body: RevisionGeneraleBody, user: dict = Depends(get_current_user)):
+    return _call(
+        lambda: valider_association_preparee(
+            plan_id,
+            body.revision_id,
+            body.confirm,
+            body.write_version,
+            body.calques,
+            body.calages,
+            _actor(user),
+        ),
+        user,
+    )
 
 
 @router.get("/espaces/{espace_id}/export")
@@ -462,7 +492,9 @@ def repere_update(repere_id: int, body: RepereUpdateBody, user: dict = Depends(g
 
 @router.post("/reperes/{repere_id}/supprimer")
 def repere_delete(repere_id: int, body: WriteVersionBody, _user: dict = Depends(get_current_user)):
-    return _call(lambda: supprimer_repere(repere_id, body.write_version), _user)
+    if body.plan_id is None:
+        raise HTTPException(status_code=422, detail="Identité du plan de l'opération absente.")
+    return _call(lambda: supprimer_repere(repere_id, body.write_version, body.plan_id), _user)
 
 
 @router.post("/espaces/{espace_id}/reperes/annuler")
