@@ -111,6 +111,21 @@
     flex-direction: column;
     min-height: calc(297mm - var(--rapport-page-margin-vertical));
     font-family: "Century Gothic", "Trebuchet MS", Arial, Helvetica, sans-serif;
+    position: relative;
+}
+
+.rapport-draft-mark {
+    position: absolute;
+    top: 42%;
+    left: 50%;
+    z-index: 4;
+    transform: translate(-50%, -50%) rotate(-28deg);
+    color: rgba(159, 18, 57, 0.22);
+    font-size: 42px;
+    font-weight: 800;
+    letter-spacing: 0.18em;
+    pointer-events: none;
+    white-space: nowrap;
 }
 
 .rapport-header {
@@ -662,6 +677,17 @@
     border-left: 1px solid var(--rapport-border);
 }
 
+.rapport-signature-reserve-compact {
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    min-height: 0;
+}
+
+.rapport-signature-reserve-compact .rapport-signature-block {
+    border: 1px solid var(--rapport-border);
+}
+
 .rapport-document-footer {
     position: absolute;
     right: 2mm;
@@ -780,6 +806,12 @@
 
     .rapport-page-a4 {
         padding: var(--rapport-page-margin-top) var(--rapport-page-margin-right) var(--rapport-page-margin-bottom) var(--rapport-page-margin-left);
+    }
+
+    .rapport-draft-mark {
+        color: rgba(159, 18, 57, 0.28);
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
     }
 
     .rapport-print-frame {

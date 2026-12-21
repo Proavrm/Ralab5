@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   depthBelowStoredCriterion,
+  formatPmtReportNumber,
   formatStoredNumber,
   paginatePmtRows,
   pmtConclusion,
@@ -44,7 +45,7 @@ test('2026-SP-PMT0003 presents the linked affaire and the stored historical mean
   assert.equal(report.volumeMm3, '')
   assert.equal(spaces(formatStoredNumber(report.historical.meanMm)), '0,72')
   assert.equal(report.rows.some((row) => Number(row.depth) === 100), false)
-  assert.equal(report.storedSummary.meanMm, '')
+  assert.equal(spaces(formatStoredNumber(report.storedSummary.meanMm)), '0,7176')
   assert.equal(report.criteria.minPmt, '')
   assert.equal(depthBelowStoredCriterion(report.rows[0].depth, report.criteria.minPmt), false)
 })
@@ -76,7 +77,7 @@ test('2025-SP-PMT0001 keeps the historical mean and the stored volume', () => {
   assert.equal(report.rows.length, 8)
   assert.equal(spaces(formatStoredNumber(report.volumeMm3)), '25 000')
   assert.equal(spaces(formatStoredNumber(report.historical.meanMm)), '0,6863')
-  assert.equal(report.storedSummary.meanMm, 0.69)
+  assert.equal(report.storedSummary.meanMm, 0.66)
   assert.notEqual(String(report.historical.meanMm), String(report.storedSummary.meanMm))
 })
 
@@ -126,7 +127,8 @@ test('visual findings stay with the controlled surface and out of the conclusion
   assert.equal(report.general.weatherConditions, 'Sec')
   const conclusion = pmtConclusion(payload, {})
   assert.equal(conclusion.comments, 'Commentaire de conclusion')
-  assert.equal(conclusion.conformityLabel, 'Conforme')
+  assert.equal(conclusion.controlLabel, 'Contrôle')
+  assert.equal(conclusion.conformityLabel, 'Non évaluée')
   assert.equal(conclusion.comments.includes('Fermée'), false)
 })
 
@@ -139,4 +141,19 @@ test('a historical fabrication code stays stored, and a frozen designation is ke
   assert.equal(frozen.general.manufacturingLocation, 'Centrale historique')
   const dated = presentPmtReport({ meta: { date_essai: '' }, preparation: { date_prevue: '2026-12-01' } }, { date_feuille: '2026-12-01' })
   assert.equal(dated.general.testDate, '')
+})
+
+test('PMT results keep two decimals and French dates, including multi-day periods', () => {
+  const report = presentPmtReport({
+    meta: {
+      date_essai: '2026-12-01',
+      date_fin_reelle: '2026-12-02',
+      heure_debut_reelle: '22:00',
+      heure_fin_reelle: '01:30',
+    },
+    points_rows: [{ point: 'P36', profondeur_macrotexture_mm: 0.68861 }],
+  }, {})
+  assert.equal(report.rows[0].point, 'P36')
+  assert.equal(spaces(formatPmtReportNumber(report.rows[0].depth)), '0,69')
+  assert.equal(report.general.testDate, '01/12/2026 22:00 – 02/12/2026 01:30')
 })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { concept03ReportPageHtml, splitRowsByFit } from './concept03Document.js'
+import { concept03PageFits, concept03ReportPageHtml, splitRowsByFit } from './concept03Document.js'
 
 const empty = {
   reference: '',
@@ -21,6 +21,8 @@ test('an empty Concept 03 page keeps the V8 structure and official labels', () =
   assert.match(html, /class="conclusion is-plain"/)
   assert.equal(html.match(/<tr class="manual">/g).length, 1)
   assert.match(html, /class="fields paired"/)
+  assert.match(html, /class="fields product-line"/)
+  assert.match(html, /class="fields workshop-line"/)
   assert.doesNotMatch(html, /—/)
 })
 
@@ -64,6 +66,11 @@ test('Concept 03 shows the frozen signature and not a live profile', () => {
   }, [{ point: 'P1' }], 0, false, 2, [{ point: 'P2' }], 2)
   assert.match(continued, /VISA DU/)
   assert.match(continued, /Inès Val/)
+})
+
+test('page fit helper is available for measured pagination', () => {
+  assert.equal(typeof concept03PageFits, 'function')
+  assert.equal(concept03PageFits(null), false)
 })
 
 test('pagination follows the measured fit and does not invent an annex page', () => {

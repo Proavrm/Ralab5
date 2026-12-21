@@ -1180,6 +1180,22 @@ def get_feuille_terrain(uid: int):
     if str(payload.get('code_feuille') or '').strip().upper() == 'PMT' and isinstance(payload.get('payload'), dict):
         lifecycle_row['resultats_json'] = _serialize_json(payload['payload'])
     payload.update(public_lifecycle(KIND_FEUILLE, lifecycle_row))
+    if str(payload.get('code_feuille') or '').strip().upper() == 'PMT':
+        from app.services.norme_conformite import methodology_documentary
+        try:
+            with _connect() as documentary_conn:
+                payload['documentary'] = methodology_documentary(documentary_conn, 'PMT')
+        except Exception:
+            payload['documentary'] = {
+                'essai_code': 'PMT',
+                'norme_reference': '',
+                'norme_id': None,
+                'edition_applicable': '',
+                'procedure_reference': '',
+                'procedure_identified': False,
+                'procedure_state': 'Procédure non identifiée',
+                'missing': ['référentiel documentaire indisponible'],
+            }
     return payload
 
 
@@ -1506,16 +1522,13 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
             if key in incoming_meta:
                 temporal_values[key] = incoming_meta.get(key)
         from app.services.essai_lifecycle import lifecycle_status_from_row
-        from app.services.temporal_socle import assert_real_write_allowed
+        from app.services.temporal_socle import assert_real_write_allowed, feuille_real_changed
 
-        if any(temporal_values.get(key) not in (None, '') for key in temporal_values):
-            current_real = str(feuille_row['date_feuille'] or '')[:10]
-            incoming_real = str(temporal_values.get('date_feuille') or '')[:10]
-            if incoming_real != current_real or any(key in incoming_meta for key in ('heure_debut_reelle', 'date_fin_reelle', 'heure_fin_reelle')):
-                assert_real_write_allowed(
-                    status=feuille_row['statut'],
-                    lifecycle=lifecycle_status_from_row(KIND_FEUILLE, dict(feuille_row)),
-                )
+        if feuille_real_changed(feuille_row, temporal_values):
+            assert_real_write_allowed(
+                status=feuille_row['statut'],
+                lifecycle=lifecycle_status_from_row(KIND_FEUILLE, dict(feuille_row)),
+            )
         persist_feuille_temporal(conn, uid, temporal_values)
         operateur = body.operateur.strip() or feuille_row['operateur'] or ''
         observations = body.observations.strip() or feuille_row['observations'] or ''

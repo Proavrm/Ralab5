@@ -116,6 +116,13 @@ def is_pmt_code(code: object) -> bool:
     return str(code or "").strip().upper() == PMT_CODE
 
 
+def _sheet_text(meta: dict, key: str, fallback: object = "") -> str:
+    """Keep an explicit empty sheet value instead of restoring the surface."""
+    if key in meta:
+        return _text(meta.get(key))
+    return _text(fallback)
+
+
 def _text(value: object) -> str:
     if value is None:
         return ""
@@ -546,15 +553,15 @@ def persist_pmt_payload(conn, feuille_id: int, payload: dict | None, *, affaire_
             _text(meta.get("partie_ouvrage") or surface.get("partie_ouvrage")),
             _text(meta.get("description_visuelle") or visual),
             _text(meta.get("conditions_meteo")),
-            _text(meta.get("ftp_stored_path") or surface.get("ftp_stored_path")),
+            _sheet_text(meta, "ftp_stored_path", surface.get("ftp_stored_path")),
             _text(meta.get("ftp_identifiant")),
             _text(meta.get("ftp_version")),
             _text(meta.get("ftp_designation")),
             _ftp_produit_id(meta),
-            _text(meta.get("produit_controle") or surface.get("nature_revetement") or surface.get("type_enrobe")),
+            _sheet_text(meta, "produit_controle", surface.get("nature_revetement") or surface.get("type_enrobe")),
             _text(meta.get("fabricant")),
-            _text(meta.get("lieu_fabrication") or surface.get("lieu_fabrication")),
-            _text(meta.get("numero_formule") or surface.get("reference_formulation")),
+            _sheet_text(meta, "lieu_fabrication", surface.get("lieu_fabrication")),
+            _sheet_text(meta, "numero_formule", surface.get("reference_formulation")),
             _text(meta.get("couche") or surface.get("couche")),
             parse_measure(meta.get("epaisseur_couche_cm")),
             _text(meta.get("date_mise_en_oeuvre") or surface.get("date_mise_en_oeuvre")),

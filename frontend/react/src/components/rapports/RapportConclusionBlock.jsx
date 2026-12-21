@@ -44,9 +44,10 @@ export function RapportSignatureReserve({
     name = "",
     functionName = "",
     visa = "",
+    compact = false,
 }) {
     return (
-        <section className="rapport-signature-reserve">
+        <section className={compact ? "rapport-signature-reserve rapport-signature-reserve-compact" : "rapport-signature-reserve"}>
             <RapportSignatureBlock name={name} functionName={functionName} visa={visa} />
         </section>
     );

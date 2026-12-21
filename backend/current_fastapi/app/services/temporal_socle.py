@@ -188,6 +188,54 @@ def assert_real_write_allowed(*, status: object = "", lifecycle: object = "", co
         raise HTTPException(status_code=409, detail=REAL_DATE_FORBIDDEN)
 
 
+def _real_date_text(value: object) -> str:
+    return iso_date(value) if value not in (None, "") else ""
+
+
+def _real_time_text(value: object) -> str:
+    return iso_time(value) if value not in (None, "") else ""
+
+
+def feuille_real_changed(row: Any, incoming: dict[str, Any] | None) -> bool:
+    """True only when a real date or hour actually differs from the stored values.
+
+    Empty strings and NULL are the same unknown value. The mere presence of
+    hydrated keys is not a modification.
+    """
+    source = dict(row) if row is not None and not isinstance(row, dict) else (row or {})
+    values = incoming if isinstance(incoming, dict) else {}
+    current_start = _real_date_text(
+        source.get("date_debut_reelle") or source.get("date_feuille") or source.get("date_essai")
+    )
+    if "date_feuille" in values or "date_essai" in values or "date_debut_reelle" in values:
+        incoming_start = values.get("date_debut_reelle", values.get("date_feuille", values.get("date_essai")))
+        if _real_date_text(incoming_start) != current_start:
+            return True
+    comparisons = (
+        ("heure_debut_reelle", _real_time_text, source.get("heure_debut_reelle")),
+        ("date_fin_reelle", _real_date_text, source.get("date_fin_reelle") or source.get("date_fin")),
+        ("heure_fin_reelle", _real_time_text, source.get("heure_fin_reelle")),
+    )
+    for key, normalize, current in comparisons:
+        if key in values and normalize(values.get(key)) != normalize(current):
+            return True
+    return False
+
+
+def essai_real_changed(row: Any, fields: dict[str, Any] | None) -> bool:
+    source = fields if isinstance(fields, dict) else {}
+    incoming: dict[str, Any] = {}
+    if "date_debut" in source or "date_debut_reelle" in source:
+        incoming["date_feuille"] = source.get("date_debut_reelle", source.get("date_debut"))
+    if "date_fin" in source or "date_fin_reelle" in source:
+        incoming["date_fin_reelle"] = source.get("date_fin_reelle", source.get("date_fin"))
+    if "heure_debut_reelle" in source:
+        incoming["heure_debut_reelle"] = source.get("heure_debut_reelle")
+    if "heure_fin_reelle" in source:
+        incoming["heure_fin_reelle"] = source.get("heure_fin_reelle")
+    return feuille_real_changed(row, incoming)
+
+
 def hydrate_program(row: dict[str, Any] | None) -> dict[str, str]:
     source = row if isinstance(row, dict) else {}
     return {

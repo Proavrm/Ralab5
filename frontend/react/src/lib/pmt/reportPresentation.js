@@ -1,13 +1,45 @@
 import { storedPmtConstats } from '../constatVisuel.js'
 import { combinedVisualDescription } from '../ftp/sheetCascade.js'
-import { businessPointLabel } from '../pointMetier.js'
+import { sheetPointLabel } from '../pointMetier.js'
 import { summarizePmtRows } from './compute.js'
+
+const CRITERION_SOURCE_LABELS = {
+  CCTP: 'CCTP',
+  FTP: 'FTP',
+  NORME: 'Norme ou référentiel',
+  CLIENT: 'Exigence client',
+  INTERNE: 'Objectif interne',
+  AUTRE: 'Autre',
+}
+
+function criterionSourceLabel(value) {
+  const raw = text(value)
+  return CRITERION_SOURCE_LABELS[raw.toUpperCase()] || raw
+}
 
 const ROWS_PER_PAGE = 22
 
 function text(value) {
   if (value == null) return ''
   return String(value).trim()
+}
+
+export function formatFrenchDate(value) {
+  const raw = text(value)
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`
+  return raw
+}
+
+export function formatFrenchPeriod(start, end, startHour = '', endHour = '') {
+  const from = formatFrenchDate(start)
+  const to = formatFrenchDate(end)
+  const fromHour = text(startHour)
+  const toHour = text(endHour)
+  const left = [from, fromHour].filter(Boolean).join(' ')
+  const right = [to, toHour].filter(Boolean).join(' ')
+  if (left && right && left !== right) return `${left} – ${right}`
+  return left || right
 }
 
 function fabricationDesignation(meta) {
@@ -99,13 +131,13 @@ function activeCriteria(meta, resume) {
   const source = meta?.criteres && typeof meta.criteres === 'object' ? meta.criteres : {}
   const evaluation = resume?.evaluation && typeof resume.evaluation === 'object' ? resume.evaluation : {}
   const definitions = [
-    ['individuel', 'Individuel', (item) => (text(item?.pmt_min_mm) ? `≥ ${text(item.pmt_min_mm)} mm` : '')],
-    ['moyenne', 'Moyenne', (item) => (text(item?.pmt_moyenne_min_mm) ? `≥ ${text(item.pmt_moyenne_min_mm)} mm` : '')],
+    ['individuel', 'Individuel', (item) => (text(item?.pmt_min_mm) ? `≥ ${formatPmtReportNumber(item.pmt_min_mm)} mm` : '')],
+    ['moyenne', 'Moyenne', (item) => (text(item?.pmt_moyenne_min_mm) ? `≥ ${formatPmtReportNumber(item.pmt_moyenne_min_mm)} mm` : '')],
     ['statistique', 'Proportion', (item) => {
       const threshold = text(item?.seuil_pmt_mm)
       const proportion = text(item?.proportion_min_pct)
       if (!threshold && !proportion) return ''
-      return [threshold ? `≥ ${threshold} mm` : '', proportion ? `${proportion} %` : ''].filter(Boolean).join(' · ')
+      return [threshold ? `≥ ${formatPmtReportNumber(threshold)} mm` : '', proportion ? `${formatPmtReportNumber(proportion)} %` : ''].filter(Boolean).join(' · ')
     }],
   ]
   return definitions.flatMap(([key, label, requirement]) => {
@@ -115,7 +147,7 @@ function activeCriteria(meta, resume) {
       key,
       label,
       requirement: requirement(item),
-      source: text(item.source),
+      source: criterionSourceLabel(item.source),
       reference: text(item.reference),
       state: text(evaluation[key]?.etat),
     }]
@@ -211,11 +243,7 @@ export function presentPmtReport(payload, feuille) {
   const meta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {}
   const resume = operationalResume(payload)
   const rows = pmtMeasurementRows(payload, feuille).filter(rowHasResult).map((row) => ({
-    point: businessPointLabel({
-      method: 'PMT',
-      interventionReference: text(feuille?.intervention_reference) || text(payload?.intervention_reference) || text(meta.intervention_reference),
-      point: row?.point ?? row?.essayNumber ?? '',
-    }),
+    point: sheetPointLabel(row?.point ?? row?.essayNumber ?? ''),
     profil: row?.profil ?? row?.profileNumber ?? '',
     positionCodes: Array.isArray(row?.position_codes) ? row.position_codes : [],
     surfaceId: text(row?.surface_id),
@@ -239,9 +267,9 @@ export function presentPmtReport(payload, feuille) {
     general: {
       operator: operators,
       operators,
-      testDate: text(meta.date_essai),
+      testDate: formatFrenchPeriod(meta.date_essai || meta.date_debut_reelle, meta.date_fin_reelle, meta.heure_debut_reelle, meta.heure_fin_reelle),
       layer: text(meta.couche),
-      implementationDate: text(meta.date_mise_en_oeuvre),
+      implementationDate: formatFrenchDate(meta.date_mise_en_oeuvre),
       controlledProduct: text(meta.produit_controle),
       formulaNumber: text(meta.numero_formule),
       layerThickness: text(meta.epaisseur_couche_cm),
@@ -259,7 +287,7 @@ export function presentPmtReport(payload, feuille) {
         anomalies: '',
       })),
     criteria: {
-      source: text(meta.criteria_source),
+      source: criterionSourceLabel(meta.criteria_source) || activeCriteria(meta, resume).map((item) => item.source).filter(Boolean).filter((item, index, list) => list.indexOf(item) === index).join(' · '),
       definition: text(meta.criteria_definition),
       minPmt: meta.criteria_pmt_min ?? '',
       standard: text(meta.norme),
@@ -280,7 +308,8 @@ export function presentPmtReport(payload, feuille) {
     storedSummary: {
       count: resume.points ?? '',
       meanMm: resume.profondeur_macrotexture_generale_mm ?? '',
-      conformityPercent: resume.pourcentage_valeurs_conformes ?? '',
+      conformityPercent: resume.evaluation?.individuel?.proportion ?? resume.pourcentage_valeurs_conformes ?? '',
+      conformityCount: resume.evaluation?.individuel?.atteints ?? '',
       minMm: resume.min_pmt_mm ?? '',
       maxMm: resume.max_pmt_mm ?? '',
       stdevMm: resume.ecart_type_mm ?? '',
@@ -288,17 +317,18 @@ export function presentPmtReport(payload, feuille) {
   }
 }
 
-export function pmtConclusion(payload) {
+export function pmtConclusion(payload, feuille) {
   const meta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {}
   const resume = operationalResume(payload)
   const official = pmtConclusionLabel(resume)
+  const observations = text(feuille?.observations) || text(payload?.observations) || text(meta.commentaires)
   return {
-    controlLabel: official || 'Contrôle',
-    conformityLabel: text(meta.conclusion_courte),
+    controlLabel: 'Contrôle',
+    conformityLabel: official,
     complement: text(meta.conclusion_courte),
     name: text(meta.signataire_nom),
     functionName: text(meta.signataire_fonction),
-    comments: text(meta.commentaires),
+    comments: [observations, text(meta.commentaires)].filter(Boolean).filter((item, index, list) => list.indexOf(item) === index).join('\n'),
     provisional: text(resume.conformite) === 'provisoire' || text(resume.portee) === 'provisoire',
   }
 }

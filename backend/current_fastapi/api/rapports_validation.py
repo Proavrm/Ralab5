@@ -77,6 +77,59 @@ def _clean(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
+def _pmt_criteria_map(payload: dict[str, Any]) -> dict[str, Any]:
+    meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+    criteres = meta.get("criteres") if isinstance(meta.get("criteres"), dict) else {}
+    return criteres
+
+
+_PMT_SOURCE_LABELS = {
+    "CCTP": "CCTP",
+    "FTP": "FTP",
+    "NORME": "Norme ou référentiel",
+    "CLIENT": "Exigence client",
+    "INTERNE": "Objectif interne",
+    "AUTRE": "Autre",
+}
+
+
+def _pmt_source_label(value: Any) -> str:
+    raw = _clean(value)
+    return _PMT_SOURCE_LABELS.get(raw.upper(), raw)
+
+
+def _pmt_active_criterion_sources(payload: dict[str, Any]) -> list[str]:
+    sources: list[str] = []
+    criteres = _pmt_criteria_map(payload)
+    for key in ("individuel", "moyenne", "statistique"):
+        item = criteres.get(key) if isinstance(criteres.get(key), dict) else {}
+        if item.get("actif") is not True:
+            continue
+        source = _pmt_source_label(item.get("source"))
+        if source and source not in sources:
+            sources.append(source)
+    return sources
+
+
+def _pmt_missing_criterion_sources(payload: dict[str, Any]) -> list[str]:
+    labels = {
+        "individuel": "Seuil individuel minimal",
+        "moyenne": "PMT moyenne minimale",
+        "statistique": "Critère statistique",
+    }
+    missing: list[str] = []
+    criteres = _pmt_criteria_map(payload)
+    for key, label in labels.items():
+        item = criteres.get(key) if isinstance(criteres.get(key), dict) else {}
+        if item.get("actif") is True and not _clean(item.get("source")):
+            missing.append(label)
+    return missing
+
+
+def _pmt_criteria_sources(payload: dict[str, Any]) -> str:
+    return " · ".join(_pmt_active_criterion_sources(payload))
+
+
 def _person_label(value: Any) -> str:
     if isinstance(value, dict):
         return _clean(value.get("display_name") or value.get("nom") or value.get("name") or value.get("email"))
@@ -920,7 +973,9 @@ def list_validation_reports(
                     else max(1, int(payload.get("pages") or 1)),
                     "warnings": int(payload.get("warnings") or 0),
                     "blockers": int(payload.get("blockers") or 0),
-                    "source": _clean(payload.get("criteria_source") or payload.get("source_criteres")),
+                    "source": _pmt_criteria_sources(payload) if code == "PMT" else _clean(payload.get("criteria_source") or payload.get("source_criteres")),
+                    "criterion_sources": _pmt_active_criterion_sources(payload) if code == "PMT" else [],
+                    "missing_criterion_sources": _pmt_missing_criterion_sources(payload) if code == "PMT" else [],
                     "model": _clean(payload.get("model_version") or payload.get("template_version")),
                     "affair": _clean(row["affaire_reference"]),
                     "client": _clean(row["affaire_client"]),
