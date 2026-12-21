@@ -1457,7 +1457,9 @@ export const atelierPlansApi = {
   archivePlan: (planId, confirm = true) => api.post(`/atelier/plans/${planId}/archiver`, { confirm }),
   reactivatePlan: (planId, confirm = true) => api.post(`/atelier/plans/${planId}/reactiver`, { confirm }),
   previewGeneralRevision: (planId, revisionId) => api.get(`/atelier/plans/${planId}/revision-generale/${revisionId}`),
-  changeGeneralRevision: (planId, revisionId, confirm = true) => api.post(`/atelier/plans/${planId}/revision-generale`, { revision_id: revisionId, confirm }),
+  changeGeneralRevision: (planId, revisionId, confirm = true, writeVersion = null) => api.post(`/atelier/plans/${planId}/revision-generale`, { revision_id: revisionId, confirm, write_version: writeVersion }),
+  prepareGeneralRevision: (planId, revisionId) => api.post(`/atelier/plans/${planId}/revision-generale/preparer`, { revision_id: revisionId }),
+  validatePreparedGeneralRevision: (planId, body) => api.post(`/atelier/plans/${planId}/revision-generale/valider`, body),
   exportProject: (espaceId) => api.get(`/atelier/espaces/${espaceId}/export`),
   exportProjectBlob: async (espaceId) => {
     const headers = {}
@@ -1484,7 +1486,7 @@ export const atelierPlansApi = {
   symboles: () => api.get('/atelier/symboles'),
   createRepere: (planId, body) => api.post(`/atelier/plans/${planId}/reperes`, body),
   updateRepere: (repereId, body) => api.post(`/atelier/reperes/${repereId}`, body),
-  deleteRepere: (repereId, writeVersion) => api.post(`/atelier/reperes/${repereId}/supprimer`, { write_version: writeVersion }),
+  deleteRepere: (repereId, writeVersion, planId = null) => api.post(`/atelier/reperes/${repereId}/supprimer`, { write_version: writeVersion, plan_id: planId }),
   undoRepere: (espaceId, body) => api.post(`/atelier/espaces/${espaceId}/reperes/annuler`, body),
   redoRepere: (espaceId, body) => api.post(`/atelier/espaces/${espaceId}/reperes/retablir`, body),
   imageUrl: (id, niveau = 100) => {

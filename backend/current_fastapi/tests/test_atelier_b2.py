@@ -430,7 +430,7 @@ def test_socle_et_reperes_sur_base_temporaire():
                 (point_id, repere["id"]),
             )
         with pytest.raises(AtelierError, match="Repère utilisé"):
-            atelier_spatial.supprimer_repere(repere["id"], point["espace"]["write_version"])
+            atelier_spatial.supprimer_repere(repere["id"], point["espace"]["write_version"], plan_id)
 
         with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
             direct.execute(
@@ -1020,7 +1020,7 @@ def test_retablir_conserve_identite_et_etats():
         assert refait["style"]["size"] == 30
         assert next(item for item in document["spatial"]["reperes"] if item["id"] == autre["id"])["nom"] == "Borne"
 
-        document = atelier_spatial.supprimer_repere(cree["id"], document["espace"]["write_version"])
+        document = atelier_spatial.supprimer_repere(cree["id"], document["espace"]["write_version"], plan_id)
         suppression = {"type": "delete", "plan_id": plan_id, "avant": apres, "apres": None}
         document = atelier_spatial.annuler_operation_repere(
             document["espace"]["id"], suppression, document["espace"]["write_version"]
@@ -1078,7 +1078,7 @@ def test_restauration_integrale_repere_style_et_identite():
         document = atelier_spatial.creer_repere(
             plan_id, "Apres", 1, 1, None, "test", document["espace"]["write_version"]
         )
-        document = atelier_spatial.supprimer_repere(cree["id"], document["espace"]["write_version"])
+        document = atelier_spatial.supprimer_repere(cree["id"], document["espace"]["write_version"], plan_id)
         preview = atelier_plans.previsualiser_restauration(plan_id, publication["id"], document["espace"]["write_version"])
         assert preview["snapshot_spatial"] is True
         assert preview["incompatibilites"] == []
@@ -1326,5 +1326,355 @@ def test_suppression_archivage_et_revision_generale():
         assert next(item for item in document["plans"] if item["id"] == spec_a)["archive"] is False
         historique = atelier_plans.lire_publication(general_id, rev1["id"])
         assert historique["numero"] == 1
+    finally:
+        _unbind(previous, purpose)
+
+
+def _copier_brouillon_vers_publication(direct, plan_id, numero, crop=None):
+    direct.execute("ALTER TABLE atelier.calque DISABLE TRIGGER calque_publie_immuable")
+    publication_id = direct.execute(
+        """
+        INSERT INTO atelier.plan_revision (plan_id, numero, etat, created_by, referentiel_fixe)
+        VALUES (%s, %s, 'publiee', 'test', true) RETURNING id
+        """,
+        (plan_id, numero),
+    ).fetchone()[0]
+    draft_id = direct.execute(
+        "SELECT id FROM atelier.plan_revision WHERE plan_id = %s AND etat = 'brouillon'",
+        (plan_id,),
+    ).fetchone()[0]
+    if crop is None:
+        direct.execute(
+            """
+            INSERT INTO atelier.calque (
+                plan_revision_id, source_id, ordre, nom, x, y, rotation_deg, scale,
+                crop_x, crop_y, crop_w, crop_h, opacity, visible, locked, validated,
+                origin, composante, ancre, reprise
+            )
+            SELECT %s, source_id, ordre, nom, x, y, rotation_deg, scale,
+                   crop_x, crop_y, crop_w, crop_h, opacity, visible, locked, validated,
+                   origin, composante, ancre, reprise
+            FROM atelier.calque WHERE plan_revision_id = %s
+            """,
+            (publication_id, draft_id),
+        )
+    else:
+        direct.execute(
+            """
+            INSERT INTO atelier.calque (
+                plan_revision_id, source_id, ordre, nom, x, y, rotation_deg, scale,
+                crop_x, crop_y, crop_w, crop_h, opacity, visible, locked, validated,
+                origin, composante, ancre, reprise
+            )
+            SELECT %s, source_id, ordre, nom, x, y, rotation_deg, scale,
+                   %s, %s, %s, %s, opacity, visible, locked, validated,
+                   origin, composante, ancre, reprise
+            FROM atelier.calque WHERE plan_revision_id = %s
+            """,
+            (publication_id, crop[0], crop[1], crop[2], crop[3], draft_id),
+        )
+    direct.execute("ALTER TABLE atelier.calque ENABLE TRIGGER calque_publie_immuable")
+    return publication_id
+
+
+def test_restauration_b1_deux_revisions_geometrie_et_relecture():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    try:
+        document = _preparer_espace(atelier_plans, "B1 deux rev")
+        plan_id = document["plans"][0]["id"]
+        with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+            rev1 = _copier_brouillon_vers_publication(direct, plan_id, 1)
+        document = atelier_plans.recadrer(
+            document["plans"][0]["brouillon"]["calques"][0]["id"],
+            {"x": 0, "y": 2, "w": 10, "h": 8},
+        )
+        with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+            rev2 = _copier_brouillon_vers_publication(direct, plan_id, 2, (0, 2, 10, 8))
+        document = atelier_spatial.creer_repere(
+            plan_id, "Actuel", 3, 4, None, "test", document["espace"]["write_version"]
+        )
+        avant = atelier_plans.lire_publication(plan_id, rev1)
+        apres = atelier_plans.lire_publication(plan_id, rev2)
+        assert avant["calques"][0]["crop"] is None
+        assert apres["calques"][0]["crop"]["h"] == 8
+        preview = atelier_plans.previsualiser_restauration(plan_id, rev1, document["espace"]["write_version"])
+        assert preview["snapshot_spatial"] is False
+        restaure = atelier_plans.restaurer_publication(
+            plan_id, rev1, True, "test", preview["write_version"]
+        )
+        brouillon = restaure["plans"][0]["brouillon"]["calques"][0]
+        assert brouillon["crop"] is None
+        assert restaure["restauration"]["numero"] == 1
+        assert any(item["nom"] == "Actuel" for item in restaure["spatial"]["reperes"])
+        relu = atelier_plans.lire(restaure["espace"]["id"])
+        assert relu["plans"][0]["brouillon"]["calques"][0]["crop"] is None
+        assert relu["plans"][0]["publications"][-1]["numero"] == 2
+        assert atelier_plans.lire_publication(plan_id, rev2)["calques"][0]["crop"]["h"] == 8
+        assert atelier_plans.lire_publication(plan_id, rev1)["numero"] == 1
+    finally:
+        _unbind(previous, purpose)
+
+
+def test_plan_archive_refuse_ecritures_et_conserve_reperes():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    try:
+        document = atelier_plans.creer_affaire(1, "Archive", "test")
+        general_id = document["plans"][0]["id"]
+        document = atelier_plans.importer_source(document["espace"]["id"], "plan.png", PNG, "png", 20, 20)
+        document = atelier_plans.ajouter_calque(general_id, document["sources"][0]["id"], "Origine")
+        document = atelier_plans.fixer(general_id, "test")
+        document = atelier_plans.publier(general_id, "G1", "test")
+        document = atelier_plans.creer_plan(document["espace"]["id"], "Zone", "test")
+        spec_id = next(item["id"] for item in document["plans"] if item["nom"] == "Zone")
+        document = atelier_spatial.creer_repere(
+            general_id, "Borne", 2, 2, None, "test", document["espace"]["write_version"]
+        )
+        try:
+            document = atelier_plans.publier(spec_id, "S1", "test")
+        except AtelierError:
+            with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+                linked = next(item for item in document["plans"] if item["id"] == general_id)["publications"][-1]["id"]
+                direct.execute(
+                    """
+                    INSERT INTO atelier.plan_revision (plan_id, numero, etat, created_by, referentiel_fixe, plan_general_revision_id)
+                    VALUES (%s, 1, 'publiee', 'test', true, %s)
+                    """,
+                    (spec_id, linked),
+                )
+            document = atelier_plans.lire(document["espace"]["id"])
+        document = atelier_plans.archiver_plan_specifique(spec_id, True, "test")
+        assert next(item for item in document["plans"] if item["id"] == spec_id)["archive"] is True
+        with pytest.raises(AtelierError, match="archivé"):
+            atelier_plans.ajouter_calque(spec_id, document["sources"][0]["id"], "Interdit")
+        with pytest.raises(AtelierError, match="archivé"):
+            atelier_plans.publier(spec_id, "S2", "test")
+        publication = next(item for item in document["plans"] if item["id"] == spec_id)["publications"][-1]
+        with pytest.raises(AtelierError, match="archivé"):
+            atelier_plans.restaurer_publication(
+                spec_id, publication["id"], True, "test", document["espace"]["write_version"]
+            )
+        with pytest.raises(AtelierError, match="archivé"):
+            atelier_spatial.creer_repere(
+                spec_id, "Interdit", 1, 1, None, "test", document["espace"]["write_version"]
+            )
+        document = atelier_spatial.creer_repere(
+            general_id, "Actif", 5, 5, None, "test", document["espace"]["write_version"]
+        )
+        noms = {item["nom"] for item in document["spatial"]["reperes"]}
+        assert noms == {"Borne", "Actif"}
+        document = atelier_plans.reactiver_plan_specifique(spec_id, True, "test")
+        document = atelier_plans.ajouter_calque(spec_id, document["sources"][0]["id"], "Apres")
+        assert any(layer["nom"] == "Apres" for layer in next(item for item in document["plans"] if item["id"] == spec_id)["brouillon"]["calques"])
+        relu = atelier_plans.lire(document["espace"]["id"])
+        assert {item["nom"] for item in relu["spatial"]["reperes"]} == {"Borne", "Actif"}
+    finally:
+        _unbind(previous, purpose)
+
+
+def test_suppression_plan_conserve_reperes_partages():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    try:
+        document = atelier_plans.creer_affaire(1, "Suppr", "test")
+        general_id = document["plans"][0]["id"]
+        document = atelier_plans.importer_source(document["espace"]["id"], "plan.png", PNG, "png", 20, 20)
+        document = atelier_plans.ajouter_calque(general_id, document["sources"][0]["id"], "Origine")
+        document = atelier_plans.fixer(general_id, "test")
+        document = atelier_plans.creer_plan(document["espace"]["id"], "Temp", "test")
+        spec_id = next(item["id"] for item in document["plans"] if item["nom"] == "Temp")
+        document = atelier_spatial.creer_repere(
+            spec_id, "Partage", 2, 3, None, "test", document["espace"]["write_version"]
+        )
+        document = atelier_plans.supprimer_plan_specifique(spec_id, True, "test")
+        assert all(item["id"] != spec_id for item in document["plans"])
+        assert document["spatial"]["reperes"][0]["nom"] == "Partage"
+        relu = atelier_plans.lire(document["espace"]["id"])
+        assert relu["spatial"]["reperes"][0]["nom"] == "Partage"
+    finally:
+        _unbind(previous, purpose)
+
+
+def test_publication_immuable_pendant_consultation():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans
+
+    try:
+        document = _preparer_espace(atelier_plans, "Consult")
+        plan_id = document["plans"][0]["id"]
+        published = atelier_plans.publier(plan_id, "P1", "test")
+        publication = published["plans"][0]["publications"][-1]
+        historique = atelier_plans.lire_publication(plan_id, publication["id"])
+        crop_avant = historique["calques"][0]["crop"]
+        document = atelier_plans.recadrer(
+            published["plans"][0]["brouillon"]["calques"][0]["id"],
+            {"x": 1, "y": 1, "w": 8, "h": 8},
+        )
+        relu = atelier_plans.lire_publication(plan_id, publication["id"])
+        assert relu["calques"][0]["crop"] == crop_avant
+        assert document["plans"][0]["brouillon"]["calques"][0]["crop"]["w"] == 8
+        with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+            with pytest.raises(Exception):
+                direct.execute(
+                    "UPDATE atelier.calque SET x = 99 WHERE plan_revision_id = %s",
+                    (publication["id"],),
+                )
+    finally:
+        _unbind(previous, purpose)
+
+
+def test_association_compatible_preparation_annulation_validation_et_conflit():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+
+    try:
+        document = atelier_plans.creer_affaire(1, "Assoc", "test")
+        general_id = document["plans"][0]["id"]
+        document = atelier_plans.importer_source(document["espace"]["id"], "plan.png", PNG, "png", 20, 20)
+        document = atelier_plans.ajouter_calque(general_id, document["sources"][0]["id"], "Origine")
+        document = atelier_plans.fixer(general_id, "test")
+        document = atelier_plans.publier(general_id, "G1", "test")
+        document = atelier_plans.creer_plan(document["espace"]["id"], "Zone", "test")
+        spec_id = next(item["id"] for item in document["plans"] if item["nom"] == "Zone")
+        document = atelier_plans.ajouter_calque(spec_id, document["sources"][0]["id"], "Propre")
+        propre = next(
+            layer
+            for layer in next(item for item in document["plans"] if item["id"] == spec_id)["brouillon"]["calques"]
+            if layer["nom"] == "Propre"
+        )
+        document = atelier_spatial.creer_repere(
+            general_id, "Borne", 2, 2, None, "test", document["espace"]["write_version"]
+        )
+        origine = next(
+            layer
+            for layer in next(item for item in document["plans"] if item["id"] == general_id)["brouillon"]["calques"]
+            if layer["nom"] == "Origine"
+        )
+        document = atelier_plans.recadrer(origine["id"], {"x": 0, "y": 0, "w": 10, "h": 10})
+        document = atelier_plans.publier(general_id, "G2", "test")
+        generale = next(item for item in document["plans"] if item["id"] == general_id)
+        rev1 = generale["publications"][0]
+        rev2 = generale["publications"][-1]
+        coords = [(item["id"], item["x"], item["y"]) for item in document["spatial"]["reperes"]]
+        pubs_avant = [item["id"] for item in generale["publications"]]
+        document = atelier_plans.changer_revision_generale(spec_id, rev1["id"], True, document["espace"]["write_version"])
+        spec = next(item for item in document["plans"] if item["id"] == spec_id)
+        assert spec["brouillon"]["plan_general_revision_id"] == rev1["id"]
+        assert spec["brouillon"]["reference"][0]["crop"] is None
+        document = atelier_plans.changer_revision_generale(spec_id, rev2["id"], True, document["espace"]["write_version"])
+        spec = next(item for item in document["plans"] if item["id"] == spec_id)
+        assert spec["brouillon"]["reference"][0]["crop"]["w"] == 10
+        document = atelier_plans.valider_calage(
+            spec_id,
+            propre["id"],
+            None,
+            [
+                {"a": {"x": 0, "y": 0}, "b": {"x": 0, "y": 0}},
+                {"a": {"x": 10, "y": 0}, "b": {"x": 10, "y": 0}},
+            ],
+            "test",
+        )
+        preview = atelier_plans.previsualiser_revision_generale(spec_id, rev1["id"])
+        assert preview["compatible"] is False
+        assert preview["preparation_requise"] is True
+        with pytest.raises(AtelierError, match="Préparer"):
+            atelier_plans.changer_revision_generale(spec_id, rev1["id"], True)
+        prepared = atelier_plans.preparer_association_revision_generale(spec_id, rev1["id"])
+        assert prepared["reference"][0]["crop"] is None
+        avant = atelier_plans.lire(document["espace"]["id"])
+        spec_avant = next(item for item in avant["plans"] if item["id"] == spec_id)
+        assert spec_avant["brouillon"]["plan_general_revision_id"] == rev2["id"]
+        version = avant["espace"]["write_version"]
+        propre_prep = next(layer for layer in prepared["calques_propres"] if layer["id"] == propre["id"])
+        concurrent = atelier_spatial.modifier_repere(
+            document["spatial"]["reperes"][0]["id"],
+            {"plan_id": general_id, "nom": "Concurrent", "x": 2, "y": 2},
+            "test",
+            version,
+        )
+        with pytest.raises(AtelierError) as conflit:
+            atelier_plans.valider_association_preparee(
+                spec_id,
+                rev1["id"],
+                True,
+                version,
+                [{**propre_prep, "x": propre_prep["x"] + 1}],
+                prepared["calages"],
+                "test",
+            )
+        assert conflit.value.status == 409
+        relu = atelier_plans.lire(concurrent["espace"]["id"])
+        spec_relu = next(item for item in relu["plans"] if item["id"] == spec_id)
+        assert spec_relu["brouillon"]["plan_general_revision_id"] == rev2["id"]
+        prepared = atelier_plans.preparer_association_revision_generale(spec_id, rev1["id"])
+        propre_prep = next(layer for layer in prepared["calques_propres"] if layer["id"] == propre["id"])
+        document = atelier_plans.valider_association_preparee(
+            spec_id,
+            rev1["id"],
+            True,
+            prepared["write_version"],
+            [{**propre_prep, "x": 3, "y": 4}],
+            [
+                {
+                    **item,
+                    "x": 3,
+                    "y": 4,
+                }
+                for item in prepared["calages"]
+            ],
+            "test",
+        )
+        spec = next(item for item in document["plans"] if item["id"] == spec_id)
+        assert spec["brouillon"]["plan_general_revision_id"] == rev1["id"]
+        propre_apres = next(layer for layer in spec["brouillon"]["calques"] if layer["id"] == propre["id"])
+        assert propre_apres["x"] == 3
+        assert propre_apres["y"] == 4
+        assert [(item["id"], item["x"], item["y"]) for item in document["spatial"]["reperes"]] == [
+            (concurrent["spatial"]["reperes"][0]["id"], 2, 2)
+        ]
+        generale = next(item for item in document["plans"] if item["id"] == general_id)
+        assert [item["id"] for item in generale["publications"]] == pubs_avant
+        with _connect(psycopg, values, TMP_NAME, autocommit=True) as direct:
+            direct.execute("ALTER TABLE atelier.plan_revision DISABLE TRIGGER plan_revision_publiee_immuable")
+            direct.execute(
+                "UPDATE atelier.plan_revision SET referentiel_fixe = false WHERE id = %s",
+                (rev2["id"],),
+            )
+            direct.execute("ALTER TABLE atelier.plan_revision ENABLE TRIGGER plan_revision_publiee_immuable")
+        bloque = atelier_plans.previsualiser_revision_generale(spec_id, rev2["id"])
+        assert bloque["incompatibilites_referentiel"]
+        with pytest.raises(AtelierError, match="référentiel"):
+            atelier_plans.preparer_association_revision_generale(spec_id, rev2["id"])
+        with pytest.raises(AtelierError, match="référentiel"):
+            atelier_plans.changer_revision_generale(spec_id, rev2["id"], True)
     finally:
         _unbind(previous, purpose)

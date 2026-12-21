@@ -59,13 +59,13 @@ export function LandmarkOverlay({
   )
 }
 
-function GraphicsPanel({ style, name, onChange, disabled }) {
+function GraphicsPanel({ style, name, onChange, disabled, open = false }) {
   const groups = useMemo(() => [...new Set(SYMBOL_CATALOG.map((item) => item.group))], [])
   const st = refStyle(style)
   const [group, setGroup] = useState(symbolById(st.symbol).group)
   const preview = glyphMarkup(st)
   return (
-    <details className="v11graphics">
+    <details className="v11graphics" open={open}>
       <summary>Propriétés graphiques</summary>
       <div className="v11preview">
         <svg viewBox="-95 -48 190 96">
@@ -146,6 +146,7 @@ export function LandmarkPanel({
   onStyle,
 }) {
   const creating = !selected && !editing
+  const selectedOnly = Boolean(selected) && !editing
   const editable = Boolean(editing) && !lectureSeule
   const canConfirm = canConfirmLandmark({ nom, draft, editing, moving, selected })
   return (
@@ -171,7 +172,6 @@ export function LandmarkPanel({
           <>
             <div className="row"><span>Identification</span><span className="spacer" /><strong>{selected.nom}</strong></div>
             <div className="row"><span>Position</span><span className="spacer" /><strong>{Number(selected.x).toFixed(1)} · {Number(selected.y).toFixed(1)}</strong></div>
-            <p className="help">La sélection n’autorise pas la modification. Utiliser Modifier ou Déplacer le repère.</p>
             {fixe && !lectureSeule ? (
               <div className="row">
                 <button type="button" className="btn small" onClick={() => onEdit(selected)}>Modifier</button>
@@ -205,18 +205,14 @@ export function LandmarkPanel({
           </>
         )}
       </section>
-      {(editing || draft) ? (
+      {(creating || editing || draft) && !selectedOnly ? (
         <GraphicsPanel
           style={style}
           name={nom || selected?.nom || ''}
-          disabled={!fixe || lectureSeule || !(editing || (creating && draft))}
+          disabled={!fixe || lectureSeule || !(editing || creating)}
           onChange={onStyle}
+          open
         />
-      ) : selected ? (
-        <section className="section">
-          <h3>Propriétés graphiques</h3>
-          <div className="row"><span>Symbole</span><span className="spacer" /><strong>{selected.style?.symbol || '—'}</strong></div>
-        </section>
       ) : null}
     </>
   )
