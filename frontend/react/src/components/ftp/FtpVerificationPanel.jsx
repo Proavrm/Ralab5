@@ -5,7 +5,6 @@ import { SectionCard } from '@/components/layout/FicheLayout'
 import { useAuth } from '@/hooks/useAuth'
 import { useFtpAccess } from '@/lib/ftp/access'
 import {
-  addActor,
   addConstituent,
   addManualResult,
   addSeries,
@@ -20,7 +19,6 @@ import {
   absorbedCharacteristics,
   activeProblems,
   attachmentIssues,
-  certainPair,
   binderGrid,
   compositionTable,
   contactTable,
@@ -69,11 +67,11 @@ import RaLabLoader from '@/components/common/RaLabLoader'
 import Modal from '@/components/ui/Modal'
 import { clearRecovery, readRecovery, recoveryIsNewer, writeRecovery } from '@/lib/ftp/workRecovery'
 import { ftpDocumentApi } from '@/services/api'
-import FtpComplementPanel from '@/components/ftp/FtpComplementPanel'
 import GranulometryView from '@/components/ftp/GranulometryView'
 import DocumentWorkspace from '@/components/documents/DocumentWorkspace'
 import { pageNumber, sourceTarget } from '@/lib/documents/viewerState'
-import { actorEditKey, actorKind, actorRoleLabel, ACTOR_ROLE_LABEL } from '@/lib/ftp/actorRoles'
+import { actorKind } from '@/lib/ftp/actorRoles'
+import { setRoleAssociation } from '@/lib/ftp/associationRoles'
 import { siteChoiceLabel, siteSearch, sitesForOrganisation } from '@/lib/ftp/siteChoices'
 import { stamp } from '@/lib/ftp/complement'
 import { AlertTriangle, CheckCircle2, CircleAlert, FileText, RefreshCw, Save, Send } from 'lucide-react'
@@ -83,8 +81,6 @@ const STATUS_LABEL = {
   valide: 'Validé',
   ecarte: 'Écarté',
 }
-
-const ROLE_LABEL = ACTOR_ROLE_LABEL
 
 const LINE_ACTIONS = [
   ['modifier', 'Corriger la valeur'],
@@ -131,6 +127,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [showPending, setShowPending] = useState(false)
   const [rowAction, setRowAction] = useState({})
   const [editingActor, setEditingActor] = useState('')
+  const [editSnapshot, setEditSnapshot] = useState(null)
   const [focus, setFocus] = useState(null)
   const [productQuery, setProductQuery] = useState('')
   const [products, setProducts] = useState([])
@@ -262,6 +259,19 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
   function patch(recipe) {
     setContenu((current) => recipe({ ...current }))
+  }
+
+  function changeEditing(id) {
+    if (id) setEditSnapshot(contenu)
+    else setEditSnapshot(null)
+    setEditing(id)
+  }
+
+  function cancelEditing() {
+    if (editSnapshot) setContenu(editSnapshot)
+    setEditing('')
+    setEditSnapshot(null)
+    setRowAction({})
   }
 
   function updateCle(cle, recipe) {
@@ -649,10 +659,10 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         <div id="ftp-divergences">
           <DivergenceCard contenu={contenu} readOnly={readOnly} author={author} onChange={patch} />
         </div>
-        <EngagementLine contenu={contenu} readOnly={readOnly} editing={editing === 'validite'} onEdit={() => setEditing(editing === 'validite' ? '' : 'validite')} onChange={(validite) => patch((current) => ({ ...current, validite }))} />
+        <EngagementLine contenu={contenu} readOnly={readOnly} editing={editing === 'validite'} onEdit={() => changeEditing('validite')} onValidate={() => changeEditing('')} onCancel={cancelEditing} onChange={(validite) => patch((current) => ({ ...current, validite }))} />
 
         <SectionCard title="Identification documentaire">
-          <SectionEdit hidden={readOnly} id="documentaire" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+          <SectionEdit hidden={readOnly} id="documentaire" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
           <ResultTable
             rows={sheet.documentary.filter((item) => visibleRow(item, showAbsent))}
             parameters={catalogue}
@@ -789,7 +799,18 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               )}
             </div>
           ) : null}
-          {readOnly ? null : <div className="mt-2 flex justify-end"><Button size="sm" onClick={() => setEditing(editing === 'produit' ? '' : 'produit')}>{editing === 'produit' ? 'Terminer la modification' : 'Modifier cette section'}</Button></div>}
+          {readOnly ? null : (
+            <div className="mt-2 flex justify-end gap-2">
+              {editing === 'produit' ? (
+                <>
+                  <Button size="sm" variant="primary" onClick={() => changeEditing('')}>Valider</Button>
+                  <Button size="sm" onClick={cancelEditing}>Annuler</Button>
+                </>
+              ) : (
+                <Button size="sm" onClick={() => changeEditing('produit')}>Modifier cette section</Button>
+              )}
+            </div>
+          )}
         </SectionCard>
 
         <div id="ftp-classification">
@@ -810,7 +831,11 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           {visibleClassification(sheet.classification, productTypes.find((item) => item.code === contenu.famille?.type_code)?.libelle, contenu.famille?.type_code).map((item) => (
             <p key={item.cle} className="mt-1 text-sm">{item.original?.libelle} · {originalValue(item)}</p>
           ))}
-          {readOnly ? null : <div className="mt-2"><RowActions cle="classification" active={rowAction.classification} onToggle={toggleAction} actions={[['modifier', 'Modifier']]} /></div>}
+          {readOnly ? null : (
+            <div className="mt-2">
+              <Button size="sm" type="button" onClick={() => { setEditSnapshot(contenu); setRowAction((current) => ({ ...current, classification: 'modifier' })) }}>Modifier</Button>
+            </div>
+          )}
           {!readOnly && rowEditors(rowAction.classification).modifier ? (
             <div className="mt-2 grid gap-2">
               <p className="text-xs text-text-muted">Famille</p>
@@ -833,8 +858,8 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                 </>
               ) : null}
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" type="button" variant="primary" disabled={!contenu.famille?.famille_code || !contenu.famille?.categorie_code} onClick={() => { patch((current) => ({ ...current, famille: { ...current.famille, statut: 'valide' } })); setRowAction((current) => ({ ...current, classification: '' })) }}>Valider la classification</Button>
-                <Button size="sm" type="button" onClick={() => setRowAction((current) => ({ ...current, classification: '' }))}>Fermer</Button>
+                <Button size="sm" type="button" variant="primary" disabled={!contenu.famille?.famille_code || !contenu.famille?.categorie_code} onClick={() => { patch((current) => ({ ...current, famille: { ...current.famille, statut: 'valide' } })); setEditSnapshot(null); setRowAction((current) => ({ ...current, classification: '' })) }}>Valider la classification</Button>
+                <Button size="sm" type="button" onClick={() => { if (editSnapshot) setContenu(editSnapshot); setEditSnapshot(null); setRowAction((current) => ({ ...current, classification: '' })) }}>Annuler</Button>
               </div>
             </div>
           ) : null}
@@ -844,7 +869,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {(sheet.normative || []).length || editing === 'normatif' ? (
           <SectionCard title="Classification documentaire">
-            <SectionEdit hidden={readOnly} id="normatif" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="normatif" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             <p className="mb-2 text-xs text-text-muted">Informations normatives du document. Distinctes de la famille, de la catégorie et du type retenus dans RaLab5.</p>
             <DocumentaryFacts items={sheet.normative} series={contenu.series || []} />
             <ResultTable
@@ -862,7 +887,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         ) : null}
 
         <SectionCard title="Domaine d'emploi">
-          <SectionEdit hidden={readOnly} id="emploi" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+          <SectionEdit hidden={readOnly} id="emploi" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
           {(contenu.domaines_emploi || []).length || (sheet.employment || []).length ? (
             <>
               {(contenu.domaines_emploi || []).map((item, index) => (
@@ -888,24 +913,34 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {(sheet.restrictions || []).length || editing === 'restrictions' ? (
           <SectionCard title="Restrictions et conditions d'emploi">
-            <SectionEdit hidden={readOnly} id="restrictions" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
-            <ResultTable
-              rows={(sheet.restrictions || []).filter((item) => visibleRow(item, showAbsent))}
-              parameters={catalogue}
-              rowAction={rowAction}
-              editing={editing === 'restrictions'}
-              documentary
-              onToggleAction={toggleAction}
-              onChange={updateCle}
-              onValidate={(row) => validateKeys([row])}
-              onValidateAll={() => validateKeys(sheet.restrictions || [])}
-            />
+            <SectionEdit hidden={readOnly} id="restrictions" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
+            {editing === 'restrictions' ? (
+              <ResultTable
+                rows={(sheet.restrictions || []).filter((item) => visibleRow(item, showAbsent))}
+                wrap
+                parameters={catalogue}
+                rowAction={rowAction}
+                editing
+                documentary
+                onToggleAction={toggleAction}
+                onChange={updateCle}
+                onValidate={(row) => validateKeys([row])}
+                onValidateAll={() => validateKeys(sheet.restrictions || [])}
+              />
+            ) : (
+              (sheet.restrictions || []).filter((item) => visibleRow(item, showAbsent)).map((item) => (
+                <div key={item.cle} className="mb-2">
+                  <p className="text-xs text-text-muted">{item.original?.libelle || 'Restriction'}</p>
+                  <p className="whitespace-pre-wrap break-words text-sm">{retainedValue(item)}</p>
+                </div>
+              ))
+            )}
           </SectionCard>
         ) : null}
 
         {(sheet.periods || []).length || editing === 'periodes' ? (
           <SectionCard title="Périodes documentaires">
-            <SectionEdit hidden={readOnly} id="periodes" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="periodes" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             <p className="mb-2 text-xs text-text-muted">La date d’émission, l’engagement du producteur et le contrôle de fabrication restent des textes distincts. Une période de prélèvement ou de fabrication n’est pas une validité.</p>
             <ResultTable
               rows={(sheet.periods || []).filter((item) => visibleRow(item, showAbsent))}
@@ -923,30 +958,24 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         <div id="ftp-acteurs">
         <SectionCard title="Organisations et provenance">
-          <SectionEdit hidden={readOnly} id="acteurs" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
-          <table className="w-full table-fixed text-sm">
+          <table className="w-full table-auto text-sm">
             <thead>
               <tr className="border-b border-border text-left text-xs text-text-muted">
                 <th className="w-[22%] py-1 pr-2 font-medium">Rôle</th>
-                <th className="w-[34%] py-1 pr-2 font-medium">Nom</th>
-                <th className="py-1 pr-2 font-medium">Provenance</th>
+                <th className="w-[38%] py-1 pr-2 font-medium">Organisation ou site retenu</th>
+                <th className="w-[22%] py-1 pr-2 font-medium">Statut</th>
                 {readOnly ? null : <th className="py-1 font-medium">Action</th>}
               </tr>
             </thead>
             <tbody>
-              {organisationRows(contenu, catalogueContext).map((row) => (
-                <tr key={`${row.role}-${row.name}-${row.actorIndex ?? 'doc'}`} className="border-b border-border align-middle">
-                  <td className="truncate py-1 pr-2">{row.coded ? (ROLE_LABEL[row.role] || actorRoleLabel(row.role)) : row.role}</td>
-                  <td className="truncate py-1 pr-2">{row.name}</td>
-                  <td className="truncate py-1 pr-2">{row.provenance}</td>
+              {organisationRows(contenu, catalogueContext, organisations, sites, laboratories).map((row) => (
+                <tr key={row.role} className="border-b border-border align-middle">
+                  <td className="py-1 pr-2">{row.label}</td>
+                  <td className="py-1 pr-2">{row.name || '—'}</td>
+                  <td className="py-1 pr-2">{row.status}</td>
                   {readOnly ? null : (
                     <td className="py-1">
-                      {editing === 'acteurs' && Number.isInteger(row.actorIndex) ? (
-                        <span className="flex flex-wrap gap-2">
-                          <button type="button" className="text-xs text-nge" onClick={() => setEditingActor(actorEditKey((contenu.acteurs || [])[row.actorIndex], row.actorIndex))}>Modifier</button>
-                          <button type="button" className="text-xs text-nge" onClick={() => patch((current) => ({ ...current, acteurs: (current.acteurs || []).map((item, itemIndex) => itemIndex === row.actorIndex ? { ...item, action: 'ecarter' } : item) }))}>Retirer</button>
-                        </span>
-                      ) : <span className="text-xs text-text-muted">Consultation</span>}
+                      <Button size="sm" type="button" onClick={() => setEditingActor(row.role)}>Modifier</Button>
                     </td>
                   )}
                 </tr>
@@ -969,36 +998,25 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               </tbody>
             </table>
           ) : null}
-          {readOnly || !editingActor ? null : (contenu.acteurs || []).map((actor, index) => actorEditKey(actor, index) === editingActor ? (
-            <div key={editingActor} className="mt-2 rounded border border-[#dbe1ea] bg-[#f8fafc] p-2">
-              <ActorResolution actor={actor} organisations={organisations} sites={sites} laboratories={laboratories} onChange={(next) => patch((current) => ({
-                ...current,
-                acteurs: (current.acteurs || []).map((item, itemIndex) => itemIndex === index ? { ...item, ...next } : item),
-              }))} />
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Button size="sm" type="button" onClick={() => patch((current) => ({ ...current, acteurs: (current.acteurs || []).map((item, itemIndex) => itemIndex === index ? { ...item, action: 'inconnu' } : item) }))}>Non connu</Button>
-                <Button size="sm" type="button" onClick={() => patch((current) => ({ ...current, acteurs: (current.acteurs || []).map((item, itemIndex) => itemIndex === index ? { ...item, action: 'non_applicable' } : item) }))}>Non applicable</Button>
-                <Button size="sm" type="button" onClick={() => setEditingActor('')}>Fermer</Button>
-              </div>
-            </div>
-          ) : null)}
-          {readOnly || editing !== 'acteurs' ? null : (
-            <ActorAdd
-              onAdd={(fields) => patch((current) => addActor(current, { ...fields, author }))}
+          {readOnly || !editingActor ? null : (
+            <AssociationModal
+              row={organisationRows(contenu, catalogueContext, organisations, sites, laboratories).find((item) => item.role === editingActor)}
+              organisations={organisations}
+              sites={sites}
+              laboratories={laboratories}
+              onCancel={() => setEditingActor('')}
+              onValidate={(next) => {
+                patch((current) => setRoleAssociation(current, editingActor, next, author))
+                setEditingActor('')
+              }}
             />
-          )}
-          {readOnly ? null : (
-            <details className="mt-2">
-              <summary className="cursor-pointer text-xs text-text-muted">Compléter fabricant, fournisseur, site ou laboratoire</summary>
-              <FtpComplementPanel embedded quiet readOnly={readOnly} contenu={contenu} patch={patch} author={author} organisations={organisations} sites={sites} />
-            </details>
           )}
         </SectionCard>
         </div>
 
         {formulation || sheet.formulation?.length || sheet.binderIdentity?.length || editing === 'formulation' ? (
           <SectionCard title="Formulation">
-            <SectionEdit hidden={readOnly} id="formulation" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="formulation" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             {editing === 'formulation' ? (
               <div className="grid gap-2">
                 <Input aria-label="Désignation de formulation" value={formulation?.designation || contenu.formulations?.[0]?.designation || ''} onChange={(event) => patch((current) => ({
@@ -1025,7 +1043,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {sheet.constituents.length || sheet.constituentRows?.length || sheet.fractions?.length || editing === 'constituants' ? (
           <SectionCard title="Composition et constituants">
-            <SectionEdit hidden={readOnly} id="constituants" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="constituants" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             {sheet.constituents.map((series) => (
               <SeriesBlock key={series.cle} series={series} characteristics={sheet.constituentRows} showAbsent={showAbsent} editing={editing === 'constituants'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author, x: fields.libelle }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
             ))}
@@ -1054,13 +1072,13 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             {(sheet.autres || []).map((series) => (
               <SeriesBlock key={series.cle} series={series} specified={contenu.resultats || []} showAbsent={showAbsent} editing={editing === 'autres'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} onChange={updateCle} onValidate={validateKeys} />
             ))}
-            <SectionEdit hidden={readOnly} id="autres" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="autres" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
           </SectionCard>
         ) : null}
 
         {sheet.formule?.length ? (
           <SectionCard title="Caractéristiques générales de la formule">
-            <SectionEdit hidden={readOnly} id="formule" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="formule" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             <ResultTable
               rows={sheet.formule.filter((item) => visibleRow(item, showAbsent))}
               parameters={catalogue}
@@ -1077,7 +1095,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {sheet.composition.length || editing === 'granulometrie' ? (
           <SectionCard title="Granulométrie">
-            <SectionEdit hidden={readOnly} id="granulometrie" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="granulometrie" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             {aggregateChart ? <GranulometryView layout={aggregateChart} caption="Granulométrie" /> : null}
             {sheet.composition.map((series) => (
               <SeriesBlock key={series.cle} series={series} showAbsent={showAbsent} editing={editing === 'granulometrie'} parameters={catalogue} rowAction={rowAction} onToggleAction={toggleAction} onReclassify={reclassifySeries} granulometry={!aggregateChart} onChange={updateCle} onValidate={validateKeys} onChoosePrincipal={(column) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? { ...item, courbe_principale: column } : item) }))} onAddPoint={(fields) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? addSeriesPoint(item, { ...fields, author }) : item) }))} onRemovePoint={(cle, motif) => patch((current) => ({ ...current, series: current.series.map((item) => item.cle === series.cle ? removeSeriesPoint(item, cle, motif) : item) }))} />
@@ -1087,7 +1105,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {sheet.binder?.length || sheet.binderSeries?.length || sheet.binderIdentity?.length || editing === 'liant' ? (
           <SectionCard title="Caractéristiques des liants">
-            <SectionEdit hidden={readOnly} id="liant" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="liant" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             {sheet.binderIdentity?.length ? <p className="mb-2 text-sm">Grade nominal : {sheet.binderIdentity.map((item) => originalValue(item) || item.original?.libelle).join(' · ')}</p> : null}
             {(sheet.binderSeries || []).map((series) => (
               <BinderSeriesTable key={series.cle} series={series} showAbsent={showAbsent} />
@@ -1109,7 +1127,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {Object.entries(sheet.ftae || {}).some(([, rows]) => rows.length) ? (
           <SectionCard title="Structure FTAE">
-            <SectionEdit hidden={readOnly} id="ftae" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="ftae" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             {Object.entries({
               identification: 'Identification du stock',
               constitution: 'Constitution et préparation du stock',
@@ -1150,7 +1168,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
         ) : null}
         {(sheet.unassigned || []).length ? (
           <SectionCard title="Informations non rattachées">
-            <SectionEdit hidden={readOnly} id="non-rattache" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="non-rattache" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             <ResultTable
               rows={sheet.unassigned.filter((item) => visibleRow(item, showAbsent))}
               parameters={catalogue}
@@ -1168,7 +1186,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {sheet.mixture.length || editing === 'melange' ? (
           <SectionCard title={contenu.famille?.famille_code && contenu.famille.famille_code !== 'bitumineux' && !sheet.binder?.length ? 'Caractéristiques' : 'Caractéristiques du mélange'}>
-            <SectionEdit hidden={readOnly} id="melange" editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id="melange" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             <ResultTable
               rows={sheet.mixture.filter((item) => visibleRow(item, showAbsent))}
               parameters={catalogue}
@@ -1187,7 +1205,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         {sheet.performances.filter((group) => performanceHasResult(group, showAbsent)).map((group) => (
           <SectionCard key={group.id} title={group.label}>
-            <SectionEdit hidden={readOnly} id={group.id} editing={editing} setEditing={setEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} />
+            <SectionEdit hidden={readOnly} id={group.id} editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             {group.conditions?.length && performanceHasResult(group, showAbsent) ? (
               <p className="mb-2 text-xs text-text-muted">Condition d’essai : {group.conditions.map((item) => item.original?.libelle).filter(Boolean).join(', ')}</p>
             ) : null}
@@ -1223,7 +1241,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
           <SectionCard title="Reprendre une information présente dans le document">
             <QuickAdd title="Information omise par l’extraction" onSubmit={(fields) => addResult({ ...fields, section: 'melange', nature: 'information' })} />
           </SectionCard>
-        ) : <Button size="sm" onClick={() => setEditing('reprise')}>Reprendre une information présente dans le document</Button>}
+        ) : <Button size="sm" onClick={() => changeEditing('reprise')}>Reprendre une information présente dans le document</Button>}
 
         <SectionCard title="Problèmes documentaires">
           <p className="text-xs font-medium text-[#003170]">Problèmes actifs</p>
@@ -1299,14 +1317,21 @@ function originLabel(produit) {
   return 'Non indiquée'
 }
 
-function SectionEdit({ id, editing, setEditing, confirmations, onConfirm, hidden = false }) {
+function SectionEdit({ id, editing, setEditing, confirmations, onConfirm, onCancel, hidden = false }) {
   if (hidden) return null
   const open = editing === id
   const confirmed = Boolean(confirmations?.[id])
   return (
     <div className="mb-2 flex flex-wrap justify-end gap-2">
       <Button size="sm" onClick={() => onConfirm?.(id)}>{confirmed ? 'Conformité confirmée' : 'Confirmer la conformité au document source'}</Button>
-      <Button size="sm" onClick={() => setEditing(open ? '' : id)}>{open ? 'Terminer la modification' : 'Modifier cette section'}</Button>
+      {open ? (
+        <>
+          <Button size="sm" variant="primary" onClick={() => setEditing('')}>Valider</Button>
+          <Button size="sm" onClick={() => onCancel?.()}>Annuler</Button>
+        </>
+      ) : (
+        <Button size="sm" onClick={() => setEditing(id)}>Modifier cette section</Button>
+      )}
     </div>
   )
 }
@@ -1354,18 +1379,18 @@ function unitText(value) {
   return String(value || '').replace(/m3/g, 'm³').replace(/m2/g, 'm²')
 }
 
-function ResultTable({ rows, parameters, rowAction, documentary = false, editing = false, canCreate = false, showMethod = false, onToggleAction, onChange, onCreateParameter, onValidate, onValidateAll }) {
+function ResultTable({ rows, parameters, rowAction, documentary = false, editing = false, canCreate = false, showMethod = false, wrap = false, onToggleAction, onChange, onCreateParameter, onValidate, onValidateAll }) {
   if (!rows.length) return null
   return (
     <div>
       {editing ? null : null}
-      <table className="w-full table-fixed border-collapse text-sm">
+      <table className={`w-full ${wrap ? 'table-auto' : 'table-fixed'} border-collapse text-sm`}>
         <thead>
           <tr className="border-b border-border text-left text-xs text-text-muted">
             <th className="w-[24%] py-1 pr-2 font-medium">Paramètre</th>
             {showMethod ? <th className="w-[16%] py-1 pr-2 font-medium">Méthode</th> : null}
             <th className="w-[16%] py-1 pr-2 font-medium">Nature</th>
-            <th className="w-[14%] py-1 pr-2 font-medium">Valeur</th>
+            <th className={`${wrap ? 'min-w-[16rem]' : 'w-[14%]'} py-1 pr-2 font-medium`}>Valeur</th>
             <th className="w-[10%] py-1 pr-2 font-medium">Unité</th>
             <th className="w-[18%] py-1 pr-2 font-medium">Statut</th>
             {editing ? <th className="py-1 font-medium">Actions</th> : null}
@@ -1390,7 +1415,7 @@ function ResultTable({ rows, parameters, rowAction, documentary = false, editing
                   </td>
                   {showMethod ? <td className="truncate py-1 pr-2">{retainedMethod(item)}</td> : null}
                   <td className="truncate py-1 pr-2 text-xs">{[nature.natureLabel, nature.operatorLabel].filter(Boolean).join(' ') || '—'}</td>
-                  <td className="truncate py-1 pr-2">{retainedValue(item)}</td>
+                  <td className={`${wrap ? 'whitespace-pre-wrap break-words' : 'truncate'} py-1 pr-2`}>{retainedValue(item)}</td>
                   <td className="truncate py-1 pr-2">{retainedUnit(item) ? unitText(retainedUnit(item)) : '—'}</td>
                   <td className="py-1 pr-2">
                     <span>{decisionText(item, suggestion)}</span>
@@ -1917,116 +1942,90 @@ function QuickAdd({ title, onSubmit, withRole = false, withFamily = false, withG
 
 
 
-function foldedActor(value) {
-  return String(value || '').toLowerCase().replace(/\s+/g, ' ').trim()
-}
-
-function ActorAdd({ onAdd }) {
-  const [role, setRole] = useState('fabricant')
-  const [nom, setNom] = useState('')
-  return (
-    <div className="mt-2 grid gap-2 rounded border border-[#dbe1ea] p-2 sm:grid-cols-[12rem_minmax(0,1fr)_auto]">
-      <Select aria-label="Rôle du nouvel acteur" value={role} onChange={(event) => setRole(event.target.value)}>
-        {Object.entries(ACTOR_ROLE_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </Select>
-      <Input aria-label="Nom du nouvel acteur" value={nom} onChange={(event) => setNom(event.target.value)} placeholder="Nom extrait ou saisi" />
-      <Button size="sm" type="button" disabled={!nom.trim()} onClick={() => { onAdd({ role, nom: nom.trim() }); setNom('') }}>Ajouter l’acteur</Button>
-    </div>
-  )
-}
-
-function ActorResolution({ actor, organisations = [], sites = [], laboratories = [], onChange }) {
-  const [choice, setChoice] = useState('')
+function AssociationModal({ row, organisations = [], sites = [], laboratories = [], onCancel, onValidate }) {
+  const actor = row?.actor || { role: row?.role, nom: row?.nom || '' }
+  const [nom, setNom] = useState(actor.nom || row?.nom || '')
+  const [choice, setChoice] = useState(() => {
+    if (actor.site_id) return String(actor.site_id)
+    if (actor.laboratoire_id) return `${actor.laboratoire_interne ? 'i' : 'e'}${actor.laboratoire_id}`
+    if (actor.organisation_id) return String(actor.organisation_id)
+    return ''
+  })
   const [createdName, setCreatedName] = useState('')
   const [query, setQuery] = useState('')
   const [organisationFilter, setOrganisationFilter] = useState('')
-  const [open, setOpen] = useState(false)
-  const kind = actorKind(actor.role)
+  const [action, setAction] = useState(actor.action || 'attente')
+  const kind = actorKind(row?.role)
   const isSite = kind === 'site'
   const isLab = kind === 'laboratoire'
   const options = isSite
     ? siteSearch(sitesForOrganisation(sites, organisationFilter), query)
     : isLab ? laboratories : organisations
-  const title = actorRoleLabel(actor.role)
   const optionLabel = (item) => (isSite ? siteChoiceLabel(item) : (item.nom || item.libelle || item.code))
-  const certain = options.filter((item) => foldedActor(item.nom || item.libelle) === foldedActor(actor.nom))
-  const pair = certainPair(actor.nom, organisations, sites)
-  const linked = isSite ? actor.site_id : isLab ? actor.laboratoire_id : actor.organisation_id
-  const retained = linked
-    ? 'Rattachement choisi'
-    : isSite && pair?.site
-      ? siteChoiceLabel(pair.site)
-      : !isSite && !isLab && pair?.organisation
-        ? (pair.organisation.nom || pair.organisation.libelle)
-        : certain.length === 1
-          ? optionLabel(certain[0])
-          : 'À confirmer'
   const selectorLabel = isSite ? 'Site du référentiel' : isLab ? 'Laboratoire du référentiel' : 'Organisation du référentiel'
   const createLabel = isSite ? 'Nouveau site' : isLab ? 'Nouveau laboratoire' : 'Nouvelle organisation'
+  if (!row) return null
   return (
-    <>
-    <div className="mt-2 grid gap-2 text-sm sm:grid-cols-[11rem_minmax(0,1fr)_12rem_auto]">
-      <span className="font-medium text-[#003170]">{title}</span>
-      <span className="truncate">{actor.nom}</span>
-      <span className="text-text-muted">{retained}</span>
-      <Button size="sm" type="button" onClick={() => setOpen(true)}>Compléter ou corriger</Button>
-    </div>
-    <Modal open={open} onClose={() => setOpen(false)} title={`${title} — ${actor.nom}`}>
-    <div className="grid gap-2">
-      <label className="grid gap-1 text-xs text-text-muted">
-        Nom de l’acteur
-        <Input aria-label="Nom de l’acteur" value={actor.nom || ''} onChange={(event) => onChange({ nom: event.target.value })} />
-      </label>
-      {linked ? <p className="text-xs text-text-muted">Rattachement choisi pour ce rôle uniquement.</p> : null}
-      {certain.length === 1 && !linked ? <p className="text-sm">Correspondance certaine : {optionLabel(certain[0])}. Elle sera réutilisée sans créer de doublon.</p> : null}
-      {isSite ? (
-        <>
-          <Input aria-label="Rechercher un site" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Site, organisation, fournisseur ou localité" />
-          <Select aria-label="Filtrer par organisation" value={organisationFilter} onChange={(event) => setOrganisationFilter(event.target.value)}>
-            <option value="">Toutes les organisations</option>
-            {organisations.map((item) => <option key={item.id} value={item.id}>{item.nom || item.libelle}</option>)}
+    <Modal open onClose={onCancel} title={`${row.label} — ${row.name || 'Non renseigné'}`}>
+      <div className="grid gap-2">
+        <p className="text-sm">Statut actuel : {row.status}</p>
+        <label className="grid gap-1 text-xs text-text-muted">
+          Valeur actuelle
+          <Input aria-label="Valeur actuelle" value={nom} onChange={(event) => setNom(event.target.value)} />
+        </label>
+        {isSite ? (
+          <>
+            <Input aria-label="Rechercher un site" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Site, organisation, fournisseur ou localité" />
+            <Select aria-label="Filtrer par organisation" value={organisationFilter} onChange={(event) => setOrganisationFilter(event.target.value)}>
+              <option value="">Toutes les organisations</option>
+              {organisations.map((item) => <option key={item.id} value={item.id}>{item.nom || item.libelle}</option>)}
+            </Select>
+          </>
+        ) : (
+          <Input aria-label="Rechercher dans le référentiel" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Organisation ou laboratoire" />
+        )}
+        <label className="grid gap-1 text-xs text-text-muted">
+          {selectorLabel}
+          <Select aria-label={selectorLabel} value={choice} onChange={(event) => setChoice(event.target.value)}>
+            <option value="">Choisir</option>
+            {options.filter((item) => !query.trim() || optionLabel(item).toLocaleLowerCase('fr').includes(query.trim().toLocaleLowerCase('fr'))).map((item) => (
+              <option key={`${isLab ? (item.interne ? 'i' : 'e') : 'o'}-${item.id}`} value={`${isLab ? (item.interne ? 'i' : 'e') : ''}${item.id}`}>{optionLabel(item)}</option>
+            ))}
           </Select>
-        </>
-      ) : null}
-      <label className="grid gap-1 text-xs text-text-muted">
-        {selectorLabel}
-        <Select aria-label={selectorLabel} value={choice} onChange={(event) => setChoice(event.target.value)}>
-          <option value="">Choisir</option>
-          {options.map((item) => <option key={`${isLab ? (item.interne ? 'i' : 'e') : 'o'}-${item.id}`} value={`${isLab ? (item.interne ? 'i' : 'e') : ''}${item.id}`}>{optionLabel(item)}</option>)}
-        </Select>
-      </label>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" type="button" onClick={() => {
-          const selected = options.find((item) => `${isLab ? (item.interne ? 'i' : 'e') : ''}${item.id}` === choice)
-          if (!selected) return
-          if (isSite) onChange({ site_id: selected.id, organisation_id: null, laboratoire_id: null, action: 'rattacher' })
-          else if (isLab) onChange({ laboratoire_id: selected.id, laboratoire_interne: Boolean(selected.interne), organisation_id: null, site_id: null, action: 'rattacher' })
-          else onChange({ organisation_id: selected.id, site_id: null, laboratoire_id: null, action: 'rattacher' })
-        }}>Retenir</Button>
-        <Button size="sm" type="button" onClick={() => onChange({ action: 'ecarter', site_id: null, organisation_id: null, laboratoire_id: null })}>Ne pas rattacher</Button>
+        </label>
+        <label className="grid gap-1 text-xs text-text-muted">
+          {createLabel}
+          <Input aria-label={createLabel} value={createdName} placeholder="Nom si la référence est absente" onChange={(event) => setCreatedName(event.target.value)} />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" type="button" variant="primary" onClick={async () => {
+            let next = { nom: nom.trim(), action: choice ? 'rattacher' : (action === 'ecarter' ? 'attente' : action) }
+            if (createdName.trim()) {
+              if (isSite) {
+                const created = await ftpDocumentApi.createSite({ nom: createdName.trim(), type_site: /carri[eè]re/i.test(createdName) ? 'carriere' : 'autre' })
+                next = { nom: createdName.trim(), site_id: created.id, organisation_id: null, laboratoire_id: null, action: 'rattacher' }
+              } else if (isLab) {
+                const created = await ftpDocumentApi.createLaboratory({ nom: createdName.trim() })
+                next = { nom: createdName.trim(), laboratoire_id: created.id, laboratoire_interne: false, organisation_id: null, site_id: null, action: 'rattacher' }
+              } else {
+                const created = await ftpDocumentApi.createOrganisation({ nom: createdName.trim(), role: row.role })
+                next = { nom: createdName.trim(), organisation_id: created.id, site_id: null, laboratoire_id: null, action: 'rattacher' }
+              }
+            } else if (choice) {
+              const selected = options.find((item) => `${isLab ? (item.interne ? 'i' : 'e') : ''}${item.id}` === choice)
+              if (selected && isSite) next = { ...next, site_id: selected.id, organisation_id: null, laboratoire_id: null, nom: nom.trim() || selected.nom }
+              else if (selected && isLab) next = { ...next, laboratoire_id: selected.id, laboratoire_interne: Boolean(selected.interne), organisation_id: null, site_id: null, nom: nom.trim() || selected.nom }
+              else if (selected) next = { ...next, organisation_id: selected.id, site_id: null, laboratoire_id: null, nom: nom.trim() || selected.nom }
+            }
+            onValidate(next)
+          }}>Valider</Button>
+          <Button size="sm" type="button" onClick={() => onValidate({ nom: nom.trim(), action: 'ecarter', site_id: null, organisation_id: null, laboratoire_id: null })}>Retirer l’association</Button>
+          <Button size="sm" type="button" onClick={() => { setAction('inconnu'); onValidate({ nom: nom.trim(), action: 'inconnu' }) }}>Non connu</Button>
+          <Button size="sm" type="button" onClick={() => { setAction('non_applicable'); onValidate({ nom: nom.trim(), action: 'non_applicable' }) }}>Non applicable</Button>
+          <Button size="sm" type="button" onClick={onCancel}>Annuler</Button>
+        </div>
       </div>
-      <label className="grid gap-1 text-xs text-text-muted">
-        {createLabel}
-        <Input aria-label={createLabel} value={createdName} placeholder={actor.nom} onChange={(event) => setCreatedName(event.target.value)} />
-      </label>
-      <Button size="sm" type="button" onClick={async () => {
-        const label = createdName.trim() || actor.nom
-        if (!label) return
-        if (isSite) {
-          const created = await ftpDocumentApi.createSite({ nom: label, type_site: /carri[eè]re/i.test(label) ? 'carriere' : 'autre' })
-          onChange({ site_id: created.id, action: 'rattacher' })
-        } else if (isLab) {
-          const created = await ftpDocumentApi.createLaboratory({ nom: label })
-          onChange({ laboratoire_id: created.id, laboratoire_interne: false, action: 'rattacher' })
-        } else {
-          const created = await ftpDocumentApi.createOrganisation({ nom: label, role: actor.role })
-          onChange({ organisation_id: created.id, action: 'rattacher' })
-        }
-        setCreatedName('')
-      }}>Créer et rattacher</Button>
-    </div>
     </Modal>
-    </>
   )
 }
 
@@ -2049,7 +2048,7 @@ function ClassificationHint({ contenu, fileName, onRetain }) {
   )
 }
 
-function EngagementLine({ contenu, readOnly = false, editing = false, onEdit, onChange }) {
+function EngagementLine({ contenu, readOnly = false, editing = false, onEdit, onValidate, onCancel, onChange }) {
   const today = new Date().toISOString().slice(0, 10)
   const status = engagementStatus(contenu, { today })
   const validite = contenu?.validite || {}
@@ -2057,7 +2056,12 @@ function EngagementLine({ contenu, readOnly = false, editing = false, onEdit, on
     <div className="rounded border border-[#dbe1ea] bg-white px-3 py-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm">{status.echeance || status.etat !== 'non_renseignee' ? `${status.libelle}${status.echeance?.texte ? ` · ${status.echeance.texte}` : ''}. La fiche reste consultable.` : 'Validité non renseignée. Une période de prélèvement ou de fabrication n’est pas une validité.'}</p>
-        {readOnly ? null : <Button size="sm" type="button" onClick={onEdit}>{editing ? 'Terminer la modification' : 'Modifier la validité'}</Button>}
+        {readOnly ? null : editing ? (
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" type="button" variant="primary" onClick={onValidate}>Valider</Button>
+            <Button size="sm" type="button" onClick={onCancel}>Annuler</Button>
+          </div>
+        ) : <Button size="sm" type="button" onClick={onEdit}>Modifier la validité</Button>}
       </div>
       {editing ? (
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
