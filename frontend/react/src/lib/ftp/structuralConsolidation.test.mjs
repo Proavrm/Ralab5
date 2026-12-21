@@ -118,8 +118,8 @@ test('SEC affecte chaque information à sa section fonctionnelle', () => {
   const html = verificationReportHtml(payload, contenu)
   assert.match(html, /Courbe de formulation/)
   assert.match(html, /Total calculé par RaLab5/)
-  assert.match(html, /Liant d(?:'|&#39;)apport 1/)
-  assert.equal(html.includes('Liant d&#39;apport 2'), false)
+  assert.match(html, />Liant</)
+  assert.equal(html.includes('apport 2'), false)
 })
 
 test('les corpus de référence gardent leurs règles de courbe', () => {

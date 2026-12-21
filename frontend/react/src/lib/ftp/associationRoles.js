@@ -46,7 +46,7 @@ function formulationLaboratory(contenu) {
   return (contenu?.formulations || []).map((item) => text(item?.laboratoire_formulateur)).find(Boolean) || ''
 }
 
-function retainedLabel(role, actor, organisations, sites, laboratories) {
+function linkedName(role, actor, organisations, sites, laboratories) {
   if (!actor) return ''
   if (role === 'site' && actor.site_id) {
     const site = (sites || []).find((item) => String(item.id) === String(actor.site_id))
@@ -60,34 +60,48 @@ function retainedLabel(role, actor, organisations, sites, laboratories) {
     const organisation = (organisations || []).find((item) => String(item.id) === String(actor.organisation_id))
     if (organisation) return text(organisation.nom || organisation.libelle)
   }
-  return text(actor.nom)
+  return ''
 }
 
-function associationStatus(actor, retained) {
-  if (!actor && !retained) return 'Non renseigné'
+function retainedLabel(role, actor, organisations, sites, laboratories) {
+  if (!actor) return ''
+  const documentary = text(actor.nom)
+  const linked = linkedName(role, actor, organisations, sites, laboratories)
+  if (role === 'site' && linked) return linked
+  if (documentary && linked && folded(documentary) !== folded(linked)) return documentary
+  return documentary || linked
+}
+
+function associationStatus(actor, retained, linked = '') {
+  const attached = Boolean(actor?.site_id || actor?.organisation_id || actor?.laboratoire_id)
+  const confirmed = actor?.validation === 'confirmee'
   if (actor?.action === 'ecarter') return 'Association retirée'
   if (actor?.action === 'inconnu') return 'Non connu'
   if (actor?.action === 'non_applicable') return 'Non applicable'
-  if (actor?.site_id || actor?.organisation_id || actor?.laboratoire_id) return 'Rattaché'
-  if (retained) return 'À confirmer'
+  if (attached && retained && linked && folded(retained) !== folded(linked)) return `Rattaché à ${linked}`
+  if (attached && confirmed) return 'Rattaché et confirmé'
+  if (attached) return 'Rattaché'
+  if (confirmed && retained) return 'Confirmé, non rattaché'
+  if (retained) return 'Extrait, non rattaché'
   return 'Non renseigné'
 }
 
-export function associationRows(contenu, context = null, organisations = [], sites = [], laboratories = []) {
+export function associationRows(contenu, _context = null, organisations = [], sites = [], laboratories = []) {
   const rows = ASSOCIATION_ROLES.map((role) => {
     const found = firstActor(contenu, role)
     const complement = complementEntry(contenu, role)
     const extracted = role === 'laboratoire_formulateur' ? formulationLaboratory(contenu) : ''
-    const catalogue = role === 'fabricant' ? text(context?.organisation) : role === 'site' ? text(context?.site) : ''
     const actor = found.actor && found.actor.action !== 'ecarter' ? found.actor : null
-    const nom = text(actor?.nom) || text(complement?.valeur) || extracted || catalogue
+    const nom = text(actor?.nom) || text(complement?.valeur) || extracted
     const retained = retainedLabel(role, actor, organisations, sites, laboratories) || nom
+    const linked = linkedName(role, actor, organisations, sites, laboratories)
     return {
       role,
       label: actorRoleLabel(role),
       name: retained,
       nom,
-      status: associationStatus(found.actor, retained),
+      linked,
+      status: associationStatus(found.actor, retained, linked),
       actorIndex: found.index,
       actor: actor || { role, nom, action: 'attente' },
       unique: UNIQUE_ROLES.has(role),
@@ -125,10 +139,13 @@ export function setRoleAssociation(contenu, role, next, author = '') {
     auteur: author || '',
     date: new Date().toISOString(),
   }
+  const previous = current.actor || { role }
   const updated = {
-    ...(current.actor || { role }),
+    ...previous,
     ...next,
     role,
+    nom: Object.prototype.hasOwnProperty.call(next || {}, 'nom') ? text(next.nom) : text(previous.nom),
+    validation: Object.prototype.hasOwnProperty.call(next || {}, 'validation') ? next.validation : previous.validation,
     ...stamp,
   }
   if (current.index >= 0) actors[current.index] = updated
@@ -164,6 +181,20 @@ export function setRoleAssociation(contenu, role, next, author = '') {
     identification_complementaire: extra,
     formulations,
   }
+}
+
+export function confirmRoleAssociation(contenu, role, author = '') {
+  const found = firstActor(contenu, role)
+  const actor = found.actor || { role, nom: '' }
+  return setRoleAssociation(contenu, role, {
+    nom: text(actor.nom),
+    action: actor.action && actor.action !== 'ecarter' ? actor.action : 'attente',
+    organisation_id: actor.organisation_id ?? null,
+    site_id: actor.site_id ?? null,
+    laboratoire_id: actor.laboratoire_id ?? null,
+    laboratoire_interne: actor.laboratoire_interne,
+    validation: 'confirmee',
+  }, author)
 }
 
 export function sameAssociationName(left, right) {

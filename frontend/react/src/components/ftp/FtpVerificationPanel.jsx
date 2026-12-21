@@ -19,6 +19,7 @@ import {
   absorbedCharacteristics,
   activeProblems,
   attachmentIssues,
+  binderColumnLabel,
   binderGrid,
   compositionTable,
   contactTable,
@@ -64,7 +65,6 @@ import { classificationProposal } from '@/lib/ftp/classificationProposal'
 import { DIVERGENCE_STATE, divergenceRecords, divergenceStateLabel, recordDivergenceDecision } from '@/lib/ftp/divergenceDecision'
 import { engagementStatus } from '@/lib/ftp/documentaryValidity'
 import RaLabLoader from '@/components/common/RaLabLoader'
-import Modal from '@/components/ui/Modal'
 import { clearRecovery, readRecovery, recoveryIsNewer, writeRecovery } from '@/lib/ftp/workRecovery'
 import { ftpDocumentApi } from '@/services/api'
 import GranulometryView from '@/components/ftp/GranulometryView'
@@ -126,7 +126,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
   const [editing, setEditing] = useState('')
   const [showPending, setShowPending] = useState(false)
   const [rowAction, setRowAction] = useState({})
-  const [editingActor, setEditingActor] = useState('')
+  const [associationDraft, setAssociationDraft] = useState(null)
   const [editSnapshot, setEditSnapshot] = useState(null)
   const [focus, setFocus] = useState(null)
   const [productQuery, setProductQuery] = useState('')
@@ -272,6 +272,84 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
     setEditing('')
     setEditSnapshot(null)
     setRowAction({})
+    setAssociationDraft(null)
+  }
+
+  function associationChoice(actor) {
+    if (actor?.site_id) return String(actor.site_id)
+    if (actor?.laboratoire_id) return `${actor.laboratoire_interne ? 'i' : 'e'}${actor.laboratoire_id}`
+    if (actor?.organisation_id) return String(actor.organisation_id)
+    return ''
+  }
+
+  function beginAssociations() {
+    const rows = organisationRows(contenu, catalogueContext, organisations, sites, laboratories)
+    const draft = {}
+    for (const row of rows) {
+      draft[row.role] = {
+        nom: row.actor?.nom || row.nom || '',
+        choice: associationChoice(row.actor),
+        query: '',
+        createdName: '',
+        confirmed: row.actor?.validation === 'confirmee',
+      }
+    }
+    setAssociationDraft(draft)
+    changeEditing('acteurs')
+  }
+
+  function updateAssociation(role, recipe) {
+    setAssociationDraft((current) => ({ ...current, [role]: recipe(current?.[role] || {}) }))
+  }
+
+  async function validateAssociations() {
+    let next = contenu
+    const rows = organisationRows(contenu, catalogueContext, organisations, sites, laboratories)
+    for (const row of rows) {
+      const draft = associationDraft?.[row.role]
+      if (!draft) continue
+      const kind = actorKind(row.role)
+      const isSite = kind === 'site'
+      const isLab = kind === 'laboratoire'
+      const options = isSite ? siteSearch(sitesForOrganisation(sites, ''), draft.query) : (isLab ? laboratories : organisations)
+      const selected = options.find((item) => `${isLab ? (item.interne ? 'i' : 'e') : ''}${item.id}` === draft.choice)
+      let payload = {
+        nom: String(draft.nom || '').trim(),
+        ...(draft.confirmed ? { validation: 'confirmee' } : {}),
+      }
+      if (String(draft.createdName || '').trim()) {
+        const createdName = draft.createdName.trim()
+        if (isSite) {
+          const created = await ftpDocumentApi.createSite({ nom: createdName, type_site: /carri[eè]re/i.test(createdName) ? 'carriere' : 'autre' })
+          payload = { ...payload, nom: payload.nom || createdName, site_id: created.id, organisation_id: null, laboratoire_id: null, action: 'rattacher' }
+        } else if (isLab) {
+          const created = await ftpDocumentApi.createLaboratory({ nom: createdName })
+          payload = { ...payload, nom: payload.nom || createdName, laboratoire_id: created.id, laboratoire_interne: false, organisation_id: null, site_id: null, action: 'rattacher' }
+        } else {
+          const created = await ftpDocumentApi.createOrganisation({ nom: createdName, role: row.role })
+          payload = { ...payload, nom: payload.nom || createdName, organisation_id: created.id, site_id: null, laboratoire_id: null, action: 'rattacher' }
+        }
+      } else if (selected) {
+        if (isSite) payload = { ...payload, site_id: selected.id, organisation_id: null, laboratoire_id: null, action: 'rattacher', nom: payload.nom || row.actor?.nom || selected.nom }
+        else if (isLab) payload = { ...payload, laboratoire_id: selected.id, laboratoire_interne: Boolean(selected.interne), organisation_id: null, site_id: null, action: 'rattacher', nom: payload.nom || row.actor?.nom || selected.nom }
+        else payload = { ...payload, organisation_id: selected.id, site_id: null, laboratoire_id: null, action: 'rattacher', nom: payload.nom || row.actor?.nom || selected.nom }
+      } else if (draft.confirmed || payload.nom !== (row.actor?.nom || '')) {
+        payload = {
+          ...payload,
+          action: row.actor?.action && row.actor.action !== 'ecarter' ? row.actor.action : 'attente',
+          organisation_id: row.actor?.organisation_id ?? null,
+          site_id: row.actor?.site_id ?? null,
+          laboratoire_id: row.actor?.laboratoire_id ?? null,
+          laboratoire_interne: row.actor?.laboratoire_interne,
+        }
+      } else {
+        continue
+      }
+      next = setRoleAssociation(next, row.role, payload, author)
+    }
+    setContenu(next)
+    setAssociationDraft(null)
+    changeEditing('')
   }
 
   function updateCle(cle, recipe) {
@@ -637,7 +715,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               Contexte du catalogue, distinct du document
               {catalogueContext.code ? ` · code ${catalogueContext.code}` : ''}
               {catalogueContext.site ? ` · ${catalogueContext.site}` : ''}
-              {catalogueContext.organisation ? ` · ${catalogueContext.organisation}` : ''}
+              {catalogueContext.organisation ? ` · organisation du catalogue ${catalogueContext.organisation}` : ''}
               {catalogueContext.famille ? ` · ${catalogueContext.famille}` : ''}
               {catalogueContext.categorie ? ` · ${catalogueContext.categorie}` : ''}.
               Le numéro de FTP vient exclusivement du document original. Le code de production n’est pas un numéro de FTP.
@@ -679,36 +757,133 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
 
         <div className="grid items-start gap-3 xl:grid-cols-2">
         <SectionCard title="Identification du produit">
-          <dl className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
-            <dt className="text-text-muted">Désignation</dt>
-            <dd className="truncate">{contenu.produit?.nom || '—'}</dd>
-            <dt className="text-text-muted">Désignation commerciale</dt>
-            <dd className="truncate">{commercialName(contenu) || '—'}</dd>
-            <dt className="text-text-muted">Référence</dt>
-            <dd className="truncate">{contenu.identification?.reference || document.reference || '—'}</dd>
-            <dt className="text-text-muted">N° document</dt>
-            <dd className="truncate">{contenu.identification?.numero_document || contenu.identification?.numero_ftp || '—'}</dd>
-            {catalogueContext?.code ? (
-              <>
-                <dt className="text-text-muted">Code</dt>
-                <dd className="truncate">{catalogueContext.code}</dd>
-              </>
-            ) : null}
-            <dt className="text-text-muted">{enrobe ? "Agrégats d'enrobés" : 'Origine géographique'}</dt>
-            <dd>
-              {enrobe ? recycledAggregate(contenu, catalogueContext).label : identityText(sheet.identification, 'lieu de prelevement')}
-              {enrobe && recycledAggregate(contenu, catalogueContext).provenance ? <span className="mt-0.5 block text-xs text-text-muted">{recycledAggregate(contenu, catalogueContext).provenance}</span> : null}
-            </dd>
-            {enrobe ? null : (
-              <>
-                <dt className="text-text-muted">Nature pétrographique</dt>
-                <dd>{identityText(sheet.identification, 'nature petrographique')}</dd>
-                <dt className="text-text-muted">Caractère recyclé</dt>
-                <dd>{originLabel(contenu.produit)}</dd>
-              </>
-            )}
-          </dl>
-          <p className="mt-2 text-xs text-text-muted">Le produit, la formulation et le document sont reliés à partir de cette identification. Aucune décision technique n’est demandée.</p>
+          {editing === 'produit' ? (
+            <div className="grid gap-2">
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs text-text-muted">Désignation</span>
+                <Input aria-label="Désignation" value={contenu.produit?.nom || ''} onChange={(event) => patch((current) => ({ ...current, produit: { ...current.produit, nom: event.target.value } }))} />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs text-text-muted">Désignation commerciale</span>
+                <Input
+                  aria-label="Désignation commerciale"
+                  value={commercialName(contenu)}
+                  onChange={(event) => patch((current) => ({
+                    ...current,
+                    identification: { ...(current.identification || {}), designation_commerciale: event.target.value },
+                    identification_complementaire: {
+                      ...(current.identification_complementaire || {}),
+                      designation_commerciale: stamp(author, 'manuelle', { valeur: event.target.value, source: 'saisie' }),
+                    },
+                  }))}
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs text-text-muted">Référence</span>
+                <Input aria-label="Référence" value={contenu.identification?.reference || ''} onChange={(event) => patch((current) => ({ ...current, identification: { ...(current.identification || {}), reference: event.target.value } }))} />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="text-xs text-text-muted">N° document</span>
+                <Input aria-label="Numéro documentaire" value={contenu.identification?.numero_document || contenu.identification?.numero_ftp || ''} onChange={(event) => patch((current) => ({ ...current, identification: { ...(current.identification || {}), numero_document: event.target.value } }))} />
+              </label>
+              {catalogueContext?.code ? (
+                <label className="grid gap-1 text-sm">
+                  <span className="text-xs text-text-muted">Code</span>
+                  <Input aria-label="Code" value={catalogueContext.code} readOnly />
+                </label>
+              ) : null}
+              {(sheet.identification || []).map((item) => (
+                <label key={item.cle} className="grid gap-1 text-sm">
+                  <span className="text-xs text-text-muted">{item.original?.libelle || 'Identification'}</span>
+                  <Input
+                    aria-label={item.original?.libelle || 'Identification'}
+                    value={item.corrige && Object.prototype.hasOwnProperty.call(item.corrige, 'valeur') ? String(item.corrige.valeur ?? '') : plainIdentity(item)}
+                    onChange={(event) => updateCle(item.cle, (current) => retainValue(current, event.target.value))}
+                  />
+                </label>
+              ))}
+              {enrobe ? (
+                <>
+                  <label className="grid gap-1 text-sm">
+                    <span className="text-xs text-text-muted">Agrégats d'enrobés (AE)</span>
+                    <Select aria-label="Agrégats d'enrobés (AE)" value={contenu.produit?.agregats_enrobes_presence || ''} onChange={(event) => patch((current) => ({
+                      ...current,
+                      produit: {
+                        ...current.produit,
+                        agregats_enrobes_presence: event.target.value || null,
+                        taux_agregats_enrobes: event.target.value === 'presente' ? current.produit?.taux_agregats_enrobes || null : null,
+                      },
+                    }))}>
+                      <option value="">Non indiquée</option>
+                      <option value="presente">Présents</option>
+                      <option value="absente">Absents, indiqué par la source</option>
+                    </Select>
+                  </label>
+                  {contenu.produit?.agregats_enrobes_presence === 'presente' ? (
+                    <label className="grid gap-1 text-sm">
+                      <span className="text-xs text-text-muted">Taux d'agrégats d'enrobés (AE)</span>
+                      <Input aria-label="Taux d'agrégats d'enrobés (AE)" value={contenu.produit?.taux_agregats_enrobes || ''} placeholder="Taux non indiqué" onChange={(event) => patch((current) => ({
+                        ...current,
+                        produit: { ...current.produit, taux_agregats_enrobes: event.target.value || null },
+                      }))} />
+                    </label>
+                  ) : null}
+                </>
+              ) : (
+                <label className="grid gap-1 text-sm">
+                  <span className="text-xs text-text-muted">Caractère recyclé</span>
+                    <Select aria-label="Caractère recyclé" value={originChoice(contenu.produit)} onChange={(event) => patch((current) => ({
+                      ...current,
+                      produit: {
+                        ...current.produit,
+                        origine_statut: event.target.value === 'inconnue' ? 'inconnue' : 'indiquee',
+                        origine_recyclee: event.target.value === 'recyclee' ? true : event.target.value === 'non' ? false : null,
+                      },
+                    }))}>
+                      <option value="inconnue">Non indiqué</option>
+                      <option value="recyclee">Recyclé</option>
+                      <option value="non">Non recyclé</option>
+                    </Select>
+                  </label>
+              )}
+            </div>
+          ) : (
+            <dl className="grid grid-cols-[11rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+              <dt className="text-text-muted">Désignation</dt>
+              <dd className="truncate">{contenu.produit?.nom || '—'}</dd>
+              <dt className="text-text-muted">Désignation commerciale</dt>
+              <dd className="truncate">{commercialName(contenu) || '—'}</dd>
+              <dt className="text-text-muted">Référence</dt>
+              <dd className="truncate">{contenu.identification?.reference || document.reference || '—'}</dd>
+              <dt className="text-text-muted">N° document</dt>
+              <dd className="truncate">{contenu.identification?.numero_document || contenu.identification?.numero_ftp || '—'}</dd>
+              {catalogueContext?.code ? (
+                <>
+                  <dt className="text-text-muted">Code</dt>
+                  <dd className="truncate">{catalogueContext.code}</dd>
+                </>
+              ) : null}
+              {(sheet.identification || []).map((item) => (
+                <Fragment key={item.cle}>
+                  <dt className="text-text-muted">{item.original?.libelle || 'Identification'}</dt>
+                  <dd className="truncate">{retainedValue(item) || '—'}</dd>
+                </Fragment>
+              ))}
+              <dt className="text-text-muted">{enrobe ? "Agrégats d'enrobés (AE)" : 'Origine géographique'}</dt>
+              <dd>
+                {enrobe ? recycledAggregate(contenu, catalogueContext).label : identityText(sheet.identification, 'lieu de prelevement')}
+                {enrobe && recycledAggregate(contenu, catalogueContext).provenance ? <span className="mt-0.5 block text-xs text-text-muted">{recycledAggregate(contenu, catalogueContext).provenance}</span> : null}
+              </dd>
+              {enrobe ? null : (
+                <>
+                  <dt className="text-text-muted">Nature pétrographique</dt>
+                  <dd>{identityText(sheet.identification, 'nature petrographique')}</dd>
+                  <dt className="text-text-muted">Caractère recyclé</dt>
+                  <dd>{originLabel(contenu.produit)}</dd>
+                </>
+              )}
+            </dl>
+          )}
           {contenu._situation?.type === 'identique' ? (
             <div className="mt-2 grid gap-2">
               <p className="text-sm">Ce document est déjà publié sous « {contenu._situation.nom} ». Confirmez qu’il s’agit du même document. Aucune seconde fiche n’est créée.</p>
@@ -722,81 +897,6 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
                 <Button size="sm" onClick={() => patch((current) => ({ ...current, produit: { ...current.produit, confirmation: 'revision', produit_id: current._situation?.produit_id } }))}>Nouvelle révision de cette fiche</Button>
                 <Button size="sm" onClick={() => patch((current) => ({ ...current, produit: { ...current.produit, confirmation: 'distincte', produit_id: null } }))}>Produit distinct</Button>
               </div>
-            </div>
-          ) : null}
-          {editing === 'produit' ? (
-            <div className="mt-2 grid gap-2">
-              <p className="text-xs text-text-muted">Désignation</p>
-              <Input aria-label="Désignation" value={contenu.produit?.nom || ''} onChange={(event) => patch((current) => ({ ...current, produit: { ...current.produit, nom: event.target.value } }))} />
-              <p className="text-xs text-text-muted">Désignation commerciale</p>
-              <Input
-                aria-label="Désignation commerciale"
-                value={commercialName(contenu)}
-                onChange={(event) => patch((current) => ({
-                  ...current,
-                  identification: { ...(current.identification || {}), designation_commerciale: event.target.value },
-                  identification_complementaire: {
-                    ...(current.identification_complementaire || {}),
-                    designation_commerciale: stamp(author, 'manuelle', { valeur: event.target.value, source: 'saisie' }),
-                  },
-                }))}
-              />
-              <p className="text-xs text-text-muted">Référence</p>
-              <Input aria-label="Référence" value={contenu.identification?.reference || ''} onChange={(event) => patch((current) => ({ ...current, identification: { ...(current.identification || {}), reference: event.target.value } }))} />
-              <p className="text-xs text-text-muted">Numéro documentaire</p>
-              <Input aria-label="Numéro documentaire" value={contenu.identification?.numero_document || contenu.identification?.numero_ftp || ''} onChange={(event) => patch((current) => ({ ...current, identification: { ...(current.identification || {}), numero_document: event.target.value } }))} />
-              {(sheet.identification || []).map((item) => (
-                <div key={item.cle} className="grid gap-1">
-                  <p className="text-xs text-text-muted">{item.original?.libelle || 'Identification'}</p>
-                  <Input
-                    aria-label={item.original?.libelle || 'Identification'}
-                    value={item.corrige && Object.prototype.hasOwnProperty.call(item.corrige, 'valeur') ? String(item.corrige.valeur ?? '') : plainIdentity(item)}
-                    onChange={(event) => updateCle(item.cle, (current) => retainValue(current, event.target.value))}
-                  />
-                  <p className="text-xs text-text-muted">Valeur d’origine : {originalValue(item)}</p>
-                </div>
-              ))}
-              {enrobe ? (
-                <>
-                  <Select aria-label="Présence d'agrégats d'enrobés" value={contenu.produit?.agregats_enrobes_presence || ''} onChange={(event) => patch((current) => ({
-                    ...current,
-                    produit: {
-                      ...current.produit,
-                      agregats_enrobes_presence: event.target.value || null,
-                      taux_agregats_enrobes: event.target.value === 'presente' ? current.produit?.taux_agregats_enrobes || null : null,
-                    },
-                  }))}>
-                    <option value="">Non indiquée</option>
-                    <option value="presente">Présents</option>
-                    <option value="absente">Absents, indiqué par la source</option>
-                  </Select>
-                  {contenu.produit?.agregats_enrobes_presence === 'presente' ? (
-                    <Input aria-label="Taux d'agrégats d'enrobés" value={contenu.produit?.taux_agregats_enrobes || ''} placeholder="Taux non indiqué" onChange={(event) => patch((current) => ({
-                      ...current,
-                      produit: { ...current.produit, taux_agregats_enrobes: event.target.value || null },
-                    }))} />
-                  ) : null}
-                  {contenu.produit?.origine_recyclee === true || contenu.produit?.origine_recyclee === false ? (
-                    <p className="text-xs text-text-muted">Ancien indicateur d’origine conservé : {contenu.produit.origine_recyclee ? 'recyclée' : 'non recyclée'}.</p>
-                  ) : null}
-                </>
-              ) : (
-                <>
-                  <p className="text-xs text-text-muted">Caractère recyclé</p>
-                  <Select aria-label="Caractère recyclé" value={originChoice(contenu.produit)} onChange={(event) => patch((current) => ({
-                    ...current,
-                    produit: {
-                      ...current.produit,
-                      origine_statut: event.target.value === 'inconnue' ? 'inconnue' : 'indiquee',
-                      origine_recyclee: event.target.value === 'recyclee' ? true : event.target.value === 'non' ? false : null,
-                    },
-                  }))}>
-                    <option value="inconnue">Non indiqué</option>
-                    <option value="recyclee">Recyclé</option>
-                    <option value="non">Non recyclé</option>
-                  </Select>
-                </>
-              )}
             </div>
           ) : null}
           {readOnly ? null : (
@@ -821,7 +921,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <dt className="text-text-muted">Famille</dt>
             <dd className="truncate">{families.find((item) => item.code === contenu.famille?.famille_code)?.libelle || '—'}</dd>
             <dt className="text-text-muted">Catégorie</dt>
-            <dd className="truncate">{categories.find((item) => item.code === contenu.famille?.categorie_code)?.libelle || '—'}</dd>
+            <dd className="truncate">{presentedCategory(categories.find((item) => item.code === contenu.famille?.categorie_code))}</dd>
             <dt className="text-text-muted">Type</dt>
             <dd className="truncate">{productTypes.find((item) => item.code === contenu.famille?.type_code)?.libelle || 'Non identifié'}</dd>
             <dt className="text-text-muted">Statut</dt>
@@ -846,7 +946,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               <p className="text-xs text-text-muted">Catégorie</p>
               <Select aria-label="Catégorie validée" value={contenu.famille?.categorie_code || ''} onChange={(event) => patch((current) => ({ ...current, famille: { ...current.famille, categorie_code: event.target.value, type_code: '', statut: 'attente' } }))}>
                 <option value="">Catégorie</option>
-                {categories.map((item) => <option key={item.code} value={item.code}>{item.libelle}</option>)}
+                {categories.map((item) => <option key={item.code} value={item.code}>{presentedCategory(item)}</option>)}
               </Select>
               {productTypes.length ? (
                 <>
@@ -962,26 +1062,64 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <thead>
               <tr className="border-b border-border text-left text-xs text-text-muted">
                 <th className="w-[22%] py-1 pr-2 font-medium">Rôle</th>
-                <th className="w-[38%] py-1 pr-2 font-medium">Organisation ou site retenu</th>
-                <th className="w-[22%] py-1 pr-2 font-medium">Statut</th>
-                {readOnly ? null : <th className="py-1 font-medium">Action</th>}
+                <th className="py-1 pr-2 font-medium">Organisation ou site retenu</th>
+                <th className="w-[24%] py-1 font-medium">Statut</th>
               </tr>
             </thead>
             <tbody>
-              {organisationRows(contenu, catalogueContext, organisations, sites, laboratories).map((row) => (
-                <tr key={row.role} className="border-b border-border align-middle">
-                  <td className="py-1 pr-2">{row.label}</td>
-                  <td className="py-1 pr-2">{row.name || '—'}</td>
-                  <td className="py-1 pr-2">{row.status}</td>
-                  {readOnly ? null : (
-                    <td className="py-1">
-                      <Button size="sm" type="button" onClick={() => setEditingActor(row.role)}>Modifier</Button>
+              {organisationRows(contenu, catalogueContext, organisations, sites, laboratories).map((row) => {
+                const draft = associationDraft?.[row.role]
+                const open = editing === 'acteurs' && draft
+                const kind = actorKind(row.role)
+                const isSite = kind === 'site'
+                const isLab = kind === 'laboratoire'
+                const pool = isSite ? sites : isLab ? laboratories : organisations
+                const optionLabel = (item) => (isSite ? siteChoiceLabel(item) : (item.nom || item.libelle || item.code || ''))
+                const filtered = open
+                  ? (isSite ? siteSearch(sites, draft.query) : pool.filter((item) => !String(draft.query || '').trim() || optionLabel(item).toLocaleLowerCase('fr').includes(draft.query.trim().toLocaleLowerCase('fr'))))
+                  : []
+                const status = open && draft.confirmed && !draft.choice && !String(draft.createdName || '').trim()
+                  ? (row.actor?.site_id || row.actor?.organisation_id || row.actor?.laboratoire_id ? 'Rattaché et confirmé' : 'Confirmé, non rattaché')
+                  : row.status
+                return (
+                  <tr key={row.role} className="border-b border-border align-top">
+                    <td className="py-1 pr-2">{row.label}</td>
+                    <td className="py-1 pr-2">
+                      {open ? (
+                        <div className="grid gap-1">
+                          <Input aria-label={`Valeur ${row.label}`} value={draft.nom} onChange={(event) => updateAssociation(row.role, (current) => ({ ...current, nom: event.target.value }))} />
+                          <Input aria-label={`Recherche ${row.label}`} value={draft.query} placeholder="Organisation, site ou localité" onChange={(event) => updateAssociation(row.role, (current) => ({ ...current, query: event.target.value }))} />
+                          <Select aria-label={`Référentiel ${row.label}`} value={draft.choice} onChange={(event) => updateAssociation(row.role, (current) => ({ ...current, choice: event.target.value }))}>
+                            <option value="">Sans rattachement</option>
+                            {filtered.map((item) => (
+                              <option key={`${isLab ? (item.interne ? 'i' : 'e') : 'o'}-${item.id}`} value={`${isLab ? (item.interne ? 'i' : 'e') : ''}${item.id}`}>{optionLabel(item)}</option>
+                            ))}
+                          </Select>
+                          <Input aria-label={`Créer ${row.label}`} value={draft.createdName} placeholder="Créer dans le référentiel si absent" onChange={(event) => updateAssociation(row.role, (current) => ({ ...current, createdName: event.target.value }))} />
+                          <div>
+                            <Button size="sm" type="button" onClick={() => updateAssociation(row.role, (current) => ({ ...current, confirmed: true }))}>{draft.confirmed ? 'Confirmé' : 'Confirmer'}</Button>
+                          </div>
+                        </div>
+                      ) : (row.name || '—')}
                     </td>
-                  )}
-                </tr>
-              ))}
+                    <td className="py-1">{status}</td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
+          {readOnly ? null : (
+            <div className="mt-2 flex justify-end gap-2">
+              {editing === 'acteurs' ? (
+                <>
+                  <Button size="sm" variant="primary" type="button" onClick={() => validateAssociations().catch((reason) => setError(reason?.message || 'Les associations n’ont pas été validées.'))}>Valider</Button>
+                  <Button size="sm" type="button" onClick={cancelEditing}>Annuler</Button>
+                </>
+              ) : (
+                <Button size="sm" type="button" onClick={beginAssociations}>Modifier</Button>
+              )}
+            </div>
+          )}
           {contactTable(sheet.contacts) ? (
             <table className="mt-3 w-full max-w-md text-sm">
               <thead>
@@ -998,19 +1136,6 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
               </tbody>
             </table>
           ) : null}
-          {readOnly || !editingActor ? null : (
-            <AssociationModal
-              row={organisationRows(contenu, catalogueContext, organisations, sites, laboratories).find((item) => item.role === editingActor)}
-              organisations={organisations}
-              sites={sites}
-              laboratories={laboratories}
-              onCancel={() => setEditingActor('')}
-              onValidate={(next) => {
-                patch((current) => setRoleAssociation(current, editingActor, next, author))
-                setEditingActor('')
-              }}
-            />
-          )}
         </SectionCard>
         </div>
 
@@ -1108,7 +1233,7 @@ export default function FtpVerificationPanel({ dossier, families = [], parameter
             <SectionEdit hidden={readOnly} id="liant" editing={editing} setEditing={changeEditing} confirmations={contenu.confirmations} onConfirm={confirmSection} onCancel={cancelEditing} />
             {sheet.binderIdentity?.length ? <p className="mb-2 text-sm">Grade nominal : {sheet.binderIdentity.map((item) => originalValue(item) || item.original?.libelle).join(' · ')}</p> : null}
             {(sheet.binderSeries || []).map((series) => (
-              <BinderSeriesTable key={series.cle} series={series} showAbsent={showAbsent} />
+              <BinderSeriesTable key={series.cle} series={series} recycled={contenu?.produit?.agregats_enrobes_presence === 'presente'} />
             ))}
             <BinderTable
               rows={sheet.binder.filter((item) => visibleRow(item, showAbsent))}
@@ -1298,6 +1423,12 @@ function DocumentaryFacts({ items, series }) {
       ))}
     </dl>
   )
+}
+
+function presentedCategory(item) {
+  if (!item) return '—'
+  if (item.code === 'agregats_enrobes' && !/\(AE\)/.test(item.libelle || '')) return "Agrégats d'enrobés (AE)"
+  return item.libelle || item.code || '—'
 }
 
 function originChoice(produit) {
@@ -1571,16 +1702,23 @@ function commercialName(contenu) {
   return hit ? originalValue(hit) : ''
 }
 
-function BinderSeriesTable({ series, showAbsent }) {
-  const points = (series?.points || []).filter((point) => {
-    const shown = originalValue(point)
-    return showAbsent || (shown !== '' && shown !== '—')
-  })
-  const binders = [...new Set(points.map((point) => point?.original?.coordonnees?.liant).filter(Boolean))]
-  const characteristics = [...new Set(points.map((point) => point?.original?.coordonnees?.caracteristique || point?.original?.libelle).filter(Boolean))]
-  if (!binders.length || !characteristics.length) return null
-  const valueAt = (binder, characteristic) => {
-    const point = points.find((item) => item?.original?.coordonnees?.liant === binder && (item?.original?.coordonnees?.caracteristique || item?.original?.libelle) === characteristic)
+function BinderSeriesTable({ series, recycled = false }) {
+  const points = series?.points || []
+  const raw = [...new Set(points.map((point) => point?.original?.coordonnees?.liant).filter(Boolean))]
+  const populated = raw.filter((binder) => points.some((point) => point?.original?.coordonnees?.liant === binder && originalValue(point) !== '' && originalValue(point) !== '—'))
+  const visible = recycled ? raw : (populated.length ? populated : raw.slice(0, 1))
+  const labels = visible.map((binder) => binderColumnLabel(binder, { recycled, populated: populated.length || (visible.length ? 1 : 0) }))
+  const canonical = recycled ? ["Liant d'apport", "Liant issu des agrégats d'enrobés", 'Liant total'] : []
+  const columns = [...labels]
+  for (const label of canonical) {
+    if (!columns.includes(label)) columns.push(label)
+  }
+  const characteristics = [...new Set(points.filter((point) => visible.includes(point?.original?.coordonnees?.liant)).map((point) => point?.original?.coordonnees?.caracteristique || point?.original?.libelle).filter(Boolean))]
+  if (!columns.length || !characteristics.length) return null
+  const valueAt = (label, characteristic) => {
+    const source = visible.find((binder, index) => labels[index] === label)
+    if (!source) return ''
+    const point = points.find((item) => item?.original?.coordonnees?.liant === source && (item?.original?.coordonnees?.caracteristique || item?.original?.libelle) === characteristic)
     return point ? originalValue(point) : ''
   }
   return (
@@ -1590,14 +1728,14 @@ function BinderSeriesTable({ series, showAbsent }) {
         <thead>
           <tr className="border-b border-border text-left">
             <th className="py-1 pr-2 font-medium">Caractéristique</th>
-            {binders.map((binder) => <th key={binder} className="py-1 pr-2 text-right font-medium">{binder}</th>)}
+            {columns.map((binder) => <th key={binder} className="py-1 pr-2 text-right font-medium">{binder}</th>)}
           </tr>
         </thead>
         <tbody>
           {characteristics.map((characteristic) => (
             <tr key={characteristic} className="border-b border-border">
               <td className="py-1 pr-2">{characteristic}</td>
-              {binders.map((binder) => <td key={binder} className="py-1 pr-2 text-right">{valueAt(binder, characteristic)}</td>)}
+              {columns.map((binder) => <td key={binder} className="py-1 pr-2 text-right">{valueAt(binder, characteristic)}</td>)}
             </tr>
           ))}
         </tbody>
@@ -1941,93 +2079,6 @@ function QuickAdd({ title, onSubmit, withRole = false, withFamily = false, withG
 }
 
 
-
-function AssociationModal({ row, organisations = [], sites = [], laboratories = [], onCancel, onValidate }) {
-  const actor = row?.actor || { role: row?.role, nom: row?.nom || '' }
-  const [nom, setNom] = useState(actor.nom || row?.nom || '')
-  const [choice, setChoice] = useState(() => {
-    if (actor.site_id) return String(actor.site_id)
-    if (actor.laboratoire_id) return `${actor.laboratoire_interne ? 'i' : 'e'}${actor.laboratoire_id}`
-    if (actor.organisation_id) return String(actor.organisation_id)
-    return ''
-  })
-  const [createdName, setCreatedName] = useState('')
-  const [query, setQuery] = useState('')
-  const [organisationFilter, setOrganisationFilter] = useState('')
-  const [action, setAction] = useState(actor.action || 'attente')
-  const kind = actorKind(row?.role)
-  const isSite = kind === 'site'
-  const isLab = kind === 'laboratoire'
-  const options = isSite
-    ? siteSearch(sitesForOrganisation(sites, organisationFilter), query)
-    : isLab ? laboratories : organisations
-  const optionLabel = (item) => (isSite ? siteChoiceLabel(item) : (item.nom || item.libelle || item.code))
-  const selectorLabel = isSite ? 'Site du référentiel' : isLab ? 'Laboratoire du référentiel' : 'Organisation du référentiel'
-  const createLabel = isSite ? 'Nouveau site' : isLab ? 'Nouveau laboratoire' : 'Nouvelle organisation'
-  if (!row) return null
-  return (
-    <Modal open onClose={onCancel} title={`${row.label} — ${row.name || 'Non renseigné'}`}>
-      <div className="grid gap-2">
-        <p className="text-sm">Statut actuel : {row.status}</p>
-        <label className="grid gap-1 text-xs text-text-muted">
-          Valeur actuelle
-          <Input aria-label="Valeur actuelle" value={nom} onChange={(event) => setNom(event.target.value)} />
-        </label>
-        {isSite ? (
-          <>
-            <Input aria-label="Rechercher un site" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Site, organisation, fournisseur ou localité" />
-            <Select aria-label="Filtrer par organisation" value={organisationFilter} onChange={(event) => setOrganisationFilter(event.target.value)}>
-              <option value="">Toutes les organisations</option>
-              {organisations.map((item) => <option key={item.id} value={item.id}>{item.nom || item.libelle}</option>)}
-            </Select>
-          </>
-        ) : (
-          <Input aria-label="Rechercher dans le référentiel" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Organisation ou laboratoire" />
-        )}
-        <label className="grid gap-1 text-xs text-text-muted">
-          {selectorLabel}
-          <Select aria-label={selectorLabel} value={choice} onChange={(event) => setChoice(event.target.value)}>
-            <option value="">Choisir</option>
-            {options.filter((item) => !query.trim() || optionLabel(item).toLocaleLowerCase('fr').includes(query.trim().toLocaleLowerCase('fr'))).map((item) => (
-              <option key={`${isLab ? (item.interne ? 'i' : 'e') : 'o'}-${item.id}`} value={`${isLab ? (item.interne ? 'i' : 'e') : ''}${item.id}`}>{optionLabel(item)}</option>
-            ))}
-          </Select>
-        </label>
-        <label className="grid gap-1 text-xs text-text-muted">
-          {createLabel}
-          <Input aria-label={createLabel} value={createdName} placeholder="Nom si la référence est absente" onChange={(event) => setCreatedName(event.target.value)} />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" type="button" variant="primary" onClick={async () => {
-            let next = { nom: nom.trim(), action: choice ? 'rattacher' : (action === 'ecarter' ? 'attente' : action) }
-            if (createdName.trim()) {
-              if (isSite) {
-                const created = await ftpDocumentApi.createSite({ nom: createdName.trim(), type_site: /carri[eè]re/i.test(createdName) ? 'carriere' : 'autre' })
-                next = { nom: createdName.trim(), site_id: created.id, organisation_id: null, laboratoire_id: null, action: 'rattacher' }
-              } else if (isLab) {
-                const created = await ftpDocumentApi.createLaboratory({ nom: createdName.trim() })
-                next = { nom: createdName.trim(), laboratoire_id: created.id, laboratoire_interne: false, organisation_id: null, site_id: null, action: 'rattacher' }
-              } else {
-                const created = await ftpDocumentApi.createOrganisation({ nom: createdName.trim(), role: row.role })
-                next = { nom: createdName.trim(), organisation_id: created.id, site_id: null, laboratoire_id: null, action: 'rattacher' }
-              }
-            } else if (choice) {
-              const selected = options.find((item) => `${isLab ? (item.interne ? 'i' : 'e') : ''}${item.id}` === choice)
-              if (selected && isSite) next = { ...next, site_id: selected.id, organisation_id: null, laboratoire_id: null, nom: nom.trim() || selected.nom }
-              else if (selected && isLab) next = { ...next, laboratoire_id: selected.id, laboratoire_interne: Boolean(selected.interne), organisation_id: null, site_id: null, nom: nom.trim() || selected.nom }
-              else if (selected) next = { ...next, organisation_id: selected.id, site_id: null, laboratoire_id: null, nom: nom.trim() || selected.nom }
-            }
-            onValidate(next)
-          }}>Valider</Button>
-          <Button size="sm" type="button" onClick={() => onValidate({ nom: nom.trim(), action: 'ecarter', site_id: null, organisation_id: null, laboratoire_id: null })}>Retirer l’association</Button>
-          <Button size="sm" type="button" onClick={() => { setAction('inconnu'); onValidate({ nom: nom.trim(), action: 'inconnu' }) }}>Non connu</Button>
-          <Button size="sm" type="button" onClick={() => { setAction('non_applicable'); onValidate({ nom: nom.trim(), action: 'non_applicable' }) }}>Non applicable</Button>
-          <Button size="sm" type="button" onClick={onCancel}>Annuler</Button>
-        </div>
-      </div>
-    </Modal>
-  )
-}
 
 function ClassificationHint({ contenu, fileName, onRetain }) {
   const proposal = classificationProposal({

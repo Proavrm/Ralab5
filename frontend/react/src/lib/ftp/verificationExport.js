@@ -2,7 +2,7 @@ import { characteristicTable, combinedAggregateLayout, documentaryClassification
 import { documentaryIdentifiers } from './classificationProposal.js'
 import { divergenceRecords } from './divergenceDecision.js'
 import { documentedInterval, engagementStatus } from './documentaryValidity.js'
-import { correspondenceOf, compositionTable, granulometryLayout, groupSheet, organisationRows, originalValue, parameterSuggestion, sampleDescriptions, sourceReport } from './verificationSheet.js'
+import { correspondenceOf, compositionTable, granulometryLayout, groupSheet, organisationRows, originalValue, parameterSuggestion, sampleDescriptions, sourceReport, visibleBinderColumns } from './verificationSheet.js'
 
 const SECRET = /token|jeton|authorization|password|secret|cookie|api[_-]?key|prompt/i
 
@@ -24,15 +24,17 @@ function actorName(contenu, role) {
 }
 
 export function exportOrganisationIdentity(contenu, catalogueContext) {
+  const emetteur = actorName(contenu, 'emetteur')
   const societe = documentedName(contenu, 'Société')
   const producteur = documentedName(contenu, 'Producteur')
   const fabricant = actorName(contenu, 'fabricant')
   const fournisseur = actorName(contenu, 'fournisseur')
-  if (catalogueContext?.organisation) return { nom: catalogueContext.organisation, role: 'Organisation' }
+  if (emetteur) return { nom: emetteur, role: 'Organisation émettrice' }
   if (societe) return { nom: societe, role: 'Société' }
   if (producteur) return { nom: producteur, role: 'Producteur' }
   if (fabricant) return { nom: fabricant, role: 'Fabricant' }
   if (fournisseur) return { nom: fournisseur, role: 'Fournisseur' }
+  if (catalogueContext?.organisation) return { nom: catalogueContext.organisation, role: 'Organisation du catalogue' }
   return { nom: '', role: '' }
 }
 
@@ -487,11 +489,18 @@ export function verificationReportHtml(payload, contenu = {}, title = 'Export de
       ...(sheet.binder || []).map((item) => [item.original?.libelle || '', originalValue(item)]),
     ]
     const binderSeriesHtml = (sheet.binderSeries || []).map((series) => {
-      const points = (series.points || []).filter((point) => {
-        const shown = originalValue(point)
-        return shown !== '' && shown !== '—'
-      })
-      return table(['Liant', 'Caractéristique', 'Valeur'], points.map((point) => [point.original?.coordonnees?.liant || '', point.original?.coordonnees?.caracteristique || point.original?.libelle || '', originalValue(point)]))
+      const columns = visibleBinderColumns(series.points || [], { recycled: contenu?.produit?.agregats_enrobes_presence === 'presente' })
+      const labelOf = new Map(columns.map((column) => [column.raw, column.label]))
+      const points = (series.points || []).filter((point) => labelOf.has(point?.original?.coordonnees?.liant))
+      const characteristics = [...new Set(points.map((point) => point?.original?.coordonnees?.caracteristique || point?.original?.libelle).filter(Boolean))]
+      const headers = [...new Set(columns.map((column) => column.label))]
+      return table(['Caractéristique', ...headers], characteristics.map((characteristic) => [
+        characteristic,
+        ...headers.map((header) => {
+          const point = points.find((item) => labelOf.get(item?.original?.coordonnees?.liant) === header && (item?.original?.coordonnees?.caracteristique || item?.original?.libelle) === characteristic)
+          return point ? originalValue(point) : ''
+        }),
+      ]))
     }).join('')
     sections.push(`<h2>Caractéristiques des liants</h2>${table(['Libellé', 'Affichage'], binderLines)}${binderSeriesHtml}`)
   }

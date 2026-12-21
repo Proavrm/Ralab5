@@ -975,11 +975,34 @@ export function binderGrid(rows) {
       lines.push(line)
     }
     const value = original.valeur ?? original.valeur_texte
-    if (value === null || value === undefined || value === '') continue
-    line.cells[column] = displayValue(value)
+    line.cells[column] = value === null || value === undefined || value === '' ? '' : displayValue(value)
   }
-  if (!columns.length || !lines.some((line) => Object.keys(line.cells).length)) return null
+  if (!columns.length || !lines.length) return null
   return { columns, lines }
+}
+
+export function binderColumnLabel(raw, { recycled = false, populated = 1 } = {}) {
+  const source = String(raw || '').trim()
+  const label = fold(source)
+  if (!label) return ''
+  if (/agregat|enrobe recycl|\bae\b|issu/.test(label)) return "Liant issu des agrégats d'enrobés"
+  if (/total/.test(label)) return 'Liant total'
+  if (/apport/.test(label)) return !recycled && populated <= 1 ? 'Liant' : "Liant d'apport"
+  if (label === 'liant' || /^liant \d+$/.test(label)) return !recycled && populated <= 1 ? 'Liant' : source
+  return source
+}
+
+export function visibleBinderColumns(points, { recycled = false } = {}) {
+  const raw = [...new Set((points || []).map((point) => point?.original?.coordonnees?.liant).filter(Boolean))]
+  const populated = raw.filter((binder) => (points || []).some((point) => point?.original?.coordonnees?.liant === binder && String(point?.original?.valeur ?? point?.original?.valeur_texte ?? '').trim() !== ''))
+  const visible = recycled ? raw : (populated.length ? populated : raw.slice(0, 1))
+  const labels = visible.map((binder) => binderColumnLabel(binder, { recycled, populated: populated.length || (visible.length ? 1 : 0) }))
+  if (recycled) {
+    for (const label of ["Liant d'apport", "Liant issu des agrégats d'enrobés", 'Liant total']) {
+      if (!labels.includes(label)) labels.push(label)
+    }
+  }
+  return visible.map((binder, index) => ({ raw: binder, label: labels[index] }))
 }
 
 export function groupSheet(contenu) {
