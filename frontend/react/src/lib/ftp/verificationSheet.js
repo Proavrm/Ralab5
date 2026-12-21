@@ -1,4 +1,5 @@
-import { aggregateSuggestion, aggregateSymbol, characteristicSymbol, dedupeOrganisations, documentaryPlacement, passingCurveRole, periodKind, seriesParameter } from './aggregateSheet.js'
+import { aggregateSuggestion, aggregateSymbol, characteristicSymbol, documentaryPlacement, passingCurveRole, periodKind, seriesParameter } from './aggregateSheet.js'
+import { associationRows } from './associationRoles.js'
 import { untreatedContradictions } from './divergenceDecision.js'
 
 const PERFORMANCE_GROUPS = [
@@ -909,28 +910,8 @@ export function visibleClassification(rows, typeLabel = '', typeCode = '') {
   })
 }
 
-export function organisationRows(contenu, context = null) {
-  const rows = []
-  if (context?.organisation) rows.push({ role: 'Organisation', name: context.organisation, provenance: 'Catalogue de production' })
-  if (context?.site) rows.push({ role: 'Site de production', name: context.site, provenance: 'Catalogue de production' })
-  const laboratory = (contenu?.formulations || []).map((item) => item?.laboratoire_formulateur).find((item) => String(item || '').trim())
-  if (laboratory) rows.push({ role: 'Laboratoire formulateur', name: laboratory, provenance: 'FTP originale' })
-  for (const [index, actor] of (contenu?.acteurs || []).entries()) {
-    if (!String(actor?.nom || '').trim() || actor.action === 'ecarter') continue
-    rows.push({ role: actor.role || 'Acteur', name: actor.nom, provenance: 'FTP originale', coded: true, actorIndex: index })
-  }
-  const documentedRole = {
-    societe: 'Société du stock',
-    producteur: 'Producteur',
-    client: 'Client',
-  }
-  for (const item of contenu?.resultats || []) {
-    const key = fold(item?.original?.libelle || item?.libelle)
-    const role = documentedRole[key]
-    const name = originalValue(item)
-    if (role && name) rows.push({ role, name, provenance: 'FTP originale' })
-  }
-  return dedupeOrganisations(rows)
+export function organisationRows(contenu, context = null, organisations = [], sites = [], laboratories = []) {
+  return associationRows(contenu, context, organisations, sites, laboratories)
 }
 
 export function contactTable(rows) {

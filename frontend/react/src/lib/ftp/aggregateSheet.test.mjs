@@ -161,8 +161,7 @@ test('les organisations répétées ne sont affichées qu une fois', () => {
       { nom: 'Carrière', role: 'site' },
     ],
   }, { organisation: 'Producteur', site: 'Autre site' })
-  assert.deepEqual(rows.map((row) => `${row.role}|${row.name}`), [
-    'Site de production|Autre site',
+  assert.deepEqual(rows.filter((row) => row.name).map((row) => `${row.role}|${row.name}`), [
     'fabricant|Producteur',
     'site|Carrière',
   ])

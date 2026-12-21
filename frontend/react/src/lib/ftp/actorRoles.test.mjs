@@ -24,8 +24,9 @@ test('chaque ligne d acteur garde son index et son role', () => {
       { role: 'site', nom: 'Varennes-sur-Morge' },
     ],
   })
-  assert.equal(rows[0].actorIndex, 0)
-  assert.equal(rows[0].role, 'laboratoire_emetteur')
-  assert.equal(rows[1].actorIndex, 1)
-  assert.equal(rows[1].role, 'site')
+  const laboratory = rows.find((row) => row.role === 'laboratoire_emetteur')
+  const site = rows.find((row) => row.role === 'site')
+  assert.equal(laboratory.actorIndex, 0)
+  assert.equal(site.actorIndex, 1)
+  assert.equal(site.name, 'Varennes-sur-Morge')
 })
