@@ -319,13 +319,19 @@ def test_remaining_operational_and_intervention_flow(monkeypatch, tmp_path):
             status, planning, raw = _http("GET", "/api/planning/items", headers=headers)
             assert status == 200, raw[:400]
             assert any(item["kind"] == "intervention" and item["uid"] == intervention["uid"] for item in planning)
-            status, patched, raw = _http(
+            status, _denied, raw = _http(
                 "PATCH", f"/api/planning/items/intervention/{intervention['uid']}", headers=headers,
                 body=json.dumps({"start": "2099-01-05"}).encode(),
                 content_type="application/json",
             )
+            assert status == 409, raw[:400]
+            status, patched, raw = _http(
+                "PATCH", f"/api/planning/items/intervention/{intervention['uid']}", headers=headers,
+                body=json.dumps({"ech": "2099-01-06"}).encode(),
+                content_type="application/json",
+            )
             assert status == 200, raw[:400]
-            assert str(patched.get("start") or "").startswith("2099-01-05")
+            assert str(patched.get("ech") or patched.get("start") or "").startswith("2099-01-0")
 
             status, _deleted, raw = _http("DELETE", f"/api/interventions/{intervention['uid']}", headers=headers)
             assert status == 204, raw[:300]

@@ -40,16 +40,11 @@ import {
 import { normalizePmtRuntimeValues } from '../../lib/pmt/normalize'
 import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
 import { businessPointLabel } from '@/lib/pointMetier'
-import { presentStoredSummary } from '@/lib/storedResults'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
 
 function hydratePmtDraft(values) {
   const source = values && typeof values === 'object' ? values : {}
-  const storedResume = source.resume && typeof source.resume === 'object' && !Array.isArray(source.resume)
-    ? source.resume
-    : null
-  const normalized = normalizePmtRuntimeValues(source)
-  return storedResume ? { ...normalized, resume: storedResume } : normalized
+  return normalizePmtRuntimeValues(source)
 }
 import { individualPmtForDisplay, sanitizePmtNumberFieldInput, summarizePmtRows } from '../../lib/pmt/compute'
 import { pmtConstatTargets } from '@/lib/constatVisuel'
@@ -220,15 +215,7 @@ function proposedHint(meta, key) {
   return heritage.includes(key) ? 'Proposé par la préparation' : ''
 }
 
-function frenchDate(value) {
-  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
-  return match ? `${match[3]}/${match[2]}/${match[1]}` : ''
-}
-
-function dateEssaiHint(meta, stored, planned) {
-  const proposed = proposedHint(meta, 'date_essai')
-  if (proposed) return proposed
-  if (!stored && planned) return `Date prévisionnelle ${frenchDate(planned)}. Elle n'est pas la date d'essai.`
+function dateEssaiHint() {
   return ''
 }
 
@@ -285,7 +272,7 @@ export default function ModelePMTPage() {
     draft: draft || {},
   }), [reference, draft])
   const hasUnsavedChanges = Boolean(savedSnapshot) && currentSnapshot !== savedSnapshot
-  const summary = presentStoredSummary(draft?.resume, liveSummary, !hasUnsavedChanges)
+  const summary = liveSummary
   const computedConformite = liveSummary?.conformite || 'non_evaluee'
   const validationInfo = useMemo(
     () => getPmtValidationInfo(pmtValidationMeta),
@@ -723,6 +710,7 @@ export default function ModelePMTPage() {
               if (outcome === 'saved') return 'clean'
               return hasUnsavedChanges ? true : 'clean'
             }}
+            realDate={dateEssaiStockee}
             designatedRedacteur={draft?.document_signatures?.redacteur?.email || draft?.redacteur?.email || ''}
             signedRealisation={(draft?.document_signatures?.applicable?.realisation || []).map((item) => item.signature_display_name || item.email).filter(Boolean).join(', ')}
             beforeSubmit={async () => {
@@ -771,6 +759,30 @@ export default function ModelePMTPage() {
                   type={/^\d{4}-\d{2}-\d{2}$/.test(dateEssaiAffichee) || !dateEssaiAffichee ? 'date' : 'text'}
                   value={dateEssaiAffichee}
                   onChange={(event) => handleMetaChange('date_essai', event.target.value)}
+                  readOnly={isModelLocked}
+                />
+              </FieldBox>
+              <FieldBox plain label="Heure début">
+                <Input
+                  type="time"
+                  value={String(draft?.meta?.heure_debut_reelle || '')}
+                  onChange={(event) => handleMetaChange('heure_debut_reelle', event.target.value)}
+                  readOnly={isModelLocked}
+                />
+              </FieldBox>
+              <FieldBox plain label="Date fin">
+                <Input
+                  type="date"
+                  value={String(draft?.meta?.date_fin_reelle || '')}
+                  onChange={(event) => handleMetaChange('date_fin_reelle', event.target.value)}
+                  readOnly={isModelLocked}
+                />
+              </FieldBox>
+              <FieldBox plain label="Heure fin">
+                <Input
+                  type="time"
+                  value={String(draft?.meta?.heure_fin_reelle || '')}
+                  onChange={(event) => handleMetaChange('heure_fin_reelle', event.target.value)}
                   readOnly={isModelLocked}
                 />
               </FieldBox>

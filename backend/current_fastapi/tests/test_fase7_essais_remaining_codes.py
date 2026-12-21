@@ -216,6 +216,7 @@ def test_remaining_executable_codes_round_trip(monkeypatch):
                     "essai_code": code,
                     "type_essai": type_essai,
                     "statut": "Programmé",
+                    "date_debut": "2099-01-04",
                     "resultats": json.dumps(payload),
                 })
                 if status != 201:

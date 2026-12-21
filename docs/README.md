@@ -8,7 +8,7 @@ Index de la documentation du dépôt. Pour le contexte projet complet, voir [`..
 
 | Fichier | Usage |
 |---|---|
-| [`architecture/REFERENTIEL_FONCTIONNEL_RALAB5.md`](architecture/REFERENTIEL_FONCTIONNEL_RALAB5.md) | Référence officielle du cycle opérationnel (décisions D01 à D10). Le chapitre 21 est le plan général de mise en conformité. |
+| [`architecture/REFERENTIEL_FONCTIONNEL_RALAB5.md`](architecture/REFERENTIEL_FONCTIONNEL_RALAB5.md) | Référence officielle du cycle opérationnel (décisions D01 à D11). Le chapitre 21 est le plan général de mise en conformité. |
 | [`architecture/RALAB5_MOBILE_ROADMAP.md`](architecture/RALAB5_MOBILE_ROADMAP.md) | Feuille de route mobile MOB01 à MOB10. Planifié — non commencé. Support de présentation DSI. |
 | [`HANDOFF_RALAB5_OVERVIEW.md`](HANDOFF_RALAB5_OVERVIEW.md) | Vue d'ensemble produit et architecture |
 | [`DEPLOY_CLOUDFLARE_WINDOWS_README.md`](DEPLOY_CLOUDFLARE_WINDOWS_README.md) | Déploiement Windows + Cloudflare Tunnel |

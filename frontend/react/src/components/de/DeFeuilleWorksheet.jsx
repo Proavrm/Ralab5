@@ -204,6 +204,9 @@ export default function DeFeuilleWorksheet({
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <Row label="Norme" value={norme} tone="manual" />
           <Field label="Date essai" tone="manual"><Input type="date" value={toDateInputValue(meta.date_essai)} onChange={(event) => onMetaChange('date_essai', event.target.value)} /></Field>
+          <Field label="Heure début" tone="manual"><Input type="time" value={meta.heure_debut_reelle || ''} onChange={(event) => onMetaChange('heure_debut_reelle', event.target.value)} /></Field>
+          <Field label="Date fin" tone="manual"><Input type="date" value={toDateInputValue(meta.date_fin_reelle)} onChange={(event) => onMetaChange('date_fin_reelle', event.target.value)} /></Field>
+          <Field label="Heure fin" tone="manual"><Input type="time" value={meta.heure_fin_reelle || ''} onChange={(event) => onMetaChange('heure_fin_reelle', event.target.value)} /></Field>
           <Field label="Opérateur" tone="manual"><Select value={meta.operateur || ''} onChange={(value) => onMetaChange('operateur', value)}><option value="">Sélectionner un opérateur</option>{renderTerrainSelectOptionExtras(TERRAIN_OPERATOR_SELECT_OPTIONS, meta.operateur)}</Select></Field>
           <Field label="Conditions météo" tone="manual"><Input value={meta.conditions_meteo || ''} onChange={(event) => onMetaChange('conditions_meteo', event.target.value)} /></Field>
           <Field label="Section contrôlée" tone="hierarchy" full><Input value={meta.section_controlee || ''} onChange={(event) => onMetaChange('section_controlee', event.target.value)} /></Field>

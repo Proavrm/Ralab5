@@ -1,6 +1,7 @@
 import { storedPmtConstats } from '../constatVisuel.js'
 import { combinedVisualDescription } from '../ftp/sheetCascade.js'
 import { businessPointLabel } from '../pointMetier.js'
+import { summarizePmtRows } from './compute.js'
 
 const ROWS_PER_PAGE = 22
 
@@ -41,9 +42,12 @@ export function formatPmtReportNumber(value) {
 function historicalStatistics(meta) {
   const provenance = meta?.provenance?.statistiques_historiques
   const imported = meta?.statistiques_historiques
+  const archived = meta?.synthese_source
   const source = provenance && typeof provenance === 'object'
     ? provenance
-    : (imported && typeof imported === 'object' ? imported : null)
+    : (imported && typeof imported === 'object'
+      ? imported
+      : (archived && typeof archived === 'object' ? archived : null))
   if (!source) return null
   return {
     count: source.nombre_mesures ?? source.nombre_essais ?? '',
@@ -194,9 +198,18 @@ export function pmtControlledSurface(payload) {
   return text(meta.section_controlee)
 }
 
+function operationalResume(payload) {
+  const source = payload && typeof payload === 'object' ? payload : {}
+  const rows = Array.isArray(source.points_rows) ? source.points_rows : []
+  return summarizePmtRows(rows, source.meta?.criteres, {
+    surfaces: source.preparation?.surfaces,
+    commonVolume: source.meta?.volume_materiau_mm3,
+  })
+}
+
 export function presentPmtReport(payload, feuille) {
   const meta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {}
-  const resume = payload?.resume && typeof payload.resume === 'object' ? payload.resume : {}
+  const resume = operationalResume(payload)
   const rows = pmtMeasurementRows(payload, feuille).filter(rowHasResult).map((row) => ({
     point: businessPointLabel({
       method: 'PMT',
@@ -277,7 +290,7 @@ export function presentPmtReport(payload, feuille) {
 
 export function pmtConclusion(payload) {
   const meta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {}
-  const resume = payload?.resume && typeof payload.resume === 'object' ? payload.resume : {}
+  const resume = operationalResume(payload)
   const official = pmtConclusionLabel(resume)
   return {
     controlLabel: official || 'Contrôle',

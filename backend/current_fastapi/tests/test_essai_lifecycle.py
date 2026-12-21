@@ -113,6 +113,7 @@ def _create_essai(headers, intervention_id, code="GR", payload=None):
         "type_essai": "Granulométrie" if code == "GR" else code,
         "statut": "En cours",
         "operateur": "ZZ-BETA",
+        "date_debut": "2099-01-04",
         "resultats": json.dumps(payload or {"passant_80": 33.3}),
     }
     status, essai, raw = _post("/api/essais", headers, body)
@@ -231,7 +232,7 @@ def test_feuille_points_locked_and_pmt_lock(monkeypatch):
     feuille_id = feuille["uid"]
     status, _saved, raw = _http(
         "PUT", f"/api/feuilles-terrain/{feuille_id}", headers=headers,
-        body=json.dumps({"payload": {"moyenne_ev2_mpa": 80}, "operateur": "ZZ-BETA"}).encode(),
+        body=json.dumps({"payload": {"moyenne_ev2_mpa": 80, "date_essai": "2099-01-04"}, "operateur": "ZZ-BETA"}).encode(),
         content_type="application/json",
     )
     assert status == 200, raw[:300]
@@ -388,6 +389,12 @@ def test_validated_nested_writes_keep_metadata(monkeypatch):
     assert int(first_pmt["uid"]) != int(second_pmt["uid"])
     assert _pg("SELECT to_regclass('core.pmt_essais')")[0] is None
     pmt_id = first_pmt["uid"]
+    status, _pmt_saved, raw = _http(
+        "PUT", f"/api/feuilles-terrain/{pmt_id}", headers=headers,
+        body=json.dumps({"payload": {"meta": {"date_essai": "2099-01-04"}, "points_rows": [{"point": "P1"}]}, "date_feuille": "2099-01-04"}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
     status, _pmt_val, raw = _post(f"/api/rapports/validation/PMT:{pmt_id}/validate", headers, {"comment": "PMT feuille"})
     assert status == 200, raw[:400]
     pmt_guard = _lifecycle_tuple("feuilles_terrain", pmt_id)
@@ -514,6 +521,12 @@ def test_pmt_photos_equipment_concurrency_and_diff(monkeypatch):
     })
     assert status == 201, raw[:400]
     pmt_id = pmt_feuille["uid"]
+    status, _pmt_saved, raw = _http(
+        "PUT", f"/api/feuilles-terrain/{pmt_id}", headers=headers,
+        body=json.dumps({"payload": {"meta": {"date_essai": "2099-01-04"}, "points_rows": [{"point": "P1"}]}, "date_feuille": "2099-01-04"}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
     status, pmt_val, raw = _post(f"/api/rapports/validation/PMT:{pmt_id}/validate", headers, {"comment": "PMT"})
     assert status == 200, raw[:400]
     status, _pmt_write, raw = _http(

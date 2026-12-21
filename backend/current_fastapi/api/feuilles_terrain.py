@@ -1111,6 +1111,22 @@ def get_feuille_terrain(uid: int):
     payload = dict(row)
     payload['uid'] = int(payload.pop('id'))
     payload['payload'] = _parse_payload(payload.pop('resultats_json', None))
+    from app.services.temporal_socle import hydrate_program, hydrate_real
+
+    payload.update(hydrate_program(row))
+    payload.update(hydrate_real(row))
+    if isinstance(payload['payload'], dict):
+        document = payload['payload']
+        meta = document.get('meta') if isinstance(document.get('meta'), dict) else None
+        target = meta if meta is not None else document
+        target['heure_debut_reelle'] = payload.get('heure_debut_reelle') or target.get('heure_debut_reelle') or ''
+        target['date_fin_reelle'] = payload.get('date_fin_reelle') or target.get('date_fin_reelle') or ''
+        target['heure_fin_reelle'] = payload.get('heure_fin_reelle') or target.get('heure_fin_reelle') or ''
+        if payload.get('date_debut_reelle'):
+            if meta is not None:
+                meta['date_essai'] = payload['date_debut_reelle']
+            elif not document.get('date_essai'):
+                document['date_essai'] = payload['date_debut_reelle']
     if str(payload.get('code_feuille') or '').strip().upper() == 'PMT':
         from app.services.pmt_relational import load_pmt_operational_payload
         with _connect() as pmt_conn:
@@ -1160,7 +1176,10 @@ def get_feuille_terrain(uid: int):
 
     payload['points'] = points
     payload['prelevements'] = prelevements
-    payload.update(public_lifecycle(KIND_FEUILLE, dict(row)))
+    lifecycle_row = dict(row)
+    if str(payload.get('code_feuille') or '').strip().upper() == 'PMT' and isinstance(payload.get('payload'), dict):
+        lifecycle_row['resultats_json'] = _serialize_json(payload['payload'])
+    payload.update(public_lifecycle(KIND_FEUILLE, lifecycle_row))
     return payload
 
 
@@ -1246,11 +1265,13 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depen
         if code_feuille == 'PMT' and creation is not None:
             people = creation.get('techniciens_prevus') if isinstance(creation.get('techniciens_prevus'), list) else []
             planned_operator = ', '.join(str(item).strip() for item in people if str(item).strip()) or str(creation.get('technicien_prevu') or '').strip()
-            sheet_date = body.date_feuille or ''
+            planned = str(creation.get('date_prevue') or '').strip()
+            incoming = str(body.date_feuille or '').strip()
+            sheet_date = '' if planned and incoming == planned else incoming
             sheet_operator = body.operateur.strip() or planned_operator
             sheet_notes = body.observations.strip() or str(creation.get('instructions') or '').strip()
         else:
-            sheet_date = body.date_feuille or intervention['date_intervention'] or ''
+            sheet_date = body.date_feuille or ''
             sheet_operator = body.operateur.strip() or intervention['technicien'] or ''
             sheet_notes = body.observations.strip()
 
@@ -1266,7 +1287,7 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depen
             'group_signature': f'MANUAL|{int(intervention["id"])}|{code_feuille}|{reference}',
             'import_mode': 'manual_intervention_create',
             'statut': 'Planifiée',
-            'date_essai': sheet_date,
+            'date_essai': sheet_date or '',
             'operateur': sheet_operator,
             'section_controlee': '',
             'couche': '',
@@ -1298,7 +1319,7 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depen
             'code_feuille': code_feuille,
             'label': body.label.strip() or _default_feuille_label(code_feuille),
             'norme': 'NF EN 13036-1:2010' if code_feuille == 'PMT' and creation is not None else '',
-            'date_feuille': sheet_date,
+            'date_feuille': sheet_date or None,
             'operateur': sheet_operator,
             'statut': 'Planifiée',
             'observations': sheet_notes or f'Création manuelle depuis {intervention["reference"]}',
@@ -1313,6 +1334,20 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depen
             f'INSERT INTO feuilles_terrain ({feuille_sql}) VALUES ({feuille_placeholders})',
             tuple(feuille_insert.values()),
         ).lastrowid
+        from app.services.temporal_socle import persist_feuille_temporal
+
+        creation_program = creation if isinstance(creation, dict) else {}
+        persist_feuille_temporal(
+            conn,
+            int(feuille_id),
+            {
+                'date_prevue': creation_program.get('date_prevue') or '',
+                'date_fin_prevue': creation_program.get('date_fin_prevue') or '',
+                'heure_debut': creation_program.get('heure_debut') or '',
+                'heure_fin': creation_program.get('heure_fin') or '',
+                'date_feuille': sheet_date or None,
+            },
+        )
         if code_feuille == 'PMT':
             from app.services.pmt_relational import store_pmt_operational_payload
             store_pmt_operational_payload(
@@ -1352,6 +1387,12 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
         date_changed = any(item.get('champ') in {'date_prevue', 'date_fin_prevue', 'heure_debut', 'heure_fin'} for item in changes)
         ecarts = []
         if date_changed:
+            from app.services.temporal_socle import assert_program_change
+
+            assert_program_change(
+                feuille_row['statut'] if 'statut' in feuille_row.keys() else '',
+                {item.get('champ'): item for item in changes},
+            )
             mission = conn.execute(
                 'SELECT date_intervention, date_fin, heure_debut, heure_fin FROM interventions WHERE id = ?',
                 (feuille_row['intervention_id'],),
@@ -1371,6 +1412,19 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
         if changes:
             now_sql = _now_sql()
             meta = edited.get('meta') if isinstance(edited.get('meta'), dict) else {}
+            from app.services.temporal_socle import persist_feuille_temporal
+
+            prepared = edited.get('preparation') if isinstance(edited.get('preparation'), dict) else {}
+            persist_feuille_temporal(
+                conn,
+                uid,
+                {
+                    'date_prevue': prepared.get('date_prevue'),
+                    'date_fin_prevue': prepared.get('date_fin_prevue'),
+                    'heure_debut': prepared.get('heure_debut'),
+                    'heure_fin': prepared.get('heure_fin'),
+                },
+            )
             if code == 'PMT':
                 from app.services.pmt_relational import store_pmt_operational_payload
                 store_pmt_operational_payload(
@@ -1439,9 +1493,34 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
 
         label = body.label.strip() or feuille_row['label'] or _default_feuille_label(feuille_row['code_feuille'])
         date_feuille = body.date_feuille or feuille_row['date_feuille'] or ''
+        incoming_meta = body.payload.get('meta') if isinstance(body.payload, dict) and isinstance(body.payload.get('meta'), dict) else {}
+        if isinstance(body.payload, dict):
+            incoming_meta = dict(incoming_meta)
+            for key in ('heure_debut_reelle', 'date_fin_reelle', 'heure_fin_reelle', 'date_essai'):
+                if key in body.payload and key not in incoming_meta:
+                    incoming_meta[key] = body.payload.get(key)
+        from app.services.temporal_socle import persist_feuille_temporal
+
+        temporal_values = {'date_feuille': date_feuille or None}
+        for key in ('heure_debut_reelle', 'date_fin_reelle', 'heure_fin_reelle'):
+            if key in incoming_meta:
+                temporal_values[key] = incoming_meta.get(key)
+        from app.services.essai_lifecycle import lifecycle_status_from_row
+        from app.services.temporal_socle import assert_real_write_allowed
+
+        if any(temporal_values.get(key) not in (None, '') for key in temporal_values):
+            current_real = str(feuille_row['date_feuille'] or '')[:10]
+            incoming_real = str(temporal_values.get('date_feuille') or '')[:10]
+            if incoming_real != current_real or any(key in incoming_meta for key in ('heure_debut_reelle', 'date_fin_reelle', 'heure_fin_reelle')):
+                assert_real_write_allowed(
+                    status=feuille_row['statut'],
+                    lifecycle=lifecycle_status_from_row(KIND_FEUILLE, dict(feuille_row)),
+                )
+        persist_feuille_temporal(conn, uid, temporal_values)
         operateur = body.operateur.strip() or feuille_row['operateur'] or ''
         observations = body.observations.strip() or feuille_row['observations'] or ''
         now_sql = _now_sql()
+        feuille_code = str(feuille_row['code_feuille'] or '').strip().upper()
 
         feuille_values = {
             'label': label,
@@ -1468,7 +1547,22 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                     feuille_row['code_feuille'],
                     merged_payload,
                 )
-            if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+            if feuille_code == 'PMT':
+                meta = merged_payload.get('meta') if isinstance(merged_payload, dict) and isinstance(merged_payload.get('meta'), dict) else {}
+                if 'date_essai' in meta:
+                    date_feuille = str(meta.get('date_essai') or '').strip()
+                    feuille_values['date_feuille'] = date_feuille
+            elif feuille_code in {'PL', 'PLD', 'WES', 'FWD'} and isinstance(merged_payload, dict):
+                operational = str(merged_payload.get('date_essai') or '').strip()
+                if operational:
+                    date_feuille = operational
+                    feuille_values['date_feuille'] = date_feuille
+            follow_up = {'date_feuille': date_feuille or None}
+            for key in ('heure_debut_reelle', 'date_fin_reelle', 'heure_fin_reelle'):
+                if key in incoming_meta:
+                    follow_up[key] = incoming_meta.get(key)
+            persist_feuille_temporal(conn, uid, follow_up)
+            if feuille_code == 'PMT':
                 from app.services.pmt_relational import store_pmt_operational_payload
                 merged_payload = store_pmt_operational_payload(
                     conn,
@@ -1477,6 +1571,11 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                     feuille_row['code_feuille'],
                     affaire_id=_affaire_id_for_feuille(conn, feuille_row),
                 )
+                stored_meta = merged_payload.get('meta') if isinstance(merged_payload, dict) and isinstance(merged_payload.get('meta'), dict) else {}
+                stored_operator = str(stored_meta.get('operateur') or '').strip()
+                if stored_operator:
+                    operateur = stored_operator
+                    feuille_values['operateur'] = stored_operator
             else:
                 feuille_values['resultats_json'] = _serialize_json(merged_payload)
         feuille_update = {key: value for key, value in feuille_values.items() if key in feuilles_columns}
@@ -1492,7 +1591,7 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
         if serie_id is not None and series_columns:
             series_values = {
                 'libelle_essai': label,
-                'date_essai': date_feuille,
+                'date_essai': date_feuille or '',
                 'operateur': operateur,
                 'observations': observations,
                 'updated_at': now_sql,

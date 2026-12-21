@@ -1,4 +1,29 @@
 from app.services.ftp_documentary_validity import engagement_status, validity_state
+
+
+def test_une_validite_saisie_prime_sur_l_engagement_extrait():
+    contenu = {
+        "resultats": [{
+            "original": {"libelle": "Engagement du producteur", "valeur_texte": "du 16/10/2024 au 15/04/2025"},
+        }],
+        "validite": {"debut": "2026-01-01", "fin": "2027-12-31"},
+    }
+    status = engagement_status(contenu, today="2026-12-13")
+    assert status["debut"] == "2026-01-01"
+    assert status["fin"] == "2027-12-31"
+    assert status["etat"] == "valide"
+
+
+def test_une_correction_de_texte_remplace_l_engagement_extrait():
+    contenu = {
+        "resultats": [{
+            "original": {"libelle": "Engagement du producteur", "valeur_texte": "du 16/10/2024 au 15/04/2025"},
+            "corrige": {"valeur": ""},
+        }],
+    }
+    status = engagement_status(contenu, today="2026-12-13")
+    assert status["texte"] == ""
+    assert status["fin"] == ""
 from app.services.ftp_verification import _collision_messages, refresh_correspondences
 
 

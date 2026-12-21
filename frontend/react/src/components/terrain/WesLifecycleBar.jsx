@@ -64,6 +64,7 @@ export default function WesLifecycleBar({
       onReload={reload}
       enableDocumentSignatures
       dirty={hasUnsavedChanges}
+      realDate={payload?.date_essai}
       prepareSignature={async () => {
         const outcome = await commitSignedEquipment(
           wesEquipmentValue(payload),

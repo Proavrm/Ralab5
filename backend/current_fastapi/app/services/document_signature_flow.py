@@ -120,6 +120,11 @@ def attach_document_signatures(conn: Any, kind: str, subject_id: int, payload: d
 
 
 def _write_payload(conn: Any, kind: str, row: dict, payload: dict) -> None:
+    if kind == KIND_FEUILLE and str(row.get("code_feuille") or "").strip().upper() == "PMT":
+        from app.services.pmt_relational import store_pmt_operational_payload
+
+        store_pmt_operational_payload(conn, int(row["id"]), payload, "PMT")
+        return
     column = SUBJECT_PAYLOAD_COLUMN[kind]
     table = {"essai": "essais", "feuille": "feuilles_terrain", "tv": "echantillons"}[kind]
     conn.execute(
@@ -315,6 +320,9 @@ def sign_document(
         raise HTTPException(status_code=403, detail="Seul le rédacteur désigné peut signer la rédaction.")
     if responsibility == "realisation" and _clean(actor_email).lower() not in official_operator_emails(payload):
         raise HTTPException(status_code=403, detail="Seul un opérateur réel identifié peut signer sa propre participation.")
+    from app.services.realisation_date import assert_realisation_date
+
+    assert_realisation_date(kind, row)
     hashes = content_hashes(payload)
     records = _signature_records(conn, kind, subject_id)
     applicable = applicable_signatures(records, hashes, preview=preview)

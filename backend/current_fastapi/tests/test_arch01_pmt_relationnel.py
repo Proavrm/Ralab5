@@ -122,7 +122,7 @@ def test_arch01_pmt_relational_lifecycle(monkeypatch):
         "acquisition_pmt": "diametres_individuels",
         "conclusion_courte": "Conforme",
         "commentaires": "RAS",
-        "ftp_lien": {"produit_id": 1},
+        "ftp_lien": {},
         "ftp_identifiant": "FTP-1",
         "ftp_version": "2",
     })
@@ -241,6 +241,10 @@ def test_arch01_pmt_relational_lifecycle(monkeypatch):
     )
     assert engine.returncode == 0, engine.stdout + engine.stderr
 
+    dated = dict(trimmed["payload"])
+    dated["meta"] = {**(dated.get("meta") or {}), "date_essai": "2099-03-01"}
+    status, _dated, raw = _put(headers, uid, dated)
+    assert status == 200, raw[:400]
     status, validated, raw = _post(f"/api/rapports/validation/PMT:{uid}/validate", headers, {"comment": "ARCH01"})
     assert status == 200, raw[:400]
     status, locked, raw = _put(headers, uid, trimmed["payload"])

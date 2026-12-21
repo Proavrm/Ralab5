@@ -272,7 +272,7 @@ def test_tv_pl_pld_historical_sources(monkeypatch, tmp_path):
     pl_id = pl["uid"]
     status, _saved, raw = _http(
         "PUT", f"/api/feuilles-terrain/{pl_id}", headers=headers,
-        body=json.dumps({"payload": {"moyenne_ev2_mpa": 77, "mesures": [{"ev2": 77}]}, "operateur": "ZZ-BETA"}).encode(),
+        body=json.dumps({"payload": {"moyenne_ev2_mpa": 77, "date_essai": "2099-01-04", "mesures": [{"ev2": 77}]}, "operateur": "ZZ-BETA"}).encode(),
         content_type="application/json",
     )
     assert status == 200, raw[:300]
@@ -291,7 +291,7 @@ def test_tv_pl_pld_historical_sources(monkeypatch, tmp_path):
     assert status == 200, raw[:300]
     status, _v2write, raw = _http(
         "PUT", f"/api/feuilles-terrain/{pl_id}", headers=headers,
-        body=json.dumps({"payload": {"moyenne_ev2_mpa": 81}}).encode(),
+        body=json.dumps({"payload": {"moyenne_ev2_mpa": 81, "date_essai": "2099-01-04"}}).encode(),
         content_type="application/json",
     )
     assert status == 200, raw[:300]
@@ -320,6 +320,12 @@ def test_tv_pl_pld_historical_sources(monkeypatch, tmp_path):
     })
     assert status == 201, raw[:400]
     assert pld_feuille["uid"] != pld_essai["uid"]
+    status, _pld_saved, raw = _http(
+        "PUT", f"/api/feuilles-terrain/{pld_feuille['uid']}", headers=headers,
+        body=json.dumps({"payload": {"date_essai": "2099-01-04"}, "operateur": "ZZ-BETA"}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
     status, pld_val, raw = _post(
         f"/api/rapports/validation/PLD:{pld_feuille['uid']}/validate",
         headers,

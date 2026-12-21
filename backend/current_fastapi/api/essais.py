@@ -31,6 +31,7 @@ from app.services.essai_lifecycle import (
     record_preparation_change,
     touch_working_copy,
 )
+from app.services.realisation_date import assert_realisation_date
 from app.services.feuille_rapport_validation_service import parse_resultats_payload
 from app.services.temporal_coherence import coherence_ecarts
 from app.services.terrain_preparation import apply_common_preparation_edit
@@ -134,6 +135,9 @@ class EssaiUpdate(BaseModel):
     statut: Optional[str] = None
     date_debut: Optional[date] = None
     date_fin: Optional[date] = None
+    heure_debut_reelle: Optional[str] = None
+    heure_fin_reelle: Optional[str] = None
+    date_fin_reelle: Optional[date] = None
     resultats: Optional[str] = None
     operateur: Optional[str] = None
     observations: Optional[str] = None
@@ -845,6 +849,9 @@ def _row(row) -> dict:
     data = dict(row)
     data["uid"] = data.pop("id")
     is_essai_row = "echantillon_id" in data or "type_essai" in data
+    if is_essai_row and "date_debut_reelle" in data:
+        data["date_debut"] = data.get("date_debut_reelle") or ""
+        data["date_fin"] = data.get("date_fin_reelle") or ""
 
     data["essai_code"] = data.get("essai_code") or ""
     has_persisted_essai_code = bool(str(data["essai_code"]).strip())
@@ -941,7 +948,7 @@ def _sync_intervention_essais(conn: sqlite3.Connection, intervention_id: int) ->
         raise HTTPException(404, f"Intervention #{intervention_id} introuvable")
 
     rows = conn.execute(
-        "SELECT id FROM essais WHERE intervention_id = ? ORDER BY COALESCE(date_debut, created_at), id",
+        "SELECT id FROM essais WHERE intervention_id = ? ORDER BY COALESCE(to_char(date_debut_reelle, 'YYYY-MM-DD'), created_at), id",
         (intervention_id,),
     ).fetchall()
     return [get_essai(int(row["id"])) for row in rows]
@@ -1506,6 +1513,21 @@ def update_essai_preparation(uid: int, body: EssaiPreparationPayload, current=De
         )
         date_changed = any(item.get("champ") in {"date_prevue", "date_fin_prevue", "heure_debut", "heure_fin"} for item in changes)
         ecarts = []
+        if date_changed:
+            from app.services.temporal_socle import assert_program_change, persist_essai_temporal
+
+            assert_program_change(row.get("statut") or row.get("lifecycle_status") or "", {item.get("champ"): item for item in changes})
+            prepared = edited.get("preparation") if isinstance(edited.get("preparation"), dict) else {}
+            persist_essai_temporal(
+                conn,
+                uid,
+                {
+                    "date_prevue": prepared.get("date_prevue"),
+                    "date_fin_prevue": prepared.get("date_fin_prevue"),
+                    "heure_debut": prepared.get("heure_debut"),
+                    "heure_fin": prepared.get("heure_fin"),
+                },
+            )
         if date_changed and stored["intervention_id"]:
             mission = conn.execute(
                 "SELECT date_intervention, date_fin, heure_debut, heure_fin FROM interventions WHERE id = ?",
@@ -1568,7 +1590,7 @@ def update_essai(uid: int, body: EssaiUpdate):
     expected_generation = fields.pop("write_generation", None)
     with _conn() as conn:
         current = conn.execute(
-            "SELECT essai_code, type_essai, resultats, echantillon_id, intervention_id, operateur, statut FROM essais WHERE id = ?",
+            "SELECT essai_code, type_essai, resultats, echantillon_id, intervention_id, operateur, statut, date_debut FROM essais WHERE id = ?",
             (uid,),
         ).fetchone()
         if not current:
@@ -1620,10 +1642,49 @@ def update_essai(uid: int, body: EssaiUpdate):
                     status_code=400,
                     detail="Impossible de passer l'essai à ce statut sans opérateur assigné.",
                 )
+        if str(next_status or "") == "Terminé":
+            check_row = dict(current)
+            check_row.update(fields)
+            if "resultats" not in check_row:
+                check_row["resultats"] = current["resultats"]
+            stored_dates = conn.execute(
+                "SELECT date_debut, resultats FROM essais WHERE id = ?",
+                (uid,),
+            ).fetchone()
+            if stored_dates is not None:
+                check_row.setdefault("date_debut", stored_dates["date_debut"])
+                if "date_debut" in fields:
+                    check_row["date_debut"] = fields["date_debut"]
+                if "resultats" not in fields:
+                    check_row["resultats"] = stored_dates["resultats"]
+            assert_realisation_date(KIND_ESSAI, check_row)
 
         stored = conn.execute("SELECT * FROM essais WHERE id = ?", (uid,)).fetchone()
         if stored is not None and not _essai_fields_changed(stored, fields):
             return get_essai(uid)
+        real_keys = ("date_debut", "date_fin", "heure_debut_reelle", "heure_fin_reelle", "date_fin_reelle", "date_debut_reelle")
+        if any(key in fields for key in real_keys):
+            from app.services.essai_lifecycle import lifecycle_status_from_row
+            from app.services.temporal_socle import assert_real_write_allowed
+
+            assert_real_write_allowed(
+                status=current["statut"],
+                lifecycle=lifecycle_status_from_row(KIND_ESSAI, dict(stored or current)),
+            )
+        from app.services.temporal_socle import persist_essai_temporal
+
+        persist_essai_temporal(
+            conn,
+            uid,
+            {
+                key: fields[key]
+                for key in ("date_debut", "date_fin", "heure_debut_reelle", "heure_fin_reelle", "date_fin_reelle")
+                if key in fields
+            },
+        )
+        fields.pop("heure_debut_reelle", None)
+        fields.pop("heure_fin_reelle", None)
+        fields.pop("date_fin_reelle", None)
         fields["updated_at"] = now
 
         clause = ", ".join(f"{key} = ?" for key in fields)

@@ -572,7 +572,7 @@ def _load_intervention_items(conn: sqlite3.Connection) -> list[dict]:
         FROM interventions i
         JOIN demandes d ON d.id = i.demande_id
         LEFT JOIN affaires_rst a ON a.id = d.affaire_rst_id
-        ORDER BY COALESCE(NULLIF(i.date_intervention, ''), i.created_at) DESC, i.id DESC
+        ORDER BY COALESCE(to_char(i.date_debut_prevue, 'YYYY-MM-DD'), i.created_at) DESC, i.id DESC
         """
     ).fetchall()
     items: list[dict] = []
@@ -603,8 +603,11 @@ def _load_intervention_items(conn: sqlite3.Connection) -> list[dict]:
             route = f"/interventions/{intervention_id}"
             kind_label = "Intervention"
             open_label = "Ouvrir l'intervention"
-            editable_start = True
-            editable_ech = False
+            from app.services.temporal_socle import program_edit_mode
+
+            mode = program_edit_mode(row["statut"])
+            editable_start = mode == "full"
+            editable_ech = mode == "end_only"
             editable_stat = True
             views = ["organiser", "terrain", "labo", "analyser"]
         labo_code = row["labo_code"]
@@ -622,7 +625,7 @@ def _load_intervention_items(conn: sqlite3.Connection) -> list[dict]:
                 labo_code=labo_code,
                 route=route,
                 views=views,
-                editable_ech=False,
+                editable_ech=editable_ech,
                 editable_start=editable_start,
                 editable_stat=editable_stat,
                 open_label=open_label,
@@ -799,6 +802,8 @@ def _load_echantillon_items(conn: sqlite3.Connection) -> list[dict]:
 
 
 def _load_essai_items(conn: sqlite3.Connection) -> list[dict]:
+    from app.services.temporal_socle import program_edit_mode
+
     rows = conn.execute(
         """
         SELECT
@@ -806,8 +811,10 @@ def _load_essai_items(conn: sqlite3.Connection) -> list[dict]:
             e.essai_code,
             e.type_essai,
             e.statut,
-            e.date_debut,
-            e.date_fin,
+            e.date_debut_prevue,
+            e.date_fin_prevue,
+            e.date_debut_reelle,
+            e.date_fin_reelle,
             e.operateur,
             ech.reference AS echantillon_reference,
             d.id AS demande_id,
@@ -823,7 +830,7 @@ def _load_essai_items(conn: sqlite3.Connection) -> list[dict]:
         LEFT JOIN interventions i ON i.id = e.intervention_id
         LEFT JOIN demandes d ON d.id = COALESCE(ech.demande_id, i.demande_id)
         LEFT JOIN affaires_rst a ON a.id = d.affaire_rst_id
-        ORDER BY COALESCE(NULLIF(e.date_fin, ''), NULLIF(e.date_debut, ''), e.created_at) DESC, e.id DESC
+        ORDER BY COALESCE(to_char(e.date_fin_prevue, 'YYYY-MM-DD'), to_char(e.date_debut_prevue, 'YYYY-MM-DD'), to_char(e.date_fin_reelle, 'YYYY-MM-DD'), to_char(e.date_debut_reelle, 'YYYY-MM-DD'), e.created_at) DESC, e.id DESC
         """
     ).fetchall()
     items: list[dict] = []
@@ -841,11 +848,13 @@ def _load_essai_items(conn: sqlite3.Connection) -> list[dict]:
                 tit=title,
                 subtitle=subtitle,
                 raw_stat=row["statut"] or "Programme",
-                start=_iso_from_value(row["date_debut"]),
-                ech=_iso_from_value(row["date_fin"]),
+                start=_iso_from_value(row["date_debut_prevue"] or row["date_debut_reelle"]),
+                ech=_iso_from_value(row["date_fin_prevue"] or row["date_fin_reelle"]),
                 labo_code=labo_code,
                 route=f"/essais/{int(row['id'])}",
                 views=["organiser", "labo", "analyser"],
+                editable_start=program_edit_mode(row["statut"]) == "full",
+                editable_ech=program_edit_mode(row["statut"]) in {"full", "end_only"},
                 source_demande_id=int(row["demande_id"]) if row["demande_id"] is not None else None,
                 affaire_ref=row["affaire_reference"],
                 wbs=_build_wbs(row["affaire_reference"], row["demande_reference"], ref),
@@ -995,15 +1004,22 @@ def _patch_intervention_item(uid: int, body: PlanningPatchIn) -> dict:
         row = conn.execute("SELECT statut FROM interventions WHERE id = ?", (uid,)).fetchone()
         if not row:
             raise HTTPException(404, f"Intervention #{uid} introuvable")
+        from app.services.temporal_socle import assert_program_change
+
         fields: dict[str, object] = {"updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
         if body.stat is not None:
             fields["statut"] = _raw_status_for_state("intervention", body.stat, row["statut"] or "Planifiee")
+        planned_changes = {}
         if body.start is not None:
             _parse_iso(body.start)
-            fields["date_intervention"] = body.start or ""
-        elif body.ech is not None:
+            fields["date_intervention"] = body.start or None
+            planned_changes["date_intervention"] = body.start
+        if body.ech is not None:
             _parse_iso(body.ech)
-            fields["date_intervention"] = body.ech or ""
+            fields["date_fin"] = body.ech or None
+            planned_changes["date_fin"] = body.ech
+        if planned_changes:
+            assert_program_change(row["statut"], planned_changes)
         clause = ", ".join(f"{key} = ?" for key in fields)
         cur = conn.execute(f"UPDATE interventions SET {clause} WHERE id = ?", list(fields.values()) + [uid])
         if not cur.rowcount:
@@ -1072,15 +1088,22 @@ def _patch_essai_item(uid: int, body: PlanningPatchIn) -> dict:
         row = conn.execute("SELECT statut FROM essais WHERE id = ?", (uid,)).fetchone()
         if not row:
             raise HTTPException(404, f"Essai #{uid} introuvable")
+        from app.services.temporal_socle import assert_program_change
+
         fields: dict[str, object] = {"updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
         if body.stat is not None:
             fields["statut"] = _raw_status_for_state("essai", body.stat, row["statut"] or "Programme")
+        planned_changes = {}
         if body.start is not None:
             _parse_iso(body.start)
-            fields["date_debut"] = body.start or ""
+            fields["date_debut_prevue"] = body.start or None
+            planned_changes["date_debut_prevue"] = body.start
         if body.ech is not None:
             _parse_iso(body.ech)
-            fields["date_fin"] = body.ech or ""
+            fields["date_fin_prevue"] = body.ech or None
+            planned_changes["date_fin_prevue"] = body.ech
+        if planned_changes:
+            assert_program_change(row["statut"], planned_changes)
         clause = ", ".join(f"{key} = ?" for key in fields)
         cur = conn.execute(f"UPDATE essais SET {clause} WHERE id = ?", list(fields.values()) + [uid])
         if not cur.rowcount:

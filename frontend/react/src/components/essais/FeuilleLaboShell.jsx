@@ -404,6 +404,7 @@ export default function FeuilleLaboShell({
               placement="bar"
               validation={validationInfo}
               lifecycle={essai}
+              realDate={essai?.date_debut || currentEssai?.date_debut || ''}
               reportId={reportId}
               onReload={reloadEssai}
             />

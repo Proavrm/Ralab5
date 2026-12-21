@@ -5,6 +5,16 @@ export const DIVERGENCE_STATE = {
   ignoree: 'Ignorée',
 }
 
+export function divergenceStateLabel(record) {
+  const decision = record?.decision?.decision || ''
+  if (record?.etat === 'acceptee' || decision === 'accepter') return 'Acceptée'
+  if (record?.etat === 'ignoree' || decision === 'ignorer') return 'Ignorée'
+  if (decision === 'corriger') return 'Corrigée'
+  if (decision === 'conserver') return 'Valeurs conservées'
+  if (decision === 'retenir') return 'Valeur retenue'
+  return DIVERGENCE_STATE[record?.etat] || 'À traiter'
+}
+
 function decimals(value) {
   const text = String(value ?? '').trim().replace(',', '.')
   const index = text.indexOf('.')

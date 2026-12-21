@@ -16,10 +16,27 @@ const sites = [
 ]
 
 test('le site affiche le sigle de son organisation', () => {
-  assert.equal(siteChoiceLabel(sites[0]), 'P2R · Pusignan')
-  assert.equal(siteChoiceLabel(sites[1]), 'GMS · La Chavanne')
-  assert.equal(siteChoiceLabel(sites[3]), 'SEG · Chêne-en-Semine')
-  assert.equal(siteChoiceLabel(sites[4]), 'P2R · Carrière du Rhône · carrière (granulats)')
+  assert.equal(siteChoiceLabel(sites[0]), 'P2R — Pusignan')
+  assert.equal(siteChoiceLabel(sites[1]), 'GMS — La Chavanne')
+  assert.equal(siteChoiceLabel(sites[3]), 'SEG — Chêne-en-Semine')
+  assert.equal(siteChoiceLabel(sites[4]), 'P2R — Carrière du Rhône · carrière (granulats)')
+})
+
+test('plusieurs organisations liees gardent leurs roles', () => {
+  assert.equal(
+    siteChoiceLabel({
+      nom: 'Varennes-sur-Morge',
+      organisations: [
+        { id: 1, sigle: 'SEC', role: 'exploitant' },
+        { id: 2, sigle: 'NGE', role: 'fournisseur' },
+      ],
+    }),
+    'SEC (exploitant), NGE (fournisseur) — Varennes-sur-Morge',
+  )
+})
+
+test('un site sans organisation n invente pas de rattachement', () => {
+  assert.equal(siteChoiceLabel({ nom: 'Site isolé' }), 'Site isolé')
 })
 
 test('une organisation limite la liste et une sélection incompatible est retirée', () => {

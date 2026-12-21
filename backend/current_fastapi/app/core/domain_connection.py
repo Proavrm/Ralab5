@@ -140,6 +140,215 @@ def resolve_test_sqlite_path(path: Path) -> Path:
     return target
 
 
+_TEMPORAL_DATE_SQL = (
+    "date_debut_prevue",
+    "date_fin_prevue",
+    "date_debut_reelle",
+    "date_fin_reelle",
+)
+_TEMPORAL_TIME_SQL = (
+    "heure_debut_prevue",
+    "heure_fin_prevue",
+    "heure_debut_reelle",
+    "heure_fin_reelle",
+)
+_TEMPORAL_BIND = frozenset(_TEMPORAL_DATE_SQL + _TEMPORAL_TIME_SQL)
+
+
+def _rewrite_temporal_empty_comparisons(sql: str) -> str:
+    for column in _TEMPORAL_DATE_SQL + _TEMPORAL_TIME_SQL:
+        qualified = rf"((?:[A-Za-z_][\w]*\.)?{column})"
+        sql = re.sub(rf"NULLIF\(\s*{qualified}\s*,\s*''\s*\)", r"\1", sql, flags=re.IGNORECASE)
+        sql = re.sub(rf"{qualified}\s*=\s*''", r"\1 IS NULL", sql, flags=re.IGNORECASE)
+        sql = re.sub(rf"{qualified}\s*<>\s*''", r"\1 IS NOT NULL", sql, flags=re.IGNORECASE)
+        fmt = "YYYY-MM-DD" if column in _TEMPORAL_DATE_SQL else "HH24:MI"
+        sql = re.sub(
+            rf"COALESCE\(\s*{qualified}\s*,\s*''\s*\)",
+            rf"COALESCE(to_char(\1, '{fmt}'), '')",
+            sql,
+            flags=re.IGNORECASE,
+        )
+        if column in _TEMPORAL_DATE_SQL:
+            sql = re.sub(
+                rf"COALESCE\(\s*{qualified}\s*,\s*((?:[A-Za-z_][\w]*\.)?created_at)\s*\)",
+                rf"COALESCE(to_char(\1, 'YYYY-MM-DD'), \2)",
+                sql,
+                flags=re.IGNORECASE,
+            )
+            sql = re.sub(
+                rf"substr\(\s*{qualified}\s*,",
+                rf"substr(to_char(\1, 'YYYY-MM-DD'),",
+                sql,
+                flags=re.IGNORECASE,
+            )
+    sql = re.sub(
+        r"COALESCE\(\s*((?:[A-Za-z_][\w]*\.)?date_debut_reelle)\s*,\s*((?:[A-Za-z_][\w]*\.)?date_fin_reelle)\s*,\s*''\s*\)",
+        r"COALESCE(to_char(\1, 'YYYY-MM-DD'), to_char(\2, 'YYYY-MM-DD'), '')",
+        sql,
+        flags=re.IGNORECASE,
+    )
+    sql = re.sub(
+        r"COALESCE\(\s*((?:[A-Za-z_][\w]*\.)?date_debut_prevue)\s*,\s*((?:[A-Za-z_][\w]*\.)?date_fin_prevue)\s*,\s*''\s*\)",
+        r"COALESCE(to_char(\1, 'YYYY-MM-DD'), to_char(\2, 'YYYY-MM-DD'), '')",
+        sql,
+        flags=re.IGNORECASE,
+    )
+    return sql
+
+
+def rewrite_temporal_sql(sql: str) -> str:
+    """Réécrit les anciens noms de colonnes temporelles vers le socle DATE/TIME."""
+    lowered = sql.lower()
+    if "feuilles_terrain" in lowered:
+        sql = re.sub(r"\bdate_feuille\b", "date_debut_reelle", sql)
+    interventions = re.search(r"\binterventions\b", lowered) and "interventions_legacy" not in lowered
+    essais = re.search(r"\bessais\b", lowered) and "essais_terrain" not in lowered
+    if interventions:
+        sql = re.sub(r"\bdate_intervention\b", "date_debut_prevue", sql)
+        sql = re.sub(r"\bi\.date_fin\b", "i.date_fin_prevue", sql)
+        sql = re.sub(r"\bi\.heure_debut\b", "i.heure_debut_prevue", sql)
+        sql = re.sub(r"\bi\.heure_fin\b", "i.heure_fin_prevue", sql)
+        if not essais:
+            sql = re.sub(r"\bdate_fin\b", "date_fin_prevue", sql)
+            sql = re.sub(r"\bheure_debut\b", "heure_debut_prevue", sql)
+            sql = re.sub(r"\bheure_fin\b", "heure_fin_prevue", sql)
+    if essais:
+        sql = re.sub(r"\b([A-Za-z_][\w]*)\.date_debut\b", r"\1.date_debut_reelle", sql)
+        sql = re.sub(r"\b([A-Za-z_][\w]*)\.date_fin\b", r"\1.date_fin_reelle", sql)
+        if not interventions:
+            sql = re.sub(r"\bdate_debut\b", "date_debut_reelle", sql)
+            sql = re.sub(r"\bdate_fin\b", "date_fin_reelle", sql)
+    if interventions or essais or "feuilles_terrain" in lowered:
+        sql = _rewrite_temporal_empty_comparisons(sql)
+    return sql
+
+
+def _split_sql_list(fragment: str) -> list[str]:
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    quote = ""
+    for character in fragment:
+        if quote:
+            current.append(character)
+            if character == quote:
+                quote = ""
+            continue
+        if character in {"'", '"'}:
+            quote = character
+            current.append(character)
+            continue
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth = max(0, depth - 1)
+        if character == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        current.append(character)
+    tail = "".join(current).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _column_name(token: str) -> str:
+    cleaned = token.strip().strip('"')
+    if "." in cleaned:
+        cleaned = cleaned.split(".")[-1]
+    return cleaned.strip('"').lower()
+
+
+def _is_placeholder(token: str) -> bool:
+    text = token.strip()
+    return text in {"?", "%s"} or bool(re.fullmatch(r"%\([A-Za-z_][A-Za-z0-9_]*\)s", text)) or bool(
+        re.fullmatch(r":[A-Za-z_][A-Za-z0-9_]*", text)
+    )
+
+
+def _placeholder_name(token: str) -> str | None:
+    text = token.strip()
+    named = re.fullmatch(r"%\(([A-Za-z_][A-Za-z0-9_]*)\)s", text) or re.fullmatch(
+        r":([A-Za-z_][A-Za-z0-9_]*)", text
+    )
+    return named.group(1) if named else None
+
+
+def _blank_to_none(value: object) -> object:
+    if isinstance(value, str) and not value.strip():
+        return None
+    if isinstance(value, str):
+        from app.services.temporal_parse import parse_clock, parse_period
+
+        clock = parse_clock(value)
+        if clock is not None and ":" in value:
+            return clock
+        parsed = parse_period(value)
+        if parsed["certain"] and parsed["start"] is not None:
+            return parsed["start"]
+    return value
+
+
+def coerce_temporal_bindings(sql: str, params):
+    """Les colonnes DATE/TIME n'acceptent pas la chaîne vide : elle devient NULL."""
+    if params is None:
+        return params
+    insert = re.search(
+        r"INSERT\s+INTO\s+(?:[A-Za-z_][\w]*\.)?(?:interventions|feuilles_terrain|essais)\b\s*\((.*?)\)\s*VALUES\s*\((.*?)\)",
+        sql,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    named: list[str] = []
+    ordinals: list[int] = []
+    placeholder_index = 0
+
+    def _consume(fragment: str, temporal: bool) -> None:
+        nonlocal placeholder_index
+        for token in re.findall(r"%\([A-Za-z_][A-Za-z0-9_]*\)s|\?|%s|:[A-Za-z_][A-Za-z0-9_]*", fragment):
+            if temporal:
+                name = _placeholder_name(token)
+                if name:
+                    named.append(name)
+                elif token in {"?", "%s"}:
+                    ordinals.append(placeholder_index)
+            if token in {"?", "%s"} or _placeholder_name(token):
+                placeholder_index += 1
+
+    if insert:
+        columns = [_column_name(item) for item in _split_sql_list(insert.group(1))]
+        values = _split_sql_list(insert.group(2))
+        for column, value in zip(columns, values):
+            _consume(value, column in _TEMPORAL_BIND)
+    else:
+        update = re.search(
+            r"UPDATE\s+(?:[A-Za-z_][\w]*\.)?(?:interventions|feuilles_terrain|essais)\b\s+SET\s+(.*?)(?:\s+WHERE\b|$)",
+            sql,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if not update:
+            return params
+        for item in _split_sql_list(update.group(1)):
+            if "=" not in item:
+                _consume(item, False)
+                continue
+            left, right = item.split("=", 1)
+            _consume(right, _column_name(left) in _TEMPORAL_BIND)
+    if not named and not ordinals:
+        return params
+    if isinstance(params, dict):
+        coerced = dict(params)
+        for name in named:
+            if name in coerced:
+                coerced[name] = _blank_to_none(coerced[name])
+        return coerced
+    sequence = list(params)
+    for index in ordinals:
+        if index < len(sequence):
+            sequence[index] = _blank_to_none(sequence[index])
+    return tuple(sequence) if isinstance(params, tuple) else sequence
+
+
 def translate_sql(sql: str) -> tuple[str, tuple | None]:
     """Adapta placeholders `?` e frases SQL antigas ainda presentes.
 
@@ -187,6 +396,7 @@ def translate_sql(sql: str) -> tuple[str, tuple | None]:
     )
     sql = re.sub(r"\(datetime\('now'\)\)|datetime\('now'\)", _DATETIME_SQL, sql, flags=re.IGNORECASE)
     sql = re.sub(r"\blast_insert_rowid\s*\(\s*\)", "lastval()", sql, flags=re.IGNORECASE)
+    sql = rewrite_temporal_sql(sql)
     if re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", sql, flags=re.IGNORECASE):
         sql = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", sql, count=1, flags=re.IGNORECASE)
         if not re.search(r"\bON\s+CONFLICT\b", sql, flags=re.IGNORECASE):
@@ -377,14 +587,21 @@ class PostgresDomainConnection:
         translated, replacement = translate_sql(sql)
         if isinstance(params, dict):
             translated = named_placeholders(translated)
-            arguments = params
+            arguments = coerce_temporal_bindings(translated, params)
         else:
             arguments = replacement if replacement is not None else tuple(params or ())
+            arguments = coerce_temporal_bindings(translated, arguments)
         self._raw.execute("SAVEPOINT ralab_stmt")
         try:
             cursor = self._raw.execute(translated, arguments)
             columns = [item.name for item in cursor.description] if cursor.description else []
-            rows = [CompatRow(columns, tuple(row)) for row in cursor.fetchall()] if columns else []
+            rows = []
+            if columns:
+                from app.services.temporal_socle import alias_row
+
+                for row in cursor.fetchall():
+                    aliased_columns, aliased_values = alias_row(columns, tuple(row))
+                    rows.append(CompatRow(aliased_columns, aliased_values))
             inserted = self._inserted_id(translated)
             self._raw.execute("RELEASE SAVEPOINT ralab_stmt")
             return CompatCursor(rows, cursor.rowcount, inserted)
@@ -400,9 +617,9 @@ class PostgresDomainConnection:
         rows = list(seq)
         if rows and isinstance(rows[0], dict):
             translated = named_placeholders(translated)
-            payload = rows
+            payload = [coerce_temporal_bindings(translated, item) for item in rows]
         else:
-            payload = [tuple(params) for params in rows]
+            payload = [tuple(coerce_temporal_bindings(translated, tuple(params))) for params in rows]
         self._raw.execute("SAVEPOINT ralab_stmt")
         cursor = self._raw.cursor()
         try:

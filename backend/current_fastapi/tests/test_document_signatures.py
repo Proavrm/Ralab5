@@ -187,7 +187,7 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
         versions = [row[0] for row in connection.execute("SELECT version_num FROM public.alembic_version ORDER BY 1")]
         labs = [row[0] for row in connection.execute("SELECT code FROM core.laboratoires ORDER BY code")]
         already = connection.execute("SELECT 1 FROM security.users WHERE lower(email) = lower(%s)", (HOLDER,)).fetchone()
-    assert "0040_pmt_relationnel" in versions
+    assert "0041_pmt_finalisation" in versions
     assert "0028_core_point_metier" not in versions
     assert already is None
     role_code = _pg("SELECT role_code FROM security.roles ORDER BY role_code LIMIT 1")[0]
@@ -328,6 +328,16 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     assert status == 201, raw[:400]
     report = f"PMT:{feuille['uid']}"
     colleague = f"zz-operateur-{feuille['uid']}@nge.fr"
+    with psycopg.connect(_url()) as connection:
+        connection.execute(
+            """
+            INSERT INTO security.users (email, display_name, role_code, service_code, is_active, employment_level_code)
+            VALUES (%s, 'Second opérateur', %s, %s, 1, 'technicien_laboratoire')
+            ON CONFLICT (email) DO NOTHING
+            """,
+            (colleague, role_code, lab),
+        )
+        connection.commit()
 
     def sign(pin, responsibility="realisation", identity=email, auth=headers):
         return _http(
@@ -413,16 +423,6 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     status, signed_again, raw = sign("864209")
     assert status == 200, raw[:400]
     colleague = f"zz-operateur-{feuille['uid']}@nge.fr"
-    with psycopg.connect(_url()) as connection:
-        connection.execute(
-            """
-            INSERT INTO security.users (email, display_name, role_code, service_code, is_active, employment_level_code)
-            VALUES (%s, 'Second opérateur', %s, %s, 1, 'technicien_laboratoire')
-            ON CONFLICT (email) DO NOTHING
-            """,
-            (colleague, role_code, lab),
-        )
-        connection.commit()
     status, colleague_login, raw = _http(
         "POST", "/api/auth/login",
         body=json.dumps({"identifier": colleague}).encode(),

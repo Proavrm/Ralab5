@@ -19,6 +19,7 @@ from app.services.feuille_rapport_validation_service import (
     rapport_status_from_payload,
 )
 from app.services.post_authorizations import cell_allowed
+from app.services.realisation_date import assert_realisation_date, realisation_date
 
 MIGRATION_SQL = (
     Path(__file__).resolve().parents[2] / "postgres" / "migrations" / "2026_11_13_essai_lifecycle.sql"
@@ -398,6 +399,9 @@ def load_subject(conn: Any, kind: str, subject_id: int, *, for_update: bool = Fa
         import json
 
         payload = load_pmt_operational_payload(conn, int(subject_id), row.get("resultats_json"), "PMT")
+        from app.services.document_signature_flow import attach_document_signatures
+
+        attach_document_signatures(conn, kind, int(subject_id), payload)
         row["resultats_json"] = json.dumps(payload, ensure_ascii=False)
     return row
 
@@ -932,7 +936,7 @@ def _insert_revision(
             _clean(row.get("labo_code") or context.get("labo_code")),
             _clean(context.get("technicien")),
             _clean(row.get("operateur")),
-            _clean(row.get("date_debut") or row.get("date_feuille") or row.get("date_essai") or row.get("date_fin")),
+            _clean(realisation_date(kind, row)),
             _clean(norme.get("code")),
             _clean(norme.get("edition")),
             actor_email,
@@ -968,10 +972,6 @@ def resolved_presentation_model(requested: object, payload: dict | None) -> str:
     return normalize_presentation_model(requested) or normalize_presentation_model(source.get("presentation_model"))
 
 
-# PMT09 — anomalie à traiter dans les contrôles de préparation à la validation.
-# La feuille 2026-SP-PMT0004 a été validée techniquement alors que meta.date_essai
-# était vide. La date prévisionnelle et la date de feuille ne doivent pas être
-# déduites comme date réelle. Ce contrôle n'est pas ajouté dans PMT08.
 def validate_subject(
     conn: Any,
     kind: str,
@@ -986,6 +986,7 @@ def validate_subject(
     if to_status not in {STATUS_VALIDE, STATUS_EMIS}:
         to_status = STATUS_VALIDE
     row = load_subject(conn, kind, subject_id, for_update=True)
+    assert_realisation_date(kind, row)
     from_status = lifecycle_status_from_row(kind, row)
     if is_locked_status(from_status) and from_status == to_status:
         raise HTTPException(status_code=409, detail=ALREADY_VALIDATED)
@@ -1239,6 +1240,7 @@ def complete_corrections_subject(
             status_code=400,
             detail="Aucune correction demandée sur cet essai.",
         )
+    assert_realisation_date(kind, row)
     reply = _clean(comment)
     payload = _sync_payload_status(_payload_from_row(kind, row), STATUS_A_VALIDER)
     payload["technician_reply"] = reply
@@ -1287,6 +1289,7 @@ def issue_subject(
     comment: str = "",
 ) -> dict[str, Any]:
     row = load_subject(conn, kind, subject_id, for_update=True)
+    assert_realisation_date(kind, row)
     from_status = lifecycle_status_from_row(kind, row)
     if from_status != STATUS_EMIS and not is_locked_status(from_status):
         raise HTTPException(
@@ -1353,6 +1356,8 @@ def set_preparing_status(
     if status not in {STATUS_BROUILLON, STATUS_A_VALIDER, STATUS_REFUSE}:
         raise HTTPException(status_code=400, detail=f"Transition vers « {status} » refusée.")
     row = load_subject(conn, kind, subject_id, for_update=True)
+    if status == STATUS_A_VALIDER:
+        assert_realisation_date(kind, row)
     from_status = lifecycle_status_from_row(kind, row)
     if is_locked_status(from_status):
         raise HTTPException(

@@ -78,7 +78,7 @@ def test_pmt_preparation_keeps_portance_data_and_invents_no_threshold():
     assert document["campagne_criteres_texte"] == "CCTP section 4"
     assert document["technicien_saisi"] == ""
     assert document["technicien_prevu"] == "marco@nge.fr"
-    assert len(document["surfaces"]) == 2
+    assert len(document["surfaces"]) == 1
     first = document["surfaces"][0]
     assert first["positions_prevues"] == ["G", "A"]
     assert first["criteres"]["individuel"]["pmt_min_mm"] == "0,40"
@@ -182,7 +182,7 @@ def test_creation_modal_plans_points_without_results_or_copied_intervention_prep
         raise AssertionError("un nombre trop grand doit être refusé")
 
 
-def test_preparation_edit_keeps_realization_and_other_surfaces():
+def test_preparation_edit_keeps_realization_and_single_surface():
     from app.services.terrain_preparation import apply_pmt_preparation_edit, retain_pmt_preparation
 
     stored = {
@@ -222,7 +222,7 @@ def test_preparation_edit_keeps_realization_and_other_surfaces():
     assert len(edited["points_rows"]) == 2
     assert edited["preparation"]["surfaces"][0]["lien"] == "garder"
     assert edited["preparation"]["surfaces"][0]["identification"] == "Zone A"
-    assert edited["preparation"]["surfaces"][1]["plan_uid"] == "44"
+    assert len(edited["preparation"]["surfaces"]) == 1
     assert edited["preparation"]["date_fin_prevue"] == "2026-12-24"
     assert edited["preparation"]["heure_debut"] == "22:00"
     assert edited["preparation"]["heure_fin"] == "06:00"
@@ -364,7 +364,7 @@ def test_visual_record_remains_on_the_sheet_and_is_not_copied():
     assert edited["meta"]["criteria_pmt_min"] == "0.4"
     assert edited["preparation"]["surfaces"][0]["constat_visuel"] == {"etat_apparent": "Fermé"}
     assert edited["preparation"]["surfaces"][0]["observations"] == "Note de zone"
-    assert edited["preparation"]["surfaces"][1]["constat_visuel"] == {"anomalies": "Nids"}
+    assert len(edited["preparation"]["surfaces"]) == 1
     assert edited["points_rows"][0]["observations"] == "Note de mesure"
     normalized = normalize_pmt_method({"surfaces": stored["preparation"]["surfaces"]})
     assert normalized["surfaces"][0]["constat_visuel"]["etat_apparent"] == "Fermé"

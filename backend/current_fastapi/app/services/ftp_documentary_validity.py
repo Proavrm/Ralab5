@@ -90,12 +90,23 @@ def _kind(label: str) -> str:
 
 def engagement_status(contenu: dict | None, today: str | None = None, alert_days: int = DEFAULT_ALERT_DAYS) -> dict:
     current = today or date.today().isoformat()
+    manual = (contenu or {}).get("validite") or {}
+    if isinstance(manual, dict) and (manual.get("debut") or manual.get("fin") or "debut" in manual or "fin" in manual):
+        debut = str(manual.get("debut") or "")
+        fin = str(manual.get("fin") or "")
+        texte = str(manual.get("texte") or " · ".join(part for part in (debut, fin) if part))
+        state = validity_state(fin=fin, today=current, alert_days=alert_days, applicable=True) if fin else "non_renseignee"
+        return {"etat": state, "texte": texte, "debut": debut, "fin": fin}
     for item in (contenu or {}).get("resultats") or []:
         original = item.get("original") or item
         kind = _kind(original.get("libelle") or "")
         if kind != "engagement":
             continue
-        text = str(original.get("valeur_texte") or original.get("valeur") or "")
+        corrected = item.get("corrige") or {}
+        if "valeur" in corrected:
+            text = str(corrected.get("valeur") or "")
+        else:
+            text = str(original.get("valeur_texte") or original.get("valeur") or "")
         bounds = documented_interval(text)
         state = validity_state(fin=bounds["fin"], today=current, alert_days=alert_days, applicable=kind not in _NOT_VALIDITY)
         return {"etat": state, "texte": text, "debut": bounds["debut"], "fin": bounds["fin"]}

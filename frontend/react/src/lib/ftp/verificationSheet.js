@@ -197,7 +197,7 @@ export const OPERATOR_LABEL = {
 
 export function valueNature(item) {
   const nature = item?.corrige?.nature || item?.original?.nature || ''
-  const operator = item?.original?.operateur || ''
+  const operator = retainedOperator(item)
   return {
     nature,
     natureLabel: NATURE_LABEL[nature] || '',
@@ -260,10 +260,34 @@ export function validateRow(item, parameters = []) {
 
 export function retainValue(item, raw) {
   const text = String(raw ?? '')
-  const corrige = { ...(item.corrige || {}) }
-  if (text.trim() === '') delete corrige.valeur
-  else corrige.valeur = text
+  const corrige = { ...(item.corrige || {}), valeur: text }
   return { ...item, corrige, resolution: 'attente' }
+}
+
+export function retainField(item, key, raw) {
+  const corrige = { ...(item.corrige || {}), [key]: raw }
+  return { ...item, corrige, resolution: item?.resolution === 'ecarte' ? 'ecarte' : 'attente' }
+}
+
+export function retainedUnit(item) {
+  if (item?.corrige && Object.prototype.hasOwnProperty.call(item.corrige, 'unite_originale')) {
+    return String(item.corrige.unite_originale || '')
+  }
+  return String(item?.original?.unite_originale || '')
+}
+
+export function retainedOperator(item) {
+  if (item?.corrige && Object.prototype.hasOwnProperty.call(item.corrige, 'operateur')) {
+    return String(item.corrige.operateur || '')
+  }
+  return String(item?.original?.operateur || '')
+}
+
+export function retainedMethod(item) {
+  if (item?.corrige && Object.prototype.hasOwnProperty.call(item.corrige, 'methode')) {
+    return String(item.corrige.methode || '')
+  }
+  return String(item?.original?.methode || '')
 }
 
 export function originalValue(item) {
@@ -891,9 +915,9 @@ export function organisationRows(contenu, context = null) {
   if (context?.site) rows.push({ role: 'Site de production', name: context.site, provenance: 'Catalogue de production' })
   const laboratory = (contenu?.formulations || []).map((item) => item?.laboratoire_formulateur).find((item) => String(item || '').trim())
   if (laboratory) rows.push({ role: 'Laboratoire formulateur', name: laboratory, provenance: 'FTP originale' })
-  for (const actor of contenu?.acteurs || []) {
+  for (const [index, actor] of (contenu?.acteurs || []).entries()) {
     if (!String(actor?.nom || '').trim() || actor.action === 'ecarter') continue
-    rows.push({ role: actor.role || 'Acteur', name: actor.nom, provenance: 'FTP originale', coded: true })
+    rows.push({ role: actor.role || 'Acteur', name: actor.nom, provenance: 'FTP originale', coded: true, actorIndex: index })
   }
   const documentedRole = {
     societe: 'Société du stock',

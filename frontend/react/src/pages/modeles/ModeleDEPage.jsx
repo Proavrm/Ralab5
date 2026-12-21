@@ -318,6 +318,7 @@ export default function ModeleDEPage() {
             placement="bar"
             validation={validationInfo}
             lifecycle={feuilleData}
+            realDate={feuilleData?.payload?.meta?.date_essai || ''}
             reportId={uid ? `DE:${uid}` : ''}
             onReload={async () => {
               if (!uid || uid === 'new') return
