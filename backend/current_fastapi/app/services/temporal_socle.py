@@ -47,6 +47,10 @@ READ_ALIASES = {
     "heure_fin_reelle": ("heure_fin_reelle",),
 }
 
+TEMPORAL_READ_NAMES = DATE_COLUMNS | TIME_COLUMNS | frozenset(
+    alias for aliases in READ_ALIASES.values() for alias in aliases
+)
+
 PROGRAM_OPEN = frozenset({"", "brouillon", "planifiee", "planifiée", "prevu", "prévu", "programme", "programmé", "a cadrer", "à cadrer"})
 PROGRAM_IN_PROGRESS = frozenset({"en cours"})
 PROGRAM_LOCKED = frozenset({
@@ -75,7 +79,10 @@ def stringify_temporal(value: object) -> object:
 
 
 def alias_row(columns: list[str], values: tuple) -> tuple[list[str], tuple]:
-    mapped = [stringify_temporal(item) for item in values]
+    mapped = [
+        stringify_temporal(item) if name in TEMPORAL_READ_NAMES else item
+        for name, item in zip(columns, values)
+    ]
     names = list(columns)
     data = list(mapped)
     present = set(names)

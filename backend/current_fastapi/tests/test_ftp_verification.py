@@ -939,3 +939,39 @@ def test_les_quatre_parametres_s_integrent_sans_modifier_l_existant(database_url
         assert {row[0]: row[1] for row in owners} == {"mb": 1, "mbf": 1, "ctc": 1, "cc": 1, "ctr": 1}
         connection.rollback()
 
+
+def test_domain_connection_opens_draft_and_published_sheet(database_url, root):
+    from app.core.domain_connection import PostgresDomainConnection
+    from app.services.ftp_document_depot import list_documents
+
+    revision = _deposit(database_url, root)
+    revision_id = revision["revision"]["id"]
+    with psycopg.connect(_native(database_url)) as raw:
+        connection = PostgresDomainConnection(raw, rollback_on_success=False, domain="core")
+        saved = store(connection, revision_id, _minimal(revision), "marco@nge.fr")
+        opened = open_verification(connection, revision_id, saved["extraction_id"])
+        contenu = opened["contenu"]
+        contenu["famille"] = {
+            "extrait": "enrobes",
+            "famille_code": "bitumineux",
+            "categorie_code": "enrobes",
+            "statut": "valide",
+            "propositions": contenu["famille"]["propositions"],
+        }
+        contenu["produit"] = {"action": "creer", "produit_id": None, "nom": "BB 06 HYDROVIA", "origine_recyclee": True}
+        contenu["resultats"][0]["resolution"] = "associe"
+        contenu["resultats"][0]["parametre_code"] = "penetrabilite"
+        contenu["produit"]["nom"] = "BB 06 DOMAINE"
+        save_draft(connection, revision_id, saved["extraction_id"], "marco@nge.fr", contenu)
+        draft = open_verification(connection, revision_id, saved["extraction_id"])
+        listed = list_documents(connection)
+        published = publish(connection, revision_id, saved["extraction_id"], "marco@nge.fr")
+        sheet = product_sheet(connection, published["produit_id"])
+        raw.commit()
+    current = next(item for item in listed if item["revision"]["id"] == revision_id)
+    assert "T" in current["revision"]["date_depot"]
+    assert draft["brouillon"]["enregistre_le"]
+    assert "T" in draft["brouillon"]["enregistre_le"]
+    assert sheet["version"]["statut"] == "publiee"
+    assert sheet["versions"][0]["date_publication"]
+
