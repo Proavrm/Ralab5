@@ -1285,7 +1285,8 @@ def test_suppression_archivage_et_revision_generale():
         )
         preview_bloque = atelier_plans.previsualiser_revision_generale(spec_a, rev1["id"])
         assert preview_bloque["compatible"] is False
-        with pytest.raises(AtelierError, match="géométrie"):
+        assert "recadrage" in preview_bloque["diagnostic"]["calques_generaux"][0]["natures"]
+        with pytest.raises(AtelierError, match="Préparer"):
             atelier_plans.changer_revision_generale(spec_a, rev1["id"], True)
         assert next(item for item in atelier_plans.lire(document["espace"]["id"])["plans"] if item["id"] == spec_a)["brouillon"]["plan_general_revision_id"] == rev2["id"]
 
@@ -1676,5 +1677,143 @@ def test_association_compatible_preparation_annulation_validation_et_conflit():
             atelier_plans.preparer_association_revision_generale(spec_id, rev2["id"])
         with pytest.raises(AtelierError, match="référentiel"):
             atelier_plans.changer_revision_generale(spec_id, rev2["id"], True)
+    finally:
+        _unbind(previous, purpose)
+
+
+def test_preparation_calage_homologue_diagnostic_et_validation_atomique():
+    psycopg = pytest.importorskip("psycopg")
+    values = _env_values()
+    if "POSTGRES_SUPER_PASSWORD" not in values or "POSTGRES_PASSWORD" not in values:
+        pytest.skip("Compte PostgreSQL absent.")
+    _preparer_tmp_b2(psycopg, values)
+    previous, purpose = _bind(values, TMP_NAME)
+    from app.services import atelier_plans, atelier_spatial
+    from app.services.atelier_geometry import compute_calage, local_to_world
+
+    try:
+        document = atelier_plans.creer_affaire(1, "Prep calage", "test")
+        general_id = document["plans"][0]["id"]
+        document = atelier_plans.importer_source(document["espace"]["id"], "plan.png", PNG, "png", 20, 20)
+        document = atelier_plans.ajouter_calque(general_id, document["sources"][0]["id"], "Origine")
+        document = atelier_plans.fixer(general_id, "test")
+        document = atelier_plans.publier(general_id, "G1", "test")
+        document = atelier_plans.creer_plan(document["espace"]["id"], "Zone", "test")
+        spec_id = next(item["id"] for item in document["plans"] if item["nom"] == "Zone")
+        document = atelier_plans.ajouter_calque(spec_id, document["sources"][0]["id"], "Propre")
+        document = atelier_plans.ajouter_calque(spec_id, document["sources"][0]["id"], "Teste 02")
+        spec = next(item for item in document["plans"] if item["id"] == spec_id)
+        propre = next(layer for layer in spec["brouillon"]["calques"] if layer["nom"] == "Propre")
+        deja = next(layer for layer in spec["brouillon"]["calques"] if layer["nom"] == "Teste 02")
+        document = atelier_spatial.creer_repere(
+            general_id, "Borne", 2, 2, None, "test", document["espace"]["write_version"]
+        )
+        generale = next(item for item in document["plans"] if item["id"] == general_id)
+        rev1 = generale["publications"][-1]
+        document = atelier_plans.changer_revision_generale(spec_id, rev1["id"], True, document["espace"]["write_version"])
+        document = atelier_plans.valider_calage(
+            spec_id,
+            propre["id"],
+            None,
+            [
+                {"a": {"x": 0, "y": 0}, "b": {"x": 0, "y": 0}},
+                {"a": {"x": 10, "y": 0}, "b": {"x": 10, "y": 0}},
+            ],
+            "test",
+        )
+        origine = next(
+            layer
+            for layer in next(item for item in document["plans"] if item["id"] == general_id)["brouillon"]["calques"]
+            if layer["nom"] == "Origine"
+        )
+        document = atelier_plans.recadrer(origine["id"], {"x": 0, "y": 0, "w": 10, "h": 10})
+        document = atelier_plans.publier(general_id, "G2", "test")
+        generale = next(item for item in document["plans"] if item["id"] == general_id)
+        rev2 = generale["publications"][-1]
+        pubs_avant = [item["id"] for item in generale["publications"]]
+        spec_pubs_avant = [item["id"] for item in next(item for item in document["plans"] if item["id"] == spec_id)["publications"]]
+        coords = [(item["id"], item["x"], item["y"]) for item in document["spatial"]["reperes"]]
+        preview = atelier_plans.previsualiser_revision_generale(spec_id, rev2["id"])
+        assert preview["preparation_requise"] is True
+        natures = preview["diagnostic"]["calques_generaux"][0]["natures"]
+        assert "recadrage" in natures
+        etats = {item["nom"]: item["etat"] for item in preview["calques_propres_etat"]}
+        assert etats["Propre"] == "a_verifier"
+        assert etats["Teste 02"] == "deja_non_cale"
+        prepared = atelier_plans.preparer_association_revision_generale(spec_id, rev2["id"])
+        cible = prepared["reference"][0]
+        actuelle = next(item for item in document["plans"] if item["id"] == spec_id)["brouillon"]["reference"][0]
+        assert cible["crop"] != actuelle.get("crop")
+        assert cible["crop"]["w"] == 10
+        avant = atelier_plans.lire(document["espace"]["id"])
+        spec_avant = next(item for item in avant["plans"] if item["id"] == spec_id)
+        assert spec_avant["brouillon"]["plan_general_revision_id"] == rev1["id"]
+        propre_prep = next(layer for layer in prepared["calques_propres"] if layer["id"] == propre["id"])
+        with pytest.raises(AtelierError, match="recalé"):
+            atelier_plans.valider_association_preparee(
+                spec_id,
+                rev2["id"],
+                True,
+                prepared["write_version"],
+                prepared["calques_propres"],
+                prepared["calages"],
+                "test",
+            )
+        pairs = []
+        for local in ({"x": 1.0, "y": 1.0}, {"x": 8.0, "y": 3.0}):
+            pairs.append({"a": local_to_world(local, cible), "b": local})
+        result = compute_calage(pairs)
+        document = atelier_plans.valider_association_preparee(
+            spec_id,
+            rev2["id"],
+            True,
+            prepared["write_version"],
+            [{**propre_prep, "x": result["x"], "y": result["y"], "rotation": result["rotation"], "scale": result["scale"]}],
+            [
+                item
+                for item in prepared["calages"]
+                if int(item["mobile_id"]) != int(propre["id"])
+            ]
+            + [
+                {
+                    "mobile_id": propre["id"],
+                    "reference_id": cible["id"],
+                    "reference_plan_general": False,
+                    "pairs": pairs,
+                    "x": result["x"],
+                    "y": result["y"],
+                    "rotation": result["rotation"],
+                    "scale": result["scale"],
+                    "rms": result["rms"],
+                }
+            ],
+            "test",
+        )
+        spec = next(item for item in document["plans"] if item["id"] == spec_id)
+        assert spec["brouillon"]["plan_general_revision_id"] == rev2["id"]
+        propre_apres = next(layer for layer in spec["brouillon"]["calques"] if layer["id"] == propre["id"])
+        deja_apres = next(layer for layer in spec["brouillon"]["calques"] if layer["id"] == deja["id"])
+        assert abs(propre_apres["x"] - result["x"]) < 1e-6
+        assert deja_apres["validated"] is False
+        calage_apres = next(item for item in spec["brouillon"]["calages"] if int(item["mobile_id"]) == int(propre["id"]))
+        assert calage_apres["reference_plan_general"] is True
+        assert calage_apres["reference_id"] is None
+        assert [(item["id"], item["x"], item["y"]) for item in document["spatial"]["reperes"]] == coords
+        generale = next(item for item in document["plans"] if item["id"] == general_id)
+        assert [item["id"] for item in generale["publications"]] == pubs_avant
+        assert [item["id"] for item in spec["publications"]] == spec_pubs_avant
+        relu = atelier_plans.lire(document["espace"]["id"])
+        with pytest.raises(AtelierError) as conflit:
+            atelier_plans.valider_association_preparee(
+                spec_id,
+                rev1["id"],
+                True,
+                0,
+                prepared["calques_propres"],
+                prepared["calages"],
+                "test",
+            )
+        assert conflit.value.status in {409, 422}
+        del relu
     finally:
         _unbind(previous, purpose)

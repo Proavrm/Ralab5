@@ -55,3 +55,7 @@
 .atelier-root .tabs button{white-space:normal;overflow-wrap:anywhere}
 .atelier-root .v11graphics,.atelier-root .v11gallery,.atelier-root .v11palette{min-width:0;max-width:100%}
 .atelier-root .prep-banner,.atelier-root .archive-banner{background:#fff6df;border:1px solid #e2c56a;border-radius:8px;padding:10px 12px}
+.atelier-root .pane.collapsed{overflow:hidden}
+.atelier-root .pane.collapsed .pane-head{padding:8px 0;justify-content:center;overflow:hidden;min-height:47px}
+.atelier-root .pane.collapsed .pane-head > *:not(.pane-toggle){display:none!important}
+.atelier-root .pane.collapsed .pane-toggle{display:inline-flex;margin:0 auto}

@@ -2683,12 +2683,121 @@ def _geometrie_calque(layer: dict) -> tuple:
     )
 
 
+_LIBELLES_NATURE = {
+    "position": "Modification de position",
+    "rotation": "Modification de rotation",
+    "echelle": "Modification d'échelle",
+    "recadrage": "Modification du recadrage",
+    "source": "Modification ou remplacement d'une source",
+    "dependance": "Modification des références ou dépendances de calage",
+}
+
+_LIBELLES_ETAT_CALQUE = {
+    "a_verifier": "Calage à vérifier",
+    "incompatibilite": "Incompatibilité identifiée",
+    "non_affecte": "Non affecté",
+    "deja_non_cale": "Déjà non calé avant la préparation",
+}
+
+
+def _natures_ecart_geometrie(actuel: dict, cible: dict) -> list[str]:
+    natures = []
+    if int(actuel["source_id"]) != int(cible["source_id"]):
+        natures.append("source")
+    if round(float(actuel["x"]), 6) != round(float(cible["x"]), 6) or round(float(actuel["y"]), 6) != round(float(cible["y"]), 6):
+        natures.append("position")
+    if round(float(actuel["rotation"]), 6) != round(float(cible["rotation"]), 6):
+        natures.append("rotation")
+    if round(float(actuel["scale"]), 9) != round(float(cible["scale"]), 9):
+        natures.append("echelle")
+    crop_actuel = _geometrie_calque(actuel)[-1]
+    crop_cible = _geometrie_calque(cible)[-1]
+    if crop_actuel != crop_cible:
+        natures.append("recadrage")
+    return natures
+
+
+def _meme_calage(gauche: dict | None, droite: dict | None) -> bool:
+    if not gauche or not droite:
+        return False
+    if int(gauche.get("mobile_id") or 0) != int(droite.get("mobile_id") or 0):
+        return False
+    if bool(gauche.get("reference_plan_general")) != bool(droite.get("reference_plan_general")):
+        return False
+    if (gauche.get("reference_id") is None) != (droite.get("reference_id") is None):
+        return False
+    if gauche.get("reference_id") is not None and int(gauche["reference_id"]) != int(droite["reference_id"]):
+        return False
+    for key, digits in (("x", 6), ("y", 6), ("rotation", 6), ("scale", 9)):
+        if round(float(gauche.get(key) or 0), digits) != round(float(droite.get(key) or 0), digits):
+            return False
+    return json.dumps(gauche.get("pairs") or [], sort_keys=True) == json.dumps(droite.get("pairs") or [], sort_keys=True)
+
+
+def _classer_calques_propres(propres: list[dict], calages: list[dict], fond_modifie: bool, sources_manquantes: set[int]) -> list[dict]:
+    by_mobile = {int(item["mobile_id"]): item for item in calages}
+    propres_ids = {int(layer["id"]) for layer in propres}
+    etats: dict[int, str] = {}
+    for layer in propres:
+        layer_id = int(layer["id"])
+        if not layer.get("validated"):
+            etats[layer_id] = "deja_non_cale"
+            continue
+        calage = by_mobile.get(layer_id)
+        if calage is None:
+            etats[layer_id] = "a_verifier"
+            continue
+        if calage.get("reference_plan_general"):
+            if sources_manquantes:
+                etats[layer_id] = "incompatibilite"
+            elif fond_modifie:
+                etats[layer_id] = "a_verifier"
+            else:
+                etats[layer_id] = "non_affecte"
+            continue
+        reference_id = calage.get("reference_id")
+        if reference_id is None or int(reference_id) not in propres_ids:
+            etats[layer_id] = "incompatibilite"
+            continue
+        etats[layer_id] = "en_attente"
+    changed = True
+    while changed:
+        changed = False
+        for layer in propres:
+            layer_id = int(layer["id"])
+            if etats.get(layer_id) != "en_attente":
+                continue
+            calage = by_mobile.get(layer_id) or {}
+            reference_id = int(calage["reference_id"])
+            parent = etats.get(reference_id)
+            if parent in {"a_verifier", "incompatibilite"}:
+                etats[layer_id] = "a_verifier"
+                changed = True
+            elif parent in {"non_affecte", "deja_non_cale"}:
+                etats[layer_id] = "non_affecte" if parent == "non_affecte" else "a_verifier"
+                changed = True
+    for layer_id, etat in list(etats.items()):
+        if etat == "en_attente":
+            etats[layer_id] = "a_verifier"
+    return [
+        {
+            "id": int(layer["id"]),
+            "nom": layer["nom"],
+            "etat": etats[int(layer["id"])],
+            "libelle": _LIBELLES_ETAT_CALQUE[etats[int(layer["id"])]],
+        }
+        for layer in propres
+    ]
+
+
 def _analyse_revision_generale(connection, draft, target_id: int) -> dict:
     current = _layers(connection, int(draft["id"]))
     incoming = _layers(connection, int(target_id))
     incoming_by_source = {int(layer["source_id"]): layer for layer in incoming}
     incompatibilites = []
     recalages = []
+    modifications = []
+    sources_manquantes: set[int] = set()
     cible_meta = connection.execute(
         "SELECT referentiel_fixe FROM atelier.plan_revision WHERE id = ?",
         (int(target_id),),
@@ -2710,31 +2819,97 @@ def _analyse_revision_generale(connection, draft, target_id: int) -> dict:
             continue
         source = incoming_by_source.get(int(layer["source_id"]))
         if source is None:
+            sources_manquantes.add(int(layer["source_id"]))
             incompatibilites.append(f"{layer['nom']} : source absente de la révision générale sélectionnée.")
-    calages_generaux = [
-        item for item in _calages(connection, int(draft["id"])) if item.get("reference_plan_general")
-    ]
+    calages = _calages(connection, int(draft["id"]))
+    calages_generaux = [item for item in calages if item.get("reference_plan_general")]
     linked_id = draft["plan_general_revision_id"]
+    fond_modifie = False
     if linked_id is not None and int(linked_id) != int(target_id):
         actuels = {int(layer["source_id"]): layer for layer in _layers(connection, int(linked_id))}
         for source_id, actuel in actuels.items():
             cible = incoming_by_source.get(source_id)
             if cible is None:
+                sources_manquantes.add(int(source_id))
                 incompatibilites.append(
                     f"{actuel['nom']} : source de la référence actuelle absente de la révision sélectionnée."
                 )
+                modifications.append({
+                    "nom": actuel["nom"],
+                    "source_id": int(source_id),
+                    "natures": ["source"],
+                    "libelles": [_LIBELLES_NATURE["source"]],
+                })
                 continue
-            if calages_generaux and _geometrie_calque(actuel) != _geometrie_calque(cible):
-                recalages.append(
-                    f"{actuel['nom']} : la géométrie du Plan général a changé. "
-                    "Vérifier et recaler explicitement les calques propres."
-                )
+            natures = _natures_ecart_geometrie(actuel, cible)
+            if natures:
+                fond_modifie = True
+                modifications.append({
+                    "nom": actuel["nom"],
+                    "source_id": int(source_id),
+                    "natures": natures,
+                    "libelles": [_LIBELLES_NATURE[item] for item in natures],
+                })
+                if calages_generaux:
+                    details = ", ".join(_LIBELLES_NATURE[item] for item in natures)
+                    recalages.append(
+                        f"{actuel['nom']} : {details}. "
+                        "Évolution du fond : vérifier et recaler explicitement les calques propres concernés."
+                    )
+        for source_id, cible in incoming_by_source.items():
+            if source_id not in actuels:
+                fond_modifie = True
+                modifications.append({
+                    "nom": cible["nom"],
+                    "source_id": int(source_id),
+                    "natures": ["source"],
+                    "libelles": ["Ajout d'un calque dans la révision générale cible"],
+                })
+    propres = [layer for layer in current if not layer["reprise"]]
+    classement = _classer_calques_propres(propres, calages, fond_modifie, sources_manquantes)
+    consequences = []
+    for item in classement:
+        if item["etat"] == "deja_non_cale":
+            consequences.append(f"{item['nom']} : déjà non calé avant la préparation, sans lien démontré avec la révision cible.")
+        elif item["etat"] == "a_verifier":
+            consequences.append(f"{item['nom']} : le calage enregistré dépend du fond général. Vérification nécessaire.")
+        elif item["etat"] == "incompatibilite":
+            consequences.append(f"{item['nom']} : dépendance de calage incompatible avec la révision cible.")
+        else:
+            consequences.append(f"{item['nom']} : aucune dépendance enregistrée vers le fond modifié.")
+    verifications = []
+    if any(item["etat"] == "a_verifier" for item in classement):
+        verifications.append(
+            "Recaler explicitement, par points homologues, les calques propres dont le calage est à vérifier, "
+            "en utilisant la géométrie de la révision générale cible."
+        )
+    if any(item["etat"] == "incompatibilite" for item in classement) or incompatibilites:
+        verifications.append(
+            "La cohérence du référentiel spatial ne peut pas être garantie. L'association reste bloquée tant que l'incompatibilité n'est pas levée."
+        )
+    if any(item["etat"] == "deja_non_cale" for item in classement):
+        verifications.append(
+            "Les calques déjà non calés avant la préparation ne deviennent pas, par eux-mêmes, une incompatibilité avec la nouvelle association."
+        )
+    diagnostic = {
+        "calques_generaux": modifications,
+        "modifications": [
+            f"{item['nom']} : {', '.join(item['libelles'])}."
+            for item in modifications
+        ],
+        "consequences": consequences,
+        "verifications": verifications,
+        "referentiel_garanti": not incompatibilites,
+        "calques_propres": classement,
+    }
     return {
         "incompatibilites_referentiel": incompatibilites,
         "recalages": recalages,
         "ecarts": incompatibilites + recalages,
         "preparation_requise": bool(recalages) and not incompatibilites,
         "compatible": not incompatibilites and not recalages,
+        "diagnostic": diagnostic,
+        "calques_propres_etat": classement,
     }
 
 
@@ -2812,6 +2987,8 @@ def previsualiser_revision_generale(plan_id: int, revision_id: int) -> dict:
             "recalages": analyse["recalages"],
             "preparation_requise": analyse["preparation_requise"],
             "compatible": analyse["compatible"],
+            "diagnostic": analyse["diagnostic"],
+            "calques_propres_etat": analyse["calques_propres_etat"],
             "calques_herites": len(incoming),
             "sources": [int(layer["source_id"]) for layer in incoming],
             "reference": incoming,
@@ -3044,6 +3221,20 @@ def valider_association_preparee(
             for layer in _layers(connection, int(draft["id"]))
             if not layer["reprise"]
         }
+        analyse = _analyse_revision_generale(connection, draft, int(revision_id))
+        originaux = {int(item["mobile_id"]): item for item in _calages(connection, int(draft["id"]))}
+        soumis = {int(item["mobile_id"]): item for item in (calages or [])}
+        for item in analyse["calques_propres_etat"]:
+            if item["etat"] not in {"a_verifier", "incompatibilite"}:
+                continue
+            actuel = soumis.get(int(item["id"]))
+            if actuel is None or _meme_calage(originaux.get(int(item["id"])), actuel):
+                raise AtelierError(
+                    409,
+                    f"{item['nom']} : le calage dépendant du Plan général n'a pas été recalé. "
+                    "Valider l'association sans cette correction laisserait une dépendance incompatible.",
+                    "calage_non_resolu",
+                )
         for item in calques or []:
             layer_id = int(item["id"])
             if layer_id not in propres:
@@ -3074,11 +3265,16 @@ def valider_association_preparee(
                 (int(draft["id"]),),
             )
             current_ids = {int(layer["id"]) for layer in _layers(connection, int(draft["id"]))}
+            incoming_ids = {int(layer["id"]) for layer in _layers(connection, int(revision_id))}
             for item in calages:
                 mobile = int(item["mobile_id"])
                 if mobile not in current_ids:
                     continue
                 reference = item.get("reference_id")
+                general = bool(item.get("reference_plan_general", reference is None))
+                if reference is not None and int(reference) not in current_ids and int(reference) in incoming_ids:
+                    reference = None
+                    general = True
                 connection.execute(
                     """
                     INSERT INTO atelier.calage_valide (
@@ -3090,7 +3286,7 @@ def valider_association_preparee(
                         draft["id"],
                         mobile,
                         None if reference is None else int(reference),
-                        bool(item.get("reference_plan_general", reference is None)),
+                        general,
                         json.dumps(item.get("pairs") or []),
                         float(item["x"]),
                         float(item["y"]),

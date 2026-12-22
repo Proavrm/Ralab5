@@ -23,6 +23,8 @@ export default function AtelierChrome({
   readOnly = false,
   canCrop,
   canCalage,
+  canLandmark = true,
+  consultLocked = false,
   namesOn,
   gridOn,
   leftCollapsed,
@@ -88,7 +90,7 @@ export default function AtelierChrome({
           <div className="spacer" />
           <div className="atelier-switch">
             <button type="button" className="active">Plans &amp; Calage</button>
-            <button type="button" onClick={onImplants}>Implantations</button>
+            <button type="button" disabled={consultLocked} onClick={onImplants}>Implantations</button>
           </div>
           <div className="state">
             <strong className="ell">
@@ -126,7 +128,7 @@ export default function AtelierChrome({
           </div>
           <div className="tool-group">
             <button type="button" className={`tool${mode === 'measure' ? ' active' : ''}`} disabled={readOnly} onClick={() => onMode('measure')}><Icon name="ruler" />Mesurer</button>
-            <button type="button" className={`tool${mode === 'landmark' ? ' active' : ''}`} onClick={() => onMode('landmark')}><Icon name="coord" />Repères terrain</button>
+            <button type="button" className={`tool${mode === 'landmark' ? ' active' : ''}`} disabled={!canLandmark} onClick={() => onMode('landmark')}><Icon name="coord" />Repères terrain</button>
             <button type="button" className="tool hide"><Icon name="coord" />Implanter</button>
             <button type="button" className={`tool${mode === 'calibrate' ? ' active' : ''}`} disabled={readOnly} onClick={() => onMode('calibrate')}><Icon name="scale" />Calibration</button>
           </div>
@@ -154,7 +156,7 @@ export default function AtelierChrome({
                   onClick={isLibre && onOpenCatalog ? onOpenCatalog : onNewPlan}
                 ><Icon name="plus" /></button>
               </div>
-              <button type="button" className="iconbtn" title="Replier / déplier les plans" onClick={onToggleLeft}><Icon name="panel-left" /></button>
+              <button type="button" className="iconbtn pane-toggle" title="Replier / déplier les plans" onClick={onToggleLeft}><Icon name="panel-left" /></button>
             </div>
             <div className="pane-body"><div className="tree">{tree}</div></div>
             <div className="pane-foot">
@@ -180,7 +182,7 @@ export default function AtelierChrome({
               <Icon name={panelIcon} />
               <span className="pane-title-text">{panelTitle}</span>
               <span className="spacer" />
-              <button type="button" className="iconbtn" title="Replier / déplier les propriétés" onClick={onToggleRight}><Icon name="panel-right" /></button>
+              <button type="button" className="iconbtn pane-toggle" title="Replier / déplier les propriétés" onClick={onToggleRight}><Icon name="panel-right" /></button>
             </div>
             <div className="pane-body">{panel}</div>
             <div className={`pane-foot${panelFoot ? '' : ' hide'}`}>{panelFoot}</div>
