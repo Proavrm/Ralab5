@@ -1392,6 +1392,8 @@ def get_essai(uid: int):
         data["resultat_label"] = rl
         data.update(public_lifecycle(KIND_ESSAI, data))
         _attach_feuille_consolidee(conn, data)
+        from app.services.norme_associations import read_subject_references
+        data["normative_references"] = read_subject_references(conn, "essai", int(uid))
     return _row(data)
 
 
@@ -1474,6 +1476,14 @@ def create_essai(body: EssaiCreate, user: dict = Depends(get_current_user)):
             payload = dict(assignment_row)
             payload["reference"] = build_essai_reference_from_row(payload)
             sync_essai_assignment(conn, payload)
+        from app.services.norme_associations import freeze_subject_references
+        freeze_subject_references(
+            conn,
+            "essai",
+            int(uid),
+            body.essai_code,
+            str((user or {}).get("sub") or "") or None,
+        )
     return get_essai(int(uid))
 
 

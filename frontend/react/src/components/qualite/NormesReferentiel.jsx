@@ -154,7 +154,6 @@ const OFFICIAL_LABELS = {
 
 const VEILLE_FILTERS = [
   { id: 'a_verifier', label: 'Normes à vérifier' },
-  { id: 'en_cours', label: 'Vérifications en cours' },
   { id: 'verifiee', label: 'Normes vérifiées' },
   { id: 'nouvelle', label: 'Nouvelles éditions à examiner' },
   { id: 'reference', label: 'Édition de référence entreprise à actualiser' },
@@ -162,7 +161,6 @@ const VEILLE_FILTERS = [
 
 function veilleMatch(row, filter) {
   if (filter === 'a_verifier') return (row?.suivi_state || 'a_verifier') === 'a_verifier'
-  if (filter === 'en_cours') return row?.suivi_state === 'en_cours'
   if (filter === 'verifiee') return row?.suivi_state === 'verifiee'
   if (filter === 'nouvelle') return Boolean(row?.newer_edition_pending)
   if (filter === 'reference') return Boolean(row?.reference_decision_needed)
@@ -563,7 +561,6 @@ function Fold({ title, action, children }) {
 
 const SUIVI_LABELS = {
   a_verifier: 'À vérifier',
-  en_cours: 'Vérification en cours',
   verifiee: 'Vérifiée',
 }
 
@@ -587,7 +584,8 @@ function uniqueTexts(values) {
 }
 
 function latestConfirmedVerification(row) {
-  return (row?.suivi_journal || []).find((item) => item.operation === 'Vérification') || null
+  const items = (row?.suivi_journal || []).filter((item) => item.operation === 'Vérification')
+  return items.length ? items[items.length - 1] : null
 }
 
 function editionOfficialLabel(row, edition) {
@@ -679,8 +677,6 @@ function NormeFiche({ normeId, onClose, onOpen, showList = false }) {
   const [verifyStatus, setVerifyStatus] = useState('en_vigueur')
   const [verifySource, setVerifySource] = useState('')
   const [verifyLink, setVerifyLink] = useState('')
-  const [verifyDate, setVerifyDate] = useState('')
-  const [verifyBy, setVerifyBy] = useState('')
   const [verifyNotes, setVerifyNotes] = useState('')
   const [verifyReplacement, setVerifyReplacement] = useState('')
   const [verifyFormOpen, setVerifyFormOpen] = useState(false)
@@ -723,6 +719,11 @@ function NormeFiche({ normeId, onClose, onOpen, showList = false }) {
   const detailQuery = useQuery({
     queryKey: ['qualite-norme', selectedId],
     queryFn: () => qualiteApi.normes.get(selectedId),
+    enabled: selectedId != null,
+  })
+  const { data: selectedAssociations } = useQuery({
+    queryKey: ['qualite-norme-associations', selectedId],
+    queryFn: () => qualiteApi.normes.associations(selectedId),
     enabled: selectedId != null,
   })
   const duplicatesQuery = useQuery({
@@ -1530,14 +1531,7 @@ function NormeFiche({ normeId, onClose, onOpen, showList = false }) {
             </Section>
 
             <Section title="Veille normative">
-              {latestConfirmedVerification(selected) ? (
-                <div className="grid grid-cols-1 gap-1">
-                  <Field label="Dernière vérification" value={formatFrenchDate(latestConfirmedVerification(selected).date) || latestConfirmedVerification(selected).date} />
-                  <Field label="Statut constaté" value={OFFICIAL_LABELS[latestConfirmedVerification(selected).official_status] || latestConfirmedVerification(selected).official_status || '—'} />
-                  <Field label="Vérifié par" value={latestConfirmedVerification(selected).actor || '—'} />
-                  <Field label="Source" value={latestConfirmedVerification(selected).source || '—'} />
-                </div>
-              ) : (
+              {!latestConfirmedVerification(selected) && (
                 <p className="text-[12px] text-text-muted mb-2">Aucune vérification enregistrée</p>
               )}
               <Field label="Suivi" value={SUIVI_LABELS[selected.suivi_state] || SUIVI_LABELS.a_verifier} />
@@ -1569,12 +1563,6 @@ function NormeFiche({ normeId, onClose, onOpen, showList = false }) {
                 <FormGroup label="Lien de la source">
                   <SuggestInput value={verifyLink} options={known.links} onChange={(event) => setVerifyLink(event.target.value)} />
                 </FormGroup>
-                <FormGroup label="Date de vérification">
-                  <Input type="date" value={verifyDate} onChange={(event) => setVerifyDate(event.target.value)} />
-                </FormGroup>
-                <FormGroup label="Vérifié par">
-                  <SuggestInput value={verifyBy} options={known.people} onChange={(event) => setVerifyBy(event.target.value)} />
-                </FormGroup>
                 {verifyStatus === 'remplacee' && (
                   <FormGroup label="Référence de remplacement" full>
                     <SuggestInput value={verifyReplacement} options={known.references} onChange={(event) => setVerifyReplacement(event.target.value)} />
@@ -1588,27 +1576,8 @@ function NormeFiche({ normeId, onClose, onOpen, showList = false }) {
                 <Button size="sm" onClick={() => setVerifyFormOpen(false)}>Annuler</Button>
                 <Button
                   size="sm"
-                  disabled={saveVerification.isPending || !verifyBy.trim()}
-                  onClick={() => {
-                    if (!window.confirm('Commencer la vérification de cette norme ?')) return
-                    saveVerification.mutate({
-                      edition_id: verifyEditionId ? Number(verifyEditionId) : null,
-                      official_status: 'non_verifiee',
-                      source_name: verifySource.trim() || null,
-                      source_url: verifyLink.trim() || null,
-                      verified_at: verifyDate || null,
-                      verified_by: verifyBy.trim(),
-                      observations: verifyNotes.trim() || null,
-                      follow_up: 'en_cours',
-                    })
-                  }}
-                >
-                  Commencer la vérification
-                </Button>
-                <Button
-                  size="sm"
                   variant="primary"
-                  disabled={saveVerification.isPending || !verifyBy.trim() || !verifySource.trim() || !verifyDate || !verifyEditionId || (verifyStatus === 'remplacee' && !verifyReplacement.trim())}
+                  disabled={saveVerification.isPending || !verifySource.trim() || !verifyEditionId || (verifyStatus === 'remplacee' && !verifyReplacement.trim())}
                   onClick={() => {
                     const edition = (selected.editions || []).find((item) => item.uid === Number(verifyEditionId))
                     const label = OFFICIAL_LABELS[verifyStatus] || verifyStatus
@@ -1618,8 +1587,6 @@ function NormeFiche({ normeId, onClose, onOpen, showList = false }) {
                       official_status: verifyStatus,
                       source_name: verifySource.trim(),
                       source_url: verifyLink.trim() || null,
-                      verified_at: verifyDate,
-                      verified_by: verifyBy.trim(),
                       observations: verifyNotes.trim() || null,
                       replacement_reference: verifyStatus === 'remplacee' ? verifyReplacement.trim() : null,
                       follow_up: 'confirmee',
@@ -1657,7 +1624,8 @@ function NormeFiche({ normeId, onClose, onOpen, showList = false }) {
             <Section title="Situation normative">
               <div className="grid grid-cols-1 gap-1 mb-2">
                 <Field label="Dernière édition connue" value={editionCaption(latestKnownEdition(selected))} />
-                <Field label="Statut officiel" value={officialStatusText(selected)} />
+                <Field label="Statut officiel vérifié" value={officialStatusText(selected)} />
+                <Field label="Dernière vérification" value={latestConfirmedVerification(selected) ? (formatFrenchDate(latestConfirmedVerification(selected).date) || latestConfirmedVerification(selected).date) : 'Aucune'} />
                 <Field label="Édition de référence entreprise" value={labEdition(selected) ? editionCaption(labEdition(selected)) : 'Non définie'} />
               </div>
               {selected.edition_alignment === 'differente' && (
@@ -1884,6 +1852,50 @@ function NormeFiche({ normeId, onClose, onOpen, showList = false }) {
                   </li>
                 ))}
               </ul>
+            </Fold>
+
+            <Fold title="Historique des décisions">
+              {(selected.suivi_journal || []).filter((item) => item.operation === 'Décision de référence entreprise').length === 0 ? (
+                <p className="text-[12px] text-text-muted">Aucune décision enregistrée.</p>
+              ) : (
+                <ul className="flex flex-col gap-2">
+                  {(selected.suivi_journal || []).filter((item) => item.operation === 'Décision de référence entreprise').map((item) => (
+                    <li key={item.uid} className="text-[12px]">
+                      <div className="font-medium">{item.date || '—'} — {item.previous_edition || 'Aucune'} → {item.new_edition || '—'}</div>
+                      {item.actor && <div>Responsable : {item.actor}</div>}
+                      {item.observations && <div>Observations : {item.observations}</div>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Fold>
+
+            <Fold title="Méthodologies associées">
+              {(selectedAssociations?.methodologies || []).length === 0 ? (
+                <p className="text-[12px] text-text-muted">Aucune méthodologie associée.</p>
+              ) : (
+                <ul className="flex flex-col gap-1">
+                  {(selectedAssociations?.methodologies || []).map((item) => (
+                    <li key={`${item.essai_code}-${item.role}`} className="text-[12px]">
+                      {item.essai_code} — {item.essai_label} ({item.role === 'principale' ? 'norme principale' : 'norme complémentaire'})
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Fold>
+
+            <Fold title="Procédures associées">
+              {(selectedAssociations?.procedures || []).length === 0 ? (
+                <p className="text-[12px] text-text-muted">Aucune procédure associée.</p>
+              ) : (
+                <ul className="flex flex-col gap-1">
+                  {(selectedAssociations?.procedures || []).map((item) => (
+                    <li key={item.procedure_id} className="text-[12px]">
+                      {item.code} — {item.title}{item.version ? ` · version ${item.version}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </Fold>
 
             <Fold title="Informations complémentaires">

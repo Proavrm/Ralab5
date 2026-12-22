@@ -1297,6 +1297,8 @@ def _materialize_sc_sheet(
             f"INSERT INTO feuilles_terrain ({feuille_columns_sql}) VALUES ({feuille_placeholders_sql})",
             tuple(feuille_insert.values()),
         ).lastrowid
+        from app.services.norme_associations import freeze_subject_references
+        freeze_subject_references(conn, "feuille", int(feuille_id), "SC")
 
         # 4. Create point_terrain (1 sheet => 1 point), schema-compatible
         points_cols = table_columns(conn, "points_terrain")
@@ -1578,6 +1580,8 @@ def _materialize_sc_payloads(
             f"INSERT INTO feuilles_terrain ({feuille_columns_sql}) VALUES ({feuille_placeholders_sql})",
             tuple(feuille_insert.values()),
         ).lastrowid
+        from app.services.norme_associations import freeze_subject_references
+        freeze_subject_references(conn, "feuille", int(feuille_id), "SC")
 
         points_cols = table_columns(conn, "points_terrain")
         point_results: list[dict[str, Any]] = []
