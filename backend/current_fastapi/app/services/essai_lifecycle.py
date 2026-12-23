@@ -706,7 +706,16 @@ def build_snapshot(conn: Any, kind: str, row: dict[str, Any]) -> dict[str, Any]:
         "context": context,
         "equipment_snapshots": equipment,
         "norme_snapshot": norme,
+        "normative_references": _normative_references(conn, kind, int(row["id"])),
     }
+
+
+def _normative_references(conn: Any, kind: str, subject_id: int) -> dict[str, Any] | None:
+    if kind not in {KIND_FEUILLE, KIND_ESSAI}:
+        return None
+    from app.services.norme_associations import read_subject_references
+
+    return read_subject_references(conn, kind, subject_id)
 
 
 def _sync_payload_status(payload: dict[str, Any], status: str, *, comment: str = "", reasons: list[str] | None = None) -> dict[str, Any]:
@@ -996,6 +1005,10 @@ def validate_subject(
         issue = restitution_obsolete_message(int(subject_id))
         if issue:
             raise HTTPException(status_code=409, detail=issue)
+    if kind in {KIND_FEUILLE, KIND_ESSAI}:
+        from app.services.norme_associations import assert_validation_allowed
+
+        assert_validation_allowed(conn, kind, int(subject_id))
     snapshot = build_snapshot(conn, kind, row)
     row_payload = _payload_from_row(kind, row)
     model = resolved_presentation_model(presentation_model, row_payload)

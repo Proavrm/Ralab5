@@ -1679,6 +1679,9 @@ class HistoricalLabImportService:
                 json.dumps(observations, ensure_ascii=False),
             ),
         )
+        from app.services.norme_associations import freeze_subject_references
+        essai_id = conn.execute("SELECT lastval()").fetchone()[0]
+        freeze_subject_references(conn, "essai", int(essai_id), candidate.get("essai_code", ""))
         conn.commit()
         return 1
 
@@ -1748,6 +1751,14 @@ class HistoricalLabImportService:
                     candidate.get("operator", ""),
                     json.dumps(observations, ensure_ascii=False),
                 ),
+            )
+            from app.services.norme_associations import freeze_subject_references
+            essai_id = conn.execute("SELECT lastval()").fetchone()[0]
+            freeze_subject_references(
+                conn,
+                "essai",
+                int(essai_id),
+                subtest.get("essai_code", candidate.get("essai_code", "")),
             )
             created_count += 1
 
@@ -1822,6 +1833,9 @@ class HistoricalLabImportService:
                     json.dumps(observations, ensure_ascii=False),
                 ),
             )
+            from app.services.norme_associations import freeze_subject_references
+            essai_id = conn.execute("SELECT lastval()").fetchone()[0]
+            freeze_subject_references(conn, "essai", int(essai_id), subtest.get("essai_code", ""))
             created_count += 1
 
         conn.commit()

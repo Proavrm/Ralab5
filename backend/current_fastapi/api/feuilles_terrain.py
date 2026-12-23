@@ -1180,6 +1180,12 @@ def get_feuille_terrain(uid: int):
     if str(payload.get('code_feuille') or '').strip().upper() == 'PMT' and isinstance(payload.get('payload'), dict):
         lifecycle_row['resultats_json'] = _serialize_json(payload['payload'])
     payload.update(public_lifecycle(KIND_FEUILLE, lifecycle_row))
+    from app.services.norme_associations import read_subject_references
+    try:
+        with _connect() as references_conn:
+            payload['normative_references'] = read_subject_references(references_conn, 'feuille', int(payload.get('uid') or payload.get('id') or 0))
+    except Exception:
+        payload['normative_references'] = None
     if str(payload.get('code_feuille') or '').strip().upper() == 'PMT':
         from app.services.norme_conformite import methodology_documentary
         try:
@@ -1373,6 +1379,14 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depen
                 code_feuille,
                 affaire_id=_affaire_id_for_feuille(conn, {'id': int(feuille_id)}),
             )
+        from app.services.norme_associations import freeze_subject_references
+        freeze_subject_references(
+            conn,
+            'feuille',
+            int(feuille_id),
+            code_feuille,
+            str((user or {}).get('sub') or '') or None,
+        )
         conn.commit()
 
     return get_feuille_terrain(int(feuille_id))

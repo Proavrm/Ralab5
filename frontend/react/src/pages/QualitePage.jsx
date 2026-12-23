@@ -21,6 +21,7 @@ import MetrologyCheckTemplates from '@/components/qualite/MetrologyCheckTemplate
 import EquipmentInventoryReprise from '@/components/qualite/EquipmentInventoryReprise'
 import MetrologyCheckDialog from '@/components/qualite/MetrologyCheckDialog'
 import NormesReferentiel from '@/components/qualite/NormesReferentiel'
+import MethodologieAssociations from '@/components/qualite/MethodologieAssociations'
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 const DOC_CLS = {
@@ -274,6 +275,7 @@ const SPACES = {
     tabs: [
       { id: 'standards', label: 'Normes' },
       { id: 'procedures', label: 'Procédures' },
+      { id: 'associations', label: 'Associations' },
     ],
     statKeys: ['normes_total', 'editions_total', 'normes_a_suivre', 'procedures_total'],
   },
@@ -427,6 +429,7 @@ export default function QualitePage({ space = 'materiel' }) {
         )}
         {tab === 'procedures' && <TabProcedures meta={meta} />}
         {tab === 'standards' && <NormesReferentiel meta={meta} />}
+        {tab === 'associations' && <MethodologieAssociations />}
         {space === 'qsse' && <TabQSSE forcedWorkspaceMode="register" analysisHref="/qualite/qsse/analyse" registerHref="/qualite/qsse" />}
       </div>
 

@@ -349,11 +349,8 @@ class NormeReferentielRepository:
             if official:
                 concluded.append(row)
         last_confirmed = concluded[-1] if concluded else None
-        last_open = opened[-1] if opened else None
-        if last_confirmed and (last_open is None or int(last_confirmed["id"]) >= int(last_open["id"])):
+        if last_confirmed:
             state = "verifiee"
-        elif last_open is not None:
-            state = "en_cours"
         else:
             state = "a_verifier"
         in_force = [row for row in concluded if row["official_status"] == "en_vigueur" and row["edition_id"]]
@@ -941,33 +938,32 @@ class NormeReferentielRepository:
         label = edition["version_label"] if "version_label" in edition.keys() else ""
         return issue or label or ""
 
-    def record_verification(self, norme_id: int, data) -> dict | None:
+    def record_verification(self, norme_id: int, data, *, actor: str | None = None) -> dict | None:
         """Ajoute une vérification. N'écrit rien tant que cette méthode n'est pas appelée."""
+        from app.services.norme_associations import server_verification_date
+
         self.ensure_ready()
-        follow = (data.follow_up or "").strip()
-        if follow not in {"en_cours", "confirmee"}:
-            raise NormeReferentielError("Le suivi doit être commencé ou confirmé.")
-        actor = (data.verified_by or "").strip()
+        follow = (data.follow_up or "confirmee").strip()
+        if follow == "en_cours":
+            raise NormeReferentielError("Le démarrage d'une vérification n'est plus enregistré.")
+        if follow != "confirmee":
+            raise NormeReferentielError("La vérification doit être enregistrée.")
+        actor = (actor or data.verified_by or "").strip()
         if not actor:
             raise NormeReferentielError("Le responsable de la vérification est obligatoire.")
         status = data.official_status or "non_verifiee"
         if status not in {"en_vigueur", "annulee", "remplacee", "non_verifiee"}:
             raise NormeReferentielError("Statut officiel inconnu.")
         replacement = (data.replacement_reference or "").strip()
-        if follow == "confirmee":
-            if data.edition_id is None:
-                raise NormeReferentielError("L'édition vérifiée est obligatoire.")
-            if not (data.source_name or "").strip():
-                raise NormeReferentielError("La source de vérification est obligatoire.")
-            if not (data.verified_at or "").strip():
-                raise NormeReferentielError("La date de vérification est obligatoire.")
-            if status == "remplacee" and not replacement:
-                raise NormeReferentielError("Une norme remplacée exige la référence de remplacement constatée.")
-            if status != "remplacee":
-                replacement = ""
-        else:
-            status = "non_verifiee"
+        if data.edition_id is None:
+            raise NormeReferentielError("L'édition vérifiée est obligatoire.")
+        if not (data.source_name or "").strip():
+            raise NormeReferentielError("La source de vérification est obligatoire.")
+        if status == "remplacee" and not replacement:
+            raise NormeReferentielError("Une norme remplacée exige la référence de remplacement constatée.")
+        if status != "remplacee":
             replacement = ""
+        verified_at = server_verification_date()
         connection = _connect()
         try:
             norm = connection.execute(
@@ -1001,10 +997,10 @@ class NormeReferentielRepository:
                     (data.source_name or "").strip() or None,
                     f"suivi:{secrets.token_hex(8)}",
                     (data.source_url or "").strip() or None,
-                    (data.verified_at or "").strip() or None,
+                    verified_at,
                     actor,
-                    follow,
-                    "Vérification commencée" if follow == "en_cours" else "Vérification enregistrée par le responsable",
+                    "confirmee",
+                    "Vérification enregistrée par le responsable",
                     (data.observations or "").strip() or None,
                 ),
             )

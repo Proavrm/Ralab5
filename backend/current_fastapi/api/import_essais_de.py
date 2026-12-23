@@ -1380,6 +1380,8 @@ def _find_or_create_de_terrain_point(
         f"VALUES ({', '.join('?' for _ in feuille_insert)})",
         tuple(feuille_insert.values()),
     ).lastrowid
+    from app.services.norme_associations import freeze_subject_references
+    freeze_subject_references(conn, "feuille", int(feuille_uid), "DE")
 
     # 3. points_terrain (one point per sheet = one DE test location)
     point_reference = _next_de_point_reference(conn, year_ref, labo_ref)
@@ -1494,6 +1496,8 @@ def _find_or_create_essai(
         ),
     )
     uid = conn.execute("SELECT lastval()").fetchone()[0]
+    from app.services.norme_associations import freeze_subject_references
+    freeze_subject_references(conn, "essai", int(uid), "DE")
 
     if has_reference_column:
         conn.execute(
