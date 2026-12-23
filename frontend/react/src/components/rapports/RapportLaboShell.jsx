@@ -23,6 +23,7 @@ import {
   useHistoricalReport,
 } from '@/lib/rapportRevision'
 import { useReportAutoPrint } from '@/lib/reportAutoPrint'
+import { applyReportDocumentTitle, reportFilenameFromConsultation } from '@/lib/reportFilename'
 import '@/styles/rapport-nge.css'
 import '@/styles/rapport-de.css'
 
@@ -67,6 +68,18 @@ export default function RapportLaboShell({
   const [error, setError] = useState('')
 
   useReportAutoPrint(searchParams, !loading && !historicalState.loading && !historicalState.error)
+  useEffect(() => {
+    if (loading || !essai) return undefined
+    const filename = reportFilenameFromConsultation({
+      feuille: essai,
+      revision: historicalState.revision,
+      historical: historicalState.historical,
+      draft: !historicalState.historical && !['Validé technique', 'Émis'].includes(String(essai?.lifecycle_status || '').trim()),
+      indice: historicalState.historical ? historicalState.revisionNo : (essai?.working_revision || 1),
+    })
+    document.body.dataset.rapportFilename = filename
+    return applyReportDocumentTitle(filename)
+  }, [loading, essai, historicalState.historical, historicalState.revision, historicalState.revisionNo, searchParams])
 
   useEffect(() => {
     let cancelled = false
@@ -214,6 +227,8 @@ export default function RapportLaboShell({
               functionName={signature.functionName}
               visa={signature.visa}
               comments={comments}
+              signatures={essai?.document_signatures || res?.document_signatures}
+              revisionNo={historicalState.historical ? historicalState.revisionNo : (essai?.working_revision || 1)}
             />
             <RapportPrintMeta
               revisionNo={revisionMeta.revisionNo}

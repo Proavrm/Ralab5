@@ -180,9 +180,21 @@ REALIZED_STATUSES = frozenset({
 })
 
 
-def assert_real_write_allowed(*, status: object = "", lifecycle: object = "", correction: bool = False) -> None:
+def assert_real_write_allowed(
+    *,
+    status: object = "",
+    lifecycle: object = "",
+    correction: bool = False,
+    working_revision: object = 1,
+) -> None:
     labels = {_norm_status(status), _norm_status(lifecycle)}
     if correction or "correction demandée" in labels or "correction demandee" in labels:
+        return
+    try:
+        revision = int(working_revision or 1)
+    except (TypeError, ValueError):
+        revision = 1
+    if revision > 1 and ("brouillon" in labels or "" in labels):
         return
     if labels & REALIZED_STATUSES:
         raise HTTPException(status_code=409, detail=REAL_DATE_FORBIDDEN)

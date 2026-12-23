@@ -1,6 +1,7 @@
 export const CORRECTION_REQUESTED_STATUS = 'Correction demandée'
 
 export const FEUILLE_RAPPORT_LOCKED_STATUSES = [
+    'À valider',
     'Validé technique',
     'Émis',
     'Refusé',
@@ -15,6 +16,13 @@ export const CORRECTION_REASON_LABELS = {
     layout_format: 'Mise en forme du rapport',
     identification_layers: 'Identification des couches / matériaux',
     lab_results: 'Résultats de laboratoire à revoir',
+    affaire_chantier: 'Identification de l’affaire ou du chantier',
+    date_conditions: 'Date ou conditions de réalisation',
+    materiel_metrologie: 'Matériel ou métrologie',
+    criteres: 'Critères de conformité',
+    implantation: 'Implantation des points',
+    conclusion: 'Conclusion ou interprétation',
+    norme: 'Référence normative ou documentaire',
     other: 'Autre motif',
 }
 
@@ -41,7 +49,7 @@ export function isFeuilleRapportLocked(validationInfo) {
     if (validationInfo.isCorrection) return false
 
     const status = getRapportStatusLabel(validationInfo.status)
-    if (!status || status === 'Brouillon' || status === 'À valider') {
+    if (!status || status === 'Brouillon') {
         return false
     }
 

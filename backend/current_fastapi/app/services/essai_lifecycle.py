@@ -33,7 +33,8 @@ STATUS_REFUSE = "Refusé"
 ALREADY_VALIDATED = "Cet essai est déjà validé."
 
 LOCKED_STATUSES = LOCKED_RAPPORT_STATUSES
-EDITABLE_STATUSES = frozenset({STATUS_BROUILLON, STATUS_A_VALIDER, CORRECTION_REQUESTED_STATUS, ""})
+VALIDATED_STATUSES = frozenset({STATUS_VALIDE, STATUS_EMIS, STATUS_REFUSE})
+EDITABLE_STATUSES = frozenset({STATUS_BROUILLON, CORRECTION_REQUESTED_STATUS, ""})
 
 KIND_ESSAI = "essai"
 KIND_FEUILLE = "feuille"
@@ -140,6 +141,10 @@ def is_locked_status(status: str) -> bool:
     if normalized in EDITABLE_STATUSES:
         return False
     return normalized in LOCKED_STATUSES
+
+
+def is_validated_status(status: str) -> bool:
+    return _clean(status) in VALIDATED_STATUSES
 
 
 def lifecycle_status_from_payload(payload: dict[str, Any], fallback: str = STATUS_BROUILLON) -> str:
@@ -579,6 +584,7 @@ def _load_context(conn: Any, kind: str, row: dict[str, Any]) -> dict[str, Any]:
                    i.technicien AS technicien,
                    d.reference AS demande_reference,
                    a.reference AS affaire_reference,
+                   a.affaire_nge AS affaire_nge,
                    a.client AS affaire_client,
                    a.chantier AS chantier
             FROM essais e
@@ -598,6 +604,7 @@ def _load_context(conn: Any, kind: str, row: dict[str, Any]) -> dict[str, Any]:
                    ech.labo_code AS labo_code,
                    d.reference AS demande_reference,
                    a.reference AS affaire_reference,
+                   a.affaire_nge AS affaire_nge,
                    a.client AS affaire_client,
                    a.chantier AS chantier
             FROM echantillons ech
@@ -615,6 +622,7 @@ def _load_context(conn: Any, kind: str, row: dict[str, Any]) -> dict[str, Any]:
             f"""
             SELECT d.reference AS demande_reference,
                    a.reference AS affaire_reference,
+                   a.affaire_nge AS affaire_nge,
                    a.client AS affaire_client,
                    a.chantier AS chantier,
                    COALESCE(i.technicien, i.geotechnicien, '') AS technicien,
@@ -1010,6 +1018,24 @@ def validate_subject(
 
         assert_validation_allowed(conn, kind, int(subject_id))
     snapshot = build_snapshot(conn, kind, row)
+    from app.services.report_filename import build_report_filename, naming_context_from_mapping
+
+    naming = naming_context_from_mapping({
+        **(snapshot.get("context") if isinstance(snapshot.get("context"), dict) else {}),
+        "reference": row.get("reference") or row.get("essai_code"),
+    })
+    context = dict(snapshot.get("context") or {})
+    context.update(naming)
+    context["report_filename"] = build_report_filename(
+        report_date=_now(),
+        affaire_ralab=naming["affaire_ralab"],
+        affaire_nge=naming["affaire_nge"],
+        chrono=naming["chrono"] or row.get("reference"),
+        chantier=naming["chantier"],
+        indice=int(row.get("working_revision") or 1),
+        draft=False,
+    )
+    snapshot["context"] = context
     row_payload = _payload_from_row(kind, row)
     model = resolved_presentation_model(presentation_model, row_payload)
     if model:
@@ -1100,25 +1126,37 @@ def unlock_subject(
         )
     row = load_subject(conn, kind, subject_id, for_update=True)
     from_status = lifecycle_status_from_row(kind, row)
-    if not is_locked_status(from_status):
-        raise HTTPException(status_code=409, detail="Cet essai n'est pas verrouillé.")
-    next_working = int(row.get("working_revision") or 1) + 1
+    if not is_validated_status(from_status):
+        raise HTTPException(status_code=409, detail="Une révision ne peut être créée que depuis une version validée ou émise.")
+    if from_status == STATUS_REFUSE:
+        raise HTTPException(status_code=409, detail="Un rapport refusé ne peut pas ouvrir une nouvelle révision.")
+    current_working = int(row.get("working_revision") or 1)
+    if lifecycle_status_from_row(kind, row) == STATUS_BROUILLON:
+        raise HTTPException(status_code=409, detail="Une révision de travail est déjà ouverte.")
+    next_working = current_working + 1
     payload = _sync_payload_status(
         _payload_from_row(kind, row),
-        CORRECTION_REQUESTED_STATUS,
+        STATUS_BROUILLON,
         comment=reason_text,
         reasons=codes,
     )
-    payload["correction_requested_by"] = actor_label or actor_email
-    payload["correction_requested_at"] = _now()
-    payload["technician_reply"] = ""
-    payload["technician_replied_at"] = ""
-    payload["technician_replied_by"] = ""
+    payload["revision_responsible"] = {
+        "email": _clean(actor_email).lower(),
+        "display_name": _clean(actor_label),
+        "designated_at": _now(),
+    }
+    payload["redacteur"] = {
+        "email": _clean(actor_email).lower(),
+        "display_name": _clean(actor_label),
+        "designated_by": _clean(actor_email).lower(),
+        "designated_at": _now(),
+        "role": "reviseur",
+    }
     _append_json_history(
         payload,
         actor=actor_label,
-        action="unlock",
-        status=CORRECTION_REQUESTED_STATUS,
+        action="revision_created",
+        status=STATUS_BROUILLON,
         comment=reason_text,
         reasons=codes,
     )
@@ -1127,7 +1165,7 @@ def unlock_subject(
         conn,
         kind,
         row,
-        CORRECTION_REQUESTED_STATUS,
+        STATUS_BROUILLON,
         payload,
         working_revision=next_working,
         current_revision_id=int(previous_revision_id) if previous_revision_id else None,
@@ -1136,9 +1174,9 @@ def unlock_subject(
         conn,
         kind=kind,
         subject_id=int(subject_id),
-        event_type="unlock",
+        event_type="revision_created",
         from_status=from_status,
-        to_status=CORRECTION_REQUESTED_STATUS,
+        to_status=STATUS_BROUILLON,
         reason=reason_text,
         reason_codes=codes,
         actor_email=actor_email,
@@ -1146,11 +1184,11 @@ def unlock_subject(
         previous_revision_id=int(previous_revision_id) if previous_revision_id else None,
         new_revision_id=None,
         working_revision=next_working,
-        details={"preserved_revision_id": previous_revision_id},
+        details={"preserved_revision_id": previous_revision_id, "reviser": _clean(actor_email).lower()},
     )
     return {
         "ok": True,
-        "status": CORRECTION_REQUESTED_STATUS,
+        "status": STATUS_BROUILLON,
         "working_revision": next_working,
         "preserved_revision_id": previous_revision_id,
         "reason": reason_text,
@@ -1175,17 +1213,17 @@ def request_correction_subject(
             status_code=400,
             detail="Le motif de correction est obligatoire.",
         )
+    if "other" in codes and not reason_text:
+        raise HTTPException(
+            status_code=400,
+            detail="« Autre motif » exige une précision écrite.",
+        )
     row = load_subject(conn, kind, subject_id, for_update=True)
     from_status = lifecycle_status_from_row(kind, row)
-    if is_locked_status(from_status):
-        return unlock_subject(
-            conn,
-            kind,
-            subject_id,
-            actor_email=actor_email,
-            actor_label=actor_label,
-            reason=reason_text,
-            reason_codes=codes,
+    if from_status != STATUS_A_VALIDER:
+        raise HTTPException(
+            status_code=409,
+            detail="Une demande de correction n'est possible que depuis un rapport à valider.",
         )
     payload = _sync_payload_status(
         _payload_from_row(kind, row),
@@ -1195,6 +1233,7 @@ def request_correction_subject(
     )
     payload["correction_requested_by"] = actor_label or actor_email
     payload["correction_requested_at"] = _now()
+    payload["redaction_invalid_before"] = payload["correction_requested_at"]
     payload["technician_reply"] = ""
     payload["technician_replied_at"] = ""
     payload["technician_replied_by"] = ""
@@ -1254,8 +1293,9 @@ def complete_corrections_subject(
             detail="Aucune correction demandée sur cet essai.",
         )
     assert_realisation_date(kind, row)
-    reply = _clean(comment)
-    payload = _sync_payload_status(_payload_from_row(kind, row), STATUS_A_VALIDER)
+    current_payload = _payload_from_row(kind, row)
+    reply = _clean(comment) or _clean(current_payload.get("technician_reply"))
+    payload = _sync_payload_status(current_payload, STATUS_A_VALIDER)
     payload["technician_reply"] = reply
     payload["technician_replied_at"] = _now()
     payload["technician_replied_by"] = actor_label or actor_email
@@ -1683,6 +1723,17 @@ def apply_transition(
         )
         result["action"] = "unlock" if result.get("unlocked") else "correction_requested"
         return result
+    if wanted_action == "correction_reply":
+        assert_lifecycle_permission(resolved, kind, "submit")
+        row = load_subject(conn, kind, subject_id, for_update=True)
+        if lifecycle_status_from_row(kind, row) != CORRECTION_REQUESTED_STATUS:
+            raise HTTPException(status_code=409, detail="Aucune correction demandée sur cet essai.")
+        payload = _payload_from_row(kind, row)
+        payload["technician_reply"] = _clean(comment)
+        payload["technician_replied_at"] = _now()
+        payload["technician_replied_by"] = actor_label or actor_email
+        _write_live_status(conn, kind, row, CORRECTION_REQUESTED_STATUS, payload)
+        return {"ok": True, "status": CORRECTION_REQUESTED_STATUS, "action": "correction_reply"}
     if wanted_action in {"corrections_done", "corrections_effectuees", "complete_corrections"}:
         assert_lifecycle_permission(resolved, kind, "submit")
         result = complete_corrections_subject(
@@ -1692,25 +1743,18 @@ def apply_transition(
         return result
     if wanted_action == "revision_requested":
         row = load_subject(conn, kind, subject_id, for_update=True)
-        if is_locked_status(lifecycle_status_from_row(kind, row)):
-            assert_lifecycle_permission(resolved, kind, "unlock")
-            result = unlock_subject(
-                conn, kind, subject_id, actor_email=actor_email, actor_label=actor_label, reason=comment, reason_codes=codes
+        if not is_validated_status(lifecycle_status_from_row(kind, row)):
+            raise HTTPException(
+                status_code=409,
+                detail="Créer une révision n'est possible que depuis une version validée ou émise.",
             )
-            result["action"] = "unlock"
-            return result
-        assert_lifecycle_permission(resolved, kind, "submit")
-        result = set_preparing_status(
-            conn,
-            kind,
-            subject_id,
-            status=STATUS_BROUILLON,
-            actor_email=actor_email,
-            actor_label=actor_label,
-            comment=comment,
-            action="revision_requested",
+        if not _clean(comment) and not codes:
+            raise HTTPException(status_code=400, detail="Le motif de révision est obligatoire.")
+        assert_lifecycle_permission(resolved, kind, "unlock")
+        result = unlock_subject(
+            conn, kind, subject_id, actor_email=actor_email, actor_label=actor_label, reason=comment, reason_codes=codes
         )
-        result["action"] = "revision_requested"
+        result["action"] = "revision_created"
         return result
     if wanted_action in {"refuse", "reject"} or next_status == STATUS_REFUSE:
         assert_lifecycle_permission(resolved, kind, "refuse")

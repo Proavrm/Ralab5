@@ -867,6 +867,7 @@ def list_validation_reports(
                     ft.code_feuille,
                     ft.reference,
                     ft.lifecycle_status,
+                    ft.working_revision,
                     ft.resultats_json,
                     ft.demande_id,
                     ft.intervention_id,
@@ -882,6 +883,8 @@ def list_validation_reports(
                     ) AS sc_point_uid,
                     d.reference AS demande_reference,
                     a.reference AS affaire_reference,
+                    a.affaire_nge AS affaire_nge,
+                    a.chantier AS affaire_chantier,
                     a.client AS affaire_client,
                     COALESCE(i.sujet, i.type_intervention, '') AS intervention_label
                 FROM feuilles_terrain ft
@@ -908,6 +911,7 @@ def list_validation_reports(
                     ft.code_feuille,
                     ft.reference,
                     ft.lifecycle_status,
+                    ft.working_revision,
                     ft.resultats_json,
                     ft.demande_id,
                     ft.intervention_id,
@@ -923,6 +927,8 @@ def list_validation_reports(
                     ) AS sc_point_uid,
                     d.reference AS demande_reference,
                     a.reference AS affaire_reference,
+                    a.affaire_nge AS affaire_nge,
+                    a.chantier AS affaire_chantier,
                     a.client AS affaire_client,
                     COALESCE(i.sujet, i.type_intervention, '') AS intervention_label
                 FROM feuilles_terrain ft
@@ -978,8 +984,12 @@ def list_validation_reports(
                     "missing_criterion_sources": _pmt_missing_criterion_sources(payload) if code == "PMT" else [],
                     "model": _clean(payload.get("model_version") or payload.get("template_version")),
                     "affair": _clean(row["affaire_reference"]),
+                    "affaire_nge": _clean(row["affaire_nge"]),
                     "client": _clean(row["affaire_client"]),
                     "site": site,
+                    "chantier": _clean(row["affaire_chantier"]) or site,
+                    "working_revision": int(row["working_revision"] or 1),
+                    "redacteur": _person_label(payload.get("redacteur")),
                     "source_uid": uid,
                     "source_id": ref,
                     "essai_reference": ref,
@@ -1179,6 +1189,7 @@ class SignatureBody(BaseModel):
     responsibility: str
     pin: str
     identity_email: str
+    competence_ack: str | None = None
 
 
 class RedacteurBody(BaseModel):
@@ -1244,6 +1255,7 @@ def sign_report(report_id: str, body: SignatureBody, current=Depends(get_current
             pin=body.pin,
             resolved=resolved,
             preview_actor=_preview_actor(current),
+            competence_ack=_clean(body.competence_ack),
         )
     result.update({
         "ok": True,

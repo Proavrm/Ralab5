@@ -3,6 +3,16 @@ import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import EquipmentMultiSelect from '@/components/essais/EquipmentMultiSelect'
 import { qualiteApi } from '@/services/api'
+import {
+  complementaryNorms,
+  formatNormReference,
+  normativeReferencesOf,
+  openNormDocument,
+  principalNorm,
+  procedureLabels,
+  realizationNormLabel,
+  realizationNormMissing,
+} from '@/lib/normativeReferences'
 import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
 import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
 import { getPmtValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
@@ -293,6 +303,7 @@ export default function ModelePMTPage() {
   const realDatesLocked = isModelLocked || (
     ['terminé', 'termine'].includes(String(pmtValidationMeta.operational_status || '').trim().toLowerCase())
     && String(pmtValidationMeta.lifecycle_status || '').trim() !== 'Correction demandée'
+    && !(String(pmtValidationMeta.lifecycle_status || 'Brouillon').trim() === 'Brouillon' && Number(pmtValidationMeta.working_revision || 1) > 1)
   )
   const [extraDiameterColumns, setExtraDiameterColumns] = useState(0)
   const liveSummary = useMemo(
@@ -716,12 +727,17 @@ export default function ModelePMTPage() {
     })
     return [...groups.values()]
   }, [implantationContextQuery.data])
-  const documentary = sheetRecord?.documentary && typeof sheetRecord.documentary === 'object' ? sheetRecord.documentary : {}
-  const documentaryNorme = String(documentary.norme_reference || '').trim()
-  const documentaryProcedure = documentary.procedure_identified
-    ? String(documentary.procedure_reference || '').trim()
-    : String(documentary.procedure_state || 'Procédure non identifiée').trim()
-  const documentaryNormeId = documentary.norme_id
+  const normativeQuery = useQuery({
+    queryKey: ['normative-references', 'feuille', feuilleUid],
+    queryFn: () => qualiteApi.normes.subjectReferences('feuille', feuilleUid),
+    enabled: Boolean(feuilleUid && feuilleUid !== 'new'),
+    retry: false,
+  })
+  const normativeReferences = normativeReferencesOf({ normative_references: normativeQuery.data }) || normativeReferencesOf(sheetRecord)
+  const principalReference = principalNorm(normativeReferences)
+  const complementaryReferences = complementaryNorms(normativeReferences)
+  const frozenProcedures = procedureLabels(normativeReferences)
+  const principalDocuments = Array.isArray(principalReference?.documents) ? principalReference.documents : []
   const dateEssaiHintText = dateEssaiHint(draft?.meta, dateEssaiStockee, dateDebutPrevue)
   const sectionAffiche = String(draft?.meta?.section_controlee || draft?.meta?.emplacement || plan?.identification || '')
   const coucheAffiche = String(draft?.meta?.couche || plan?.couche || '')
@@ -768,6 +784,13 @@ export default function ModelePMTPage() {
             realDate={dateEssaiStockee}
             designatedRedacteur={draft?.document_signatures?.redacteur?.email || draft?.redacteur?.email || ''}
             signedRealisation={(draft?.document_signatures?.applicable?.realisation || []).map((item) => item.signature_display_name || item.email).filter(Boolean).join(', ')}
+            documentIdentity={{
+              chrono: sheetRecord?.reference || selectedEssaiId || '',
+              indice: pmtValidationMeta.working_revision || 1,
+              affaireRalab: sheetRecord?.affaire_reference || '',
+              affaireNge: sheetRecord?.affaire_nge || '',
+              chantier: sheetRecord?.affaire_chantier || sheetRecord?.chantier || '',
+            }}
             beforeSubmit={async () => {
               const outcome = await freezePmtEquipment()
               if (outcome === false) {
@@ -778,6 +801,8 @@ export default function ModelePMTPage() {
               const warnings = submissionWarnings(equipment, equipmentCandidates, competence, operatorIdentityRows)
               if (!warnings.length) return true
               return window.confirm(`${warnings.join('\n')}\n\nSoumettre quand même à validation ?`)
+                ? warnings.join('\n')
+                : false
             }}
           />
           <Button variant="primary" size="sm" onClick={() => { void handleSaveModel() }} disabled={isModelLocked || saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</Button>
@@ -805,6 +830,14 @@ export default function ModelePMTPage() {
         essaiLabel="essai PMT"
         reportId={selectedEssaiId ? `PMT:${selectedEssaiId}` : ''}
         onReload={reloadPmt}
+        dirty={hasUnsavedChanges}
+        documentIdentity={{
+          chrono: sheetRecord?.reference || selectedEssaiId || '',
+          indice: pmtValidationMeta.working_revision || 1,
+          affaireRalab: sheetRecord?.affaire_reference || '',
+          affaireNge: sheetRecord?.affaire_nge || '',
+          chantier: sheetRecord?.affaire_chantier || sheetRecord?.chantier || '',
+        }}
       />
 
       <div className="flex flex-col gap-4">
@@ -812,33 +845,64 @@ export default function ModelePMTPage() {
             title="Identification"
             description="Données de réalisation de l’essai ou de l’intervention."
             right={(
-              <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-sm">
+              <div className="flex max-w-xl flex-col items-end gap-1 text-sm">
                 <span>
-                  Norme :{' '}
-                  {documentaryNorme ? (
-                    <button
-                      type="button"
-                      className="font-medium text-[#003170] underline"
-                      onClick={() => navigate(documentaryNormeId ? `/qualite/normes?norme=${documentaryNormeId}` : '/qualite/normes')}
-                    >
-                      {documentaryNorme}
-                    </button>
+                  Norme principale :{' '}
+                  {realizationNormMissing(normativeReferences) ? (
+                    <span className="text-text-muted">Référence normative à configurer</span>
+                  ) : principalReference ? (
+                    principalDocuments.length ? (
+                      <button
+                        type="button"
+                        className="font-medium text-[#003170] underline"
+                        onClick={() => { void openNormDocument(principalDocuments[0]) }}
+                      >
+                        {realizationNormLabel(normativeReferences)}
+                      </button>
+                    ) : (
+                      <span>
+                        {realizationNormLabel(normativeReferences)}
+                        <span className="ml-1 text-xs text-text-muted">document indisponible</span>
+                      </span>
+                    )
                   ) : (
-                    <span className="text-text-muted">Référence non fixée</span>
+                    <span className="text-text-muted">Référence historique non figée</span>
                   )}
                 </span>
+                {complementaryReferences.length ? (
+                  <span>
+                    Normes complémentaires :{' '}
+                    {complementaryReferences.map((item, index) => {
+                      const documents = Array.isArray(item.documents) ? item.documents : []
+                      const label = formatNormReference(item)
+                      return (
+                        <span key={item.norme_id || label}>
+                          {index ? ' · ' : ''}
+                          {documents.length ? (
+                            <button
+                              type="button"
+                              className="font-medium text-[#003170] underline"
+                              onClick={() => { void openNormDocument(documents[0]) }}
+                            >
+                              {label}
+                            </button>
+                          ) : (
+                            <span>
+                              {label}
+                              <span className="ml-1 text-xs text-text-muted">document indisponible</span>
+                            </span>
+                          )}
+                        </span>
+                      )
+                    })}
+                  </span>
+                ) : null}
                 <span>
-                  Procédure :{' '}
-                  {documentary.procedure_identified && documentaryProcedure ? (
-                    <button
-                      type="button"
-                      className="font-medium text-[#003170] underline"
-                      onClick={() => navigate('/qualite/normes')}
-                    >
-                      {documentaryProcedure}
-                    </button>
+                  Procédures :{' '}
+                  {frozenProcedures.length ? (
+                    <span>{frozenProcedures.join(' · ')}</span>
                   ) : (
-                    <span className="text-text-muted">{documentaryProcedure || 'Procédure non identifiée'}</span>
+                    <span className="text-text-muted">Aucune procédure associée</span>
                   )}
                 </span>
               </div>

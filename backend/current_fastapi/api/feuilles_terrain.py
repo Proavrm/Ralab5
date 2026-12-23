@@ -1340,7 +1340,7 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depen
             'serie_id': int(serie_id),
             'code_feuille': code_feuille,
             'label': body.label.strip() or _default_feuille_label(code_feuille),
-            'norme': 'NF EN 13036-1:2010' if code_feuille == 'PMT' and creation is not None else '',
+            'norme': '',
             'date_feuille': sheet_date or None,
             'operateur': sheet_operator,
             'statut': 'Planifiée',
@@ -1539,9 +1539,11 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
         from app.services.temporal_socle import assert_real_write_allowed, feuille_real_changed
 
         if feuille_real_changed(feuille_row, temporal_values):
+            source = dict(feuille_row)
             assert_real_write_allowed(
                 status=feuille_row['statut'],
-                lifecycle=lifecycle_status_from_row(KIND_FEUILLE, dict(feuille_row)),
+                lifecycle=lifecycle_status_from_row(KIND_FEUILLE, source),
+                working_revision=source.get('working_revision') or 1,
             )
         persist_feuille_temporal(conn, uid, temporal_values)
         operateur = body.operateur.strip() or feuille_row['operateur'] or ''
@@ -1637,6 +1639,16 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                     list(series_update.values()) + [int(serie_id)],
                 )
 
+        from app.services.document_field_audit import record_feuille_documentary_edit
+
+        record_feuille_documentary_edit(
+            conn,
+            uid,
+            existing_payload,
+            merged_payload if body.payload is not None else existing_payload,
+            "",
+            "",
+        )
         touch_working_copy(conn, KIND_FEUILLE, uid)
         conn.commit()
 

@@ -71,7 +71,7 @@ export default function RapportConcept03Pmt({
     criteria: report?.criteria?.active || [],
     criteriaDefinition: report?.criteria?.definition || '',
     criteriaStandard: report?.criteria?.standard || '',
-    norm: report?.criteria?.standard || 'NF EN 13036-1:2010',
+    norm: report?.realizationNorm || '',
     laboratoryName,
     laboratoryAddress: String(laboratory?.address || '').trim(),
     surfaceLabel: summaries.length === 1 ? (summaries[0].libelle || '') : '',

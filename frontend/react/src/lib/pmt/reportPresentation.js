@@ -2,6 +2,7 @@ import { storedPmtConstats } from '../constatVisuel.js'
 import { combinedVisualDescription } from '../ftp/sheetCascade.js'
 import { sheetPointLabel } from '../pointMetier.js'
 import { summarizePmtRows } from './compute.js'
+import { realizationNormLabel } from '../normativeReferences.js'
 
 const CRITERION_SOURCE_LABELS = {
   CCTP: 'CCTP',
@@ -305,6 +306,7 @@ export function presentPmtReport(payload, feuille) {
     showPointVolumes: volumes.showInTable,
     historical: historicalStatistics(meta),
     documentSignatures: payload?.document_signatures && typeof payload.document_signatures === 'object' ? payload.document_signatures : null,
+    realizationNorm: realizationNormLabel(feuille?.normative_references),
     storedSummary: {
       count: resume.points ?? '',
       meanMm: resume.profondeur_macrotexture_generale_mm ?? '',

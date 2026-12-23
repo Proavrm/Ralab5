@@ -195,6 +195,7 @@ export function hydrateFeuilleFromRevision(revision) {
     validated_by: revision?.validated_by_label || revision?.validated_by_email,
     revision_no: revision?.revision_no,
     historical: true,
+    normative_references: snapshot.normative_references || revision?.normative_references || null,
   }
 }
 

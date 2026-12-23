@@ -187,7 +187,7 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
         versions = [row[0] for row in connection.execute("SELECT version_num FROM public.alembic_version ORDER BY 1")]
         labs = [row[0] for row in connection.execute("SELECT code FROM core.laboratoires ORDER BY code")]
         already = connection.execute("SELECT 1 FROM security.users WHERE lower(email) = lower(%s)", (HOLDER,)).fetchone()
-    assert "0041_pmt_finalisation" in versions
+    assert "0044_norme_associations" in versions
     assert "0028_core_point_metier" not in versions
     assert already is None
     role_code = _pg("SELECT role_code FROM security.roles ORDER BY role_code LIMIT 1")[0]
@@ -318,6 +318,9 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     with psycopg.connect(_url()) as connection:
         connection.execute("UPDATE core.demandes SET labo_code = %s WHERE id = %s", (lab, int(demande["uid"])))
         connection.commit()
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PMT")
     status, feuille, raw = _post("/api/feuilles-terrain", lab_headers, {
         "intervention_id": intervention["uid"],
         "code_feuille": "PMT",
@@ -417,11 +420,11 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     )
     assert status == 200, raw[:300]
     status, measured, raw = _http("GET", f"/api/feuilles-terrain/{feuille['uid']}", headers=headers)
-    assert not measured["payload"]["document_signatures"]["applicable"]["realisation"]
+    assert measured["payload"]["document_signatures"]["applicable"]["realisation"], raw[:500]
     status, history, raw = _http("GET", f"/api/rapports/validation/{report}/revisions", headers=headers)
     assert any(item.get("event_type") == "signature_realisation" for item in history["events"]), raw[:300]
     status, signed_again, raw = sign("864209")
-    assert status == 200, raw[:400]
+    assert status == 409, raw[:400]
     colleague = f"zz-operateur-{feuille['uid']}@nge.fr"
     status, colleague_login, raw = _http(
         "POST", "/api/auth/login",
@@ -432,9 +435,9 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     colleague_headers = {"authorization": f"Bearer {colleague_login['token']}"}
     define_pin(colleague, colleague_headers, "482916")
     status, _colleague_signed, raw = sign("482916", "realisation", colleague, colleague_headers)
-    assert status == 200, raw[:400]
+    assert status == 409, raw[:400]
     status, both, raw = _http("GET", f"/api/feuilles-terrain/{feuille['uid']}", headers=headers)
-    assert len(both["payload"]["document_signatures"]["applicable"]["realisation"]) == 2, raw[:400]
+    assert len(both["payload"]["document_signatures"]["applicable"]["realisation"]) == 1, raw[:400]
     status, designated, raw = _http(
         "PUT", f"/api/rapports/validation/{report}/redacteur", headers=headers,
         body=json.dumps({"email": email}).encode(),

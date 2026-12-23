@@ -107,6 +107,9 @@ def _context(headers, marker=None):
 
 
 def _create_essai(headers, intervention_id, code="GR", payload=None):
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association(code)
     body = {
         "intervention_id": intervention_id,
         "essai_code": code,
@@ -221,6 +224,10 @@ def test_feuille_points_locked_and_pmt_lock(monkeypatch):
     monkeypatch.setattr("api.affaires._dossiers.sync", lambda record: None)
     headers = _login_headers()
     _affaire, _demande, _campaign, intervention = _context(headers)
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PL")
+    ensure_principal_association("SC")
     status, feuille, raw = _post("/api/feuilles-terrain", headers, {
         "intervention_id": intervention["uid"],
         "code_feuille": "PL",
@@ -370,6 +377,9 @@ def test_validated_nested_writes_keep_metadata(monkeypatch):
     assert _lifecycle_tuple("feuilles_terrain", sc_id) == feuille_guard
 
     assert _pg("SELECT to_regclass('core.pmt_essais')")[0] is None
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PMT")
     status, first_pmt, raw = _post("/api/feuilles-terrain", headers, {
         "intervention_id": intervention["uid"],
         "code_feuille": "PMT",
@@ -512,6 +522,9 @@ def test_pmt_photos_equipment_concurrency_and_diff(monkeypatch):
     )
     assert status == 409, raw[:300]
 
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PMT")
     status, pmt_feuille, raw = _post("/api/feuilles-terrain", headers, {
         "intervention_id": intervention["uid"],
         "code_feuille": "PMT",

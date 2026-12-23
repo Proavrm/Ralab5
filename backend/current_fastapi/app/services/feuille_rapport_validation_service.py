@@ -5,7 +5,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
-LOCKED_RAPPORT_STATUSES = frozenset({"Validé technique", "Émis", "Refusé"})
+LOCKED_RAPPORT_STATUSES = frozenset({"À valider", "Validé technique", "Émis", "Refusé"})
+VALIDATED_RAPPORT_STATUSES = frozenset({"Validé technique", "Émis", "Refusé"})
 CORRECTION_REQUESTED_STATUS = "Correction demandée"
 
 
@@ -41,7 +42,7 @@ def is_feuille_rapport_locked(payload: dict[str, Any]) -> bool:
     status = rapport_status_from_payload(payload)
     if status == CORRECTION_REQUESTED_STATUS:
         return False
-    if status in {"", "Brouillon", "À valider"}:
+    if status in {"", "Brouillon"}:
         return False
     return status in LOCKED_RAPPORT_STATUSES
 

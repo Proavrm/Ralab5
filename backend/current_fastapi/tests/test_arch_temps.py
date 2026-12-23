@@ -34,6 +34,9 @@ def _one(sql, params=()):
 
 
 def _create_essai(headers, intervention_id, date_debut="2099-01-04"):
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("GR")
     status, essai, raw = _post("/api/essais", headers, {
         "intervention_id": intervention_id,
         "essai_code": "GR",

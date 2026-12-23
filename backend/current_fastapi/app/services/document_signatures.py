@@ -22,7 +22,15 @@ EVENT_BY_RESPONSIBILITY = {
 }
 DECLARATIONS = {
     "realisation": "Je confirme avoir réalisé les mesures et observations enregistrées.",
-    "redaction": "Je confirme la rédaction du rapport finalisé.",
+    "redaction": (
+        "Je confirme avoir vérifié les données, les résultats et les conclusions "
+        "du présent rapport et en assume la responsabilité en qualité de rédacteur."
+    ),
+    "redaction_correction": (
+        "Je confirme avoir effectué les corrections demandées et vérifié l'ensemble "
+        "des informations et résultats présentés dans le rapport. Cette opération "
+        "engage ma responsabilité en qualité de rédacteur."
+    ),
     "validation": "Je valide l'intégralité du rapport, pages d'implantation comprises.",
 }
 
@@ -358,10 +366,12 @@ def invalidated_responsibilities(previous: dict | None, current: dict | None) ->
     return set()
 
 
-def signature_applies(record: dict, hashes: dict) -> bool:
+def signature_applies(record: dict, hashes: dict, *, preserve_realisation: bool = False) -> bool:
     responsibility = str(record.get("responsibility") or "")
     signed = record.get("hashes") if isinstance(record.get("hashes"), dict) else {}
     if responsibility == "realisation":
+        if preserve_realisation:
+            return True
         if signed.get("technical") != hashes.get("technical"):
             return False
         signed_location = str(signed.get("localisation") or "")
@@ -437,13 +447,30 @@ def reset_matches_proxy_identity(*, auth_mode: str, proxy_identity: str, email: 
     return str(proxy_identity or "").strip().lower() == str(email or "").strip().lower()
 
 
-def applicable_signatures(records: list[dict], hashes: dict, *, preview: bool = False) -> dict[str, list[dict]]:
+def redaction_is_invalidated(record: dict, invalid_before: str = "") -> bool:
+    if str(record.get("responsibility") or "") != "redaction":
+        return False
+    cutoff = str(invalid_before or "").strip()
+    signed_at = str(record.get("signed_at") or "").strip()
+    return bool(cutoff and signed_at and signed_at <= cutoff)
+
+
+def applicable_signatures(
+    records: list[dict],
+    hashes: dict,
+    *,
+    preview: bool = False,
+    preserve_realisation: bool = False,
+    redaction_invalid_before: str = "",
+) -> dict[str, list[dict]]:
     grouped = {key: [] for key in RESPONSIBILITIES}
     seen = set()
     for record in records:
         if bool(record.get("preview")) != preview:
             continue
-        if not signature_applies(record, hashes):
+        if redaction_is_invalidated(record, redaction_invalid_before):
+            continue
+        if not signature_applies(record, hashes, preserve_realisation=preserve_realisation):
             continue
         identity = (record.get("responsibility"), str(record.get("email") or "").lower())
         if identity in seen:

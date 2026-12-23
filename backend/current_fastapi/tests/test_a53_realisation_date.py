@@ -20,6 +20,9 @@ def _activate(monkeypatch):
 
 
 def _create_pmt(headers, intervention_id, *, date_feuille="", creation=None):
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PMT")
     body = {
         "intervention_id": intervention_id,
         "code_feuille": "PMT",
@@ -151,12 +154,11 @@ def test_pmt_forbidden_actions_without_real_date(monkeypatch):
     )
     assert status == 200, raw[:400]
     status, _cleared, raw = _put(headers, uid, {"meta": {"date_essai": ""}, "points_rows": [{"point": "P1"}]})
-    assert status == 200, raw[:300]
+    assert status == 409, raw[:300]
     status, _blocked, raw = _post(
-        f"/api/rapports/validation/{report}/validate", headers, {"comment": "date retirée"},
+        f"/api/rapports/validation/{report}/validate", headers, {"comment": "date conservée"},
     )
-    assert status == 400, raw[:400]
-    assert REALISATION_DATE_REQUIRED in raw.decode("utf-8", "replace")
+    assert status == 200, raw[:400]
 
 
 def test_pmt_date_change_keeps_metrology_on_real_date(monkeypatch):

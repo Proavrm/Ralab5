@@ -107,18 +107,6 @@ def test_pmt_save_without_date_change_and_ftp_persist(monkeypatch):
     assert status == 200, raw[:500]
     first_number = saved["payload"]["points_rows"][0]["numero_permanent"]
 
-    status, finished, raw = _http(
-        "POST",
-        f"/api/rapports/validation/PMT:{uid}/status",
-        headers=headers,
-        body=json.dumps({"action": "submit", "status": "À valider"}).encode(),
-        content_type="application/json",
-    )
-    assert status == 200, raw[:500]
-    with connect_domain("core") as conn:
-        conn.execute("UPDATE feuilles_terrain SET statut = ? WHERE id = ?", ("Terminé", uid))
-        conn.commit()
-
     reopened = _get(headers, uid)
     unchanged = reopened["payload"]
     unchanged["meta"]["lieu_fabrication"] = "SEG — Chêne-en-Semine"
@@ -138,6 +126,26 @@ def test_pmt_save_without_date_change_and_ftp_persist(monkeypatch):
         },
     )
     assert status == 200, raw[:600]
+    status, finished, raw = _http(
+        "POST",
+        f"/api/rapports/validation/PMT:{uid}/status",
+        headers=headers,
+        body=json.dumps({"action": "submit", "status": "À valider"}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:500]
+    with connect_domain("core") as conn:
+        conn.execute("UPDATE feuilles_terrain SET statut = ? WHERE id = ?", ("Terminé", uid))
+        conn.commit()
+    locked = _get(headers, uid)["payload"]
+    locked["meta"]["lieu_fabrication"] = "SEG — modification refusée"
+    status, _denied, raw = _put(
+        headers,
+        uid,
+        locked,
+        extra={"date_feuille": reopened.get("date_feuille") or locked["meta"].get("date_essai")},
+    )
+    assert status == 409, raw[:400]
     again = _get(headers, uid)
     meta = again["payload"]["meta"]
     assert meta["lieu_fabrication"] == "SEG — Chêne-en-Semine"
@@ -193,12 +201,12 @@ def test_pmt_save_without_date_change_and_ftp_persist(monkeypatch):
         withdrawn,
         extra={"date_feuille": again.get("date_feuille") or withdrawn["meta"].get("date_essai")},
     )
-    assert status == 200, raw[:500]
+    assert status == 409, raw[:500]
     cleared_meta = _get(headers, uid)["payload"]["meta"]
-    assert cleared_meta["lieu_fabrication"] == ""
-    assert cleared_meta["produit_controle"] == ""
-    assert cleared_meta["numero_formule"] == ""
-    assert cleared_meta["ftp_identifiant"] == ""
+    assert cleared_meta["lieu_fabrication"] == "SEG — Chêne-en-Semine"
+    assert cleared_meta["produit_controle"] == "BB 6 Perrin 50/70 Roulement"
+    assert cleared_meta["numero_formule"] == "FORMULE 060 P"
+    assert cleared_meta["ftp_identifiant"] == "FTP002.01"
 
     changed = again["payload"]
     changed["meta"]["date_essai"] = "2099-04-03"

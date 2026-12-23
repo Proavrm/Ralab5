@@ -24,7 +24,21 @@ function sessionUser() {
   }
 }
 
-export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onReload, placement = 'card', beforeSubmit, prepareSignature, enableDocumentSignatures = false, dirty = false, designatedRedacteur = '', signedRealisation = '', realDate }) {
+export default function EssaiLifecycleBar({
+  validation,
+  lifecycle,
+  reportId,
+  onReload,
+  placement = 'card',
+  beforeSubmit,
+  prepareSignature,
+  enableDocumentSignatures = false,
+  dirty = false,
+  designatedRedacteur = '',
+  signedRealisation = '',
+  realDate,
+  documentIdentity = null,
+}) {
   const locked = Boolean(lifecycle?.lifecycle_locked) || isFeuilleRapportLocked(validation)
   const status = String(lifecycle?.lifecycle_status || validation?.status || 'Brouillon').trim() || 'Brouillon'
   const revision = Number(lifecycle?.working_revision || 0) || 1
@@ -33,7 +47,13 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
   const href = reportId
     ? `/rapports/validation?report=${encodeURIComponent(String(reportId))}`
     : '/rapports/validation'
-  const canSubmit = !locked && ['Brouillon', 'En cours', 'Programmé', 'Terminé'].includes(status)
+  const actor = sessionUser()
+  const actorEmail = String(actor.email || '').trim().toLowerCase()
+  const realisationAlreadySigned = Boolean(String(signedRealisation || '').trim())
+  const operationalDone = ['terminé', 'termine', 'terminée', 'terminee'].includes(String(lifecycle?.operational_status || lifecycle?.statut || '').trim().toLowerCase())
+  const canSignRealisation = enableDocumentSignatures && !locked && status === 'Brouillon' && revision <= 1 && !realisationAlreadySigned && !operationalDone
+  const [competenceAck, setCompetenceAck] = useState('')
+  const canSignSubmit = enableDocumentSignatures && !locked && status === 'Brouillon'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -41,7 +61,6 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
   const [redacteur, setRedacteur] = useState('')
   const [pendingAct, setPendingAct] = useState('')
   const [visa, setVisa] = useState(null)
-  const actor = sessionUser()
 
   useEffect(() => {
     if (!enableDocumentSignatures || !reportId) return undefined
@@ -96,6 +115,15 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
   async function confirmSignature(pin) {
     if (!reportId || !pendingAct) return
     if (!(await readyToSign())) return
+    let ack = competenceAck
+    if (pendingAct === 'redaction' && typeof beforeSubmit === 'function') {
+      const allowed = await beforeSubmit()
+      if (allowed === false) return
+      if (typeof allowed === 'string' && allowed.trim()) {
+        ack = allowed.trim()
+        setCompetenceAck(ack)
+      }
+    }
     setBusy(true)
     setError('')
     try {
@@ -103,6 +131,7 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
         responsibility: pendingAct,
         pin,
         identity_email: actor.email || '',
+        competence_ack: pendingAct === 'redaction' ? ack : '',
       })
       setPendingAct('')
       if (response?.preview) setNotice(response.message || 'Acte de test enregistré. Il ne devient pas une signature officielle.')
@@ -114,92 +143,66 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
     }
   }
 
-  async function submitToValidation() {
-    if (!reportId || busy) return
-    if (!assertRealDate()) return
-    if (typeof beforeSubmit === 'function') {
-      const allowed = await beforeSubmit()
-      if (allowed === false) return
-    }
-    setBusy(true)
-    setError('')
-    try {
-      const response = await rapportsValidationApi.updateStatus(reportId, {
-        action: 'submit',
-        status: 'À valider',
-      })
-      if (response?.preview) {
-        setNotice(response.message || 'Acte de test enregistré. Le circuit officiel n’est pas modifié.')
-        return
-      }
-      if (response?.persisted === false) {
-        setError("Impossible de soumettre à la validation.")
-        return
-      }
-      if (typeof onReload === 'function') {
-        await onReload()
-      }
-    } catch (err) {
-      setError(err?.message || 'Soumission refusée.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   const stateLabel = trialStatusLabel(lifecycle, validation, locked)
-  const submitButton = canSubmit && reportId ? (
-    <button
-      type="button"
-      disabled={busy}
-      onClick={submitToValidation}
-      className="rounded-lg border border-nge bg-nge px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-60"
-    >
-      {busy ? 'Envoi…' : 'Soumettre à validation'}
-    </button>
-  ) : null
   const historyLink = (
     <a href={href} className="rounded-lg border border-border bg-white px-3 py-1.5 text-[12px] font-medium text-nge hover:bg-slate-50">
       Validation / historique
     </a>
   )
+  const identity = documentIdentity || {}
+  const redactionLabel = revision > 1 ? 'Signer et soumettre à validation' : 'Signer et soumettre à validation'
+
+  const signatureActions = enableDocumentSignatures && !locked && status === 'Brouillon' ? (
+    <>
+      {canSignRealisation ? (
+        <button type="button" disabled={busy} onClick={() => { void (async () => { if (!(await readyToSign())) return; setError(''); setPendingAct('realisation') })() }} className="rounded-lg border border-border bg-white px-3 py-1.5 text-[12px] font-medium text-nge">Terminer et signer</button>
+      ) : null}
+      <select value={redacteur} onChange={(event) => { void designate(event.target.value) }} className="rounded-lg border border-border bg-white px-2 py-1 text-[12px]">
+        <option value="">{revision > 1 ? 'Réviseur' : 'Rédacteur'}</option>
+        {signers.map((person) => <option key={person.email} value={person.email}>{person.display_name || person.email}</option>)}
+      </select>
+      {canSignSubmit ? (
+        <button type="button" disabled={busy || !redacteur || (redacteur && actorEmail && redacteur !== actorEmail)} onClick={() => { void (async () => { if (!(await readyToSign())) return; setError(''); setPendingAct('redaction') })() }} className="rounded-lg border border-nge bg-nge px-3 py-1.5 text-[12px] font-medium text-white">{redactionLabel}</button>
+      ) : null}
+    </>
+  ) : null
+
+  const dialog = (
+    <SignatureDialog
+      open={Boolean(pendingAct)}
+      reference={identity.chrono || reportId}
+      indice={identity.indice || revision}
+      affaireRalab={identity.affaireRalab || ''}
+      affaireNge={identity.affaireNge || ''}
+      chantier={identity.chantier || ''}
+      signerName={actor.display_name || actor.email || ''}
+      signerRole={visa?.signature_role_title || ''}
+      responsibility={pendingAct === 'realisation' ? 'Réalisé par' : (revision > 1 ? 'Révisé par' : 'Rédigé par')}
+      declaration={pendingAct === 'realisation'
+        ? 'Je confirme avoir réalisé les mesures et observations enregistrées.'
+        : 'Je confirme avoir vérifié les données, les résultats et les conclusions du présent rapport et en assume la responsabilité en qualité de rédacteur.'}
+      image={visa?.signature_image_data || ''}
+      busy={busy}
+      error={error}
+      onCancel={() => setPendingAct('')}
+      onConfirm={confirmSignature}
+    />
+  )
 
   if (placement === 'bar') {
     return (
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[12px] font-semibold text-text" title={locked ? 'Consultation et impression disponibles. Toute modification exige un déverrouillage justifié.' : undefined}>
+        <span className="text-[12px] font-semibold text-text" title={locked ? 'Consultation disponible. Le contenu soumis est en lecture seule.' : undefined}>
           {stateLabel}
         </span>
         <span className="text-[11px] text-text-muted">
-          Révision de travail {revision}
+          Indice {String(revision).padStart(2, '0')}
           {validatedBy ? ` · Validé par ${validatedBy}` : ''}
           {validatedAt ? ` · ${validatedAt}` : ''}
         </span>
-        {enableDocumentSignatures && !locked ? (
-          <>
-            <button type="button" disabled={busy} onClick={() => { void (async () => { if (!(await readyToSign())) return; setError(''); setPendingAct('realisation') })() }} className="rounded-lg border border-border bg-white px-3 py-1.5 text-[12px] font-medium text-nge" title={signedRealisation ? `Déjà signé : ${signedRealisation}` : 'Chaque opérateur signe pour lui-même'}>Terminer et signer</button>
-            <select value={redacteur} onChange={(event) => { void designate(event.target.value) }} className="rounded-lg border border-border bg-white px-2 py-1 text-[12px]">
-              <option value="">Rédacteur</option>
-              {signers.map((person) => <option key={person.email} value={person.email}>{person.display_name || person.email}</option>)}
-            </select>
-            <button type="button" disabled={busy || !redacteur} onClick={() => { void (async () => { if (!(await readyToSign())) return; setError(''); setPendingAct('redaction') })() }} className="rounded-lg border border-border bg-white px-3 py-1.5 text-[12px] font-medium text-nge">Signer la rédaction</button>
-          </>
-        ) : null}
-        {submitButton}
+        {signatureActions}
         {historyLink}
-        <SignatureDialog
-          open={Boolean(pendingAct)}
-          reference={reportId}
-          signerName={actor.display_name || actor.email || ''}
-          responsibility={pendingAct === 'realisation' ? 'Réalisation' : 'Rédaction'}
-          declaration={pendingAct === 'realisation'
-            ? 'Je confirme avoir réalisé les mesures et observations enregistrées.'
-            : 'Je confirme la rédaction du rapport finalisé.'}
-          image={visa?.signature_image_data || ''}
-          busy={busy}
-          error={error}
-          onCancel={() => setPendingAct('')}
-          onConfirm={confirmSignature}
-        />
+        {dialog}
         {notice ? <span className="text-[12px] text-[#1d4e89]">{notice}</span> : null}
         {error ? <span className="text-[12px] text-[#a32d2d]">{error}</span> : null}
       </div>
@@ -210,23 +213,20 @@ export default function EssaiLifecycleBar({ validation, lifecycle, reportId, onR
     <div className={`rounded-xl border px-4 py-3 text-sm ${locked ? 'border-slate-300 bg-slate-50 text-slate-900' : 'border-border bg-surface text-text'}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="font-semibold">
-            {stateLabel}
-          </p>
+          <p className="font-semibold">{stateLabel}</p>
           <p className="mt-1 text-[12px] text-text-muted">
-            Révision de travail {revision}
+            Indice {String(revision).padStart(2, '0')}
             {validatedBy ? ` · Validé par ${validatedBy}` : ''}
             {validatedAt ? ` · ${validatedAt}` : ''}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {submitButton}
           {historyLink}
         </div>
       </div>
       {locked ? (
         <p className="mt-2 text-[12px] text-text-muted">
-          Consultation et impression disponibles. Toute modification exige un déverrouillage justifié.
+          Consultation disponible. Toute modification du contenu soumis est refusée.
         </p>
       ) : null}
       {notice ? <p className="mt-2 text-[12px] text-[#1d4e89]">{notice}</p> : null}

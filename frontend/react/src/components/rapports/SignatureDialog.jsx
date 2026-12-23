@@ -16,7 +16,12 @@ function sessionEmail() {
 export default function SignatureDialog({
   open,
   reference = '',
+  indice = '',
+  affaireRalab = '',
+  affaireNge = '',
+  chantier = '',
   signerName = '',
+  signerRole = '',
   responsibility = '',
   declaration = '',
   image = '',
@@ -54,8 +59,13 @@ export default function SignatureDialog({
   return (
     <Modal open={open} onClose={close} title="Confirmer et signer" size="md">
       <div className="space-y-3 text-sm">
-        <p><strong>Document :</strong> {reference || '—'}</p>
+        <p><strong>Chrono :</strong> {reference || '—'}</p>
+        <p><strong>Indice :</strong> {indice ? String(indice).padStart(2, '0') : '—'}</p>
+        <p><strong>Affaire RaLab :</strong> {affaireRalab || '—'}</p>
+        <p><strong>Affaire NGE :</strong> {affaireNge || '—'}</p>
+        <p><strong>Chantier :</strong> {chantier || '—'}</p>
         <p><strong>Signataire :</strong> {signerName || '—'}</p>
+        <p><strong>Fonction :</strong> {signerRole || '—'}</p>
         <p><strong>Responsabilité :</strong> {responsibility || '—'}</p>
         {image ? <img alt="" src={image} className="max-h-16 max-w-[220px] object-contain" /> : <p className="text-text-muted">Aucune signature graphique enregistrée.</p>}
         <p>{declaration}</p>

@@ -28,6 +28,7 @@ import {
   useHistoricalReport,
 } from '@/lib/rapportRevision'
 import { useReportAutoPrint } from '@/lib/reportAutoPrint'
+import { applyReportDocumentTitle, reportFilenameFromConsultation } from '@/lib/reportFilename'
 import '@/styles/rapport-nge.css'
 import '@/styles/rapport-de.css'
 
@@ -94,6 +95,18 @@ export default function RapportTerrainShell({
   const [limitations, setLimitations] = useState([])
 
   useReportAutoPrint(searchParams, !loading && !historicalState.loading && !historicalState.error)
+  useEffect(() => {
+    if (loading || !feuille) return undefined
+    const filename = reportFilenameFromConsultation({
+      feuille,
+      revision: historicalState.revision,
+      historical: historicalState.historical,
+      draft: !historicalState.historical && !['Validé technique', 'Émis'].includes(String(feuille?.lifecycle_status || '').trim()),
+      indice: historicalState.historical ? historicalState.revisionNo : (feuille?.working_revision || 1),
+    })
+    document.body.dataset.rapportFilename = filename
+    return applyReportDocumentTitle(filename)
+  }, [loading, feuille, historicalState.historical, historicalState.revision, historicalState.revisionNo, searchParams])
 
   useEffect(() => {
     let cancelled = false
@@ -363,7 +376,7 @@ export default function RapportTerrainShell({
                   editionDate={editionDate}
                   siteTitle={siteTitle}
                   subtitle={subtitle}
-                  standardLabel={standardLabel}
+                  standardLabel={typeof standardLabel === 'function' ? standardLabel({ feuille, payload, historical: historicalState.historical }) : standardLabel}
                 />
                 {sheetCount > 1 ? (
                   <div className="text-right text-[11px] text-text-muted">{`Page ${pageIndex + 1}/${sheetCount}`}</div>
@@ -377,6 +390,8 @@ export default function RapportTerrainShell({
                     name={signature.name}
                     functionName={signature.functionName}
                     visa={signature.visa}
+                    signatures={payload?.document_signatures}
+                    revisionNo={historicalState.historical ? historicalState.revisionNo : (feuille?.working_revision || 1)}
                   />
                 ) : (
                   <RapportSignatureReserve

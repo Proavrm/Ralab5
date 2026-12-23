@@ -106,9 +106,32 @@ def attach_document_signatures(conn: Any, kind: str, subject_id: int, payload: d
     hashes = content_hashes(payload)
     records = _signature_records(conn, kind, subject_id)
     redacteur = payload.get("redacteur") if isinstance(payload.get("redacteur"), dict) else {}
+    table = {"essai": "essais", "feuille": "feuilles_terrain", "tv": "echantillons"}[kind]
+    columns = _table_columns(conn, table)
+    selected = [name for name in ("lifecycle_status", "statut", "working_revision") if name in columns]
+    status_row = conn.execute(
+        f"SELECT {', '.join(selected) or 'id'} FROM {table} WHERE id = ?",
+        (int(subject_id),),
+    ).fetchone() if selected else None
+    status = _row_value(status_row, "lifecycle_status")
+    operational = _row_value(status_row, "statut").lower()
+    try:
+        working = int(_row_value(status_row, "working_revision") or 1) or 1
+    except (TypeError, ValueError):
+        working = 1
+    preserve = (
+        status not in {"", STATUS_BROUILLON}
+        or working > 1
+        or operational in {"terminé", "termine", "terminée", "terminee"}
+    )
+    invalid_before = _clean(payload.get("redaction_invalid_before"))
     payload["document_signatures"] = {
-        "applicable": applicable_signatures(records, hashes),
-        "preview_applicable": applicable_signatures(records, hashes, preview=True),
+        "applicable": applicable_signatures(
+            records, hashes, preserve_realisation=preserve, redaction_invalid_before=invalid_before
+        ),
+        "preview_applicable": applicable_signatures(
+            records, hashes, preview=True, preserve_realisation=preserve, redaction_invalid_before=invalid_before
+        ),
         "redacteur": {
             "email": _clean(redacteur.get("email")).lower(),
             "display_name": _clean(redacteur.get("display_name")),
@@ -273,6 +296,10 @@ def pin_status(email: str, *, preview_actor: str = "") -> dict:
 
 def designate_redacteur(conn: Any, kind: str, subject_id: int, *, actor_email: str, redacteur_email: str, redacteur_name: str) -> dict:
     row = load_subject(conn, kind, subject_id, for_update=True)
+    from app.services.essai_lifecycle import is_locked_status
+
+    if is_locked_status(lifecycle_status_from_row(kind, row)):
+        raise HTTPException(status_code=409, detail="Le rédacteur ne peut plus être modifié après la soumission.")
     payload = _payload_from_row(kind, row)
     payload["redacteur"] = {
         "email": _clean(redacteur_email).lower(),
@@ -298,6 +325,7 @@ def sign_document(
     pin: str,
     resolved: dict,
     preview_actor: str = "",
+    competence_ack: str = "",
 ) -> dict:
     if responsibility not in RESPONSIBILITIES:
         raise HTTPException(status_code=400, detail="Responsabilité de signature inconnue.")
@@ -323,9 +351,33 @@ def sign_document(
     from app.services.realisation_date import assert_realisation_date
 
     assert_realisation_date(kind, row)
+    status = lifecycle_status_from_row(kind, row) or STATUS_BROUILLON
+    operational = _clean(row.get("statut")).lower()
+    working = int(row.get("working_revision") or 1)
+    realisation_closed = (
+        status not in {"", STATUS_BROUILLON}
+        or working > 1
+        or operational in {"terminé", "termine", "terminée", "terminee"}
+    )
+    if responsibility == "realisation" and realisation_closed:
+        raise HTTPException(
+            status_code=409,
+            detail="La signature de réalisation est close. Une correction ou une révision ne la rouvre pas.",
+        )
+    if responsibility == "redaction" and status not in {"", STATUS_BROUILLON, "Correction demandée"}:
+        raise HTTPException(status_code=409, detail="La rédaction ne peut être signée que depuis le brouillon ou une correction demandée.")
+    if responsibility == "validation" and status not in {"À valider", "Brouillon", ""}:
+        raise HTTPException(status_code=409, detail="La validation technique exige un rapport à valider.")
     hashes = content_hashes(payload)
     records = _signature_records(conn, kind, subject_id)
-    applicable = applicable_signatures(records, hashes, preview=preview)
+    preserve = realisation_closed
+    applicable = applicable_signatures(
+        records,
+        hashes,
+        preview=preview,
+        preserve_realisation=preserve,
+        redaction_invalid_before=_clean(payload.get("redaction_invalid_before")),
+    )
     blocked = missing_prior_signature(responsibility, applicable, redacteur_email)
     if blocked:
         raise HTTPException(status_code=409, detail=blocked)
@@ -339,7 +391,11 @@ def sign_document(
         "email": _clean(actor_email).lower(),
         "signed_at": signed_at,
         "hashes": hashes,
-        "declaration": DECLARATIONS[responsibility],
+        "declaration": (
+            DECLARATIONS["redaction_correction"]
+            if responsibility == "redaction" and status == "Correction demandée"
+            else DECLARATIONS[responsibility]
+        ),
         "visa_kind": "visa_graphique",
         "preview": preview,
         "preview_actor": _clean(preview_actor).lower() if preview else "",
@@ -383,6 +439,49 @@ def sign_document(
         "signature": public_signature(signature),
         "message": "Acte de test enregistré. Il ne devient pas une signature officielle." if preview else "",
     }
+    if responsibility == "redaction" and not preview:
+        from app.services.essai_lifecycle import STATUS_A_VALIDER, complete_corrections_subject, set_preparing_status
+
+        if status == "Correction demandée":
+            submitted = complete_corrections_subject(
+                conn,
+                kind,
+                subject_id,
+                actor_email=_clean(actor_email).lower(),
+                actor_label=profile["signature_display_name"],
+                comment="",
+            )
+        else:
+            submitted = set_preparing_status(
+                conn,
+                kind,
+                subject_id,
+                status=STATUS_A_VALIDER,
+                actor_email=_clean(actor_email).lower(),
+                actor_label=profile["signature_display_name"],
+                comment="",
+                action="submit",
+            )
+        result["status"] = submitted.get("status") or STATUS_A_VALIDER
+        result["submitted"] = True
+        ack = _clean(competence_ack)
+        if ack:
+            _insert_event(
+                conn,
+                kind=kind,
+                subject_id=int(subject_id),
+                event_type="competence_ack",
+                from_status=status,
+                to_status=result["status"],
+                reason=ack,
+                reason_codes=["competence"],
+                actor_email=_clean(actor_email).lower(),
+                actor_label=profile["signature_display_name"],
+                previous_revision_id=row.get("current_immutable_revision_id"),
+                new_revision_id=None,
+                working_revision=working,
+                details={"confirmed": True, "warnings": ack},
+            )
     if responsibility == "validation" and not preview:
         validated = validate_subject(
             conn,

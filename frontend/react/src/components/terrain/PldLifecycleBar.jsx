@@ -93,6 +93,8 @@ export default function PldLifecycleBar({
         const warnings = submissionWarnings(signedEquipmentRecord(stored, candidates, evaluation), candidates, competence, rows)
         if (!warnings.length) return true
         return window.confirm(`${warnings.join('\n')}\n\nSoumettre quand même à validation ?`)
+          ? warnings.join('\n')
+          : false
       }}
     />
   )

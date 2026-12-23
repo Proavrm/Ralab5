@@ -1678,9 +1678,11 @@ def update_essai(uid: int, body: EssaiUpdate):
             from app.services.essai_lifecycle import lifecycle_status_from_row
             from app.services.temporal_socle import assert_real_write_allowed
 
+            source = dict(stored or current)
             assert_real_write_allowed(
                 status=current["statut"],
-                lifecycle=lifecycle_status_from_row(KIND_ESSAI, dict(stored or current)),
+                lifecycle=lifecycle_status_from_row(KIND_ESSAI, source),
+                working_revision=source.get("working_revision") or 1,
             )
         from app.services.temporal_socle import persist_essai_temporal
 
@@ -1704,6 +1706,18 @@ def update_essai(uid: int, body: EssaiUpdate):
             raise HTTPException(404, f"Essai #{uid} introuvable")
         _require_essai_module_for_parent(conn, demande_id, echantillon_id=current["echantillon_id"], intervention_id=current["intervention_id"])
         conn.execute(f"UPDATE essais SET {clause} WHERE id = ?", list(fields.values()) + [uid])
+        from app.services.document_field_audit import record_documentary_field_changes
+        from app.services.essai_lifecycle import parse_resultats_payload
+
+        record_documentary_field_changes(
+            conn,
+            KIND_ESSAI,
+            uid,
+            before=parse_resultats_payload(current["resultats"]),
+            after=parse_resultats_payload(fields.get("resultats", current["resultats"])),
+            actor_email="",
+            actor_label="",
+        )
         touch_working_copy(conn, KIND_ESSAI, uid)
         assignment_row = conn.execute(
             """

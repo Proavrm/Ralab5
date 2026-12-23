@@ -12,6 +12,7 @@ import {
   pmtConclusion,
   presentPmtReport,
 } from '@/lib/pmt/reportPresentation'
+import { normativeReferencesOf, realizationNormHeader } from '@/lib/normativeReferences'
 
 function hasStoredSummary(summary) {
   return [summary?.count, summary?.meanMm, summary?.conformityPercent, summary?.minMm, summary?.maxMm]
@@ -24,7 +25,7 @@ export default function RapportPMTPage() {
     <RapportTerrainShell
       code="PMT"
       subtitle="MESURE DE LA PROFONDEUR DE MACROTEXTURE DE LA SURFACE D'UN REVETEMENT"
-      standardLabel="(NF EN 13036-1)"
+      standardLabel={({ feuille }) => realizationNormHeader(normativeReferencesOf(feuille))}
       documentCode="DG-Q / RE PMT"
       preserveFeuilleReturn
       resolveAffaireNumber={({ payload, feuille }) => presentPmtReport(payload, feuille).affaireNumber}
