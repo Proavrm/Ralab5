@@ -19,6 +19,10 @@ import {
   texteRestaurationPublication,
   libelleEtatPlan,
   planEnLectureSeule,
+  outilRepereAutorise,
+  estReferenceGenerale,
+  identifiantCalqueReferenceHerite,
+  referenceCalagePersistable,
 } from './atelierB21.js'
 
 const ici = dirname(fileURLToPath(import.meta.url))
@@ -175,6 +179,46 @@ test('une action du menu Vue active Deplacer la vue et le panneau Vue', () => {
     assert.match(menuVue, new RegExp(`label: '${motif}'[\\s\\S]*activerOutilVue\\(\\)`))
   }
   assert.match(plansSource, /pan: \['Vue', 'hand'\]/)
+})
+
+test('les panneaux replies ne laissent que l icone de reouverture', () => {
+  const css = readFileSync(join(ici, 'atelier.css'), 'utf8')
+  const chrome = readFileSync(join(ici, 'AtelierChrome.jsx'), 'utf8')
+  assert.match(css, /\.pane\.collapsed \.pane-head > \*:not\(\.pane-toggle\)\{display:none!important\}/)
+  assert.match(css, /\.pane\.collapsed \.pane-toggle\{display:inline-flex;margin:0 auto\}/)
+  assert.match(chrome, /className="iconbtn pane-toggle"/)
+  assert.equal((chrome.match(/pane-toggle/g) || []).length, 2)
+})
+
+test('l outil Reperes terrain est desactive en lecture seule', () => {
+  assert.equal(outilRepereAutorise({ lectureSeule: true, preparingAssociation: false }), false)
+  assert.equal(outilRepereAutorise({ lectureSeule: false, preparingAssociation: false }), true)
+  const chrome = readFileSync(join(ici, 'AtelierChrome.jsx'), 'utf8')
+  assert.match(chrome, /disabled=\{!canLandmark\}/)
+  assert.match(plansSource, /next !== 'select' && next !== 'pan'/)
+  assert.equal(plansSource.includes("next !== 'landmark'"), false)
+  assert.match(plansSource, /outilRepereAutorise\(\{ lectureSeule, preparingAssociation \}\)/)
+})
+
+test('la preparation reutilise le moteur de calage et les calques fixes cibles', () => {
+  assert.equal(estReferenceGenerale('ref:12'), true)
+  assert.equal(identifiantCalqueReferenceHerite('ref:12'), '12')
+  assert.deepEqual(referenceCalagePersistable('ref:12', [12]), { reference_id: null, reference_plan_general: true })
+  assert.match(plansSource, /preparingAssociation && mode !== 'calage' && mode !== 'pan'/)
+  assert.match(plansSource, /value=\{`ref:\$\{entry\.id\}`\}/)
+  assert.match(plansSource, /associationPrep\.reference/)
+  assert.match(plansSource, /Calage provisoire enregistré dans la préparation/)
+  assert.match(plansSource, /Valider l’association/)
+  assert.match(plansSource, /Annuler/)
+})
+
+test('la consultation historique est exclusive et persistée en session', () => {
+  assert.match(plansSource, /Consultation historique exclusive/)
+  assert.match(plansSource, /consult: consultRevision \? \{ planId: consultRevision.plan_id, revisionId: consultRevision.id \} : null/)
+  assert.match(plansSource, /session\.consult\?\.planId && session\.consult\?\.revisionId/)
+  assert.match(plansSource, /Retour au brouillon/)
+  assert.match(plansSource, /consultLocked=\{readingPublication\}/)
+  assert.match(plansSource, /draftPlan\?\.archive/)
 })
 
 test('l emprise d un calque tourne utilise les coins monde', () => {

@@ -177,6 +177,41 @@ export function planEnLectureSeule({ readingPublication, archive }) {
   return Boolean(readingPublication || archive)
 }
 
+export function outilRepereAutorise({ lectureSeule, preparingAssociation }) {
+  return !lectureSeule && !preparingAssociation
+}
+
+export function estReferenceGenerale(value) {
+  return value === 'reference' || String(value || '').startsWith('ref:')
+}
+
+export function identifiantCalqueReferenceHerite(value) {
+  const text = String(value || '')
+  return text.startsWith('ref:') ? text.slice(4) : null
+}
+
+export function referenceCalagePersistable(value, inheritedIds = []) {
+  if (estReferenceGenerale(value)) {
+    return { reference_id: null, reference_plan_general: true }
+  }
+  const numeric = Number(value)
+  if (inheritedIds.map(String).includes(String(value))) {
+    return { reference_id: null, reference_plan_general: true }
+  }
+  if (!Number.isFinite(numeric)) {
+    return { reference_id: null, reference_plan_general: true }
+  }
+  return { reference_id: numeric, reference_plan_general: false }
+}
+
+export function consultationExclusiveActive(consultRevision) {
+  return Boolean(consultRevision)
+}
+
+export function peutQuitterConsultation({ readingPublication }) {
+  return !readingPublication
+}
+
 export function abandonLandmarkState(selected) {
   if (!selected) {
     return { draft: null, editing: null, moving: false, nom: '', selected: null }
