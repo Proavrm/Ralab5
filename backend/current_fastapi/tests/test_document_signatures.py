@@ -102,6 +102,8 @@ def test_revision_keeps_the_model_stored_on_the_working_copy():
 
     assert resolved_presentation_model("", {"presentation_model": "concept03"}) == "concept03"
     assert resolved_presentation_model("actuel", {"presentation_model": "concept03"}) == "actuel"
+    assert resolved_presentation_model("", {"presentation_model": "concept04"}) == "concept04"
+    assert resolved_presentation_model("concept04", {"presentation_model": "concept03"}) == "concept04"
     assert resolved_presentation_model("", {}) == ""
     kept = merge_lifecycle_payload_fields({"points_rows": []}, {"presentation_model": "concept03", "points_rows": []})
     assert kept["presentation_model"] == "concept03"

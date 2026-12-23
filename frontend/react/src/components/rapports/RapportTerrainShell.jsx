@@ -11,7 +11,7 @@ import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
 import { authApi, feuillesTerrainApi } from '@/services/api'
 import { reportNavigationTargets } from '@/lib/detailNavigation'
 import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
-import { reportModelStorageKey, resolveReportModel } from '@/lib/reportModels'
+import { reportModelStorageKey, resolveReportModel, usesSelfContainedReport } from '@/lib/reportModels'
 import { publishReportPresentation } from '@/lib/reportViewBridge'
 import { suppliedPlanOrientation } from '@/lib/concept03Annex'
 import { canChooseReportModel } from '@/lib/essaiValidation'
@@ -248,6 +248,7 @@ export default function RapportTerrainShell({
     requested: requestedModel,
     code: normalizedCode,
   })
+  const selfContainedReport = usesSelfContainedReport(presentationModel)
   function changePresentationModel(next) {
     if (!modelChoiceAllowed) return
     const model = resolveReportModel({ requested: next, code: normalizedCode })
@@ -262,14 +263,14 @@ export default function RapportTerrainShell({
     setSearchParams(params, { replace: true })
   }
   useEffect(() => {
-    if (loading || presentationModel === 'concept03' || !annexCount) return undefined
+    if (loading || selfContainedReport || !annexCount) return undefined
     publishReportPresentation({
       pages: sheetCount,
       model: presentationModel,
       orientation: planOrientation,
     })
     return undefined
-  }, [loading, presentationModel, annexCount, sheetCount, planOrientation])
+  }, [loading, presentationModel, selfContainedReport, annexCount, sheetCount, planOrientation])
   const unvalidated = !historicalState.historical && isUnvalidatedStatus(approvalContext.status)
   if (!loading && isMissingHistoricalRevision(historicalState)) {
     return (
@@ -303,7 +304,7 @@ export default function RapportTerrainShell({
         />
       )}
     >
-      {presentationModel === 'concept03' ? (
+      {selfContainedReport ? (
         <div className="rapport-de-paper-stack">
           {loading ? <div className="rapport-de-inline-alert">Chargement du rapport {normalizedCode}…</div> : null}
           {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
@@ -328,7 +329,7 @@ export default function RapportTerrainShell({
             : children}
         </div>
       ) : null}
-      {presentationModel === 'concept03' ? null : (
+      {selfContainedReport ? null : (
       <div className="rapport-de-paper-stack">
         {loading ? <div className="rapport-de-inline-alert">Chargement du rapport {normalizedCode}…</div> : null}
         {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}

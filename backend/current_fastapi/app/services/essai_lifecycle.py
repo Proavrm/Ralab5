@@ -986,6 +986,8 @@ def _insert_revision(
 
 def normalize_presentation_model(value: object) -> str:
     token = _clean(value).lower().replace(" ", "").replace("-", "").replace("_", "")
+    if token == "concept04":
+        return "concept04"
     if token == "concept03":
         return "concept03"
     if token in {"actuel", "current"}:

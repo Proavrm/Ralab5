@@ -7,6 +7,11 @@ test('une révision figée conserve Concept 03', () => {
   assert.equal(resolveReportModel({ locked: true, stored: '', requested: 'concept03' }), 'actuel')
 })
 
+test('une révision figée conserve Concept 04 sans le substituer', () => {
+  assert.equal(resolveReportModel({ locked: true, stored: 'concept04', requested: 'actuel' }), 'concept04')
+  assert.equal(resolveReportModel({ locked: true, stored: 'concept03', requested: 'concept04' }), 'concept03')
+})
+
 test('la copie de travail prime sur le choix local', () => {
   assert.equal(resolveReportModel({ working: 'concept03', requested: 'actuel' }), 'concept03')
   assert.equal(resolveReportModel({ working: '', requested: 'concept03' }), 'concept03')
