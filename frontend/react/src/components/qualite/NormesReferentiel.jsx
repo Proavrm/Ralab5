@@ -802,8 +802,6 @@ function NormeFiche({ normeId, onClose, onOpen, showList = false }) {
     setVerifyStatus('en_vigueur')
     setVerifySource('')
     setVerifyLink('')
-    setVerifyDate(new Date().toISOString().slice(0, 10))
-    setVerifyBy('')
     setVerifyNotes('')
     setVerifyReplacement('')
     setVerifyFormOpen(false)
