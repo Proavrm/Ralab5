@@ -401,7 +401,7 @@ def remember_presentation_model(conn: Any, kind: str, subject_id: int, model: st
     """Phase de comparaison : le modèle affiché ne modifie pas le contenu signé."""
     del conn, kind, subject_id
     chosen = normalize_presentation_model(model)
-    if chosen not in {"actuel", "concept03"}:
+    if chosen not in {"actuel", "concept03", "concept04"}:
         raise HTTPException(status_code=400, detail="Modèle de rapport inconnu.")
     return chosen
 

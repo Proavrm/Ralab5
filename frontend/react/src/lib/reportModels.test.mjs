@@ -4,8 +4,8 @@ import { normalizeReportModel, reportModelChoices } from './reportModels.js'
 import { paginateByHeight } from './paginateByHeight.js'
 import { pmtConclusion, presentPmtReport } from './pmt/reportPresentation.js'
 
-test('PMT et la famille Portance proposent Concept 03, les autres méthodes restent sur le modèle actuel', () => {
-  assert.deepEqual(reportModelChoices('PMT').map((item) => item.id), ['actuel', 'concept03'])
+test('PMT propose les trois modèles, la famille Portance conserve Concept 03, les autres restent sur le modèle actuel', () => {
+  assert.deepEqual(reportModelChoices('PMT').map((item) => item.id), ['actuel', 'concept03', 'concept04'])
   assert.deepEqual(reportModelChoices('PL').map((item) => item.id), ['actuel', 'concept03'])
   assert.deepEqual(reportModelChoices('PLD').map((item) => item.id), ['actuel', 'concept03'])
   assert.deepEqual(reportModelChoices('WES').map((item) => item.id), ['actuel', 'concept03'])
@@ -13,6 +13,10 @@ test('PMT et la famille Portance proposent Concept 03, les autres méthodes rest
   assert.equal(normalizeReportModel('concept03', 'DE'), 'actuel')
   assert.equal(normalizeReportModel('concept03', 'PL'), 'concept03')
   assert.equal(normalizeReportModel('Concept 03', 'PMT'), 'concept03')
+  assert.equal(normalizeReportModel('concept04', 'PMT'), 'concept04')
+  assert.equal(normalizeReportModel('Concept 04', 'PMT'), 'concept04')
+  assert.equal(normalizeReportModel('concept04', 'PL'), 'actuel')
+  assert.equal(normalizeReportModel('', 'PMT'), 'actuel')
 })
 
 test('pagination follows measured height and keeps the signature with the results', () => {

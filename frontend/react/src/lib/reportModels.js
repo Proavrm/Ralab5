@@ -1,13 +1,20 @@
 export const REPORT_MODEL_ACTUEL = 'actuel'
 export const REPORT_MODEL_CONCEPT03 = 'concept03'
+export const REPORT_MODEL_CONCEPT04 = 'concept04'
 
 const CONCEPT03_CHOICE = Object.freeze([
   Object.freeze({ id: REPORT_MODEL_ACTUEL, label: 'Modèle actuel' }),
   Object.freeze({ id: REPORT_MODEL_CONCEPT03, label: 'Concept 03' }),
 ])
 
+const PMT_CHOICE = Object.freeze([
+  Object.freeze({ id: REPORT_MODEL_ACTUEL, label: 'Modèle actuel' }),
+  Object.freeze({ id: REPORT_MODEL_CONCEPT03, label: 'Concept 03' }),
+  Object.freeze({ id: REPORT_MODEL_CONCEPT04, label: 'Concept 04' }),
+])
+
 const CHOICES = Object.freeze({
-  PMT: CONCEPT03_CHOICE,
+  PMT: PMT_CHOICE,
   PL: CONCEPT03_CHOICE,
   PLD: CONCEPT03_CHOICE,
   WES: CONCEPT03_CHOICE,
@@ -15,6 +22,7 @@ const CHOICES = Object.freeze({
 
 export function reportModelLabel(value) {
   const token = String(value || '').trim().toLowerCase().replace(/[\s_-]/g, '')
+  if (token === REPORT_MODEL_CONCEPT04) return 'Concept 04'
   if (token === REPORT_MODEL_CONCEPT03) return 'Concept 03'
   if (token === REPORT_MODEL_ACTUEL || token === 'modeleactuel') return 'Modèle actuel'
   return ''
@@ -29,8 +37,14 @@ export function reportModelChoices(code) {
 export function normalizeReportModel(value, code = 'PMT') {
   const token = String(value || '').trim().toLowerCase().replace(/[\s_-]/g, '')
   const allowed = new Set(reportModelChoices(code).map((item) => item.id))
+  if (token === 'concept04' && allowed.has(REPORT_MODEL_CONCEPT04)) return REPORT_MODEL_CONCEPT04
   if (token === 'concept03' && allowed.has(REPORT_MODEL_CONCEPT03)) return REPORT_MODEL_CONCEPT03
   return REPORT_MODEL_ACTUEL
+}
+
+export function usesSelfContainedReport(model) {
+  const token = String(model || '').trim().toLowerCase()
+  return token === REPORT_MODEL_CONCEPT03 || token === REPORT_MODEL_CONCEPT04
 }
 
 export function reportModelStorageKey(reportId) {

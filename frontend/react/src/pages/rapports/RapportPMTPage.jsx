@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import RapportTerrainShell, { valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
 import RapportConcept03Pmt from '@/components/rapports/RapportConcept03Pmt'
+import RapportConcep04Pmt from '@/components/rapports/RapportConcep04Pmt'
 import Concept03AnnexPage from '@/components/rapports/Concept03AnnexPage'
 import PmtImplantationFigure from '@/components/rapports/PmtImplantationFigure'
 import { reportModelChoices } from '@/lib/reportModels'
@@ -69,12 +70,13 @@ export default function RapportPMTPage() {
     >
       {({ payload, feuille, page, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation, implantationRestitution, onFrameOrientation, draftCircuit }) => {
         const report = presentPmtReport(payload, feuille)
-        if (presentationModel === 'concept03') {
+        if (presentationModel === 'concept03' || presentationModel === 'concept04') {
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
             ? String(Number(revisionNo)).padStart(2, '0')
             : ''
+          const ReportView = presentationModel === 'concept04' ? RapportConcep04Pmt : RapportConcept03Pmt
           return (
-            <RapportConcept03Pmt
+            <ReportView
               report={report}
               feuilleId={feuille?.uid || feuille?.id}
               implantationRestitution={implantationRestitution}
