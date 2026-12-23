@@ -26,6 +26,7 @@ from app.services.preview_signature_store import (
 from app.services.essai_lifecycle import (
     KIND_ESSAI,
     KIND_FEUILLE,
+    KIND_TV,
     STATUS_BROUILLON,
     SUBJECT_PAYLOAD_COLUMN,
     _insert_event,
@@ -54,6 +55,12 @@ _SECURITY = SecurityRepository()
 PIN_NOT_CONFIGURED = "Définissez d'abord votre code PIN de signature."
 PIN_INCORRECT = "Code PIN incorrect."
 SIGNATURE_ALREADY_RECORDED = "Cette signature est déjà enregistrée pour le contenu actuel."
+SUBMIT_SIGNATURE_REQUIRED = (
+    "La soumission exige une signature de rédaction valide portant sur le contenu effectivement soumis."
+)
+CONTENT_CHANGED_BEFORE_SIGNATURE = (
+    "Le document a été modifié depuis l'ouverture du formulaire. Rechargez avant de signer."
+)
 
 
 def _clean(value: Any) -> str:
@@ -75,10 +82,39 @@ def document_lab_code(conn: Any, kind: str, row: dict) -> str:
     if kind == KIND_FEUILLE:
         found = conn.execute(
             """
-            SELECT d.labo_code AS labo_code
+            SELECT COALESCE(NULLIF(d.labo_code, ''), i.labo_code) AS labo_code
             FROM feuilles_terrain f
             LEFT JOIN demandes d ON d.id = f.demande_id
+            LEFT JOIN interventions i ON i.id = f.intervention_id
             WHERE f.id = ?
+            """,
+            (int(row["id"]),),
+        ).fetchone()
+        lab = _row_value(found, "labo_code")
+        if lab:
+            return lab.upper()
+    if kind == KIND_ESSAI:
+        found = conn.execute(
+            """
+            SELECT COALESCE(ech.labo_code, i.labo_code, d.labo_code) AS labo_code
+            FROM essais e
+            LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
+            LEFT JOIN interventions i ON i.id = e.intervention_id
+            LEFT JOIN demandes d ON d.id = COALESCE(ech.demande_id, i.demande_id)
+            WHERE e.id = ?
+            """,
+            (int(row["id"]),),
+        ).fetchone()
+        lab = _row_value(found, "labo_code")
+        if lab:
+            return lab.upper()
+    if kind == KIND_TV:
+        found = conn.execute(
+            """
+            SELECT COALESCE(ech.labo_code, d.labo_code) AS labo_code
+            FROM echantillons ech
+            LEFT JOIN demandes d ON d.id = ech.demande_id
+            WHERE ech.id = ?
             """,
             (int(row["id"]),),
         ).fetchone()
@@ -294,6 +330,20 @@ def pin_status(email: str, *, preview_actor: str = "") -> dict:
     }
 
 
+def assert_redaction_signature_for_submit(conn: Any, kind: str, subject_id: int) -> None:
+    row = load_subject(conn, kind, subject_id, for_update=True)
+    payload = _payload_from_row(kind, row)
+    attach_document_signatures(conn, kind, subject_id, payload)
+    redacteur = payload.get("redacteur") if isinstance(payload.get("redacteur"), dict) else {}
+    redacteur_email = _clean(redacteur.get("email")).lower()
+    applicable = (payload.get("document_signatures") or {}).get("applicable") or {}
+    signed = applicable.get("redaction") or []
+    if not redacteur_email or not any(_clean(item.get("email")).lower() == redacteur_email for item in signed):
+        raise HTTPException(status_code=409, detail=SUBMIT_SIGNATURE_REQUIRED)
+    if not (applicable.get("realisation") or []):
+        raise HTTPException(status_code=409, detail=SUBMIT_SIGNATURE_REQUIRED)
+
+
 def designate_redacteur(conn: Any, kind: str, subject_id: int, *, actor_email: str, redacteur_email: str, redacteur_name: str) -> dict:
     row = load_subject(conn, kind, subject_id, for_update=True)
     from app.services.essai_lifecycle import is_locked_status
@@ -326,6 +376,7 @@ def sign_document(
     resolved: dict,
     preview_actor: str = "",
     competence_ack: str = "",
+    write_generation: int | None = None,
 ) -> dict:
     if responsibility not in RESPONSIBILITIES:
         raise HTTPException(status_code=400, detail="Responsabilité de signature inconnue.")
@@ -333,6 +384,10 @@ def sign_document(
     if account is None or int(account["is_active"]) != 1:
         raise HTTPException(status_code=401, detail="Compte inactif. Aucune nouvelle signature officielle n'est possible.")
     row = load_subject(conn, kind, subject_id, for_update=True)
+    if write_generation is not None:
+        current_generation = int(row.get("write_generation") or 1)
+        if current_generation != int(write_generation):
+            raise HTTPException(status_code=409, detail=CONTENT_CHANGED_BEFORE_SIGNATURE)
     lab = document_lab_code(conn, kind, row)
     if not signer_in_scope(scope_code, service_code, lab, full_control=full_control):
         raise HTTPException(status_code=403, detail="Ce document est hors de votre périmètre.")
@@ -385,7 +440,7 @@ def sign_document(
     if any(_clean(item.get("email")).lower() == _clean(actor_email).lower() for item in existing):
         raise HTTPException(status_code=409, detail=SIGNATURE_ALREADY_RECORDED)
     profile = _profile_signature(actor_email, actor_label)
-    signed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    signed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
     signature = {
         "responsibility": responsibility,
         "email": _clean(actor_email).lower(),
@@ -394,7 +449,14 @@ def sign_document(
         "declaration": (
             DECLARATIONS["redaction_correction"]
             if responsibility == "redaction" and status == "Correction demandée"
+            else DECLARATIONS["redaction_revision"]
+            if responsibility == "redaction" and working > 1
             else DECLARATIONS[responsibility]
+        ),
+        "role": (
+            "reviseur"
+            if responsibility == "redaction" and working > 1
+            else responsibility
         ),
         "visa_kind": "visa_graphique",
         "preview": preview,

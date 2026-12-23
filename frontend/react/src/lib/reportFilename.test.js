@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildReportFilename, shortChrono } from './reportFilename.js'
+import { buildReportFilename, reportFilenameFromConsultation, shortChrono } from './reportFilename.js'
 
 test('le nom définitif suit la convention A80', () => {
   assert.equal(
@@ -41,6 +41,22 @@ test('le chrono court retire le préfixe et les valeurs absentes ne laissent pas
       indice: 1,
     }),
     '20261221 - 2026-RA-008 - PMT0004 - Ind01.pdf',
+  )
+})
+
+test('la version validée conserve le nom figé même si le chantier courant change', () => {
+  assert.equal(
+    reportFilenameFromConsultation({
+      feuille: {
+        report_filename: '20261223 - 2026-RA-008 - RAP67C - PMT0017 - Piste Cyclable VL4T7 - Ind01.pdf',
+        affaire_chantier: 'Chantier modifié après validation DOC01',
+        validated_at: '2026-12-23 15:24:06',
+        lifecycle_status: 'Émis',
+      },
+      draft: false,
+      indice: 1,
+    }),
+    '20261223 - 2026-RA-008 - RAP67C - PMT0017 - Piste Cyclable VL4T7 - Ind01.pdf',
   )
 })
 

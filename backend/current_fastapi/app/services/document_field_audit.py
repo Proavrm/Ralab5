@@ -1,6 +1,7 @@
 """Trace les modifications de correction ou de révision. Ce n'est pas une source métier."""
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from app.services.essai_lifecycle import (
@@ -8,6 +9,7 @@ from app.services.essai_lifecycle import (
     KIND_FEUILLE,
     STATUS_BROUILLON,
     _insert_event,
+    _now,
     lifecycle_status_from_row,
     load_subject,
 )
@@ -19,11 +21,47 @@ SKIP_KEYS = {
     "validation_status",
     "report_status",
     "write_generation",
+    "presentation_model",
+    "updated_at",
+    "created_at",
+    "documentary",
+    "resume",
 }
+GRAPHIC_KEYS = {
+    "symbole", "couleur", "etat", "remplissage", "couleur_contour", "couleur_remplissage",
+    "couleur_texte", "taille", "epaisseur", "rotation", "libelle_visible", "taille_texte",
+    "position_libelle", "decalage_libelle", "rotation_texte", "taille_rapport",
+    "epaisseur_rapport", "taille_texte_rapport", "decalage_libelle_rapport",
+}
+EMPTY = {"", "none", "null", "undefined", "—", "-"}
 
 
 def _clean(value: Any) -> str:
     return "" if value is None else str(value).strip()
+
+
+def _canonical(value: Any) -> str:
+    text = _clean(value)
+    if text.lower() in EMPTY:
+        return ""
+    candidate = text.replace(",", ".")
+    try:
+        number = Decimal(candidate)
+    except (InvalidOperation, ValueError):
+        return text
+    normalized = format(number.normalize(), "f")
+    if "." in normalized:
+        normalized = normalized.rstrip("0").rstrip(".")
+    return normalized or "0"
+
+
+def _point_key(item: Any, index: int) -> str:
+    if isinstance(item, dict):
+        for key in ("id", "pmt_id", "uid"):
+            raw = item.get(key)
+            if raw not in (None, ""):
+                return str(raw)
+    return f"idx{index}"
 
 
 def _flatten(value: Any, prefix: str = "") -> dict[str, str]:
@@ -31,17 +69,23 @@ def _flatten(value: Any, prefix: str = "") -> dict[str, str]:
     if isinstance(value, dict):
         for key, item in value.items():
             name = str(key)
-            if name in SKIP_KEYS:
+            if name in SKIP_KEYS or name in GRAPHIC_KEYS:
+                continue
+            if name == "observations" and "observation" in value:
                 continue
             path = f"{prefix}.{name}" if prefix else name
             rows.update(_flatten(item, path))
         return rows
     if isinstance(value, list):
-        rows[prefix or "liste"] = str(len(value))
+        if value and all(isinstance(item, dict) for item in value):
+            for index, item in enumerate(value):
+                rows.update(_flatten(item, f"{prefix}[{_point_key(item, index)}]"))
+            return rows
+        rows[prefix or "liste"] = _canonical(len(value))
         for index, item in enumerate(value[:40]):
             rows.update(_flatten(item, f"{prefix}[{index}]"))
         return rows
-    rows[prefix or "valeur"] = _clean(value)
+    rows[prefix or "valeur"] = _canonical(value)
     return rows
 
 
@@ -50,6 +94,18 @@ def documentary_audit_needed(status: str, working_revision: int) -> bool:
     if normalized == CORRECTION_REQUESTED_STATUS:
         return True
     return normalized == STATUS_BROUILLON and int(working_revision or 1) > 1
+
+
+def _audit_context(payload: dict[str, Any], status: str, working: int) -> dict[str, Any]:
+    correction = status == CORRECTION_REQUESTED_STATUS
+    return {
+        "working_revision": working,
+        "correction": correction,
+        "correction_requested_at": _clean(payload.get("correction_requested_at")),
+        "correction_requested_by": _clean(payload.get("correction_requested_by")),
+        "revision_reason": _clean(payload.get("revision_reason") or payload.get("unlock_reason") or ""),
+        "recorded_at": _now(),
+    }
 
 
 def record_documentary_field_changes(
@@ -81,6 +137,9 @@ def record_documentary_field_changes(
             break
     if not changes:
         return 0
+    payload = before if isinstance(before, dict) else {}
+    context = _audit_context(payload, status, working)
+    recorded_at = context["recorded_at"]
     _insert_event(
         conn,
         kind=kind,
@@ -88,8 +147,8 @@ def record_documentary_field_changes(
         event_type="documentary_edit",
         from_status=status,
         to_status=status,
-        reason=motif or "Modification documentaire",
-        reason_codes=["correction"] if status == CORRECTION_REQUESTED_STATUS else ["revision"],
+        reason=motif or ("Correction documentaire" if context["correction"] else "Révision documentaire"),
+        reason_codes=["correction"] if context["correction"] else ["revision"],
         actor_email=actor_email,
         actor_label=actor_label,
         previous_revision_id=row.get("current_immutable_revision_id"),
@@ -98,7 +157,13 @@ def record_documentary_field_changes(
         details={
             "changes": changes,
             "working_revision": working,
-            "correction": status == CORRECTION_REQUESTED_STATUS,
+            "correction": context["correction"],
+            "correction_requested_at": context["correction_requested_at"],
+            "correction_requested_by": context["correction_requested_by"],
+            "revision_reason": context["revision_reason"],
+            "actor_email": _clean(actor_email).lower(),
+            "actor_label": _clean(actor_label),
+            "recorded_at": recorded_at,
         },
     )
     return len(changes)

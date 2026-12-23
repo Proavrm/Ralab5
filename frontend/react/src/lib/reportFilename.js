@@ -83,6 +83,9 @@ export function reportFilenameFromConsultation({
   if (historical && clean(context.report_filename)) {
     return clean(context.report_filename)
   }
+  if (!historical && !draft && clean(feuille.report_filename)) {
+    return clean(feuille.report_filename)
+  }
   const source = historical ? { ...feuille, ...context, ...(frozen.subject_row || {}) } : feuille
   const approved = historical || Boolean(feuille?.validated_at && !draft)
   return buildReportFilename({

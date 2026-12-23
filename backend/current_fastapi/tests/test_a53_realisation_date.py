@@ -149,10 +149,10 @@ def test_pmt_forbidden_actions_without_real_date(monkeypatch):
         headers, uid, {"meta": {"date_essai": "2099-04-03"}, "points_rows": [{"point": "P1"}]},
     )
     assert status == 200, raw[:300]
-    status, submitted, raw = _post(
-        f"/api/rapports/validation/{report}/status", headers, {"action": "submit", "status": "À valider"},
-    )
-    assert status == 200, raw[:400]
+    from tests.doc01_signature_fixture import signed_submit
+
+    submitted = signed_submit(headers, report)
+    assert submitted.get("status") == "À valider"
     status, _cleared, raw = _put(headers, uid, {"meta": {"date_essai": ""}, "points_rows": [{"point": "P1"}]})
     assert status == 409, raw[:300]
     status, _blocked, raw = _post(

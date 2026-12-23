@@ -375,6 +375,26 @@ def test_arch_temps_save_reopen_and_controlled_correction(monkeypatch):
     assert status == 200, raw[:400]
     assert str(loaded.get("date_debut") or "")[:10] == "2099-11-01"
     assert str(loaded.get("heure_debut_reelle") or "").startswith("08:00")
+    report = f"ESSAI:{essai['uid']}"
+    from tests.doc01_signature_fixture import (
+        TEST_PIN,
+        _align_document_lab,
+        _ensure_operator,
+        current_user,
+        ensure_pin,
+        signed_submit,
+    )
+
+    ensure_pin(headers)
+    me = current_user(headers)
+    _align_document_lab(headers, report)
+    _ensure_operator(headers, report)
+    status, _realised, raw = _post(
+        f"/api/rapports/validation/{report}/signatures",
+        headers,
+        {"responsibility": "realisation", "pin": TEST_PIN, "identity_email": me["email"]},
+    )
+    assert status == 200, raw[:400]
     status, _done, raw = _http(
         "PUT", f"/api/essais/{essai['uid']}", headers=headers,
         body=json.dumps({"statut": "Terminé", "operateur": "ZZ-BETA", "date_debut": "2099-11-01"}).encode(),
@@ -387,11 +407,8 @@ def test_arch_temps_save_reopen_and_controlled_correction(monkeypatch):
         content_type="application/json",
     )
     assert status == 409, raw[:400]
-    report = f"ESSAI:{essai['uid']}"
-    status, submitted, raw = _post(
-        f"/api/rapports/validation/{report}/status", headers, {"action": "submit", "status": "À valider"},
-    )
-    assert status == 200, raw[:400]
+    submitted = signed_submit(headers, report, sign_realisation=False)
+    assert submitted.get("status") == "À valider"
     status, _validated, raw = _post(
         f"/api/rapports/validation/{report}/validate", headers, {"comment": "ARCH-TEMPS"},
     )

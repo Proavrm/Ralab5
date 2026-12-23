@@ -22,6 +22,9 @@ def _activate(monkeypatch):
 
 
 def _create_pmt(headers, intervention_id, **creation):
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PMT")
     body = {
         "intervention_id": intervention_id,
         "code_feuille": "PMT",

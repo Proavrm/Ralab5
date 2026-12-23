@@ -22,6 +22,7 @@ from app.services.essai_lifecycle import (
     touch_working_copy,
 )
 from api.auth import get_current_user
+from app.repositories.security_repository import SecurityRepository
 from app.services.feuille_rapport_validation_service import parse_resultats_payload
 from app.services.portance_family import preparation_document
 from app.services.temporal_coherence import coherence_ecarts
@@ -1180,6 +1181,20 @@ def get_feuille_terrain(uid: int):
     if str(payload.get('code_feuille') or '').strip().upper() == 'PMT' and isinstance(payload.get('payload'), dict):
         lifecycle_row['resultats_json'] = _serialize_json(payload['payload'])
     payload.update(public_lifecycle(KIND_FEUILLE, lifecycle_row))
+    if str(payload.get("lifecycle_status") or "") in {"Validé technique", "Émis"} and payload.get("current_immutable_revision_id"):
+        try:
+            with _connect() as revision_conn:
+                frozen = revision_conn.execute(
+                    "SELECT context FROM essai_revisions WHERE id = ?",
+                    (int(payload["current_immutable_revision_id"]),),
+                ).fetchone()
+            context = frozen["context"] if frozen is not None else None
+            if isinstance(context, str):
+                context = json.loads(context or "{}")
+            if isinstance(context, dict) and str(context.get("report_filename") or "").strip():
+                payload["report_filename"] = str(context.get("report_filename")).strip()
+        except Exception:
+            payload["report_filename"] = payload.get("report_filename") or ""
     from app.services.norme_associations import read_subject_references
     try:
         with _connect() as references_conn:
@@ -1490,7 +1505,7 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
 
 
 @router.put('/{uid}')
-def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
+def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload, current=Depends(get_current_user)):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
         existing_payload = parse_resultats_payload(feuille_row['resultats_json'])
@@ -1641,13 +1656,43 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
 
         from app.services.document_field_audit import record_feuille_documentary_edit
 
+        after_payload = merged_payload if body.payload is not None else existing_payload
+        if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+            from app.services.pmt_relational import load_pmt_operational_payload
+            after_row = _get_feuille_row(conn, uid)
+            after_payload = load_pmt_operational_payload(
+                conn, uid, parse_resultats_payload(after_row['resultats_json']), 'PMT',
+            )
+        before_audit = dict(existing_payload) if isinstance(existing_payload, dict) else {}
+        after_audit = dict(after_payload) if isinstance(after_payload, dict) else {}
+        before_row = dict(feuille_row)
+        before_audit["feuille"] = {
+            "date_feuille": before_row.get("date_feuille") or "",
+            "heure_debut_reelle": before_row.get("heure_debut_reelle") or "",
+            "date_fin_reelle": before_row.get("date_fin_reelle") or "",
+            "heure_fin_reelle": before_row.get("heure_fin_reelle") or "",
+            "operateur": before_row.get("operateur") or "",
+            "observations": before_row.get("observations") or "",
+        }
+        after_row = dict(_get_feuille_row(conn, uid))
+        after_audit["feuille"] = {
+            "date_feuille": after_row.get("date_feuille") or "",
+            "heure_debut_reelle": after_row.get("heure_debut_reelle") or "",
+            "date_fin_reelle": after_row.get("date_fin_reelle") or "",
+            "heure_fin_reelle": after_row.get("heure_fin_reelle") or "",
+            "operateur": after_row.get("operateur") or "",
+            "observations": after_row.get("observations") or "",
+        }
+        actor_email = str(current.get("sub") or current.get("email") or "").strip()
+        actor_user = SecurityRepository().get_user_by_email(actor_email.lower()) if actor_email else None
+        actor_label = str((dict(actor_user) if actor_user is not None else {}).get("display_name") or actor_email).strip()
         record_feuille_documentary_edit(
             conn,
             uid,
-            existing_payload,
-            merged_payload if body.payload is not None else existing_payload,
-            "",
-            "",
+            before_audit,
+            after_audit,
+            actor_email,
+            actor_label,
         )
         touch_working_copy(conn, KIND_FEUILLE, uid)
         conn.commit()

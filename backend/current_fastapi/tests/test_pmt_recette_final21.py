@@ -126,14 +126,10 @@ def test_pmt_save_without_date_change_and_ftp_persist(monkeypatch):
         },
     )
     assert status == 200, raw[:600]
-    status, finished, raw = _http(
-        "POST",
-        f"/api/rapports/validation/PMT:{uid}/status",
-        headers=headers,
-        body=json.dumps({"action": "submit", "status": "À valider"}).encode(),
-        content_type="application/json",
-    )
-    assert status == 200, raw[:500]
+    from tests.doc01_signature_fixture import signed_submit
+
+    finished = signed_submit(headers, f"PMT:{uid}")
+    assert finished.get("status") == "À valider"
     with connect_domain("core") as conn:
         conn.execute("UPDATE feuilles_terrain SET statut = ? WHERE id = ?", ("Terminé", uid))
         conn.commit()

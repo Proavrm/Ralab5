@@ -31,6 +31,10 @@ DECLARATIONS = {
         "des informations et résultats présentés dans le rapport. Cette opération "
         "engage ma responsabilité en qualité de rédacteur."
     ),
+    "redaction_revision": (
+        "Je confirme avoir révisé les données, les résultats et les conclusions "
+        "du présent rapport et en assume la responsabilité en qualité de réviseur."
+    ),
     "validation": "Je valide l'intégralité du rapport, pages d'implantation comprises.",
 }
 
@@ -389,6 +393,8 @@ def signature_applies(record: dict, hashes: dict, *, preserve_realisation: bool 
 def public_signature(record: dict) -> dict:
     return {
         "responsibility": record.get("responsibility") or "",
+        "role": record.get("role") or record.get("responsibility") or "",
+        "declaration": record.get("declaration") or "",
         "email": record.get("email") or "",
         "signature_display_name": record.get("signature_display_name") or "",
         "signature_role_title": record.get("signature_role_title") or "",

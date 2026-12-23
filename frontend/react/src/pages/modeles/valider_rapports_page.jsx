@@ -1061,14 +1061,25 @@ const REVISION_REASONS = [
 function RevisionCreateModal({ open, onClose, onSubmit, loading, report, actorName = "" }) {
     const [reasonId, setReasonId] = useState("");
     const [detail, setDetail] = useState("");
+    const [reviserEmail, setReviserEmail] = useState("");
+    const [signers, setSigners] = useState([]);
     useEffect(() => {
-        if (!open) return;
+        if (!open) return undefined;
         setReasonId("");
         setDetail("");
-    }, [open]);
+        setReviserEmail("");
+        const reportId = report?.uid || report?.id || "";
+        if (!reportId) return undefined;
+        let cancelled = false;
+        rapportsValidationApi.signataires(reportId)
+            .then((response) => { if (!cancelled) setSigners(response?.signataires || []); })
+            .catch(() => { if (!cancelled) setSigners([]); });
+        return () => { cancelled = true; };
+    }, [open, report]);
     const current = Number(report?.workingRevision || 1) || 1;
     const otherNeedsDetail = reasonId === "other" && !String(detail || "").trim();
-    const canSubmit = Boolean(reasonId) && !otherNeedsDetail;
+    const canSubmit = Boolean(reasonId) && Boolean(reviserEmail) && !otherNeedsDetail;
+    const reviserName = signers.find((person) => person.email === reviserEmail)?.display_name || reviserEmail;
     return (
         <Modal open={open} onClose={onClose} title="Créer une révision" size="md">
             <form
@@ -1078,12 +1089,21 @@ function RevisionCreateModal({ open, onClose, onSubmit, loading, report, actorNa
                     if (!canSubmit) return;
                     const label = REVISION_REASONS.find((item) => item.id === reasonId)?.label || reasonId;
                     const comment = [label, String(detail || "").trim()].filter(Boolean).join(" — ");
-                    onSubmit({ comment, reasonIds: [reasonId] });
+                    onSubmit({ comment, reasonIds: [reasonId], reviserEmail, reviserName });
                 }}
             >
                 <p>Rapport {report?.chrono || report?.essaiReference || report?.id || "—"}.</p>
                 <p>Indice actuel {String(current).padStart(2, "0")}. Nouvel indice proposé {String(current + 1).padStart(2, "0")}.</p>
-                <p>Responsable de la nouvelle révision : {actorName || "—"}.</p>
+                <p>Demandeur : {actorName || "—"}.</p>
+                <label className="vrp-correction-detail-label">
+                    Réviseur désigné
+                    <select value={reviserEmail} onChange={(event) => setReviserEmail(event.target.value)}>
+                        <option value="">Choisir le réviseur</option>
+                        {signers.map((person) => (
+                            <option key={person.email} value={person.email}>{person.display_name || person.email}</option>
+                        ))}
+                    </select>
+                </label>
                 <p>La version précédente, ses signatures, événements et émissions sont conservés. La nouvelle révision revient au brouillon et exige une nouvelle signature et une nouvelle validation. Aucune nouvelle feuille ni aucun nouveau chrono n&apos;est créé.</p>
                 <label className="vrp-correction-detail-label">
                     Motif obligatoire
@@ -2035,6 +2055,7 @@ export default function ValiderRapportsPage() {
             ...(Array.isArray(options.correctionReasons) && options.correctionReasons.length
                 ? { correction_reasons: options.correctionReasons }
                 : {}),
+            ...(options.reviserEmail ? { reviser_email: options.reviserEmail, reviser_name: options.reviserName || "" } : {}),
         };
 
         setActionLoading(true);
@@ -2047,6 +2068,7 @@ export default function ValiderRapportsPage() {
                     responsibility: "validation",
                     pin: options.pin || "",
                     identity_email: sessionUser?.email || "",
+                    write_generation: selectedReport.writeGeneration || selectedReport.write_generation || undefined,
                 })
                 : await rapportsValidationApi.updateStatus(selectedReport.uid || selectedReport.id, payload);
 
@@ -2389,8 +2411,13 @@ export default function ValiderRapportsPage() {
                 onClose={() => {
                     if (!actionLoading) setRevisionModalOpen(false);
                 }}
-                onSubmit={async ({ comment: revisionComment, reasonIds }) => {
-                    await handleAction("revision_requested", { comment: revisionComment, correctionReasons: reasonIds });
+                    onSubmit={async ({ comment: revisionComment, reasonIds, reviserEmail, reviserName }) => {
+                    await handleAction("revision_requested", {
+                        comment: revisionComment,
+                        correctionReasons: reasonIds,
+                        reviserEmail,
+                        reviserName,
+                    });
                     setRevisionModalOpen(false);
                 }}
                 loading={actionLoading}

@@ -446,6 +446,10 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     assert status == 200, raw[:300]
     status, redacted, raw = sign("864209", "redaction")
     assert status == 200, raw[:400]
+    assert redacted.get("submitted") is True
+    assert redacted.get("status") == "À valider"
+    status, after_submit, raw = _http("GET", f"/api/feuilles-terrain/{feuille['uid']}", headers=headers)
+    assert after_submit.get("lifecycle_status") == "À valider", raw[:300]
     status, validated, raw = sign("864209", "validation")
     assert status == 200, raw[:500]
     assert validated.get("status") == "Validé technique"

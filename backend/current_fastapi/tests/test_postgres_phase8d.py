@@ -39,6 +39,10 @@ def test_sync_and_sc_keep_historical_results(monkeypatch):
     )
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("WE")
+    ensure_principal_association("SC")
     core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
@@ -84,6 +88,7 @@ def test_sync_and_sc_keep_historical_results(monkeypatch):
                 "essai_code": "WE",
                 "type_essai": "Teneur en eau",
                 "statut": "Programmé",
+                "date_debut": "2099-01-04",
                 "resultats": json.dumps({"w_moyen": 1.5}),
             })
             assert status == 201, raw[:500]
@@ -150,17 +155,18 @@ def test_sync_and_sc_keep_historical_results(monkeypatch):
             status, decision, raw = _http(
                 "POST", f"/api/rapports/validation/ESSAI:{essai_id}/status", headers=headers,
                 body=json.dumps({
-                    "status": "Correction demandée",
-                    "action": "correction",
+                    "status": "Brouillon",
+                    "action": "revision_requested",
                     "user": "ZZ-BETA",
                     "comment": "correction autorisée",
+                    "correction_reasons": ["error_after_validation"],
                 }).encode(),
                 content_type="application/json",
             )
             assert status == 200 and decision["persisted"] is True, raw[:400]
             reopened = json.loads(core.execute("SELECT resultats FROM essais WHERE id = ?", (essai_id,)).fetchone()["resultats"])
-            assert reopened["rapport_status"] == "Correction demandée"
-            assert reopened["validation_history"][0]["status"] == "Correction demandée"
+            assert reopened["rapport_status"] == "Brouillon"
+            assert int(core.execute("SELECT working_revision FROM essais WHERE id = ?", (essai_id,)).fetchone()["working_revision"]) == 2
             assert float(core.execute("SELECT resultat_principal FROM essais WHERE id = ?", (essai_id,)).fetchone()["resultat_principal"]) == 7.77
             status, edited, raw = _http(
                 "PATCH", f"/api/essais/{essai_id}", headers=headers,

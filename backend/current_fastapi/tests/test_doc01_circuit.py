@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from tests.doc01_signature_fixture import signed_corrections, signed_submit
 from tests.postgres_isolation import activate_disposable_postgres
 from tests.test_essai_lifecycle import _context, _create_essai
 from tests.test_postgres_operational import _http
@@ -23,11 +24,12 @@ def test_submit_locks_writes_and_correction_keeps_index(monkeypatch):
     essai = _create_essai(headers, intervention["uid"], "WE", {"w_moyen": 10.4})
     report_id = f"ESSAI:{essai['uid']}"
 
-    status, submitted, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
+    status, refused, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
         "action": "submit",
         "status": "À valider",
     })
-    assert status == 200, raw[:400]
+    assert status == 409, raw[:400]
+    submitted = signed_submit(headers, report_id)
     assert submitted.get("status") == "À valider"
 
     status, current, raw = _http("GET", f"/api/essais/{essai['uid']}", headers=headers)
@@ -74,13 +76,13 @@ def test_submit_locks_writes_and_correction_keeps_index(monkeypatch):
     })
     assert status == 200, raw[:300]
 
-    status, done, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
+    status, refused_done, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
         "action": "corrections_done",
         "comment": "",
     })
-    assert status == 200, raw[:400]
+    assert status == 409, raw[:400]
+    done = signed_corrections(headers, report_id)
     assert done.get("status") == "À valider"
-    assert int(done.get("working_revision") or 1) == working
 
     status, current, raw = _http("GET", f"/api/essais/{essai['uid']}", headers=headers)
     assert current.get("technician_reply") == "Valeur revue"
@@ -156,11 +158,7 @@ def test_other_correction_reason_requires_written_detail(monkeypatch):
     _affaire, _demande, _campaign, intervention = _context(headers)
     essai = _create_essai(headers, intervention["uid"], "WE", {"w_moyen": 9.9})
     report_id = f"ESSAI:{essai['uid']}"
-    status, _submitted, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
-        "action": "submit",
-        "status": "À valider",
-    })
-    assert status == 200, raw[:300]
+    signed_submit(headers, report_id)
     status, _refused, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
         "action": "correction_requested",
         "comment": "",

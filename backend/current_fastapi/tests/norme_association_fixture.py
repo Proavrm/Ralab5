@@ -7,6 +7,12 @@ from app.repositories.norme_referentiel_repository import NormeReferentielReposi
 from app.services.norme_associations import configuration, replace_configuration
 
 
+def _align_sequence(connection, table: str) -> None:
+    connection.execute(
+        f"SELECT setval(pg_get_serial_sequence('core.{table}', 'id'), COALESCE((SELECT MAX(id) FROM {table}), 1), true)"
+    )
+
+
 def ensure_principal_association(essai_code: str, *, code: str | None = None, edition_date: str = "2010-09-01") -> dict:
     repository = NormeReferentielRepository()
     canonical = code or f"ZZ-{essai_code}-DOC01"
@@ -15,6 +21,17 @@ def ensure_principal_association(essai_code: str, *, code: str | None = None, ed
         current = configuration(connection, essai_code)
         if current.get("principal") and current["principal"].get("edition_id"):
             return current["principal"]
+        for table in (
+            "qualite_normes",
+            "qualite_norme_editions",
+            "qualite_essai_references_historique",
+            "qualite_methodologie_normes",
+        ):
+            try:
+                _align_sequence(connection, table)
+            except Exception:
+                connection.rollback()
+        connection.commit()
         existing = connection.execute(
             "SELECT id FROM qualite_normes WHERE canonical_code = ?",
             (canonical,),

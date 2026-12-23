@@ -617,11 +617,9 @@ def test_correction_request_without_unlock_and_inbox_search(monkeypatch):
     essai_id = essai["uid"]
     report_id = f"ESSAI:{essai_id}"
 
-    status, submitted, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
-        "action": "submit",
-        "status": "À valider",
-    })
-    assert status == 200, raw[:400]
+    from tests.doc01_signature_fixture import signed_submit
+
+    submitted = signed_submit(headers, report_id)
     assert submitted.get("status") == "À valider"
 
     status, found, raw = _http(
@@ -663,13 +661,10 @@ def test_correction_request_without_unlock_and_inbox_search(monkeypatch):
     )
     assert status == 200, raw[:300]
 
-    status, done, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
-        "action": "corrections_done",
-        "comment": "Valeur corrigée à 12.2",
-    })
-    assert status == 200, raw[:400]
+    from tests.doc01_signature_fixture import signed_corrections
+
+    done = signed_corrections(headers, report_id, reply="Valeur corrigée à 12.2")
     assert done.get("status") == "À valider"
-    assert done.get("action") == "corrections_done"
 
     status, current, raw = _http("GET", f"/api/essais/{essai_id}", headers=headers)
     assert status == 200, raw[:300]

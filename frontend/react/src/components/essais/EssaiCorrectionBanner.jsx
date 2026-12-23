@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { rapportsValidationApi } from '@/services/api'
+import { feuillesTerrainApi, rapportsValidationApi } from '@/services/api'
 import { correctionCircuitIsOpen } from '@/lib/essaiValidation'
 import { formatAuditInstant } from '@/lib/auditTime'
 import SignatureDialog from '@/components/rapports/SignatureDialog'
@@ -75,10 +75,20 @@ export default function EssaiCorrectionBanner({
                     comment: String(reply || '').trim(),
                 })
             }
+            if (typeof onReload === 'function') {
+                await onReload()
+            }
+            let generation = Number(validation?.writeGeneration || validation?.write_generation || 0) || undefined
+            const feuilleUid = String(targetId).includes(':') ? String(targetId).split(':')[1] : String(targetId)
+            if (feuilleUid) {
+                const current = await feuillesTerrainApi.get(feuilleUid)
+                generation = Number(current?.write_generation || generation || 0) || undefined
+            }
             const response = await rapportsValidationApi.sign(targetId, {
                 responsibility: 'redaction',
                 pin,
                 identity_email: actor.email || '',
+                write_generation: generation,
             })
             if (response?.persisted === false) {
                 setError("Impossible d'enregistrer la signature et la soumission.")

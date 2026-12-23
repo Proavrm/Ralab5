@@ -1102,6 +1102,8 @@ def update_report_status(report_id: str, body: UpdateStatusBody, current=Depends
             reason_codes=list(body.correction_reasons or []),
             presentation_model=_clean(body.presentation_model),
             resolved=authorizations_for_user(current),
+            reviser_email=_clean(getattr(body, "reviser_email", None) or (body.model_extra or {}).get("reviser_email")),
+            reviser_name=_clean(getattr(body, "reviser_name", None) or (body.model_extra or {}).get("reviser_name")),
         )
     result.update({
         "ok": True,
@@ -1162,6 +1164,8 @@ def unlock_report(report_id: str, body: UnlockBody, current=Depends(get_current_
             actor_label=label,
             reason=_clean(body.reason) or _clean(body.comment),
             reason_codes=list(body.correction_reasons or []),
+            reviser_email=_clean(getattr(body, "reviser_email", None) or (body.model_extra or {}).get("reviser_email")),
+            reviser_name=_clean(getattr(body, "reviser_name", None) or (body.model_extra or {}).get("reviser_name")),
         )
     result.update({"ok": True, "persisted": True, "report_id": _clean(report_id)})
     return result
@@ -1190,6 +1194,7 @@ class SignatureBody(BaseModel):
     pin: str
     identity_email: str
     competence_ack: str | None = None
+    write_generation: int | None = None
 
 
 class RedacteurBody(BaseModel):
@@ -1256,6 +1261,7 @@ def sign_report(report_id: str, body: SignatureBody, current=Depends(get_current
             resolved=resolved,
             preview_actor=_preview_actor(current),
             competence_ack=_clean(body.competence_ack),
+            write_generation=body.write_generation,
         )
     result.update({
         "ok": True,

@@ -1591,7 +1591,7 @@ def update_essai_preparation(uid: int, body: EssaiPreparationPayload, current=De
 
 @router.patch("/{uid}")
 @router.put("/{uid}")
-def update_essai(uid: int, body: EssaiUpdate):
+def update_essai(uid: int, body: EssaiUpdate, actor=Depends(get_current_user)):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     fields = body.model_dump(exclude_unset=True)
     for key in ("date_debut", "date_fin"):
@@ -1715,8 +1715,8 @@ def update_essai(uid: int, body: EssaiUpdate):
             uid,
             before=parse_resultats_payload(current["resultats"]),
             after=parse_resultats_payload(fields.get("resultats", current["resultats"])),
-            actor_email="",
-            actor_label="",
+            actor_email=str(actor.get("sub") or actor.get("email") or "").strip(),
+            actor_label=str(actor.get("display_name") or actor.get("name") or actor.get("sub") or "").strip(),
         )
         touch_working_copy(conn, KIND_ESSAI, uid)
         assignment_row = conn.execute(

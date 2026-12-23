@@ -161,7 +161,10 @@ def test_remaining_executable_codes_round_trip(monkeypatch):
         with use_bound_connection(core):
             _affaire, _demande, _campaign, intervention = _context(headers)
 
+            from tests.norme_association_fixture import ensure_principal_association
+
             for code, label, payload in FEUILLE_CODES:
+                ensure_principal_association(code)
                 status, feuille, raw = _post("/api/feuilles-terrain", headers, {
                     "intervention_id": intervention["uid"],
                     "code_feuille": code,
@@ -211,6 +214,7 @@ def test_remaining_executable_codes_round_trip(monkeypatch):
                     failures.append((code, "preview_feuille", status, raw[:300]))
 
             for code, type_essai, payload in ESSAI_CODES:
+                ensure_principal_association(code)
                 status, essai, raw = _post("/api/essais", headers, {
                     "intervention_id": intervention["uid"],
                     "essai_code": code,

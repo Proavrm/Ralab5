@@ -83,6 +83,7 @@ export function buildValidationInfo({
     technicianRepliedAt = '',
     technicianRepliedBy = '',
     reportId = '',
+    writeGeneration = '',
 } = {}) {
     const normalizedStatus = normalizeValidationStatus(status)
     const resolvedComment = String(comment || '').trim() || resolveCommentFromHistory(history)
@@ -109,6 +110,8 @@ export function buildValidationInfo({
         technicianRepliedAt: String(technicianRepliedAt || '').trim(),
         technicianRepliedBy: String(technicianRepliedBy || '').trim(),
         reportId: String(reportId || '').trim(),
+        writeGeneration: writeGeneration === '' || writeGeneration == null ? '' : Number(writeGeneration) || '',
+        write_generation: writeGeneration === '' || writeGeneration == null ? '' : Number(writeGeneration) || '',
     }
 }
 
@@ -168,6 +171,7 @@ export function getPmtValidationInfo(essai) {
         technicianReply: essai?.technician_reply || '',
         technicianRepliedAt: essai?.technician_replied_at || '',
         technicianRepliedBy: essai?.technician_replied_by || '',
+        writeGeneration: essai?.write_generation || essai?.writeGeneration || '',
     })
 }
 

@@ -355,6 +355,7 @@ export default function ModelePMTPage() {
       technician_replied_by: String(data?.technician_replied_by || ''),
       lifecycle_locked: Boolean(data?.lifecycle_locked),
       working_revision: Number(data?.working_revision || 1),
+      write_generation: Number(data?.write_generation || 1),
       validated_by: String(data?.validated_by || ''),
       validated_at: String(data?.validated_at || ''),
     })
@@ -364,7 +365,19 @@ export default function ModelePMTPage() {
     const id = String(feuilleUid || selectedEssaiId || '').trim()
     if (!id) return
     const data = await feuillesTerrainApi.get(id)
+    const payload = data?.payload && typeof data.payload === 'object' ? data.payload : {}
+    const hydratedDraft = hydratePmtDraft({
+      ...payload,
+      meta: {
+        ...(payload.meta && typeof payload.meta === 'object' ? payload.meta : {}),
+        demande_id: data?.demande_id || payload?.meta?.demande_id || '',
+        intervention_id: data?.intervention_id || payload?.meta?.intervention_id || '',
+        campaign_id: data?.campagne_id || data?.campaign_id || payload?.meta?.campaign_id || '',
+      },
+    })
     applyLoadedPmtEssai(data)
+    setDraft(hydratedDraft)
+    setSavedSnapshot(JSON.stringify({ reference: String(cleanModelReference(data?.reference || reference) || ''), draft: hydratedDraft }))
   }
 
   useEffect(() => {
@@ -465,6 +478,7 @@ export default function ModelePMTPage() {
         setSelectedEssaiId(String(persisted.feuilleUid))
         if (nextReference) setReference(cleanModelReference(nextReference))
         setSavedSnapshot(JSON.stringify({ reference: String(cleanModelReference(nextReference) || ''), draft: storedDraft }))
+        if (persisted.saved) applyLoadedPmtEssai(persisted.saved)
         if (persisted.created) {
           const query = new URLSearchParams(searchParams)
           query.delete('vierge')

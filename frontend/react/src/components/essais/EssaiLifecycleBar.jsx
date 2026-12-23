@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { isFeuilleRapportLocked } from '@/lib/essaiValidation'
 import { formatAuditInstant } from '@/lib/auditTime'
-import { authApi, rapportsValidationApi } from '@/services/api'
+import { authApi, feuillesTerrainApi, rapportsValidationApi } from '@/services/api'
 import SignatureDialog from '@/components/rapports/SignatureDialog'
 import { REALISATION_DATE_REQUIRED, realisationDateMissing } from '@/lib/realisationDate'
 
@@ -127,11 +127,19 @@ export default function EssaiLifecycleBar({
     setBusy(true)
     setError('')
     try {
+      if (typeof onReload === 'function') await onReload()
+      let generation = Number(lifecycle?.write_generation || 0) || undefined
+      const feuilleUid = String(reportId || '').includes(':') ? String(reportId).split(':')[1] : ''
+      if (feuilleUid) {
+        const current = await feuillesTerrainApi.get(feuilleUid)
+        generation = Number(current?.write_generation || generation || 0) || undefined
+      }
       const response = await rapportsValidationApi.sign(reportId, {
         responsibility: pendingAct,
         pin,
         identity_email: actor.email || '',
         competence_ack: pendingAct === 'redaction' ? ack : '',
+        write_generation: generation,
       })
       setPendingAct('')
       if (response?.preview) setNotice(response.message || 'Acte de test enregistré. Il ne devient pas une signature officielle.')
@@ -180,7 +188,9 @@ export default function EssaiLifecycleBar({
       responsibility={pendingAct === 'realisation' ? 'Réalisé par' : (revision > 1 ? 'Révisé par' : 'Rédigé par')}
       declaration={pendingAct === 'realisation'
         ? 'Je confirme avoir réalisé les mesures et observations enregistrées.'
-        : 'Je confirme avoir vérifié les données, les résultats et les conclusions du présent rapport et en assume la responsabilité en qualité de rédacteur.'}
+        : (revision > 1
+          ? 'Je confirme avoir révisé les données, les résultats et les conclusions du présent rapport et en assume la responsabilité en qualité de réviseur.'
+          : 'Je confirme avoir vérifié les données, les résultats et les conclusions du présent rapport et en assume la responsabilité en qualité de rédacteur.')}
       image={visa?.signature_image_data || ''}
       busy={busy}
       error={error}

@@ -79,6 +79,10 @@ export function normalizePmtRuntimeValues(values = {}) {
     points_rows: pointsRows,
     resume,
   }
+  Object.entries(safe).forEach(([key, value]) => {
+    if (key === 'meta' || key === 'points_rows' || key === 'resume') return
+    next[key] = value
+  })
   if (safe.preparation && typeof safe.preparation === 'object') next.preparation = safe.preparation
   if (safe.preparation_applied) next.preparation_applied = true
   return next

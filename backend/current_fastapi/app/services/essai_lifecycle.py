@@ -98,6 +98,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _now_precise() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
 def _now_display() -> str:
     return datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M")
 
@@ -180,6 +184,11 @@ LIFECYCLE_PAYLOAD_KEYS = (
     "technician_replied_by",
     "validation_history",
     "presentation_model",
+    "redacteur",
+    "redacteur_history",
+    "redacteur_precedent",
+    "revision_responsible",
+    "redaction_invalid_before",
 )
 
 
@@ -1116,6 +1125,8 @@ def unlock_subject(
     actor_label: str,
     reason: str,
     reason_codes: list[str] | None = None,
+    reviser_email: str = "",
+    reviser_name: str = "",
 ) -> dict[str, Any]:
     reason_text = _clean(reason)
     codes = [str(item).strip() for item in (reason_codes or []) if str(item).strip()]
@@ -1140,18 +1151,33 @@ def unlock_subject(
         comment=reason_text,
         reasons=codes,
     )
+    previous_redacteur = payload.get("redacteur") if isinstance(payload.get("redacteur"), dict) else {}
+    if previous_redacteur:
+        history = payload.get("redacteur_history") if isinstance(payload.get("redacteur_history"), list) else []
+        history.append({
+            **previous_redacteur,
+            "working_revision": current_working,
+            "kept_at": _now(),
+        })
+        payload["redacteur_history"] = history
+        payload["redacteur_precedent"] = previous_redacteur
+    reviser = _clean(reviser_email).lower() or _clean(actor_email).lower()
+    reviser_label = _clean(reviser_name) or (_clean(actor_label) if reviser == _clean(actor_email).lower() else reviser)
     payload["revision_responsible"] = {
-        "email": _clean(actor_email).lower(),
-        "display_name": _clean(actor_label),
-        "designated_at": _now(),
-    }
-    payload["redacteur"] = {
-        "email": _clean(actor_email).lower(),
-        "display_name": _clean(actor_label),
+        "email": reviser,
+        "display_name": reviser_label,
         "designated_by": _clean(actor_email).lower(),
         "designated_at": _now(),
         "role": "reviseur",
     }
+    payload["redacteur"] = {
+        "email": reviser,
+        "display_name": reviser_label,
+        "designated_by": _clean(actor_email).lower(),
+        "designated_at": _now(),
+        "role": "reviseur",
+    }
+    payload["redaction_invalid_before"] = _now_precise()
     _append_json_history(
         payload,
         actor=actor_label,
@@ -1184,7 +1210,11 @@ def unlock_subject(
         previous_revision_id=int(previous_revision_id) if previous_revision_id else None,
         new_revision_id=None,
         working_revision=next_working,
-        details={"preserved_revision_id": previous_revision_id, "reviser": _clean(actor_email).lower()},
+        details={
+            "preserved_revision_id": previous_revision_id,
+            "reviser": reviser,
+            "previous_redacteur": _clean(previous_redacteur.get("email")).lower(),
+        },
     )
     return {
         "ok": True,
@@ -1193,6 +1223,7 @@ def unlock_subject(
         "preserved_revision_id": previous_revision_id,
         "reason": reason_text,
         "unlocked": True,
+        "reviser": reviser,
     }
 
 
@@ -1233,7 +1264,7 @@ def request_correction_subject(
     )
     payload["correction_requested_by"] = actor_label or actor_email
     payload["correction_requested_at"] = _now()
-    payload["redaction_invalid_before"] = payload["correction_requested_at"]
+    payload["redaction_invalid_before"] = _now_precise()
     payload["technician_reply"] = ""
     payload["technician_replied_at"] = ""
     payload["technician_replied_by"] = ""
@@ -1293,6 +1324,10 @@ def complete_corrections_subject(
             detail="Aucune correction demandée sur cet essai.",
         )
     assert_realisation_date(kind, row)
+    from app.services.document_signature_flow import assert_redaction_signature_for_submit
+
+    assert_redaction_signature_for_submit(conn, kind, subject_id)
+    row = load_subject(conn, kind, subject_id, for_update=True)
     current_payload = _payload_from_row(kind, row)
     reply = _clean(comment) or _clean(current_payload.get("technician_reply"))
     payload = _sync_payload_status(current_payload, STATUS_A_VALIDER)
@@ -1411,6 +1446,10 @@ def set_preparing_status(
     row = load_subject(conn, kind, subject_id, for_update=True)
     if status == STATUS_A_VALIDER:
         assert_realisation_date(kind, row)
+        from app.services.document_signature_flow import assert_redaction_signature_for_submit
+
+        assert_redaction_signature_for_submit(conn, kind, subject_id)
+        row = load_subject(conn, kind, subject_id, for_update=True)
     from_status = lifecycle_status_from_row(kind, row)
     if is_locked_status(from_status):
         raise HTTPException(
@@ -1689,6 +1728,8 @@ def apply_transition(
     reason_codes: list[str] | None,
     presentation_model: str = "",
     resolved: dict[str, Any] | None,
+    reviser_email: str = "",
+    reviser_name: str = "",
 ) -> dict[str, Any]:
     wanted_action = _clean(action).lower()
     next_status = _clean(status)
@@ -1712,7 +1753,8 @@ def apply_transition(
     if wanted_action in {"unlock"}:
         assert_lifecycle_permission(resolved, kind, "unlock")
         result = unlock_subject(
-            conn, kind, subject_id, actor_email=actor_email, actor_label=actor_label, reason=comment, reason_codes=codes
+            conn, kind, subject_id, actor_email=actor_email, actor_label=actor_label, reason=comment, reason_codes=codes,
+            reviser_email=reviser_email, reviser_name=reviser_name,
         )
         result["action"] = "unlock"
         return result
@@ -1733,6 +1775,22 @@ def apply_transition(
         payload["technician_replied_at"] = _now()
         payload["technician_replied_by"] = actor_label or actor_email
         _write_live_status(conn, kind, row, CORRECTION_REQUESTED_STATUS, payload)
+        _insert_event(
+            conn,
+            kind=kind,
+            subject_id=int(subject_id),
+            event_type="correction_reply",
+            from_status=CORRECTION_REQUESTED_STATUS,
+            to_status=CORRECTION_REQUESTED_STATUS,
+            reason=_clean(comment),
+            reason_codes=[],
+            actor_email=actor_email,
+            actor_label=actor_label,
+            previous_revision_id=row.get("current_immutable_revision_id"),
+            new_revision_id=None,
+            working_revision=int(row.get("working_revision") or 1),
+            details={"reply": _clean(comment)},
+        )
         return {"ok": True, "status": CORRECTION_REQUESTED_STATUS, "action": "correction_reply"}
     if wanted_action in {"corrections_done", "corrections_effectuees", "complete_corrections"}:
         assert_lifecycle_permission(resolved, kind, "submit")
@@ -1752,7 +1810,8 @@ def apply_transition(
             raise HTTPException(status_code=400, detail="Le motif de révision est obligatoire.")
         assert_lifecycle_permission(resolved, kind, "unlock")
         result = unlock_subject(
-            conn, kind, subject_id, actor_email=actor_email, actor_label=actor_label, reason=comment, reason_codes=codes
+            conn, kind, subject_id, actor_email=actor_email, actor_label=actor_label, reason=comment, reason_codes=codes,
+            reviser_email=reviser_email, reviser_name=reviser_name,
         )
         result["action"] = "revision_created"
         return result

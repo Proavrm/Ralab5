@@ -1459,11 +1459,14 @@ def _hydrate_common_sheet(conn, feuille_id: int, document: dict) -> None:
     if preparation:
         document["preparation"] = preparation
     if _column_ready(conn, "feuilles_terrain", "redacteur_email") and _text(row.get("redacteur_email") or row.get("redacteur_display_name")):
+        working = int(row.get("working_revision") or document.get("working_revision") or 1)
+        previous = document.get("redacteur") if isinstance(document.get("redacteur"), dict) else {}
         document["redacteur"] = {
             "email": _text(row.get("redacteur_email")).lower(),
             "display_name": _text(row.get("redacteur_display_name")),
             "designated_by": _text(row.get("redacteur_designated_by")),
             "designated_at": _text(row.get("redacteur_designated_at")),
+            "role": _text(previous.get("role")) or ("reviseur" if working > 1 else "redacteur"),
         }
     _hydrate_lifecycle(conn, int(feuille_id), document, row)
     document["meta"] = meta
@@ -1524,7 +1527,7 @@ def _hydrate_lifecycle(conn, feuille_id: int, document: dict, feuille: dict) -> 
                 latest_comment = _text(item.get("reason"))
         if event_type in {"unlock", "correction_requested"}:
             latest_correction = item
-        if event_type == "corrections_done":
+        if event_type in {"correction_reply", "corrections_done"}:
             latest_reply = item
     if history:
         document["validation_history"] = history[:30]

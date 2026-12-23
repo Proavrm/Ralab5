@@ -45,6 +45,9 @@ def _activate(monkeypatch):
 
 
 def _create_pmt(headers, intervention_id, **creation):
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PMT")
     body = {
         "intervention_id": intervention_id,
         "code_feuille": "PMT",
@@ -213,12 +216,10 @@ def test_arch01_finalisation_write_paths_keep_relational_store(monkeypatch):
     assert loaded["payload"]["redacteur"]["email"] == redacteur["redacteur_email"]
     assert len(points) == 2
 
-    status, submitted, raw = _post(
-        f"/api/rapports/validation/PMT:{uid}/status",
-        headers,
-        {"action": "submit", "status": "À valider"},
-    )
-    assert status == 200, raw[:400]
+    from tests.doc01_signature_fixture import signed_submit
+
+    submitted = signed_submit(headers, f"PMT:{uid}")
+    assert submitted.get("status") == "À valider"
     _assert_operational_json_stripped(uid)
     assert _pg("SELECT lifecycle_status FROM core.feuilles_terrain WHERE id = %s", (uid,))[0] == "À valider"
 

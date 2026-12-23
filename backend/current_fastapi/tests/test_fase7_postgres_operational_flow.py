@@ -285,6 +285,9 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
     assert status == 200, raw[:400]
     assert str(rescheduled.get("date_intervention") or "").startswith("2099-06-17")
 
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PL")
     status, feuille, raw = _post("/api/feuilles-terrain", headers, {
         "intervention_id": intervention_id,
         "code_feuille": "PL",
@@ -371,10 +374,9 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
     assert status == 409, raw[:300]
 
     status, correction, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
-        "action": "request_correction",
-        "status": "Correction demandée",
+        "action": "revision_requested",
         "comment": "Recalcul point 3",
-        "correction_reasons": ["point incomplet"],
+        "correction_reasons": ["error_after_validation"],
         "user": TECHNICIEN,
     })
     assert status == 200 and correction.get("persisted") is True, raw[:300]

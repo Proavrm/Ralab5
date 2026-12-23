@@ -207,6 +207,10 @@ def test_excel_imports_and_historical_results(monkeypatch):
     )
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("DE")
+    ensure_principal_association("PMT")
     core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):
