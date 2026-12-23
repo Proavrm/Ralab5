@@ -67,9 +67,24 @@ const STAT_CLS = {
     'Importée': 'bg-[#f1efe8] text-[#5f5e5a]',
 }
 
-function Badge({ s }) {
+const ECH_STAT_CLS = {
+    'Reçu': 'bg-[#e6f1fb] text-[#185fa5]',
+    'En attente': 'bg-[#faeeda] text-[#854f0b]',
+    'En cours': 'bg-[#faeeda] text-[#854f0b]',
+    'Terminé': 'bg-[#eaf3de] text-[#3b6d11]',
+    'Rejeté': 'bg-[#fcebeb] text-[#a32d2d]',
+}
+
+const ESSAI_STAT_CLS = {
+    'Programmé': 'bg-[#e6f1fb] text-[#185fa5]',
+    'En cours': 'bg-[#faeeda] text-[#854f0b]',
+    'Terminé': 'bg-[#eaf3de] text-[#3b6d11]',
+    'Annulé': 'bg-[#f1efe8] text-[#5f5e5a]',
+}
+
+function Badge({ s, map }) {
     return s ? (
-        <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${STAT_CLS[s] || 'bg-[#f1efe8] text-[#5f5e5a]'}`}>{s}</span>
+        <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${(map || STAT_CLS)[s] || 'bg-[#f1efe8] text-[#5f5e5a]'}`}>{s}</span>
     ) : null
 }
 

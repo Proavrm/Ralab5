@@ -87,7 +87,6 @@ export default function ModeleDEPage() {
           setFeuillePayload({})
           setDraft(empty)
           setSavedDraftSnapshot(JSON.stringify(empty))
-          setSelectedFeuilleUid('')
           setLoading(false)
           return
         }

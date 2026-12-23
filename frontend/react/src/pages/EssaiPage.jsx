@@ -36,6 +36,7 @@ import {
 import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { FicheMain, FichePageShell, FicheTopbar, WorksheetSubbar } from '@/components/layout/FicheLayout'
 import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
+import { extractLiantMetrics, formatCompactNumber } from '@/lib/liantMetrics'
 import TeneurEnEauForm from '@/components/essais/TeneurEnEauForm'
 import GranulometrieForm from '@/components/essais/GranulometrieForm'
 import { sieveFinalizationBlock } from '@/lib/sieveBeforeUse'

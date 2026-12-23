@@ -2464,8 +2464,7 @@ export default function InterventionPage() {
                 return
             }
 
-            const rows = await fetchDirectLinkedEchantillons(interventionInfo.intervention_reelle_id)
-            setLinkedEchantillons(rows)
+            await refreshLinkedChain()
             setSuccess(created.length > 1 ? `${created.length} groupes d’essais créés.` : 'Groupe d’essais créé.')
         } catch (err) {
             setError(err.message || 'Impossible de créer les groupes d’essais.')

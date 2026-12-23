@@ -6,6 +6,8 @@ import { getPNPoints, buildProctorCurve } from '@/lib/pnEssai'
 import {
   calcCBRTestResult,
   initIPIMoules,
+  initCBRLectures,
+  detectAutoCorrectionLine,
   H_MOULE_CBR,
   IPI_COLORS,
   F_REF_2_5,
