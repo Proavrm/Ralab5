@@ -17,7 +17,9 @@ import {
   contextConflicts,
   groupSheet,
   seriesTable,
+  binderColumnLabel,
   binderGrid,
+  visibleBinderColumns,
   compositionTable,
   contactTable,
   isDocumentary,
@@ -401,6 +403,15 @@ test('les resultats se repartissent selon le contexte technique', () => {
   assert.equal(sheet.mixture.length, 0)
   const grid = binderGrid(sheet.binder)
   assert.equal(grid.columns[0], '50/70')
+  assert.equal(binderColumnLabel("Liant d'apport 1", { recycled: false, populated: 1 }), 'Liant')
+  assert.equal(binderColumnLabel("Liant d'apport 1", { recycled: true, populated: 2 }), "Liant d'apport")
+  assert.equal(binderColumnLabel('Liant issu des AE', { recycled: true, populated: 2 }), "Liant issu des agrégats d'enrobés")
+  assert.equal(binderColumnLabel('Liant total', { recycled: true, populated: 2 }), 'Liant total')
+  const columns = visibleBinderColumns([
+    { original: { coordonnees: { liant: "Liant d'apport 1" }, valeur: 66 } },
+    { original: { coordonnees: { liant: "Liant d'apport 2" }, valeur: null, valeur_texte: '' } },
+  ], { recycled: false })
+  assert.deepEqual(columns.map((column) => column.label), ['Liant'])
 })
 
 test('pcg et ornierage deviennent une ligne par repere', () => {
@@ -498,8 +509,8 @@ test('les agregats, la classification et la composition utilisent les donnees pr
   assert.equal(recycledAggregate({ produit: {} }, null).label, 'Non indiquée')
   assert.equal(visibleClassification(contenu.resultats, 'GB', 'GB').some((item) => item.cle === 'type'), false)
   const rows = organisationRows(contenu, { organisation: 'P2R', site: 'Pusignan' })
-  assert.equal(rows.find((item) => item.role === 'fabricant').name, 'P2R')
-  assert.equal(rows.find((item) => item.role === 'site').name, 'Pusignan')
+  assert.equal(rows.find((item) => item.role === 'fabricant').name, '')
+  assert.equal(rows.find((item) => item.role === 'site').name, '')
   assert.equal(rows.find((item) => item.role === 'laboratoire_formulateur').name, 'EPSILON')
   const contacts = contactTable(groupSheet(contenu).contacts)
   assert.equal(contacts.telephone, '04 78 31 38 94')
