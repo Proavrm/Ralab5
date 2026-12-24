@@ -1,5 +1,6 @@
 from app.services.post_authorizations import (
     cell_allowed,
+    expand_legacy_actions,
     is_authorization_grantor,
     module_http_allowed,
     resolve_authorizations,
@@ -45,6 +46,7 @@ def test_user_exception_overrides_the_post():
     assert cells[("qualite", "view")]["from_post"] is False
     assert cells[("qualite", "view")]["allowed"] is True
     assert cells[("qualite", "view")]["override"] is True
+    assert cells[("qualite", "view")]["origin"] == "accorde_individuel"
 
 
 def test_etudes_and_exploitation_posts_are_in_the_matrix():
@@ -55,6 +57,8 @@ def test_etudes_and_exploitation_posts_are_in_the_matrix():
     assert "operateur_etudes" in codes
     assert "technicien_exploitation" in codes
     assert "operateur_exploitation" in codes
+    assert "responsable_agence_etudes" in codes
+    assert "responsable_grand_travaux" in codes
 
     etudes = resolve_authorizations("technicien_etudes", "etudes@example.fr", [])
     exploitation = resolve_authorizations("technicien_exploitation", "exploit@example.fr", [])
@@ -66,6 +70,13 @@ def test_etudes_and_exploitation_posts_are_in_the_matrix():
     assert exploitation_cells[("g3_calculs", "update")] is True
     assert etudes["scope_code"] == "own_region"
     assert exploitation["scope_code"] == "own_region"
+
+
+def test_new_posts_have_no_automatic_rights():
+    agence = resolve_authorizations("responsable_agence_etudes", "agence@example.fr", [])
+    travaux = resolve_authorizations("responsable_grand_travaux", "travaux@example.fr", [])
+    assert all(cell["allowed"] is False for cell in agence["cells"])
+    assert all(cell["allowed"] is False for cell in travaux["cells"])
 
 
 def test_saved_post_replaces_the_code_default():
@@ -80,6 +91,7 @@ def test_saved_post_replaces_the_code_default():
 
     assert resolved["scope_code"] == "own_lab"
     assert cells[("laboratoire", "update")] is True
+    assert cells[("laboratoire", "sheet_create")] is True
     assert cells[("pilotage", "view")] is False
 
 
@@ -120,14 +132,46 @@ def test_ftp_module_keeps_other_grants_unchanged():
     assert cells[("referentiel_ftp", "validate")] is True
 
 
-def test_designated_administrators_keep_full_control():
+def test_designated_administrators_keep_admin_privilege_without_operational_bypass():
     assert is_authorization_grantor("marcovrm@gmail.com") is True
     assert is_authorization_grantor("mcostapereira@nge.fr") is True
     assert is_authorization_grantor("marco@nge.fr") is False
 
     resolved = resolve_authorizations("referent_scientifique_technique", "marcovrm@gmail.com", [])
+    cells = {(cell["module_code"], cell["action_code"]): cell["allowed"] for cell in resolved["cells"]}
     assert resolved["full_control"] is True
-    assert all(cell["allowed"] for cell in resolved["cells"])
+    assert resolved["superadmin"] is True
+    assert cells[("laboratoire", "sheet_create")] is False
+    assert cells[("laboratoire", "validate")] is True
+    assert module_http_allowed(resolved, "admin", "GET") is True
+
+
+def test_validate_does_not_grant_sheet_create():
+    resolved = resolve_authorizations("referent_scientifique_technique", "rst@example.fr", [])
+    cells = {(cell["module_code"], cell["action_code"]): cell["allowed"] for cell in resolved["cells"]}
+    assert cells[("laboratoire", "validate")] is True
+    assert cells[("laboratoire", "create")] is False
+    assert cells[("laboratoire", "sheet_create")] is False
+    assert cells[("laboratoire", "issue")] is True
+
+
+def test_legacy_create_maps_to_detailed_create_actions():
+    mapped = expand_legacy_actions({"create"})
+    assert "sheet_create" in mapped
+    assert "campaign_create" in mapped
+    assert "validate" not in mapped
+
+
+def test_legacy_override_is_preserved_without_extending_validate_to_create():
+    resolved = resolve_authorizations(
+        "aide_operateur_laboratoire",
+        "aide@example.fr",
+        [{"module_code": "laboratoire", "action_code": "validate", "allowed": True}],
+    )
+    cells = {(cell["module_code"], cell["action_code"]): cell["allowed"] for cell in resolved["cells"]}
+    assert cells[("laboratoire", "validate")] is True
+    assert cells[("laboratoire", "sheet_create")] is False
+    assert cells[("laboratoire", "create")] is False
 
 
 def test_http_access_follows_the_post_table():
@@ -142,3 +186,15 @@ def test_http_access_follows_the_post_table():
     assert module_http_allowed(technicien, "qualite", "GET") is True
     assert module_http_allowed(technicien, "admin", "GET") is False
     assert cell_allowed(aide, "qualite", "view") is False
+
+
+def test_deny_override_is_individual_withdrawal():
+    resolved = resolve_authorizations(
+        "technicien_laboratoire",
+        "tech@example.fr",
+        [{"module_code": "laboratoire", "action_code": "create", "allowed": False}],
+    )
+    cells = {(cell["module_code"], cell["action_code"]): cell for cell in resolved["cells"]}
+    assert cells[("laboratoire", "create")]["allowed"] is False
+    assert cells[("laboratoire", "create")]["origin"] == "retire_individuel"
+    assert cells[("laboratoire", "sheet_create")]["allowed"] is False

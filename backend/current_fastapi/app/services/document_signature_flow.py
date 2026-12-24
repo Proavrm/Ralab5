@@ -82,7 +82,7 @@ def document_lab_code(conn: Any, kind: str, row: dict) -> str:
     if kind == KIND_FEUILLE:
         found = conn.execute(
             """
-            SELECT COALESCE(NULLIF(d.labo_code, ''), i.labo_code) AS labo_code
+            SELECT COALESCE(NULLIF(i.labo_code, ''), NULLIF(d.labo_code, '')) AS labo_code
             FROM feuilles_terrain f
             LEFT JOIN demandes d ON d.id = f.demande_id
             LEFT JOIN interventions i ON i.id = f.intervention_id

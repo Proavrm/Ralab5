@@ -57,7 +57,7 @@ import {
 import { formatDate } from '@/lib/utils'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
 import { useAuth } from '@/hooks/useAuth'
-import { canCreateLabExecution } from '@/lib/executionLab'
+import { canCreateLabExecution, canCreateLabSheet } from '@/lib/executionLab'
 import { buildLaboSelectOptions, resolveLaboDisplayName } from '@/lib/laboratoireCatalog'
 import {
   DEMANDE_STAT_CLS,
@@ -1931,7 +1931,7 @@ export default function InterventionPage() {
         [catalog, demandeInfo?.labo_code, form.sortie_destination_labo],
     )
     const contextLaboLabel = resolveLaboDisplayName(demandeInfo?.labo_code, catalog) || demandeInfo?.labo_code || ''
-    const canCreateDirectEssai = !isCreate && Boolean(uid)
+    const canCreateDirectEssai = !isCreate && Boolean(uid) && canCreateLabSheet(user)
     const contextDemandeLabel = demandeInfo?.reference || (demandeId ? `#${demandeId}` : '')
     const contextCampaignLabel = campaignInfo.reference || campaignInfo.code || campaignInfo.label || campaignInfo.designation || ''
     const hasContextBanner = Boolean(contextDemandeLabel || contextCampaignLabel)

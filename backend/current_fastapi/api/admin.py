@@ -43,6 +43,7 @@ from app.repositories.security_repository import (
 )
 from app.services.post_authorizations import (
     ACTION_CODES,
+    LAB_SCOPES,
     MODULE_CODES,
     POST_LABELS,
     SCOPES,
@@ -103,12 +104,20 @@ class AuthorizationGrantSchema(BaseModel):
 
 class UserAuthorizationUpdateSchema(BaseModel):
     grants: list[AuthorizationGrantSchema] = []
+    lab_scope_code: Optional[str] = None
+    lab_codes: Optional[list[str]] = None
+    action_scopes: Optional[dict[str, str]] = None
+    restore_actions: list[AuthorizationGrantSchema] = []
+    restore_lab_scope: bool = False
 
 
 class PostAuthorizationColumnSchema(BaseModel):
     code: str
     scope_code: str
     grants: dict[str, list[str]] = {}
+    lab_scope_code: Optional[str] = None
+    lab_codes: list[str] = []
+    action_scopes: dict[str, str] = {}
 
 
 class PostAuthorizationUpdateSchema(BaseModel):
@@ -384,6 +393,9 @@ def _validated_post_columns(posts: list[PostAuthorizationColumnSchema]) -> list[
         seen.add(code)
         if post.scope_code not in SCOPES:
             raise HTTPException(400, f"Périmètre inconnu: {post.scope_code}.")
+        lab_scope_code = (post.lab_scope_code or "").strip()
+        if lab_scope_code and lab_scope_code not in LAB_SCOPES:
+            raise HTTPException(400, f"Périmètre laboratoire inconnu: {lab_scope_code}.")
         grants: dict[str, list[str]] = {}
         for module_code, actions in post.grants.items():
             if module_code not in MODULE_CODES:
@@ -396,10 +408,21 @@ def _validated_post_columns(posts: list[PostAuthorizationColumnSchema]) -> list[
                     clean_actions.append(action_code)
             if clean_actions:
                 grants[module_code] = clean_actions
+        action_scopes: dict[str, str] = {}
+        for key, scope in (post.action_scopes or {}).items():
+            module_code, _, action_code = str(key).partition(".")
+            if module_code not in MODULE_CODES or action_code not in ACTION_CODES:
+                raise HTTPException(400, f"Périmètre d'action inconnu: {key}.")
+            if scope not in LAB_SCOPES:
+                raise HTTPException(400, f"Périmètre laboratoire inconnu: {scope}.")
+            action_scopes[f"{module_code}.{action_code}"] = scope
         cleaned.append({
             "code": code,
             "scope_code": post.scope_code,
             "grants": grants,
+            "lab_scope": lab_scope_code,
+            "lab_codes": [str(item).strip().upper() for item in (post.lab_codes or []) if str(item).strip()],
+            "action_scopes": action_scopes,
         })
     missing = known_posts - seen
     if missing:
@@ -409,7 +432,12 @@ def _validated_post_columns(posts: list[PostAuthorizationColumnSchema]) -> list[
 
 @router.get("/authorizations/matrix", summary="Matrice des autorisations par poste")
 def authorization_matrix(_=AdminUser):
-    return matrix_payload(_saved_post_authorizations())
+    labs = [
+        {"code": record.code, "nom": record.nom, "region": record.region}
+        for record in LaboratoiresRepository().list_all()
+        if record.actif
+    ]
+    return matrix_payload(_saved_post_authorizations(), labs)
 
 
 @router.put("/authorizations/matrix", summary="Enregistrer la matrice des autorisations par poste")
@@ -417,14 +445,28 @@ def update_authorization_matrix(body: PostAuthorizationUpdateSchema, current=Adm
     _require_authorization_grantor(current)
     posts = _validated_post_columns(body.posts)
     _repo.replace_post_authorizations(posts)
-    return matrix_payload(_saved_post_authorizations())
+    _repo.record_authorization_audit(
+        str(current.get("sub") or ""),
+        "poste",
+        "matrix",
+        "matrix_update",
+        f"{len(posts)} postes",
+    )
+    return authorization_matrix()
 
 
 @router.delete("/authorizations/matrix", summary="Revenir au modèle initial des postes")
 def reset_authorization_matrix(current=AdminUser):
     _require_authorization_grantor(current)
     _repo.clear_post_authorizations()
-    return matrix_payload(None)
+    _repo.record_authorization_audit(
+        str(current.get("sub") or ""),
+        "poste",
+        "matrix",
+        "matrix_reset",
+        "",
+    )
+    return authorization_matrix()
 
 
 class PinResetSchema(BaseModel):
@@ -505,17 +547,29 @@ def get_user_authorizations(email: str, current=AdminUser):
         }
         for item in _repo.list_user_authorization_overrides(email)
     ]
+    perimeter = _repo.user_authorization_perimeter(email)
     resolved = resolve_authorizations(
         row["employment_level_code"],
         row["email"],
         overrides,
         _saved_post_authorizations(),
+        user_lab_scope=perimeter.get("lab_scope_code") or None,
+        user_lab_codes=perimeter.get("lab_codes"),
+        user_action_scopes=perimeter.get("action_scopes") or None,
     )
+    labs = [
+        {"code": record.code, "nom": record.nom, "region": record.region}
+        for record in LaboratoiresRepository().list_all()
+        if record.actif
+    ]
     return {
         "email": row["email"],
         "display_name": row["display_name"],
+        "service_code": row["service_code"] or "",
         "employment_level_code": row["employment_level_code"] or "",
         "employment_level_label": row["employment_level_label"] or "",
+        "laboratoires": labs,
+        "user_lab_scope_code": perimeter.get("lab_scope_code") or "",
         **catalog_payload(),
         **resolved,
     }
@@ -527,23 +581,58 @@ def update_user_authorizations(email: str, body: UserAuthorizationUpdateSchema, 
     row = _repo.get_user_by_email(email)
     if not row:
         raise HTTPException(404, f"Utilizador '{email}' não encontrado.")
-    if is_authorization_grantor(row["email"]):
-        raise HTTPException(400, "Le contrôle total de cet administrateur ne se modifie pas ici.")
+    actor_email = str(current.get("sub") or "").strip().lower()
+    target_email = str(row["email"] or "").strip().lower()
+    if actor_email == target_email and not is_authorization_grantor(actor_email):
+        raise HTTPException(403, "Un utilisateur ne peut pas modifier ses propres autorisations.")
 
     grants: list[tuple[str, str, bool]] = []
     seen: set[tuple[str, str]] = set()
+    restore_keys = {
+        (item.module_code.strip(), item.action_code.strip())
+        for item in (body.restore_actions or [])
+    }
     for item in body.grants:
         module_code = item.module_code.strip()
         action_code = item.action_code.strip()
         if module_code not in MODULE_CODES or action_code not in ACTION_CODES:
             raise HTTPException(400, f"Autorisation inconnue: {module_code}/{action_code}.")
         key = (module_code, action_code)
+        if key in restore_keys:
+            continue
         if key in seen:
             raise HTTPException(400, f"Autorisation en double: {module_code}/{action_code}.")
         seen.add(key)
         grants.append((module_code, action_code, item.allowed))
 
+    if body.lab_scope_code and body.lab_scope_code not in LAB_SCOPES:
+        raise HTTPException(400, f"Périmètre laboratoire inconnu: {body.lab_scope_code}.")
+    action_scopes = None
+    if body.action_scopes is not None:
+        action_scopes = {}
+        for key, scope in body.action_scopes.items():
+            module_code, _, action_code = str(key).partition(".")
+            if module_code not in MODULE_CODES or action_code not in ACTION_CODES:
+                raise HTTPException(400, f"Périmètre d'action inconnu: {key}.")
+            if scope not in LAB_SCOPES:
+                raise HTTPException(400, f"Périmètre laboratoire inconnu: {scope}.")
+            action_scopes[f"{module_code}.{action_code}"] = scope
+
     _repo.replace_user_authorization_overrides(email, grants)
+    _repo.replace_user_authorization_perimeter(
+        email,
+        lab_scope_code=body.lab_scope_code,
+        lab_codes=body.lab_codes,
+        action_scopes=action_scopes,
+        restore_lab_scope=body.restore_lab_scope,
+    )
+    _repo.record_authorization_audit(
+        actor_email,
+        "utilisateur",
+        target_email,
+        "user_overrides_update",
+        f"{len(grants)} exceptions",
+    )
     return get_user_authorizations(email, current)
 
 
@@ -632,6 +721,11 @@ def toggle_user_active(email: str, body: ActivePatchSchema, current=AdminUser):
     row = _repo.get_user_by_email(email)
     if not row:
         raise HTTPException(404, f"Utilizador '{email}' não encontrado.")
+
+    if not body.is_active and is_authorization_grantor(email):
+        _repo.lock_superadministrators()
+        if _repo.count_active_superadministrators() <= 1:
+            raise HTTPException(400, "Le dernier superadministrateur actif ne peut pas être désactivé.")
 
     _repo.set_user_active(email, body.is_active)
     subject = email.strip().lower()

@@ -12,6 +12,7 @@ import Modal from '@/components/ui/Modal'
 import UserProfileModal from '@/components/admin/UserProfileModal'
 import PinSecurityModal, { PinRecoveryModeControl } from '@/components/admin/PinSecurityModal'
 import UserAuthorizationsModal from '@/components/admin/UserAuthorizationsModal'
+import AuthorizationEditor from '@/components/admin/AuthorizationEditor'
 import LaboratoireGeoModal from '@/components/admin/LaboratoireGeoModal'
 import OrgAdminPanel from '@/components/admin/OrgAdminPanel'
 import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
@@ -242,9 +243,13 @@ export default function AdminPage() {
     enabled: tab === 'roles',
   })
   const [postDraft, setPostDraft] = useState(null)
+  const [selectedPostCode, setSelectedPostCode] = useState('')
 
   useEffect(() => {
-    if (postMatrix?.posts) setPostDraft(postMatrix)
+    if (postMatrix?.posts) {
+      setPostDraft(postMatrix)
+      setSelectedPostCode((current) => current || postMatrix.posts[0]?.code || '')
+    }
   }, [postMatrix])
 
   const savePostMatrixMutation = useMutation({
@@ -270,30 +275,61 @@ export default function AdminPage() {
       code: post.code,
       scope_code: post.scope_code,
       grants: post.grants || {},
+      lab_scope_code: post.lab_scope_code || '',
+      lab_codes: post.lab_codes || [],
+      action_scopes: post.action_scopes || {},
     }))
   }
 
-  const postMatrixDirty = Boolean(postDraft) && JSON.stringify(postMatrixPayload(postDraft)) !== JSON.stringify(postMatrixPayload(postMatrix))
-
-  function togglePostGrant(postCode, moduleCode, actionCode) {
-    setPostDraft((current) => {
-      if (!current?.posts) return current
-      return {
-        ...current,
-        posts: current.posts.map((post) => {
-          if (post.code !== postCode) return post
-          const currentActions = post.grants?.[moduleCode] || []
-          const nextActions = currentActions.includes(actionCode)
-            ? currentActions.filter((action) => action !== actionCode)
-            : [...currentActions, actionCode]
-          return {
-            ...post,
-            grants: { ...post.grants, [moduleCode]: nextActions },
-          }
-        }),
+  function postEditorDraft(matrix, postCode) {
+    const post = (matrix?.posts || []).find((item) => item.code === postCode)
+    if (!post) return null
+    const cells = []
+    for (const module of matrix.modules || []) {
+      for (const action of matrix.actions || []) {
+        const allowed = (post.grants?.[module.code] || []).includes(action.code)
+        cells.push({
+          module_code: module.code,
+          action_code: action.code,
+          allowed,
+          from_post: allowed,
+          state: allowed ? 'autorise' : 'interdit',
+          origin: 'heritage_poste',
+          lab_scope_code: post.action_scopes?.[`${module.code}.${action.code}`] || post.lab_scope_code || 'none',
+        })
       }
-    })
+    }
+    return {
+      lab_scope_code: post.lab_scope_code || 'none',
+      lab_codes: post.lab_codes || [],
+      action_scopes: post.action_scopes || {},
+      cells,
+    }
   }
+
+  function applyPostEditorDraft(matrix, postCode, draft) {
+    if (!matrix?.posts || !draft) return matrix
+    return {
+      ...matrix,
+      posts: matrix.posts.map((post) => {
+        if (post.code !== postCode) return post
+        const grants = {}
+        for (const cell of draft.cells || []) {
+          if (!cell.allowed) continue
+          grants[cell.module_code] = [...(grants[cell.module_code] || []), cell.action_code]
+        }
+        return {
+          ...post,
+          grants,
+          lab_scope_code: draft.lab_scope_code,
+          lab_codes: draft.lab_codes || [],
+          action_scopes: draft.action_scopes || {},
+        }
+      }),
+    }
+  }
+
+  const postMatrixDirty = Boolean(postDraft) && JSON.stringify(postMatrixPayload(postDraft)) !== JSON.stringify(postMatrixPayload(postMatrix))
 
   const { data: labsPayload, isLoading: labsLoading } = useQuery({
     queryKey: ['admin-labs'],
@@ -524,13 +560,18 @@ export default function AdminPage() {
       )}
 
       {tab === 'roles' && (
-        <div className={ADMIN_PANEL_CLASS}>
-          <div className="border-b border-border px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className={`${ADMIN_PANEL_CLASS} p-4`}>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div className="text-[12px] leading-relaxed text-text-muted max-w-[820px]">
-              Chaque colonne est un poste. Une case enregistrée ici vaut pour toutes les personnes qui occupent ce poste. Une exception individuelle reste dans Droits.
+              Un poste donne la base. Une exception individuelle reste dans Droits, sur la fiche utilisateur.
             </div>
-            {canEditAuthorizations ? (
-              <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Select value={selectedPostCode} onChange={(event) => setSelectedPostCode(event.target.value)}>
+                {((postDraft || postMatrix)?.posts || []).map((post) => (
+                  <option key={post.code} value={post.code}>{post.label}</option>
+                ))}
+              </Select>
+              {canEditAuthorizations ? (
                 <Button
                   size="sm"
                   onClick={() => resetPostMatrixMutation.mutate()}
@@ -538,79 +579,35 @@ export default function AdminPage() {
                 >
                   Modèle initial
                 </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => savePostMatrixMutation.mutate(postMatrixPayload(postDraft))}
-                  disabled={!postDraft || !postMatrixDirty || savePostMatrixMutation.isPending}
-                >
-                  {savePostMatrixMutation.isPending ? 'Enregistrement…' : 'Enregistrer'}
-                </Button>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </div>
           {(savePostMatrixMutation.error || resetPostMatrixMutation.error) ? (
-            <p className="px-4 py-2 text-xs text-danger shrink-0">
+            <p className="mb-2 text-xs text-danger">
               {(savePostMatrixMutation.error || resetPostMatrixMutation.error).message}
             </p>
           ) : null}
-          <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full border-collapse text-sm">
-            <thead>
-              <tr>
-                <th className="sticky left-0 top-0 z-30 bg-bg px-3 py-2.5 text-left text-[11px] font-medium text-text-muted border-b border-border min-w-[180px]">
-                  Autorisation
-                </th>
-                {(postMatrix?.posts || []).map((post) => (
-                  <th key={post.code} className="sticky top-0 z-20 bg-bg px-2 py-2.5 text-center text-[10px] font-medium text-text-muted border-b border-border align-bottom min-w-[104px] max-w-[120px]">
-                    {post.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {postMatrixLoading ? (
-                <tr><td colSpan={((postDraft || postMatrix)?.posts || []).length + 1} className="px-4 py-8 text-center text-xs text-text-muted">Chargement…</td></tr>
-              ) : (
-                <>
-                  <tr className="border-b border-border">
-                    <td className="sticky left-0 z-10 bg-surface px-3 py-2 text-xs font-medium">Périmètre</td>
-                    {((postDraft || postMatrix)?.posts || []).map((post) => (
-                      <td key={post.code} className="px-2 py-2 text-center text-[10px] leading-snug text-text">
-                        {post.scope_label}
-                      </td>
-                    ))}
-                  </tr>
-                  {((postDraft || postMatrix)?.modules || []).map((module) => (
-                    ((postDraft || postMatrix)?.actions || []).map((action) => (
-                      <tr key={`${module.code}-${action.code}`} className="border-b border-border">
-                        <td className="sticky left-0 z-10 bg-surface px-3 py-1.5">
-                          <div className="text-xs font-medium">{module.label}</div>
-                          <div className="text-[10px] text-text-muted">{action.label}</div>
-                        </td>
-                        {((postDraft || postMatrix)?.posts || []).map((post) => {
-                          const allowed = (post.grants?.[module.code] || []).includes(action.code)
-                          return (
-                            <td key={post.code} className="px-2 py-1.5 text-center">
-                              <input
-                                type="checkbox"
-                                checked={allowed}
-                                disabled={!canEditAuthorizations}
-                                onChange={() => togglePostGrant(post.code, module.code, action.code)}
-                                aria-label={`${post.label} ${module.label} ${action.label}`}
-                                className="w-4 h-4 accent-nge"
-                              />
-                            </td>
-                          )
-                        })}
-                      </tr>
-                    ))
-                  ))}
-                </>
-              )}
-            </tbody>
-          </table>
-          </div>
+          {postMatrixLoading || !postDraft ? (
+            <p className="px-4 py-8 text-center text-xs text-text-muted">Chargement…</p>
+          ) : (
+            <AuthorizationEditor
+              mode="post"
+              catalog={postDraft}
+              draft={postEditorDraft(postDraft, selectedPostCode)}
+              saved={postEditorDraft(postMatrix, selectedPostCode)}
+              canEdit={canEditAuthorizations}
+              saving={savePostMatrixMutation.isPending}
+              dirty={postMatrixDirty}
+              onDraftChange={(draft) => setPostDraft((current) => applyPostEditorDraft(current, selectedPostCode, draft))}
+              onCancel={() => setPostDraft(postMatrix)}
+              onSave={() => savePostMatrixMutation.mutate(postMatrixPayload(postDraft))}
+              profile={{
+                initials: 'P',
+                title: ((postDraft.posts || []).find((post) => post.code === selectedPostCode) || {}).label || 'Poste',
+                subtitle: ((postDraft.posts || []).find((post) => post.code === selectedPostCode) || {}).scope_label || '',
+              }}
+            />
+          )}
         </div>
       )}
 

@@ -422,6 +422,26 @@ class SecurityRepository:
         with self._connect() as connection:
             return connection.execute(query, (cutoff,)).fetchall()
 
+    def _table_exists(self, connection, table_name: str) -> bool:
+        from app.core.db_engine import selected_engine
+
+        if selected_engine() == "postgres":
+            row = connection.execute(
+                """
+                SELECT 1
+                FROM information_schema.tables
+                WHERE table_schema = 'security' AND table_name = ?
+                LIMIT 1
+                """,
+                (table_name,),
+            ).fetchone()
+            return row is not None
+        row = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table_name,),
+        ).fetchone()
+        return row is not None
+
     def saved_post_authorizations(self) -> dict[str, dict] | None:
         with self._connect() as connection:
             scopes = connection.execute(
@@ -435,24 +455,58 @@ class SecurityRepository:
                 FROM post_authorization_grants
                 """
             ).fetchall()
+            action_scopes = []
+            lab_rows = []
+            if self._table_exists(connection, "post_authorization_action_scopes"):
+                action_scopes = connection.execute(
+                    """
+                    SELECT employment_level_code, module_code, action_code, lab_scope_code
+                    FROM post_authorization_action_scopes
+                    """
+                ).fetchall()
+            if self._table_exists(connection, "post_authorization_labs"):
+                lab_rows = connection.execute(
+                    """
+                    SELECT employment_level_code, labo_code
+                    FROM post_authorization_labs
+                    """
+                ).fetchall()
 
         saved: dict[str, dict] = {}
         for row in scopes:
             saved[row["employment_level_code"]] = {
                 "scope": row["scope_code"],
                 "grants": {},
+                "lab_scope": "",
+                "lab_codes": [],
+                "action_scopes": {},
             }
         for row in grants:
             post = saved.get(row["employment_level_code"])
             if post is None:
                 continue
             post["grants"].setdefault(row["module_code"], set()).add(row["action_code"])
+        for row in action_scopes:
+            post = saved.get(row["employment_level_code"])
+            if post is None:
+                continue
+            post["action_scopes"][f"{row['module_code']}.{row['action_code']}"] = row["lab_scope_code"]
+        for row in lab_rows:
+            post = saved.get(row["employment_level_code"])
+            if post is None:
+                continue
+            post["lab_codes"].append(str(row["labo_code"] or "").strip().upper())
+            post["lab_scope"] = post["lab_scope"] or "selected_labs"
         return saved
 
     def replace_post_authorizations(self, posts: list[dict]) -> None:
         with self._connect() as connection:
             connection.execute("DELETE FROM post_authorization_grants")
             connection.execute("DELETE FROM post_authorization_scopes")
+            if self._table_exists(connection, "post_authorization_action_scopes"):
+                connection.execute("DELETE FROM post_authorization_action_scopes")
+            if self._table_exists(connection, "post_authorization_labs"):
+                connection.execute("DELETE FROM post_authorization_labs")
             for post in posts:
                 connection.execute(
                     """
@@ -472,12 +526,39 @@ class SecurityRepository:
                             """,
                             (post["code"], module_code, action_code),
                         )
+                if self._table_exists(connection, "post_authorization_action_scopes"):
+                    for key, lab_scope in (post.get("action_scopes") or {}).items():
+                        module_code, _, action_code = str(key).partition(".")
+                        if not module_code or not action_code:
+                            continue
+                        connection.execute(
+                            """
+                            INSERT INTO post_authorization_action_scopes (
+                                employment_level_code, module_code, action_code, lab_scope_code
+                            )
+                            VALUES (?, ?, ?, ?)
+                            """,
+                            (post["code"], module_code, action_code, lab_scope),
+                        )
+                if self._table_exists(connection, "post_authorization_labs"):
+                    for labo_code in post.get("lab_codes") or []:
+                        connection.execute(
+                            """
+                            INSERT INTO post_authorization_labs (employment_level_code, labo_code)
+                            VALUES (?, ?)
+                            """,
+                            (post["code"], str(labo_code).strip().upper()),
+                        )
             connection.commit()
 
     def clear_post_authorizations(self) -> None:
         with self._connect() as connection:
             connection.execute("DELETE FROM post_authorization_grants")
             connection.execute("DELETE FROM post_authorization_scopes")
+            if self._table_exists(connection, "post_authorization_action_scopes"):
+                connection.execute("DELETE FROM post_authorization_action_scopes")
+            if self._table_exists(connection, "post_authorization_labs"):
+                connection.execute("DELETE FROM post_authorization_labs")
             connection.commit()
 
     def list_user_authorization_overrides(self, email: str) -> list[sqlite3.Row]:
@@ -506,6 +587,176 @@ class SecurityRepository:
                     (normalized_email, module_code, action_code, 1 if allowed else 0)
                     for module_code, action_code, allowed in grants
                 ],
+            )
+            connection.commit()
+
+    def list_superadministrator_emails(self) -> set[str] | None:
+        with self._connect() as connection:
+            if not self._table_exists(connection, "superadministrators"):
+                return None
+            rows = connection.execute(
+                "SELECT user_email FROM superadministrators"
+            ).fetchall()
+        emails = {str(row["user_email"] or "").strip().lower() for row in rows if row["user_email"]}
+        return emails or None
+
+    def user_authorization_perimeter(self, email: str) -> dict:
+        normalized = email.strip().lower()
+        payload = {"lab_scope_code": "", "lab_codes": None, "action_scopes": {}}
+        with self._connect() as connection:
+            if self._table_exists(connection, "user_authorization_lab_scopes"):
+                row = connection.execute(
+                    """
+                    SELECT lab_scope_code
+                    FROM user_authorization_lab_scopes
+                    WHERE lower(user_email) = lower(?)
+                    """,
+                    (normalized,),
+                ).fetchone()
+                if row:
+                    payload["lab_scope_code"] = str(row["lab_scope_code"] or "")
+            if self._table_exists(connection, "user_authorization_labs"):
+                rows = connection.execute(
+                    """
+                    SELECT labo_code
+                    FROM user_authorization_labs
+                    WHERE lower(user_email) = lower(?)
+                    """,
+                    (normalized,),
+                ).fetchall()
+                if rows or payload["lab_scope_code"]:
+                    payload["lab_codes"] = [
+                        str(row["labo_code"] or "").strip().upper() for row in rows
+                    ]
+            if self._table_exists(connection, "user_authorization_action_scopes"):
+                rows = connection.execute(
+                    """
+                    SELECT module_code, action_code, lab_scope_code
+                    FROM user_authorization_action_scopes
+                    WHERE lower(user_email) = lower(?)
+                    """,
+                    (normalized,),
+                ).fetchall()
+                payload["action_scopes"] = {
+                    f"{row['module_code']}.{row['action_code']}": row["lab_scope_code"]
+                    for row in rows
+                }
+        return payload
+
+    def replace_user_authorization_perimeter(
+        self,
+        email: str,
+        *,
+        lab_scope_code: str | None = None,
+        lab_codes: list[str] | None = None,
+        action_scopes: dict | None = None,
+        restore_lab_scope: bool = False,
+    ) -> None:
+        normalized = email.strip().lower()
+        with self._connect() as connection:
+            if restore_lab_scope:
+                if self._table_exists(connection, "user_authorization_lab_scopes"):
+                    connection.execute(
+                        "DELETE FROM user_authorization_lab_scopes WHERE lower(user_email) = lower(?)",
+                        (normalized,),
+                    )
+                if self._table_exists(connection, "user_authorization_labs"):
+                    connection.execute(
+                        "DELETE FROM user_authorization_labs WHERE lower(user_email) = lower(?)",
+                        (normalized,),
+                    )
+                if self._table_exists(connection, "user_authorization_action_scopes"):
+                    connection.execute(
+                        "DELETE FROM user_authorization_action_scopes WHERE lower(user_email) = lower(?)",
+                        (normalized,),
+                    )
+                connection.commit()
+                return
+            if lab_scope_code and self._table_exists(connection, "user_authorization_lab_scopes"):
+                connection.execute(
+                    "DELETE FROM user_authorization_lab_scopes WHERE lower(user_email) = lower(?)",
+                    (normalized,),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO user_authorization_lab_scopes (user_email, lab_scope_code)
+                    VALUES (?, ?)
+                    """,
+                    (normalized, lab_scope_code),
+                )
+            if lab_codes is not None and self._table_exists(connection, "user_authorization_labs"):
+                connection.execute(
+                    "DELETE FROM user_authorization_labs WHERE lower(user_email) = lower(?)",
+                    (normalized,),
+                )
+                for labo_code in lab_codes:
+                    connection.execute(
+                        """
+                        INSERT INTO user_authorization_labs (user_email, labo_code)
+                        VALUES (?, ?)
+                        """,
+                        (normalized, str(labo_code).strip().upper()),
+                    )
+            if action_scopes is not None and self._table_exists(connection, "user_authorization_action_scopes"):
+                connection.execute(
+                    "DELETE FROM user_authorization_action_scopes WHERE lower(user_email) = lower(?)",
+                    (normalized,),
+                )
+                for key, lab_scope in action_scopes.items():
+                    module_code, _, action_code = str(key).partition(".")
+                    if not module_code or not action_code:
+                        continue
+                    connection.execute(
+                        """
+                        INSERT INTO user_authorization_action_scopes (
+                            user_email, module_code, action_code, lab_scope_code
+                        )
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (normalized, module_code, action_code, lab_scope),
+                    )
+            connection.commit()
+
+    def count_active_superadministrators(self) -> int:
+        with self._connect() as connection:
+            if not self._table_exists(connection, "superadministrators"):
+                return 0
+            row = connection.execute(
+                """
+                SELECT COUNT(*) AS total
+                FROM superadministrators s
+                JOIN users u ON lower(u.email) = lower(s.user_email)
+                WHERE COALESCE(u.is_active, 0) = 1
+                """
+            ).fetchone()
+        return int(row["total"] if row else 0)
+
+    def lock_superadministrators(self) -> None:
+        with self._connect() as connection:
+            if not self._table_exists(connection, "superadministrators"):
+                return
+            connection.execute("SELECT user_email FROM superadministrators FOR UPDATE")
+            connection.commit()
+
+    def record_authorization_audit(
+        self,
+        actor_email: str,
+        target_kind: str,
+        target_ref: str,
+        action: str,
+        detail: str = "",
+    ) -> None:
+        with self._connect() as connection:
+            if not self._table_exists(connection, "authorization_audit"):
+                return
+            connection.execute(
+                """
+                INSERT INTO authorization_audit (
+                    actor_email, target_kind, target_ref, action, detail
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (actor_email, target_kind, target_ref, action, detail),
             )
             connection.commit()
 

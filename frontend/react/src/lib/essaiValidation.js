@@ -186,7 +186,6 @@ export function correctionCircuitIsOpen(validation) {
 
 export function canChooseReportModel(authorizations, { designatedRedacteur = '', actorEmail = '' } = {}) {
     if (!authorizations) return false
-    if (authorizations.full_control) return true
     if (canAuthorizationsAction(authorizations, 'validate')) return true
     const actor = String(actorEmail || '').trim().toLowerCase()
     const redactor = String(designatedRedacteur || '').trim().toLowerCase()
@@ -195,7 +194,6 @@ export function canChooseReportModel(authorizations, { designatedRedacteur = '',
 
 export function canAuthorizationsAction(authorizations, actionCode, modules = ['laboratoire', 'affaires_rst']) {
     if (!authorizations) return false
-    if (authorizations.full_control) return true
     const cells = Array.isArray(authorizations.cells) ? authorizations.cells : []
     return cells.some((cell) => (
         Boolean(cell?.allowed)

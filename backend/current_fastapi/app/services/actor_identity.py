@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import HTTPException
 
 from app.repositories.security_repository import SecurityRepository
-from app.services.identification_codes import IdentificationError, is_rst_post
+from app.services.identification_codes import IdentificationError
 
 _SEC = SecurityRepository()
 
@@ -26,12 +26,11 @@ def identification_http_error(exc: IdentificationError) -> HTTPException:
     return HTTPException(status_code=422, detail=str(exc))
 
 
-def require_lab_execution_actor(payload: dict) -> dict:
-    actor = load_actor(payload)
-    if is_rst_post(actor.get("employment_level_code")):
-        raise identification_http_error(
-            IdentificationError(
-                "Le laboratoire crée lui-même ses interventions, prélèvements et essais."
-            )
-        )
-    return actor
+def require_lab_execution_actor(
+    payload: dict,
+    action_code: str = "sheet_create",
+    labo_code: str | None = None,
+) -> dict:
+    from app.services.operational_access import require_operational_action
+
+    return require_operational_action(payload, action_code, labo_code=labo_code)

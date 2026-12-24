@@ -49,12 +49,13 @@ def test_lab_user_keeps_lab_code():
     user = {"employment_level_code": "technicien_laboratoire", "service_code": "PDC"}
     assert demande_code_for_user(FakeConn(), user) == "PDC"
     assert executing_lab_for_user(FakeConn(), user) == "PDC"
-    assert executing_lab_for_user(FakeConn(), user, "SP") == "PDC"
+    with pytest.raises(IdentificationError, match="rattachement"):
+        executing_lab_for_user(FakeConn(), user, "SP")
 
 
-def test_rst_cannot_choose_execution_lab():
+def test_rst_without_session_cannot_invent_an_execution_lab():
     user = {"employment_level_code": "referent_scientifique_technique", "service_code": "ARS"}
-    with pytest.raises(IdentificationError, match="laboratoire crée lui-même"):
+    with pytest.raises(IdentificationError, match="Laboratoire"):
         executing_lab_for_user(FakeConn(), user, "SP")
 
 
@@ -63,3 +64,14 @@ def test_rst_helpers():
     assert is_rst_rattachement("RSTARS")
     assert parse_intervention_reference("2026-SP-INT0069") == (2026, "SP", 69)
     assert parse_intervention_reference("2026-SP-I0001") == (2026, "SP", 1)
+
+
+def test_inherited_lab_is_kept_when_already_defined():
+    user = {"employment_level_code": "technicien_laboratoire", "service_code": "SP", "email": ""}
+    assert executing_lab_for_user(FakeConn(), user, "PDC", inherited_lab="SP") == "SP"
+    with pytest.raises(IdentificationError, match="rattachement"):
+        executing_lab_for_user(
+            FakeConn(),
+            {"employment_level_code": "technicien_laboratoire", "service_code": "PDC"},
+            inherited_lab="SP",
+        )

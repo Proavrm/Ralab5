@@ -430,6 +430,7 @@ def _get_feuille_row(conn: sqlite3.Connection, uid: int) -> sqlite3.Row:
             c.reference AS campagne_reference,
             c.label AS campagne_label,
             i.reference AS intervention_reference,
+            i.labo_code AS intervention_labo_code,
             i.type_intervention,
             i.sujet AS intervention_subject
         FROM feuilles_terrain f
@@ -917,7 +918,7 @@ def delete_custom_value(champ: str, valeur: str):
 
 
 @router.get('')
-def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = ''):
+def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = '', user: dict = Depends(get_current_user)):
     text_query = str(q or '').strip()
     normalized_code = _normalize_feuille_code(code_feuille)
     normalized_limit = max(1, min(int(limit or 50), 200))
@@ -962,6 +963,7 @@ def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = ''):
                 d.reference AS demande_reference,
                 c.reference AS campagne_reference,
                 i.reference AS intervention_reference,
+                i.labo_code AS labo_code,
                 COALESCE((
                     SELECT COUNT(*)
                     FROM points_terrain p
@@ -981,7 +983,9 @@ def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = ''):
             (*params, normalized_limit),
         ).fetchall()
 
-    return [
+    from app.services.operational_access import filter_rows_by_lab
+
+    payload = [
         {
             'uid': int(row['uid']),
             'reference': row['reference'] or '',
@@ -993,15 +997,22 @@ def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = ''):
             'demande_reference': row['demande_reference'] or '',
             'campagne_reference': row['campagne_reference'] or '',
             'intervention_reference': row['intervention_reference'] or '',
+            'labo_code': row['labo_code'] or '',
             'points_count': int(row['points_count'] or 0),
         }
         for row in rows
     ]
+    return filter_rows_by_lab(user, payload)
 
 @router.get('/{uid}')
-def get_feuille_terrain(uid: int):
+def get_feuille_terrain(uid: int, user: dict = Depends(get_current_user)):
     with _connect() as conn:
         row = _get_feuille_row(conn, uid)
+        from app.services.operational_access import require_operational_action
+
+        labo = str(row['intervention_labo_code'] or row['labo_code'] or '').strip().upper()
+        if isinstance(user, dict):
+            require_operational_action(user, 'view', labo_code=labo or None)
         _ensure_point_references_for_feuille(conn, row)
 
         rapport_rows = conn.execute(
@@ -1241,7 +1252,6 @@ def _initial_feuille_payload(intervention, code_feuille: str, creation: dict | N
 def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depends(get_current_user)):
     from app.services.actor_identity import require_lab_execution_actor
 
-    require_lab_execution_actor(user)
     code_feuille = _normalize_feuille_code(body.code_feuille)
     if not code_feuille:
         raise HTTPException(status_code=400, detail='Code feuille manquant')
@@ -1279,11 +1289,13 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depen
         if intervention is None:
             raise HTTPException(status_code=404, detail=f'Intervention #{body.intervention_id} introuvable')
 
-        # Manual flow rule: year is based on creation date.
-        year_ref = datetime.now().year
         labo_ref = str(intervention['labo_code'] or '').strip().upper()
         if not labo_ref:
             raise HTTPException(status_code=400, detail='Laboratoire de l\'intervention manquant')
+        require_lab_execution_actor(user, 'sheet_create', labo_ref)
+
+        # Manual flow rule: year is based on creation date.
+        year_ref = datetime.now().year
         reference = _next_feuille_reference(conn, year_ref, labo_ref, code_feuille)
         now_sql = _now_sql()
 
@@ -1508,6 +1520,10 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
 def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload, current=Depends(get_current_user)):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        from app.services.operational_access import require_operational_action
+
+        labo = str(feuille_row['intervention_labo_code'] or feuille_row['labo_code'] or '').strip().upper()
+        require_operational_action(current, 'update', labo_code=labo or None)
         existing_payload = parse_resultats_payload(feuille_row['resultats_json'])
         if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
             from app.services.pmt_relational import load_pmt_operational_payload
@@ -1701,9 +1717,13 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload, current=
 
 
 @router.delete('/{uid}', status_code=200)
-def delete_feuille_terrain(uid: int):
+def delete_feuille_terrain(uid: int, user: dict = Depends(get_current_user)):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        from app.services.operational_access import require_operational_action
+
+        labo = str(feuille_row['intervention_labo_code'] or feuille_row['labo_code'] or '').strip().upper()
+        require_operational_action(user, 'delete', labo_code=labo or None)
         assert_subject_writable(conn, KIND_FEUILLE, uid, action='supprimer cette feuille')
         serie_id = feuille_row['serie_id']
         tables = {
@@ -2167,7 +2187,6 @@ def create_prelevement_for_couche(
 ):
     from app.services.actor_identity import require_lab_execution_actor
 
-    require_lab_execution_actor(user)
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
         assert_subject_writable(conn, KIND_FEUILLE, uid, action='ajouter un prélèvement')
@@ -2189,6 +2208,7 @@ def create_prelevement_for_couche(
             labo_prelevement = str((intervention_labo["labo_code"] if intervention_labo else "") or "").strip().upper()
         if not labo_prelevement:
             raise HTTPException(status_code=400, detail="Laboratoire créateur manquant pour le prélèvement")
+        require_lab_execution_actor(user, 'prelevement_create', labo_prelevement)
         reference = next_prelevement_reference(conn, demande_id=demande_id, labo_code=labo_prelevement)
         row_dem = conn.execute('SELECT annee FROM demandes WHERE id = ?', (demande_id,)).fetchone() if demande_id else None
         annee = row_dem['annee'] if row_dem else datetime.now().year

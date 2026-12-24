@@ -402,6 +402,7 @@ def list_interventions(
     annee: Optional[int] = Query(None),
     labo_code: Optional[str] = Query(None),
     statut: Optional[str] = Query(None),
+    user: dict = Depends(get_current_user),
 ):
     with _conn() as conn:
         sql = _base_select() + " WHERE 1=1"
@@ -424,7 +425,9 @@ def list_interventions(
             params.append(statut)
         sql += " ORDER BY i.date_intervention DESC, i.id DESC"
         rows = conn.execute(sql, params).fetchall()
-    return [_row_to_dict(row) for row in rows]
+    from app.services.operational_access import filter_rows_by_lab
+
+    return filter_rows_by_lab(user, [_row_to_dict(row) for row in rows])
 
 
 @router.get("/catalog/types")
@@ -458,13 +461,18 @@ def meta():
 
 
 @router.get("/{uid}")
-def get_intervention(uid: int):
+def get_intervention(uid: int, user: dict = Depends(get_current_user)):
     with _conn() as conn:
         row = conn.execute(_base_select() + " WHERE i.id = ?", (uid,)).fetchone()
         if not row:
             raise HTTPException(404, f"Intervention #{uid} introuvable")
         _require_intervention_access(conn, row)
-    return _row_to_dict(row)
+    from app.services.operational_access import require_operational_action
+
+    payload = _row_to_dict(row)
+    if isinstance(user, dict):
+        require_operational_action(user, "view", labo_code=payload.get("labo_code"))
+    return payload
 
 
 def _linked_prelevements(
@@ -1067,8 +1075,15 @@ def create_intervention(body: InterventionCreate, user: dict = Depends(get_curre
 
             requested_campaign_id = body.campagne_id or body.campaign_id
             campagne_id = _resolve_campaign_id(conn, requested_campaign_id, body.demande_id)
+            _annee, _region, demande_lab = _demande_ref_context(conn, body.demande_id)
             try:
-                labo = executing_lab_for_user(conn, load_actor(user), body.labo_code)
+                labo = executing_lab_for_user(
+                    conn,
+                    load_actor(user),
+                    body.labo_code,
+                    demande_lab=demande_lab,
+                    action_code="intervention_create",
+                )
             except IdentificationError as exc:
                 raise identification_http_error(exc) from exc
             ref, annee, labo, numero = _next_ref(conn, body.demande_id, labo)
@@ -1179,7 +1194,7 @@ def update_intervention(uid: int, body: InterventionUpdate, actor=Depends(get_cu
         current = conn.execute(
             """
             SELECT demande_id, statut, technicien, type_intervention, nature_reelle,
-                   date_intervention, date_fin, heure_debut, heure_fin
+                   date_intervention, date_fin, heure_debut, heure_fin, labo_code
             FROM interventions WHERE id = ?
             """,
             (uid,),
@@ -1188,6 +1203,9 @@ def update_intervention(uid: int, body: InterventionUpdate, actor=Depends(get_cu
             raise HTTPException(404, f"Intervention #{uid} introuvable")
         demande_id = int(current["demande_id"])
         _require_intervention_access(conn, current)
+        from app.services.operational_access import require_operational_action
+
+        require_operational_action(actor, "update", labo_code=current["labo_code"])
         date_keys = ("date_intervention", "date_fin", "heure_debut", "heure_fin")
         date_changes = [
             {"champ": key, "ancienne": str(current[key] or ""), "nouvelle": str(fields.get(key) or "")}
@@ -1297,7 +1315,7 @@ def update_intervention(uid: int, body: InterventionUpdate, actor=Depends(get_cu
 
 
 @router.delete("/{uid}", status_code=204)
-def delete_intervention(uid: int):
+def delete_intervention(uid: int, user: dict = Depends(get_current_user)):
     with _conn() as conn:
         row = conn.execute(
             "SELECT demande_id, type_intervention, nature_reelle, reference, annee, labo_code, numero FROM interventions WHERE id = ?",
@@ -1307,6 +1325,9 @@ def delete_intervention(uid: int):
             raise HTTPException(404, f"Intervention #{uid} introuvable")
         demande_id = int(row["demande_id"])
         _require_intervention_access(conn, row)
+        from app.services.operational_access import require_operational_action
+
+        require_operational_action(user, "delete", labo_code=row["labo_code"])
         from app.services.intervention_reference_service import parse_intervention_reference, remember_intervention_number
 
         parsed = parse_intervention_reference(row["reference"])

@@ -189,7 +189,7 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
         versions = [row[0] for row in connection.execute("SELECT version_num FROM public.alembic_version ORDER BY 1")]
         labs = [row[0] for row in connection.execute("SELECT code FROM core.laboratoires ORDER BY code")]
         already = connection.execute("SELECT 1 FROM security.users WHERE lower(email) = lower(%s)", (HOLDER,)).fetchone()
-    assert "0044_norme_associations" in versions
+    assert "0045_auth02_autorisations" in versions
     assert "0028_core_point_metier" not in versions
     assert already is None
     role_code = _pg("SELECT role_code FROM security.roles ORDER BY role_code LIMIT 1")[0]
@@ -318,7 +318,18 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
     lab_headers = _login_headers()
     _affaire, demande, _campaign, intervention = _context(lab_headers)
     with psycopg.connect(_url()) as connection:
-        connection.execute("UPDATE core.demandes SET labo_code = %s WHERE id = %s", (lab, int(demande["uid"])))
+        intervention_lab = connection.execute(
+            "SELECT labo_code FROM core.interventions WHERE id = %s",
+            (int(intervention["uid"]),),
+        ).fetchone()[0]
+        connection.execute(
+            "UPDATE core.demandes SET labo_code = %s WHERE id = %s",
+            (intervention_lab, int(demande["uid"])),
+        )
+        connection.execute(
+            "UPDATE security.users SET service_code = %s WHERE lower(email) = lower(%s)",
+            (intervention_lab, email),
+        )
         connection.commit()
     from tests.norme_association_fixture import ensure_principal_association
 
@@ -341,6 +352,10 @@ def test_signature_flow_on_an_isolated_sheet(monkeypatch):
             ON CONFLICT (email) DO NOTHING
             """,
             (colleague, role_code, lab),
+        )
+        connection.execute(
+            "UPDATE security.users SET service_code = (SELECT labo_code FROM core.interventions WHERE id = %s) WHERE lower(email) = lower(%s)",
+            (int(intervention["uid"]), colleague),
         )
         connection.commit()
 

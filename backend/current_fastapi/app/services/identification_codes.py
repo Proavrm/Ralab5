@@ -82,18 +82,26 @@ def demande_code_for_user(conn, user: dict) -> str:
     raise IdentificationError("Laboratoire de rattachement introuvable pour cette personne.")
 
 
-def executing_lab_for_user(conn, user: dict, requested_lab: object = None) -> str:
-    """Laboratoire créateur : uniquement le laboratoire de la personne connectée."""
-    del requested_lab
-    if is_rst_post(user.get("employment_level_code")):
-        raise IdentificationError(
-            "Le laboratoire crée lui-même ses interventions, prélèvements et essais."
-        )
-    labs = laboratory_codes(conn)
-    service = normalize_code(user.get("service_code") or user.get("service"))
-    if service in labs:
-        return service
-    raise IdentificationError("Laboratoire créateur introuvable pour cette personne.")
+def executing_lab_for_user(
+    conn,
+    user: dict,
+    requested_lab: object = None,
+    *,
+    inherited_lab: object = None,
+    demande_lab: object = None,
+    action_code: str = "intervention_create",
+) -> str:
+    """Laboratoire d'exécution selon l'autorisation et le périmètre résolus."""
+    from app.services.operational_access import resolve_executing_laboratory
+
+    return resolve_executing_laboratory(
+        conn,
+        user,
+        requested_lab,
+        inherited_lab=inherited_lab,
+        demande_lab=demande_lab,
+        action_code=action_code,
+    )
 
 
 def lab_from_reference(reference: object) -> str:

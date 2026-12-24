@@ -168,8 +168,19 @@ def create_intervention_campaign(body: InterventionCampaignCreate, user: dict = 
         from app.services.actor_identity import identification_http_error, load_actor
         from app.services.identification_codes import IdentificationError, executing_lab_for_user
 
+        demande_lab_row = conn.execute(
+            "SELECT labo_code FROM demandes WHERE id = ?",
+            (body.demande_id,),
+        ).fetchone()
+        demande_lab = str((demande_lab_row["labo_code"] if demande_lab_row else "") or "")
         try:
-            labo_code = executing_lab_for_user(conn, load_actor(user), body.labo_code)
+            labo_code = executing_lab_for_user(
+                conn,
+                load_actor(user),
+                body.labo_code,
+                demande_lab=demande_lab,
+                action_code="campaign_create",
+            )
         except IdentificationError as exc:
             raise identification_http_error(exc) from exc
         reference = _next_reference(conn, body.demande_id, labo_code)

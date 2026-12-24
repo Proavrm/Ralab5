@@ -45,7 +45,9 @@ export function moduleForPath(pathname) {
 
 export function moduleAllowed(authorizations, moduleCode, actionCode = 'view') {
   if (!authorizations || !moduleCode) return null
-  if (authorizations.full_control) return true
+  if (moduleCode === 'admin' && (authorizations.superadmin || authorizations.full_control) && actionCode === 'view') {
+    return true
+  }
   return (authorizations.cells || []).some((cell) => (
     cell.module_code === moduleCode && cell.action_code === actionCode && cell.allowed
   ))

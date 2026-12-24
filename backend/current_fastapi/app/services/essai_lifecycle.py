@@ -73,11 +73,14 @@ LIFECYCLE_COLUMNS = (
 PERMISSION_ACTION = {
     "view": "view",
     "edit": "update",
-    "submit": "update",
+    "submit": "submit",
     "validate": "validate",
-    "issue": "sign",
-    "unlock": "validate",
+    "issue": "issue",
+    "reissue": "reissue",
+    "unlock": "revision_create",
     "refuse": "validate",
+    "correction_request": "correction_request",
+    "correction": "correction",
 }
 
 _SCHEMA_READY = False
@@ -380,13 +383,7 @@ def permission_modules(kind: str) -> tuple[str, ...]:
 def assert_lifecycle_permission(resolved: dict[str, Any] | None, kind: str, action: str) -> None:
     wanted = PERMISSION_ACTION.get(action, action)
     modules = permission_modules(kind)
-    if resolved and resolved.get("full_control"):
-        return
     if any(cell_allowed(resolved, module, wanted) for module in modules):
-        return
-    if action == "issue" and any(cell_allowed(resolved, module, "validate") for module in modules):
-        return
-    if action == "submit" and any(cell_allowed(resolved, module, "validate") for module in modules):
         return
     raise HTTPException(
         status_code=403,

@@ -1084,7 +1084,6 @@ def get_echantillon(uid: int):
 def create_echantillon(body: EchantillonCreate, user: dict = Depends(get_current_user)):
     from app.services.actor_identity import require_lab_execution_actor
 
-    require_lab_execution_actor(user)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with _sample_conn() as conn:
         _require_echantillons_enabled(conn, body.demande_id)
@@ -1119,6 +1118,7 @@ def create_echantillon(body: EchantillonCreate, user: dict = Depends(get_current
                 origin_lab = executing_lab_for_user(conn, load_actor(user))
             except IdentificationError as exc:
                 raise identification_http_error(exc) from exc
+        require_lab_execution_actor(user, "echantillon_create", origin_lab)
         ref, annee, labo, numero = _next_ech_ref(conn, body.demande_id, origin_lab)
         conn.execute(
             """
@@ -1241,6 +1241,7 @@ def list_essais(
     statut: Optional[str] = Query(None),
     q: Optional[str] = Query(None),
     limit: Optional[int] = Query(None),
+    user: dict = Depends(get_current_user),
 ):
     sql = """
         SELECT
@@ -1332,12 +1333,14 @@ def list_essais(
             data["resultat_label"] = rl
             _attach_feuille_consolidee(conn, data)
             items.append(_row(data))
-    return items
+    from app.services.operational_access import filter_rows_by_lab
+
+    return filter_rows_by_lab(user, items)
 
 
 
 @router.get("/{uid}")
-def get_essai(uid: int):
+def get_essai(uid: int, user: dict = Depends(get_current_user)):
     with _conn() as conn:
         row = conn.execute(
             """
@@ -1357,7 +1360,7 @@ def get_essai(uid: int):
                 i.sujet AS intervention_subject,
                 i.type_intervention AS intervention_type,
                 i.date_intervention,
-                COALESCE(ech.labo_code, d.labo_code) AS labo_code,
+                COALESCE(ech.labo_code, i.labo_code) AS labo_code,
                 d.id AS demande_id,
                 d.reference AS demande_ref,
                 d.reference AS demande_reference,
@@ -1385,6 +1388,10 @@ def get_essai(uid: int):
         if demande_id is None:
             raise HTTPException(404, f"Essai #{uid} introuvable")
         _require_essai_module_for_parent(conn, demande_id, echantillon_id=row["echantillon_id"], intervention_id=row["intervention_id"])
+        from app.services.operational_access import require_operational_action
+
+        if isinstance(user, dict):
+            require_operational_action(user, "view", labo_code=row["labo_code"] if "labo_code" in row.keys() else None)
         data = dict(row)
         rp, ru, rl = _summary_for_response(conn, row)
         data["resultat_principal"] = rp
@@ -1402,7 +1409,6 @@ def get_essai(uid: int):
 def create_essai(body: EssaiCreate, user: dict = Depends(get_current_user)):
     from app.services.actor_identity import require_lab_execution_actor
 
-    require_lab_execution_actor(user)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if _requires_operateur(body.statut) and not str(body.operateur or "").strip():
         raise HTTPException(
@@ -1411,6 +1417,20 @@ def create_essai(body: EssaiCreate, user: dict = Depends(get_current_user)):
         )
     with _conn() as conn:
         parent_kind, parent_id, demande_id = _resolve_essai_parent(conn, body.echantillon_id, body.intervention_id)
+        origin_lab = ""
+        if parent_kind == "intervention":
+            intervention_row = conn.execute(
+                "SELECT labo_code FROM interventions WHERE id = ?",
+                (int(parent_id),),
+            ).fetchone()
+            origin_lab = str((intervention_row["labo_code"] if intervention_row else "") or "").strip().upper()
+        elif parent_kind == "echantillon":
+            sample_row = conn.execute(
+                "SELECT labo_code FROM echantillons WHERE id = ?",
+                (int(parent_id),),
+            ).fetchone()
+            origin_lab = str((sample_row["labo_code"] if sample_row else "") or "").strip().upper()
+        require_lab_execution_actor(user, "sheet_create", origin_lab or None)
         _require_essai_module_for_parent(
             conn,
             demande_id,
@@ -1605,6 +1625,19 @@ def update_essai(uid: int, body: EssaiUpdate, actor=Depends(get_current_user)):
         ).fetchone()
         if not current:
             raise HTTPException(404, f"Essai #{uid} introuvable")
+        from app.services.operational_access import require_operational_action
+
+        lab_row = conn.execute(
+            """
+            SELECT COALESCE(ech.labo_code, i.labo_code) AS labo_code
+            FROM essais e
+            LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
+            LEFT JOIN interventions i ON i.id = e.intervention_id
+            WHERE e.id = ?
+            """,
+            (uid,),
+        ).fetchone()
+        require_operational_action(actor, "update", labo_code=(lab_row["labo_code"] if lab_row else None))
         assert_subject_writable(
             conn,
             KIND_ESSAI,
@@ -1749,7 +1782,7 @@ def update_essai(uid: int, body: EssaiUpdate, actor=Depends(get_current_user)):
 
 
 @router.delete("/{uid}", status_code=204)
-def delete_essai(uid: int):
+def delete_essai(uid: int, user: dict = Depends(get_current_user)):
     with _conn() as conn:
         demande_id = _demande_id_for_essai(conn, uid)
         if demande_id is None:
@@ -1758,6 +1791,19 @@ def delete_essai(uid: int):
         if not current:
             raise HTTPException(404, f"Essai #{uid} introuvable")
         _require_essai_module_for_parent(conn, demande_id, echantillon_id=current["echantillon_id"], intervention_id=current["intervention_id"])
+        from app.services.operational_access import require_operational_action
+
+        lab_row = conn.execute(
+            """
+            SELECT COALESCE(ech.labo_code, i.labo_code) AS labo_code
+            FROM essais e
+            LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
+            LEFT JOIN interventions i ON i.id = e.intervention_id
+            WHERE e.id = ?
+            """,
+            (uid,),
+        ).fetchone()
+        require_operational_action(user, "delete", labo_code=(lab_row["labo_code"] if lab_row else None))
         assert_subject_writable(conn, KIND_ESSAI, uid, action="supprimer cet essai")
         cur = conn.execute("DELETE FROM essais WHERE id = ?", (uid,))
     if not cur.rowcount:

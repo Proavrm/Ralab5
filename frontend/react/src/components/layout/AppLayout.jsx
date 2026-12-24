@@ -5,6 +5,7 @@ import RaLabLogo from '@/branding/RaLabLogo'
 import { useAuth } from '@/hooks/useAuth'
 import { confirmLogout } from '@/lib/unsavedChanges'
 import { authApi } from '@/services/api'
+import { rememberAuthorizations } from '@/lib/executionLab'
 import {
     Archive,
     BookOpen,
@@ -214,6 +215,7 @@ export default function AppLayout() {
         enabled: !!user?.email,
     })
     const authorizations = authorizationsQuery.data
+    rememberAuthorizations(authorizations)
     const location = useLocation()
     const [sidebarOpen, setSidebarOpen] = useState(() => {
         if (typeof window === 'undefined') {
