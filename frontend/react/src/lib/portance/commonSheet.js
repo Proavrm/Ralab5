@@ -12,11 +12,8 @@ function frenchDate(value) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : ''
 }
 
-export function portanceDateHint(stored, planned) {
-  if (text(stored)) return ''
-  const plannedLabel = frenchDate(planned)
-  if (!plannedLabel) return ''
-  return `Date prévisionnelle ${plannedLabel}. Elle n'est pas la date d'essai.`
+export function portanceDateHint() {
+  return ''
 }
 
 export function portanceConclusionLabel(value) {
@@ -61,12 +58,28 @@ export function portanceReportStats(points, readValue, unit) {
   }
 }
 
+export function usablePortanceNumber(value) {
+  if (value == null || value === '') return null
+  if (typeof value === 'string' && !value.trim()) return null
+  const numeric = Number(value)
+  return Number.isFinite(numeric) ? numeric : null
+}
+
+export function usablePortanceValues(points, readValue) {
+  return (Array.isArray(points) ? points : [])
+    .map((row) => usablePortanceNumber(readValue(row)))
+    .filter((value) => value != null)
+}
+
+export function rawAcquisitionOffered(methodCode) {
+  return methodCode === 'PL'
+}
+
 export function portanceZoneStats(points, readValue) {
   const groups = new Map()
   ;(Array.isArray(points) ? points : []).forEach((row) => {
-    const value = readValue(row)
-    const numeric = Number(value)
-    if (!Number.isFinite(numeric)) return
+    const numeric = usablePortanceNumber(readValue(row))
+    if (numeric == null) return
     const key = zoneKey(row)
     const bucket = groups.get(key) || []
     bucket.push(numeric)

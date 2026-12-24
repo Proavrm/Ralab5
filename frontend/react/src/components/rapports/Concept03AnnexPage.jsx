@@ -28,6 +28,7 @@ export default function Concept03AnnexPage({
   validatorName = '',
   validatorRole = '',
   official = true,
+  draft = false,
   children = null,
 }) {
   const reportValue = [reference, shown(revisionLabel) ? `Indice ${revisionLabel}` : ''].filter(Boolean).join(' · ')
@@ -36,6 +37,7 @@ export default function Concept03AnnexPage({
 
   return (
     <section className={annexDocumentClass(orientation, official)} {...(official ? { 'data-report-sheet': '' } : { 'data-annex-preview': '' })}>
+      {draft ? <div className="draft-mark">BROUILLON</div> : null}
       <div className="head">
         <img className="logo" alt="NGE" src="/assets/logos/nge-logo.png" />
         <div className="heading">
@@ -77,7 +79,7 @@ export default function Concept03AnnexPage({
         <span>
           {`${reference} · Indice ${revisionLabel}`}
           <br />
-          {`Affaire RST : ${affaireRst || ''} · Demande : ${demande || ''}`}
+          {`Affaire : ${affaireRst || ''} · Demande : ${demande || ''}`}
         </span>
         <span>{`Page ${pageNumber} / ${pageCount}`}</span>
       </div>

@@ -323,6 +323,10 @@ function Invoke-OfficialBuild {
             Set-Content -LiteralPath (Join-Path $next 'partiel.txt') -Value 'echec' -Encoding ascii
             throw "Simulation d'échec. Le dernier dist servi est conservé."
         }
+        & $npm.Source run lint
+        if ($LASTEXITCODE -ne 0) {
+            throw "Contrôle ESLint échoué. Le dernier dist servi est conservé."
+        }
         & $npm.Source run build -- --outDir dist.next --emptyOutDir
         if ($LASTEXITCODE -ne 0) {
             throw "Compilation échouée. Le dernier dist servi est conservé."

@@ -27,7 +27,7 @@ from app.services.fiche_consultation import (
 from app.services.temporal_coherence import coherence_ecarts
 from api.auth import get_current_user
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 router = APIRouter()
 DB_PATH = get_db_path()
@@ -124,6 +124,7 @@ class InterventionCreate(BaseModel):
     zone: str = Field("")
     heure_debut: str = Field("")
     heure_fin: str = Field("")
+    labo_code: str = Field("")
 
 
 class InterventionUpdate(BaseModel):
@@ -148,26 +149,41 @@ class InterventionUpdate(BaseModel):
     zone: Optional[str] = None
     heure_debut: Optional[str] = None
     heure_fin: Optional[str] = None
+    date_debut_reelle: Optional[date] = None
+    heure_debut_reelle: Optional[str] = None
+    date_fin_reelle: Optional[date] = None
+    heure_fin_reelle: Optional[str] = None
     motif: Optional[str] = None
 
+    @field_validator("date_debut_reelle", "date_fin_reelle", "date_intervention", "date_fin", mode="before")
+    @classmethod
+    def _blank_date(cls, value):
+        if value == "":
+            return None
+        return value
 
-def _fmt_optional_date(value: date | None) -> str:
+
+def _fmt_optional_date(value: date | None) -> str | None:
     if value is None:
-        return ""
+        return None
     if isinstance(value, date):
         return value.isoformat()
-    return str(value or "").strip()
+    text = str(value or "").strip()
+    return text or None
 
 
 def _apply_date_fields(fields: dict) -> None:
-    for key in ("date_intervention", "date_fin", "date_envoi"):
+    for key in ("date_intervention", "date_fin", "date_envoi", "date_debut_reelle", "date_fin_reelle"):
         if key not in fields:
             continue
         value = fields[key]
-        if value is None:
-            fields[key] = ""
+        if value is None or value == "":
+            fields[key] = None if key != "date_envoi" else ""
         elif isinstance(value, date):
             fields[key] = value.isoformat()
+    for key in ("heure_debut", "heure_fin", "heure_debut_reelle", "heure_fin_reelle"):
+        if key in fields and not str(fields.get(key) or "").strip():
+            fields[key] = None
 
 
 def _conn():
@@ -276,7 +292,7 @@ def _demande_ref_context(conn: sqlite3.Connection, demande_id: int) -> tuple[int
         (demande_id,),
     ).fetchone()
     annee = int(row["annee"]) if row and row["annee"] else datetime.now().year
-    labo = str(row["labo_code"] or "SP").strip().upper() if row else "SP"
+    labo = str(row["labo_code"] or "").strip().upper() if row else ""
     region = str(row["region"] or "").strip().upper() if row else ""
     if not region and row and row["affaire_reference"]:
         match = re.match(r"^\d+-([A-Z0-9]+)-", str(row["affaire_reference"]))
@@ -287,17 +303,11 @@ def _demande_ref_context(conn: sqlite3.Connection, demande_id: int) -> tuple[int
     return annee, region, labo
 
 
-def _next_ref(conn, demande_id: int) -> tuple[str, int, str, int]:
-    annee, _, labo = _demande_ref_context(conn, demande_id)
-    prefix = f"{annee}-{labo}-INT"
-    rows = conn.execute("SELECT reference FROM interventions WHERE reference LIKE ?", (f"{prefix}%",)).fetchall()
-    nums = []
-    for row in rows:
-        match = re.match(rf"^{re.escape(prefix)}(\d+)$", row[0])
-        if match:
-            nums.append(int(match.group(1)))
-    number = max(nums, default=0) + 1
-    return f"{prefix}{number:04d}", annee, labo, number
+def _next_ref(conn, demande_id: int, labo_code: str) -> tuple[str, int, str, int]:
+    from app.services.intervention_reference_service import next_intervention_reference
+
+    annee, _, _ = _demande_ref_context(conn, demande_id)
+    return next_intervention_reference(conn, annee, labo_code)
 
 
 def _next_nt_ref(conn, demande_id: int) -> tuple[str, int, str, int]:
@@ -331,6 +341,15 @@ def _extract_obs_metadata(observations: str) -> tuple[str, str]:
 def _row_to_dict(row) -> dict:
     data = dict(row)
     data["uid"] = data.pop("id")
+    if "date_debut_prevue" in data:
+        data["date_intervention"] = data.get("date_debut_prevue") or ""
+        data["date_fin"] = data.get("date_fin_prevue") or ""
+        data["heure_debut"] = data.get("heure_debut_prevue") or ""
+        data["heure_fin"] = data.get("heure_fin_prevue") or ""
+        data["date_debut_reelle"] = data.get("date_debut_reelle") or ""
+        data["heure_debut_reelle"] = data.get("heure_debut_reelle") or ""
+        data["date_fin_reelle"] = data.get("date_fin_reelle") or ""
+        data["heure_fin_reelle"] = data.get("heure_fin_reelle") or ""
     essai_code, essai_label = _extract_obs_metadata(data.get("observations") or "")
     data["essai_code"] = essai_code
     data["code_essai"] = essai_code
@@ -383,6 +402,7 @@ def list_interventions(
     annee: Optional[int] = Query(None),
     labo_code: Optional[str] = Query(None),
     statut: Optional[str] = Query(None),
+    user: dict = Depends(get_current_user),
 ):
     with _conn() as conn:
         sql = _base_select() + " WHERE 1=1"
@@ -405,7 +425,9 @@ def list_interventions(
             params.append(statut)
         sql += " ORDER BY i.date_intervention DESC, i.id DESC"
         rows = conn.execute(sql, params).fetchall()
-    return [_row_to_dict(row) for row in rows]
+    from app.services.operational_access import filter_rows_by_lab
+
+    return filter_rows_by_lab(user, [_row_to_dict(row) for row in rows])
 
 
 @router.get("/catalog/types")
@@ -439,13 +461,18 @@ def meta():
 
 
 @router.get("/{uid}")
-def get_intervention(uid: int):
+def get_intervention(uid: int, user: dict = Depends(get_current_user)):
     with _conn() as conn:
         row = conn.execute(_base_select() + " WHERE i.id = ?", (uid,)).fetchone()
         if not row:
             raise HTTPException(404, f"Intervention #{uid} introuvable")
         _require_intervention_access(conn, row)
-    return _row_to_dict(row)
+    from app.services.operational_access import require_operational_action
+
+    payload = _row_to_dict(row)
+    if isinstance(user, dict):
+        require_operational_action(user, "view", labo_code=payload.get("labo_code"))
+    return payload
 
 
 def _linked_prelevements(
@@ -708,7 +735,9 @@ def _linked_feuilles_terrain(conn: sqlite3.Connection, intervention_uid: int) ->
         }
         for row in rows
     ]
-    return [present_terrain_feuille(item) for item in built]
+    from app.services.pmt_relational import hydrate_feuille_rows
+
+    return [present_terrain_feuille(item) for item in hydrate_feuille_rows(conn, built)]
 
 
 def _support_scope(campagne_id: Optional[int], intervention_id: Optional[int]) -> str:
@@ -1011,7 +1040,7 @@ def get_intervention_linked_chain(uid: int):
 
 
 @router.post("", status_code=201)
-def create_intervention(body: InterventionCreate):
+def create_intervention(body: InterventionCreate, user: dict = Depends(get_current_user)):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if _requires_technicien(body.statut) and not str(body.technicien or "").strip():
         raise HTTPException(
@@ -1041,9 +1070,23 @@ def create_intervention(body: InterventionCreate):
             ref, annee, labo, numero = _next_nt_ref(conn, body.demande_id)
             nature_reelle = NOTE_TECHNIQUE_NATURE
         else:
+            from app.services.actor_identity import identification_http_error, load_actor
+            from app.services.identification_codes import IdentificationError, executing_lab_for_user
+
             requested_campaign_id = body.campagne_id or body.campaign_id
             campagne_id = _resolve_campaign_id(conn, requested_campaign_id, body.demande_id)
-            ref, annee, labo, numero = _next_ref(conn, body.demande_id)
+            _annee, _region, demande_lab = _demande_ref_context(conn, body.demande_id)
+            try:
+                labo = executing_lab_for_user(
+                    conn,
+                    load_actor(user),
+                    body.labo_code,
+                    demande_lab=demande_lab,
+                    action_code="intervention_create",
+                )
+            except IdentificationError as exc:
+                raise identification_http_error(exc) from exc
+            ref, annee, labo, numero = _next_ref(conn, body.demande_id, labo)
             nature_reelle = DEFAULT_NATURE_REELLE
         conn.execute(
             """
@@ -1061,7 +1104,7 @@ def create_intervention(body: InterventionCreate):
                 body.type_intervention, body.sujet,
                 body.date_intervention.isoformat(),
                 _fmt_optional_date(body.date_fin),
-                _fmt_optional_date(body.date_envoi),
+                body.date_envoi.isoformat() if body.date_envoi else "",
                 body.duree_heures,
                 body.geotechnicien, body.technicien, body.observations,
                 1 if body.anomalie_detectee else 0, body.niveau_alerte,
@@ -1100,17 +1143,22 @@ def _intervention_date_ecarts(conn: sqlite3.Connection, intervention_id: int, sl
     found: list[dict] = []
     feuilles = conn.execute(
         """
-        SELECT id, reference, resultats_json, date_feuille
+        SELECT id, reference, code_feuille, resultats_json, date_feuille
         FROM feuilles_terrain
         WHERE intervention_id = ?
         """,
         (intervention_id,),
     ).fetchall()
+    from app.services.pmt_relational import load_pmt_operational_payload
+
     for row in feuilles:
+        payload = _json_dict(row["resultats_json"])
+        if str(row["code_feuille"] or "").strip().upper() == "PMT":
+            payload = load_pmt_operational_payload(conn, int(row["id"]), payload, "PMT")
         found.extend(coherence_ecarts(
             chrono=str(row["reference"] or row["id"]),
             intervention=slot,
-            payload=_json_dict(row["resultats_json"]),
+            payload=payload,
             sheet_date=row["date_feuille"],
         ))
     essais = conn.execute(
@@ -1146,7 +1194,7 @@ def update_intervention(uid: int, body: InterventionUpdate, actor=Depends(get_cu
         current = conn.execute(
             """
             SELECT demande_id, statut, technicien, type_intervention, nature_reelle,
-                   date_intervention, date_fin, heure_debut, heure_fin
+                   date_intervention, date_fin, heure_debut, heure_fin, labo_code
             FROM interventions WHERE id = ?
             """,
             (uid,),
@@ -1155,12 +1203,25 @@ def update_intervention(uid: int, body: InterventionUpdate, actor=Depends(get_cu
             raise HTTPException(404, f"Intervention #{uid} introuvable")
         demande_id = int(current["demande_id"])
         _require_intervention_access(conn, current)
+        from app.services.operational_access import require_operational_action
+
+        require_operational_action(actor, "update", labo_code=current["labo_code"])
         date_keys = ("date_intervention", "date_fin", "heure_debut", "heure_fin")
         date_changes = [
             {"champ": key, "ancienne": str(current[key] or ""), "nouvelle": str(fields.get(key) or "")}
             for key in date_keys
             if key in fields and str(fields.get(key) or "") != str(current[key] or "")
         ]
+        if date_changes:
+            from app.services.temporal_socle import assert_program_change, assert_period
+
+            assert_program_change(current["statut"], {item["champ"]: item["nouvelle"] for item in date_changes})
+            assert_period(
+                fields.get("date_intervention", current["date_intervention"]),
+                fields.get("date_fin", current["date_fin"]),
+                fields.get("heure_debut", current["heure_debut"]),
+                fields.get("heure_fin", current["heure_fin"]),
+            )
         ecarts: list[dict] = []
         if date_changes:
             slot = {
@@ -1199,6 +1260,16 @@ def update_intervention(uid: int, body: InterventionUpdate, actor=Depends(get_cu
             fields.pop("campagne_id", None)
         elif requested_campaign_id is not None:
             fields["campagne_id"] = _resolve_campaign_id(conn, requested_campaign_id, demande_id)
+        real_fields = {
+            key: fields.pop(key)
+            for key in ("date_debut_reelle", "heure_debut_reelle", "date_fin_reelle", "heure_fin_reelle")
+            if key in fields
+        }
+        if real_fields:
+            from app.services.temporal_socle import assert_real_write_allowed, persist_intervention_real
+
+            assert_real_write_allowed(status=current["statut"])
+            persist_intervention_real(conn, int(uid), real_fields)
         clause = ", ".join(f"{key} = ?" for key in fields)
         if clause:
             conn.execute(f"UPDATE interventions SET {clause} WHERE id = ?", list(fields.values()) + [uid])
@@ -1244,16 +1315,26 @@ def update_intervention(uid: int, body: InterventionUpdate, actor=Depends(get_cu
 
 
 @router.delete("/{uid}", status_code=204)
-def delete_intervention(uid: int):
+def delete_intervention(uid: int, user: dict = Depends(get_current_user)):
     with _conn() as conn:
         row = conn.execute(
-            "SELECT demande_id, type_intervention, nature_reelle FROM interventions WHERE id = ?",
+            "SELECT demande_id, type_intervention, nature_reelle, reference, annee, labo_code, numero FROM interventions WHERE id = ?",
             (uid,),
         ).fetchone()
         if row is None:
             raise HTTPException(404, f"Intervention #{uid} introuvable")
         demande_id = int(row["demande_id"])
         _require_intervention_access(conn, row)
+        from app.services.operational_access import require_operational_action
+
+        require_operational_action(user, "delete", labo_code=row["labo_code"])
+        from app.services.intervention_reference_service import parse_intervention_reference, remember_intervention_number
+
+        parsed = parse_intervention_reference(row["reference"])
+        if parsed:
+            remember_intervention_number(conn, parsed[0], parsed[1], parsed[2])
+        elif row["annee"] and row["labo_code"] and row["numero"]:
+            remember_intervention_number(conn, int(row["annee"]), str(row["labo_code"]), int(row["numero"]))
         cur = conn.execute("DELETE FROM interventions WHERE id = ?", (uid,))
     if not cur.rowcount:
         raise HTTPException(404, f"Intervention #{uid} introuvable")

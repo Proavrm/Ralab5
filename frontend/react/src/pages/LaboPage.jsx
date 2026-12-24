@@ -14,6 +14,8 @@ import { getPrelevementReferenceDate, normalizePrelevement, prelevementHasArriva
 import { interventionsApi, echantillonsApi, consultationApi, prelevementsApi } from '@/services/api'
 import { formatInterventionCreneau } from '@/lib/interventionCreneau'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
+import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution } from '@/lib/executionLab'
 import { labCodesFromCatalog, labDisplayLine } from '@/lib/laboratoireCatalog'
 import { FicheMain, FichePageShell, FicheTopbar } from '@/components/layout/FicheLayout'
 import { buildEssaiOpenPath, buildFicheRapportPath } from '@/lib/essaiFeuilleRoutes'
@@ -237,11 +239,12 @@ function LaboDetailPanel({
     onOpenPreparationPreview,
     onOpenInterventionPreview,
     onOpenRapport,
+    canCreateExecution = true,
 }) {
     if (!item) return null
 
-    const showCreateIntervention = !!item.demande_id && (tab === 'interventions' || tab === 'essais')
-    const showCreateEssai = !!item.echantillon_id
+    const showCreateIntervention = canCreateExecution && !!item.demande_id && (tab === 'interventions' || tab === 'essais')
+    const showCreateEssai = canCreateExecution && !!item.echantillon_id
     const showPreparationPreview = !!item.demande_id
     const showInterventionPreview = tab === 'interventions'
 
@@ -851,6 +854,8 @@ function compareValues(a, b, dir) {
 export default function LaboPage() {
     const navigate = useNavigate()
     const location = useLocation()
+    const { user } = useAuth()
+    const canCreateExecution = canCreateLabExecution(user)
     const { catalog } = useLaboratoireCatalog()
     const catalogLabCodes = useMemo(() => labCodesFromCatalog(catalog), [catalog])
     const laboFilterOptions = useMemo(
@@ -1455,6 +1460,7 @@ export default function LaboPage() {
                             onOpenDemande={openSelectedDemande}
                             onCreateIntervention={createInterventionFromContext}
                             onCreateEssai={createEssaiFromContext}
+                            canCreateExecution={canCreateExecution}
                             onOpenPreparationPreview={openPreparationPreview}
                             onOpenInterventionPreview={openInterventionPreview}
                             onOpenRapport={activeTab === 'essais' && buildFicheRapportPath(selectedItem) ? openSelectedRapport : null}

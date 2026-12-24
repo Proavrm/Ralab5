@@ -6,6 +6,14 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict
 
 from api.auth import get_current_user
+from app.services.atelier_spatial import (
+    annuler_operation_repere,
+    catalogue,
+    creer_repere,
+    modifier_repere,
+    retablir_operation_repere,
+    supprimer_repere,
+)
 from app.services.atelier_plans import (
     AtelierError,
     affichage,
@@ -28,9 +36,18 @@ from app.services.atelier_plans import (
     lire_publication,
     liste,
     presentation_reference,
+    previsualiser_restauration,
+    previsualiser_revision_generale,
     publier,
     recadrer,
     recuperer_general,
+    changer_revision_generale,
+    preparer_association_revision_generale,
+    valider_association_preparee,
+    analyser_plan_specifique,
+    archiver_plan_specifique,
+    reactiver_plan_specifique,
+    supprimer_plan_specifique,
     reinitialiser_transformation,
     restaurer_brouillon,
     restaurer_publication,
@@ -146,11 +163,46 @@ class RepresentationBatchBody(BaseModel):
 class RestorePublicationBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
     confirm: bool = False
+    write_version: int | None = None
+
+
+class RevisionGeneraleBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    revision_id: int
+    confirm: bool = False
+    write_version: int | None = None
+    calques: list[dict] = []
+    calages: list[dict] | None = None
 
 
 class CalqueIdBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
     calque_id: int
+
+
+class WriteVersionBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    write_version: int
+    plan_id: int | None = None
+
+
+class RepereCreateBody(WriteVersionBody):
+    nom: str
+    x: float
+    y: float
+    style: dict | None = None
+
+
+class RepereUpdateBody(WriteVersionBody):
+    plan_id: int | None = None
+    nom: str | None = None
+    x: float | None = None
+    y: float | None = None
+    style: dict | None = None
+
+
+class RepereUndoBody(WriteVersionBody):
+    operation: dict
 
 
 def _actor(user: dict) -> str:
@@ -326,9 +378,76 @@ def publication_read(plan_id: int, revision_id: int, _user: dict = Depends(get_c
     return _call(lambda: lire_publication(plan_id, revision_id), _user)
 
 
+@router.get("/plans/{plan_id}/publications/{revision_id}/restaurer")
+def publication_restore_preview(
+    plan_id: int,
+    revision_id: int,
+    write_version: int | None = Query(None),
+    _user: dict = Depends(get_current_user),
+):
+    return _call(lambda: previsualiser_restauration(plan_id, revision_id, write_version), _user)
+
+
 @router.post("/plans/{plan_id}/publications/{revision_id}/restaurer")
 def publication_restore(plan_id: int, revision_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
-    return _call(lambda: restaurer_publication(plan_id, revision_id, body.confirm, _actor(user)), user)
+    return _call(
+        lambda: restaurer_publication(plan_id, revision_id, body.confirm, _actor(user), body.write_version),
+        user,
+    )
+
+
+@router.get("/plans/{plan_id}/etat")
+def plan_state(plan_id: int, _user: dict = Depends(get_current_user)):
+    return _call(lambda: analyser_plan_specifique(plan_id), _user)
+
+
+@router.post("/plans/{plan_id}/supprimer")
+def plan_delete(plan_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: supprimer_plan_specifique(plan_id, body.confirm, _actor(user)), user)
+
+
+@router.post("/plans/{plan_id}/archiver")
+def plan_archive(plan_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: archiver_plan_specifique(plan_id, body.confirm, _actor(user)), user)
+
+
+@router.post("/plans/{plan_id}/reactiver")
+def plan_reactivate(plan_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
+    return _call(lambda: reactiver_plan_specifique(plan_id, body.confirm, _actor(user)), user)
+
+
+@router.get("/plans/{plan_id}/revision-generale/{revision_id}")
+def general_revision_preview(plan_id: int, revision_id: int, _user: dict = Depends(get_current_user)):
+    return _call(lambda: previsualiser_revision_generale(plan_id, revision_id), _user)
+
+
+@router.post("/plans/{plan_id}/revision-generale")
+def general_revision_change(plan_id: int, body: RevisionGeneraleBody, _user: dict = Depends(get_current_user)):
+    return _call(
+        lambda: changer_revision_generale(plan_id, body.revision_id, body.confirm, body.write_version),
+        _user,
+    )
+
+
+@router.post("/plans/{plan_id}/revision-generale/preparer")
+def general_revision_prepare(plan_id: int, body: RevisionGeneraleBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: preparer_association_revision_generale(plan_id, body.revision_id), _user)
+
+
+@router.post("/plans/{plan_id}/revision-generale/valider")
+def general_revision_validate(plan_id: int, body: RevisionGeneraleBody, user: dict = Depends(get_current_user)):
+    return _call(
+        lambda: valider_association_preparee(
+            plan_id,
+            body.revision_id,
+            body.confirm,
+            body.write_version,
+            body.calques,
+            body.calages,
+            _actor(user),
+        ),
+        user,
+    )
 
 
 @router.get("/espaces/{espace_id}/export")
@@ -348,3 +467,41 @@ def rename_espace(espace_id: int, body: NomBody, user: dict = Depends(get_curren
 @router.post("/espaces/{espace_id}/supprimer")
 def delete_espace(espace_id: int, body: RestorePublicationBody, user: dict = Depends(get_current_user)):
     return _call(lambda: supprimer_espace_libre(espace_id, body.confirm, _actor(user)), user)
+
+
+@router.get("/symboles")
+def symboles(_user: dict = Depends(get_current_user)):
+    return _call(catalogue, _user)
+
+
+@router.post("/plans/{plan_id}/reperes")
+def repere_create(plan_id: int, body: RepereCreateBody, user: dict = Depends(get_current_user)):
+    return _call(
+        lambda: creer_repere(plan_id, body.nom, body.x, body.y, body.style, _actor(user), body.write_version),
+        user,
+    )
+
+
+@router.post("/reperes/{repere_id}")
+def repere_update(repere_id: int, body: RepereUpdateBody, user: dict = Depends(get_current_user)):
+    return _call(
+        lambda: modifier_repere(repere_id, body.model_dump(), _actor(user), body.write_version),
+        user,
+    )
+
+
+@router.post("/reperes/{repere_id}/supprimer")
+def repere_delete(repere_id: int, body: WriteVersionBody, _user: dict = Depends(get_current_user)):
+    if body.plan_id is None:
+        raise HTTPException(status_code=422, detail="Identité du plan de l'opération absente.")
+    return _call(lambda: supprimer_repere(repere_id, body.write_version, body.plan_id), _user)
+
+
+@router.post("/espaces/{espace_id}/reperes/annuler")
+def repere_undo(espace_id: int, body: RepereUndoBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: annuler_operation_repere(espace_id, body.operation, body.write_version), _user)
+
+
+@router.post("/espaces/{espace_id}/reperes/retablir")
+def repere_redo(espace_id: int, body: RepereUndoBody, _user: dict = Depends(get_current_user)):
+    return _call(lambda: retablir_operation_repere(espace_id, body.operation, body.write_version), _user)

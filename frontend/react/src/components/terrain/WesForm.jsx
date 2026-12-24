@@ -1,10 +1,9 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import Concept03EvaluationMark from '@/components/rapports/Concept03EvaluationMark'
 import Input from '@/components/ui/Input'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
-import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
+import EquipmentMultiSelect from '@/components/essais/EquipmentMultiSelect'
 import {
+  PortanceAcquisitionMode,
   PortanceCriteriaConclusion,
   PortanceField,
   PortanceIdentification,
@@ -14,7 +13,7 @@ import {
   PortanceTechnicalValidity,
 } from '@/components/terrain/portance/PortanceFrames'
 import { PORTANCE_METHODS } from '@/lib/portanceFamily'
-import { PORTANCE_POINT_STATUTS } from '@/lib/portancePreparation'
+import { combinedVisualDescription } from '@/lib/ftp/sheetCascade'
 import {
   availableRequirement,
   experimentalStdev,
@@ -22,8 +21,10 @@ import {
   portanceMetaVisibility,
   portancePointCaption,
   portanceZoneStats,
+  rawAcquisitionOffered,
   repeatedValidity,
   shownTechnicalValidity,
+  usablePortanceValues,
 } from '@/lib/portance/commonSheet'
 import { focusNextPortanceField, markPendingPoint, nextPortancePointId, portanceRowTone, switchPortanceMode } from '@/lib/portanceModeSwitch'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
@@ -37,11 +38,7 @@ import {
   unwrapWesPayload,
 } from '@/lib/wesEssai'
 import { presentStoredCalculations } from '@/lib/storedResults'
-import {
-  combineOperatorEntries,
-  competenceLines,
-  evaluationContext,
-} from '@/lib/equipmentSelection'
+import { evaluationContext } from '@/lib/equipmentSelection'
 import {
   applyWesCriterion,
   wesCriteriaRecords,
@@ -51,7 +48,6 @@ import {
   wesSignedRealisation,
 } from '@/lib/wesSheetAlignment'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
-import { qualiteApi } from '@/services/api'
 
 function labelOf(labels, value) {
   return labels[value] || ''
@@ -62,14 +58,10 @@ function formatStat(value, digits = 1) {
   return Number(value).toLocaleString('fr-FR', { maximumFractionDigits: digits })
 }
 
-function WesPointAttachment({ row, zones, readOnly, onChange, showZone, showStatut }) {
+function WesPointAttachment({ row, zones, readOnly, onChange, showZone }) {
   const [open, setOpen] = useState(false)
   const zone = zones.find((item) => item.id === row.zone_id)
-  const statut = PORTANCE_POINT_STATUTS.find((item) => item.id === row.statut_point)
-  const summary = [
-    showZone ? (zone?.identification || zone?.id) : '',
-    showStatut ? statut?.label : '',
-  ].filter(Boolean).join(' · ') || 'Non rattaché'
+  const summary = (showZone ? (zone?.identification || zone?.id) : '') || 'Non rattaché'
   return (
     <td className="px-2 py-1.5 align-middle text-[11px] text-text-muted">
       <button type="button" className="text-left font-medium text-nge disabled:opacity-60" disabled={readOnly && !summary} onClick={() => setOpen((value) => !value)}>
@@ -96,17 +88,6 @@ function WesPointAttachment({ row, zones, readOnly, onChange, showZone, showStat
               <option key={item.id} value={item.id}>{item.identification || item.id}</option>
             ))}
           </select> : null}
-          {showStatut ? <select
-            className="w-full rounded border border-border bg-bg px-2 py-1 text-[12px]"
-            value={row.statut_point || ''}
-            disabled={readOnly}
-            onChange={(event) => onChange?.({ statut_point: event.target.value })}
-          >
-            <option value="">—</option>
-            {PORTANCE_POINT_STATUTS.map((item) => (
-              <option key={item.id} value={item.id}>{item.label}</option>
-            ))}
-          </select> : null}
         </div>
       ) : null}
     </td>
@@ -124,32 +105,16 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
   const zones = Array.isArray(preparation.zones) ? preparation.zones : []
   const pointMeta = portanceMetaVisibility(computed.points, zones)
   const identities = Array.isArray(computed.operateur_identites) ? computed.operateur_identites : []
-  const operatorRows = combineOperatorEntries(String(computed.operateur || '').split(','), identities)
-    .map((item) => ({ ...item, display_name: item.label }))
   const evaluation = evaluationContext({
     dateEssai: computed.date_essai,
     datePrevue: preparation.date_prevue,
   })
-  const emails = operatorRows.map((item) => item.email).filter(Boolean)
   const resolvedIntervention = Number(interventionId || feuille?.intervention_id || computed.intervention_id) || null
   const resolvedDemande = Number(feuille?.demande_id || computed.demande_id) || null
-  const { data: competence } = useQuery({
-    queryKey: ['competency-situation', 'WES', evaluation.onDate, evaluation.evaluationScope, emails.join('|')],
-    queryFn: () => qualiteApi.competencySituation.get({
-      method: 'WES',
-      onDate: evaluation.onDate,
-      evaluationScope: evaluation.evaluationScope,
-      emails,
-    }),
-    enabled: Boolean(feuille?.uid || feuille?.id || resolvedIntervention),
-  })
   const rawMode = computed.mode_acquisition === 'mesures_brutes'
   const signedNames = wesSignedRealisation(computed)
   const criteriaRecords = wesCriteriaRecords(computed)
-  const zoneStats = portanceZoneStats(computed.points || [], (row) => {
-    const value = Number(row?.kw_mpa_m)
-    return Number.isFinite(value) ? value : null
-  })
+  const zoneStats = portanceZoneStats(computed.points || [], (row) => row?.kw_mpa_m)
   const validity = repeatedValidity(computed.points || [], (row) => labelOf(WES_VALIDITE_LABELS, row.validite))
   const alerts = []
   if (computed.avertissement_mode) alerts.push(computed.avertissement_mode)
@@ -201,21 +166,19 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
     })
   }
 
-  const flatValues = (computed.points || [])
-    .map((row) => Number(row.kw_mpa_m))
-    .filter((value) => Number.isFinite(value))
+  const flatValues = usablePortanceValues(computed.points, (row) => row?.kw_mpa_m)
   const statsItems = zoneStats.mixed
     ? zoneStats.rows.map((row) => ({
       label: row.zone ? `Zone ${row.zone}` : 'Population',
       value: `${row.count} · moy. ${formatStat(row.mean)} · min ${formatStat(row.min)} · max ${formatStat(row.max)}${row.stdev != null ? ` · s ${formatStat(row.stdev)}` : ''}`,
     }))
     : [
-      { label: 'n', value: String(flatValues.length || '—') },
-      { label: 'Moyenne', value: formatStat(computed.moyenne_kw) },
-      { label: 'Mini', value: formatStat(computed.valeur_min) },
-      { label: 'Maxi', value: formatStat(computed.valeur_max) },
-      { label: 's', value: formatStat(experimentalStdev(flatValues)) },
-      { label: 'Conformes %', value: computed.taux_conformes_percent == null ? '—' : String(computed.taux_conformes_percent) },
+      { label: 'n', value: String(flatValues.length) },
+      { label: 'Moyenne', value: flatValues.length ? formatStat(computed.moyenne_kw) : '—' },
+      { label: 'Mini', value: flatValues.length ? formatStat(computed.valeur_min) : '—' },
+      { label: 'Maxi', value: flatValues.length ? formatStat(computed.valeur_max) : '—' },
+      { label: 's', value: flatValues.length < 2 ? '—' : formatStat(experimentalStdev(flatValues)) },
+      { label: 'Conformes %', value: flatValues.length && computed.taux_conformes_percent != null ? String(computed.taux_conformes_percent) : '—' },
     ]
 
   return (
@@ -235,6 +198,12 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
         dateEssai={computed.date_essai}
         dateHint={portanceDateHint(computed.date_essai, preparation.date_prevue)}
         onDate={(value) => setField('date_essai', value)}
+        heureDebut={computed.heure_debut_reelle || ''}
+        dateFin={computed.date_fin_reelle || ''}
+        heureFin={computed.heure_fin_reelle || ''}
+        onHeureDebut={(value) => setField('heure_debut_reelle', value)}
+        onDateFin={(value) => setField('date_fin_reelle', value)}
+        onHeureFin={(value) => setField('heure_fin_reelle', value)}
         operators={(
           <>
             <OperatorRoster
@@ -249,7 +218,6 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                 operateur_identites: nextIdentities,
               })}
             />
-            <OperatorCompetenceNote lines={competenceLines(competence, operatorRows)} />
           </>
         )}
         equipment={(
@@ -269,6 +237,8 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
         onMeteo={(value) => setField('conditions_meteo', value)}
         section={computed.section_controlee || ''}
         onSection={(value) => setField('section_controlee', value)}
+        visual={combinedVisualDescription(computed)}
+        onVisual={(value) => setField('description_visuelle', value)}
         readOnly={readOnly}
       />
 
@@ -289,23 +259,14 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
         toolbar={(
           <>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <PortanceField label="Mode d'acquisition">
-                <select
-                  className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
-                  value={computed.mode_acquisition || 'resultats_mesures'}
-                  disabled={readOnly}
-                  onChange={(event) => emit(switchPortanceMode(computed, 'WES', event.target.value))}
-                >
-                  <option value="resultats_mesures">Résultats saisis</option>
-                  <option value="mesures_brutes">Mesures brutes</option>
-                </select>
-              </PortanceField>
-              <PortanceTechnicalValidity
-                labels={WES_VALIDITE_LABELS}
-                documented={computed.validite_documentee || ''}
-                computedLabel={shownTechnicalValidity({ validite: computed.validite }, WES_VALIDITE_LABELS)}
+              <PortanceAcquisitionMode
+                value={computed.mode_acquisition}
                 readOnly={readOnly}
-                onDocument={(value) => setField('validite_documentee', value)}
+                rawOffered={rawAcquisitionOffered('WES')}
+                onChange={(value) => emit(switchPortanceMode(computed, 'WES', value))}
+              />
+              <PortanceTechnicalValidity
+                computedLabel={shownTechnicalValidity({ validite: computed.validite }, WES_VALIDITE_LABELS)}
               />
             </div>
           </>
@@ -323,8 +284,7 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                 </>
               )}
               <th className="px-2 py-2 text-right font-medium">Kw (MPa/m)</th>
-              <th className="px-2 py-2 text-left font-medium">Conformité</th>
-              {pointMeta.showZone || pointMeta.showStatut ? <th className="px-2 py-2 text-left font-medium">Rattachement</th> : null}
+              {pointMeta.showZone ? <th className="px-2 py-2 text-left font-medium">Rattachement</th> : null}
               <th className="px-2 py-2 text-left font-medium">Observations</th>
               <th className="w-10 px-2 py-2" />
             </tr>
@@ -357,14 +317,12 @@ export default function WesForm({ res = {}, onChange, readOnly = false, norme = 
                     </>
                   )}
                   <td className="px-3 py-1.5 text-right font-bold text-text">{row.kw_mpa_m === '' || row.kw_mpa_m == null ? '—' : row.kw_mpa_m}</td>
-                  <td className="px-2 py-1.5 text-sm"><Concept03EvaluationMark state={row.conformite} /></td>
-                  {pointMeta.showZone || pointMeta.showStatut ? (
+                  {pointMeta.showZone ? (
                     <WesPointAttachment
                       row={row}
                       zones={zones}
                       readOnly={readOnly}
                       showZone={pointMeta.showZone}
-                      showStatut={pointMeta.showStatut}
                       onChange={(patch) => patchPoint(index, patch)}
                     />
                   ) : null}

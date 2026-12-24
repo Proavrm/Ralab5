@@ -8,6 +8,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useResizableColumns } from '@/hooks/useResizableColumns'
 import { interventionsApi, demandesApi } from '@/services/api'
 import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution } from '@/lib/executionLab'
 import Button from '@/components/ui/Button'
 import Modal from '@/components/ui/Modal'
 import InterventionTypeModal, { applyInterventionTypeToPath } from '@/components/interventions/InterventionTypeModal'
@@ -216,7 +217,9 @@ export default function InterventionsPage() {
             <Button size="sm" onClick={goPreparation}>Préparation</Button>
           </>
         ) : null}
+        {canCreateLabExecution(user) ? (
         <Button size="sm" variant="primary" onClick={beginCreateIntervention}>+ Intervention</Button>
+        ) : null}
         <Button type="button" variant="secondary" size="sm" onClick={() => refetch()} className="rounded-xl px-3 text-text-muted">
           <RefreshCw size={14} />
         </Button>

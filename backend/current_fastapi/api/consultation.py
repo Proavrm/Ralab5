@@ -180,9 +180,11 @@ def _list_feuilles(conn, annee, labo_code, statut, text_query, bounded):
         sql += " LIMIT ?"
         params.append(bounded)
     rows = conn.execute(sql, tuple(params)).fetchall()
+    from app.services.pmt_relational import hydrate_feuille_rows
+
     presented = []
-    for row in rows:
-        item = present_terrain_feuille(dict(row))
+    for row in hydrate_feuille_rows(conn, [dict(item) for item in rows]):
+        item = present_terrain_feuille(row)
         item["echantillon_id"] = None
         item["echantillon_reference"] = ""
         item["essai_code"] = item["code"]

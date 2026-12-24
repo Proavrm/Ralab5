@@ -44,12 +44,32 @@ export function RapportSignatureReserve({
     name = "",
     functionName = "",
     visa = "",
+    compact = false,
 }) {
     return (
-        <section className="rapport-signature-reserve">
+        <section className={compact ? "rapport-signature-reserve rapport-signature-reserve-compact" : "rapport-signature-reserve"}>
             <RapportSignatureBlock name={name} functionName={functionName} visa={visa} />
         </section>
     );
+}
+
+function firstSigner(list) {
+    const rows = Array.isArray(list) ? list : [];
+    return rows.find((item) => item && typeof item === "object") || {};
+}
+
+export function reportResponsibilityNames({ signatures = null, revisionNo = 1 } = {}) {
+    const applicable = signatures?.applicable && typeof signatures.applicable === "object" ? signatures.applicable : {};
+    const realisation = firstSigner(applicable.realisation);
+    const redaction = firstSigner(applicable.redaction);
+    const validation = firstSigner(applicable.validation);
+    const indice = Number(revisionNo) > 1 ? Number(revisionNo) : 1;
+    return {
+        realisation: String(realisation.signature_display_name || realisation.email || "").trim(),
+        redaction: String(redaction.signature_display_name || redaction.email || "").trim(),
+        validation: String(validation.signature_display_name || validation.email || "").trim(),
+        redactionLabel: indice > 1 ? "Révisé par" : "Rédigé par",
+    };
 }
 
 export default function RapportConclusionBlock({
@@ -62,6 +82,8 @@ export default function RapportConclusionBlock({
     commentsTitle = "6/ COMMENTAIRES",
     showSignature = true,
     visa = "",
+    signatures = null,
+    revisionNo = 1,
 }) {
     const conclusionHeading = String(conclusionTitle || "4/ CONCLUSIONS");
     const commentsHeading = String(commentsTitle || "6/ COMMENTAIRES");
@@ -86,7 +108,25 @@ export default function RapportConclusionBlock({
             </div>
 
             {showSignature ? (
-                <RapportSignatureBlock name={name} functionName={functionName} visa={visa} />
+                <>
+                    {signatures ? (
+                        <div className="rapport-signature-block">
+                            <div className="rapport-signature-row">
+                                <span>Réalisé par</span>
+                                <strong>{valueOrEmpty(reportResponsibilityNames({ signatures, revisionNo }).realisation)}</strong>
+                            </div>
+                            <div className="rapport-signature-row">
+                                <span>{reportResponsibilityNames({ signatures, revisionNo }).redactionLabel}</span>
+                                <strong>{valueOrEmpty(reportResponsibilityNames({ signatures, revisionNo }).redaction)}</strong>
+                            </div>
+                            <div className="rapport-signature-row">
+                                <span>Validé par</span>
+                                <strong>{valueOrEmpty(reportResponsibilityNames({ signatures, revisionNo }).validation || name)}</strong>
+                            </div>
+                        </div>
+                    ) : null}
+                    <RapportSignatureBlock name={name} functionName={functionName} visa={visa} />
+                </>
             ) : null}
         </section>
     );

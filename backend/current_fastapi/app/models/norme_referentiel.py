@@ -381,10 +381,10 @@ class VerificationWriteSchema(BaseModel):
     source_name: Optional[str] = None
     source_url: Optional[str] = None
     verified_at: Optional[str] = None
-    verified_by: str
+    verified_by: Optional[str] = None
     observations: Optional[str] = None
     replacement_reference: Optional[str] = None
-    follow_up: str
+    follow_up: Optional[str] = "confirmee"
 
 
 class ApplicationResponseSchema(BaseModel):

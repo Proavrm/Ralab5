@@ -20,8 +20,11 @@ export default function AtelierChrome({
   canUndo,
   canRedo,
   canAct,
+  readOnly = false,
   canCrop,
   canCalage,
+  canLandmark = true,
+  consultLocked = false,
   namesOn,
   gridOn,
   leftCollapsed,
@@ -74,7 +77,6 @@ export default function AtelierChrome({
 }) {
   const leftTitle = isLibre ? 'Plans' : 'Plans de l’affaire'
   const importLabel = isLibre ? 'Importer des plans' : 'Importer une image'
-  const freeLabel = isLibre ? 'Retour affaire' : 'Implantation libre'
 
   return (
     <div className={`atelier-root${fullscreen ? ' fullscreen' : ''}`} ref={rootRef} onClick={onCloseMenu}>
@@ -88,7 +90,7 @@ export default function AtelierChrome({
           <div className="spacer" />
           <div className="atelier-switch">
             <button type="button" className="active">Plans &amp; Calage</button>
-            <button type="button" onClick={onImplants}>Implantations</button>
+            <button type="button" disabled={consultLocked} onClick={onImplants}>Implantations</button>
           </div>
           <div className="state">
             <strong className="ell">
@@ -125,19 +127,18 @@ export default function AtelierChrome({
             <button type="button" className={`tool${mode === 'calage' ? ' active' : ''}`} disabled={!canCalage} onClick={() => onMode('calage')}><Icon name="calage" />Caler</button>
           </div>
           <div className="tool-group">
-            <button type="button" className={`tool${mode === 'measure' ? ' active' : ''}`} onClick={() => onMode('measure')}><Icon name="ruler" />Mesurer</button>
-            <button type="button" className={`tool${mode === 'landmark' ? ' active' : ''}`} onClick={() => onMode('landmark')}><Icon name="coord" />Repères terrain</button>
+            <button type="button" className={`tool${mode === 'measure' ? ' active' : ''}`} disabled={readOnly} onClick={() => onMode('measure')}><Icon name="ruler" />Mesurer</button>
+            <button type="button" className={`tool${mode === 'landmark' ? ' active' : ''}`} disabled={!canLandmark} onClick={() => onMode('landmark')}><Icon name="coord" />Repères terrain</button>
             <button type="button" className="tool hide"><Icon name="coord" />Implanter</button>
-            <button type="button" className={`tool${mode === 'calibrate' ? ' active' : ''}`} onClick={() => onMode('calibrate')}><Icon name="scale" />Calibration</button>
+            <button type="button" className={`tool${mode === 'calibrate' ? ' active' : ''}`} disabled={readOnly} onClick={() => onMode('calibrate')}><Icon name="scale" />Calibration</button>
           </div>
           <div className="tool-group">
-            <button type="button" className="tool icononly" title="Annuler la dernière modification" disabled={!canUndo} onClick={onUndo}><Icon name="undo" /></button>
-            <button type="button" className="tool icononly" title="Rétablir la dernière modification" disabled={!canRedo} onClick={onRedo}><Icon name="redo" /></button>
+            <button type="button" className="tool icononly" title="Annuler la dernière modification" disabled={!canUndo || readOnly} onClick={onUndo}><Icon name="undo" /></button>
+            <button type="button" className="tool icononly" title="Rétablir la dernière modification" disabled={!canRedo || readOnly} onClick={onRedo}><Icon name="redo" /></button>
           </div>
           <div className="tool-group">
             <button type="button" className="tool" onClick={onPlanMenu}>{isLibre ? 'Plan ▾' : 'Projet ▾'}</button>
-            <button type="button" className="tool" onClick={onFree}>{freeLabel}</button>
-            <button type="button" className="tool" onClick={onImportImage}>{importLabel}</button>
+            <button type="button" className="tool" disabled={readOnly} onClick={onImportImage}>{importLabel}</button>
             <button type="button" className="tool hide" onClick={onLayout}>Mise en page</button>
           </div>
         </nav>
@@ -151,14 +152,15 @@ export default function AtelierChrome({
                   type="button"
                   className="iconbtn"
                   title={isLibre ? 'Ouvrir ou ajouter un plan libre' : 'Créer un plan'}
+                  disabled={readOnly && !isLibre}
                   onClick={isLibre && onOpenCatalog ? onOpenCatalog : onNewPlan}
                 ><Icon name="plus" /></button>
               </div>
-              <button type="button" className="iconbtn" title="Replier / déplier les plans" onClick={onToggleLeft}><Icon name="panel-left" /></button>
+              <button type="button" className="iconbtn pane-toggle" title="Replier / déplier les plans" onClick={onToggleLeft}><Icon name="panel-left" /></button>
             </div>
             <div className="pane-body"><div className="tree">{tree}</div></div>
             <div className="pane-foot">
-              <button type="button" className="btn wide" onClick={onNewPlan}><Icon name="plus" /> Nouveau plan</button>
+              <button type="button" className="btn wide" disabled={readOnly} onClick={onNewPlan}><Icon name="plus" /> Nouveau plan</button>
             </div>
           </aside>
           <div className="resize" title="Redimensionner le panneau" onPointerDown={(event) => onResize('left', event)} />
@@ -180,7 +182,7 @@ export default function AtelierChrome({
               <Icon name={panelIcon} />
               <span className="pane-title-text">{panelTitle}</span>
               <span className="spacer" />
-              <button type="button" className="iconbtn" title="Replier / déplier les propriétés" onClick={onToggleRight}><Icon name="panel-right" /></button>
+              <button type="button" className="iconbtn pane-toggle" title="Replier / déplier les propriétés" onClick={onToggleRight}><Icon name="panel-right" /></button>
             </div>
             <div className="pane-body">{panel}</div>
             <div className={`pane-foot${panelFoot ? '' : ' hide'}`}>{panelFoot}</div>

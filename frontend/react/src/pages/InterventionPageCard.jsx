@@ -10,10 +10,12 @@
  * This replaces the previous preview file.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, demandesApi, interventionsApi } from '@/services/api'
+import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution } from '@/lib/executionLab'
 import Button from '@/components/ui/Button'
 import Input, { Select } from '@/components/ui/Input'
 import InterventionCreneauField from '@/components/interventions/InterventionCreneauField'
@@ -21,6 +23,7 @@ import {
     formatInterventionCreneau,
     interventionCreneauFromRecord,
     interventionCreneauPayload,
+    interventionProgramMode,
     omitOperationalHours,
 } from '@/lib/interventionCreneau'
 
@@ -64,9 +67,24 @@ const STAT_CLS = {
     'Importée': 'bg-[#f1efe8] text-[#5f5e5a]',
 }
 
-function Badge({ s }) {
+const ECH_STAT_CLS = {
+    'Reçu': 'bg-[#e6f1fb] text-[#185fa5]',
+    'En attente': 'bg-[#faeeda] text-[#854f0b]',
+    'En cours': 'bg-[#faeeda] text-[#854f0b]',
+    'Terminé': 'bg-[#eaf3de] text-[#3b6d11]',
+    'Rejeté': 'bg-[#fcebeb] text-[#a32d2d]',
+}
+
+const ESSAI_STAT_CLS = {
+    'Programmé': 'bg-[#e6f1fb] text-[#185fa5]',
+    'En cours': 'bg-[#faeeda] text-[#854f0b]',
+    'Terminé': 'bg-[#eaf3de] text-[#3b6d11]',
+    'Annulé': 'bg-[#f1efe8] text-[#5f5e5a]',
+}
+
+function Badge({ s, map }) {
     return s ? (
-        <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${STAT_CLS[s] || 'bg-[#f1efe8] text-[#5f5e5a]'}`}>{s}</span>
+        <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${(map || STAT_CLS)[s] || 'bg-[#f1efe8] text-[#5f5e5a]'}`}>{s}</span>
     ) : null
 }
 
@@ -232,6 +250,7 @@ export default function InterventionPageCard() {
     const [form, setForm] = useState({
         demande_id: '',
         type_intervention: '',
+        labo_code: '',
         finalite_intervention: '',
         date_intervention: '',
         date_fin: '',
@@ -251,6 +270,8 @@ export default function InterventionPageCard() {
     const [saving, setSaving] = useState(false)
     const [editing, setEditing] = useState(isNew)
     const [error, setError] = useState('')
+    const { user } = useAuth()
+    const rstCannotCreateExecution = isNew && Boolean(user) && !canCreateLabExecution(user)
     const [linkKind, setLinkKind] = useState('prelevement')
     const [linkType, setLinkType] = useState('')
 
@@ -323,6 +344,12 @@ export default function InterventionPageCard() {
                 rapport_ref: '',
                 photos_dossier: '',
                 statut: form.statut,
+                labo_code: form.labo_code || '',
+            }
+            if (rstCannotCreateExecution) {
+                setError('Le laboratoire crée lui-même ses interventions, prélèvements et essais.')
+                setSaving(false)
+                return
             }
             if (isNew) {
                 const saved = await interventionsApi.create(payload)
@@ -417,6 +444,11 @@ export default function InterventionPageCard() {
                             <Input value={demande?.affaire_ref || demande?.affaire_reference || ''} readOnly />
                         </FG>
 
+                        {rstCannotCreateExecution ? (
+                        <div className="col-span-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+                            Le laboratoire crée lui-même ses interventions, prélèvements et essais.
+                        </div>
+                        ) : null}
                         <FG label="Type d’intervention">
                             <Select value={form.type_intervention} onChange={(e) => setForm(f => ({ ...f, type_intervention: e.target.value }))}>
                                 <option value="">—</option>
@@ -434,6 +466,8 @@ export default function InterventionPageCard() {
                             <InterventionCreneauField
                                 value={form}
                                 onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                disabled={interventionProgramMode(form.statut) === 'forbidden'}
+                                endOnly={interventionProgramMode(form.statut) === 'end_only'}
                             />
                         </FG>
                         <FG label="Technicien / opérateur">

@@ -1,6 +1,8 @@
 -- Vues opérationnelles PostgreSQL.
 -- Le texte JSON invalide ou vide reste nul, comme un extracteur qui n'échoue pas
 -- sur une observation libre. pg_input_is_valid est natif depuis PostgreSQL 16.
+-- Ressource de la migration publiée 0003_install_objects : schéma historique,
+-- avec interventions.date_intervention. Ne pas y substituer les colonnes ARCH-TEMPS.
 
 CREATE OR REPLACE VIEW core.v_affaires_synthese AS
 SELECT

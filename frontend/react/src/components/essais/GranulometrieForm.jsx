@@ -11,6 +11,7 @@ import {
   initGRTamis,
   reconstructGlobalGR,
 } from '@/lib/grEssai'
+import Button from '@/components/ui/Button'
 import { Card, FG, FR, num, rnd } from '@/components/essais/essaiFormUi'
 import GRChart from '@/components/essais/GRChart'
 import SieveEquipmentSelect from '@/components/essais/SieveEquipmentSelect'

@@ -23,18 +23,18 @@ Le PMT n'est pas une méthode de portance. Il n'est pas ajouté à `PORTANCE_MET
 
 | Méthodes | Préparation actuelle | Cible |
 |---|---|---|
-| PMT | Modal de création, puis `resultats_json.preparation` et lignes prévisionnelles de la feuille | En service |
-| PL, PLD, WES | `observations.portance_preparation`, recopié vers une feuille vide | Inchangé pendant les phases 1 à 6. À la reprise, ces méthodes rejoignent le modal et la feuille comme source unique. |
+| PMT | Modal de création, puis fiche relationnelle et lignes prévisionnelles rattachées à la feuille | En service. `resultats_json.preparation` n'est plus la source opérationnelle. |
+| PL, PLD, WES | `observations.portance_preparation`, recopié vers une feuille vide | Inchangé pendant les phases 1 à 6. À la reprise, ces méthodes rejoignent le modal et la feuille comme source unique. Leur stockage JSON actuel n'est pas une source cible au sens de D11. |
 
 `portance_preparation` reste le support actuel de PL, PLD et WES. Leur panneau, leurs données et leurs moteurs ne sont pas repris dans cette phase. La convergence n'est pas reportée indéfiniment : deux architectures de préparation ne doivent pas coexister après la reprise de ces méthodes.
 
-Aucune table PMT n'est créée. La feuille officielle reste `core.feuilles_terrain`. Aucune préparation PMT indépendante n'est maintenue dans `observations.preparation_essais`.
+L'identité officielle reste `core.feuilles_terrain`. Les tables techniques PMT, `core.pmt_fiche` et `core.pmt`, s'y rattachent. Une feuille PMT correspond à une seule surface d'essai. Une autre surface indépendante nécessite une nouvelle feuille. Aucune préparation PMT indépendante n'est maintenue dans `observations.preparation_essais`. Aucun circuit parallèle d'identité n'est recréé.
 
-La préparation PMT décrit des données prévues (`nature_donnees: prevues`). La date prévue n'est pas la date réelle de réalisation (`meta.date_essai` reste vide à la création). Les mesures et les résultats calculés restent sur la feuille. L'évaluation des critères est reportée (`evaluation: reportee_pmt05`).
+La préparation PMT décrit des données prévues (`nature_donnees: prevues`). La date prévue n'est pas la date réelle de réalisation (`meta.date_essai` reste vide à la création ; la source relationnelle de la date réelle est `core.feuilles_terrain.date_feuille`). Les mesures et les résultats calculés restent associés à la même feuille, dans les tables techniques de la méthode. L'évaluation des critères est reportée (`evaluation: reportee_pmt05`).
 
 ## Critères
 
-Trois exigences peuvent être activées ensemble ou séparément, pour chaque surface :
+Trois exigences peuvent être activées ensemble ou séparément, au niveau de la fiche PMT :
 
 - PMT minimale par point.
 - PMT moyenne minimale de la surface.

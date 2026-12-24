@@ -53,9 +53,14 @@ const FINISHED_ESSAI_STATUSES = new Set(['fini', 'termine'])
 const DAY_MS = 24 * 60 * 60 * 1000
 const NON_LAB_SERVICE_CODES = new Set(['RST', 'ARS', 'RA', 'ETUDES', 'CONSULTATION', 'LABO', 'ADMIN'])
 
+function isNonLabServiceCode(value) {
+  const text = String(value || '').trim().toUpperCase()
+  return NON_LAB_SERVICE_CODES.has(text) || text.startsWith('RST')
+}
+
 function comparableLabCode(value) {
   const text = String(value || '').trim().toUpperCase()
-  if (!text || NON_LAB_SERVICE_CODES.has(text)) return ''
+  if (!text || isNonLabServiceCode(text)) return ''
   if (text === 'AUV') return 'PDC'
   return text
 }

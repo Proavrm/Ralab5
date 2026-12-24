@@ -15,6 +15,7 @@ export function unwrapRevisionSnapshot(revision) {
       context: view.context || revision.context || {},
       equipment_snapshots: revision.equipment_snapshots || [],
       norme_snapshot: revision.norme_snapshot || {},
+      normative_references: view.normative_references || revision.normative_references || null,
     }
   }
   return {
@@ -25,6 +26,7 @@ export function unwrapRevisionSnapshot(revision) {
     context: revision?.context || {},
     equipment_snapshots: revision?.equipment_snapshots || [],
     norme_snapshot: revision?.norme_snapshot || {},
+    normative_references: revision?.normative_references || null,
   }
 }
 

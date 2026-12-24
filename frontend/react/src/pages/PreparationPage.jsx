@@ -274,6 +274,7 @@ export default function PreparationPage() {
       label: template?.label || 'Campagne',
       designation: '',
       date_debut_prevue: isoDateOnly(nav?.affaire_date_debut_travaux_prevue || originalPrep.date_prevue),
+      labo_code: template?.labo_code || '',
     }),
     onSuccess: async () => {
       setBoardError('')
@@ -306,7 +307,7 @@ export default function PreparationPage() {
         interventionId: Number(pmtCreation.intervention.uid),
         code: 'PMT',
         label: 'Profondeur de macrotexture',
-        dateFeuille: creation.date_prevue,
+        dateFeuille: '',
         operateur: creation.technicien_prevu,
         creation,
       })

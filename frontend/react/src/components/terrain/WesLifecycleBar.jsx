@@ -64,6 +64,7 @@ export default function WesLifecycleBar({
       onReload={reload}
       enableDocumentSignatures
       dirty={hasUnsavedChanges}
+      realDate={payload?.date_essai}
       prepareSignature={async () => {
         const outcome = await commitSignedEquipment(
           wesEquipmentValue(payload),
@@ -92,6 +93,8 @@ export default function WesLifecycleBar({
         const warnings = submissionWarnings(signedEquipmentRecord(stored, candidates, evaluation), candidates, competence, rows)
         if (!warnings.length) return true
         return window.confirm(`${warnings.join('\n')}\n\nSoumettre quand même à validation ?`)
+          ? warnings.join('\n')
+          : false
       }}
     />
   )

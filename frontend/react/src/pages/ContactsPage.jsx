@@ -67,7 +67,7 @@ function ContactFormFields({ draft, onChange, showAffaireSelect = false, affaire
           value={draft.affaire_id}
           onChange={(event) => onChange({ ...draft, affaire_id: event.target.value })}
         >
-          <option value="">Affaire RST *</option>
+          <option value="">Affaire *</option>
           {affaires.map((item) => (
             <option key={item.uid} value={String(item.uid)}>
               {item.reference} — {item.chantier || item.client || 'Sans chantier'}
@@ -310,7 +310,7 @@ export default function ContactsPage() {
   return (
     <FichePageShell>
       <FicheTopbar
-        backLabel={affaireFilterId ? '← Fiche affaire' : '← Affaires RST'}
+        backLabel={affaireFilterId ? '← Fiche affaire' : '← Affaires'}
         onBack={() => navigate(affaireFilterId ? `/affaires/${affaireFilterId}` : '/affaires')}
         eyebrow="RaLab 5 · Annuaire contacts"
         title={pageTitle}

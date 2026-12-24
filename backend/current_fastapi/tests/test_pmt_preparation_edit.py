@@ -251,7 +251,10 @@ def test_modal_fields_survive_save_database_and_reread(monkeypatch):
                 "SELECT reference, operateur, resultats_json FROM feuilles_terrain WHERE id = ?",
                 (uid,),
             ).fetchone()
-        payload = json.loads(row["resultats_json"])
+        from app.services.pmt_relational import load_pmt_operational_payload
+
+        with connect_domain("core") as conn:
+            payload = load_pmt_operational_payload(conn, uid, row["resultats_json"], "PMT")
         return row["reference"], row["operateur"], payload
 
     db_reference, db_operator, db_payload = stored_meta()

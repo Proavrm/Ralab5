@@ -18,14 +18,14 @@ import { buildEssaiOpenPath } from '@/lib/essaiFeuilleRoutes'
 import { buildTerrainFeuilleOpenPath } from '@/lib/terrainFeuilleFromIntervention'
 import { formatDate } from '@/lib/utils'
 import { formatInterventionCreneau } from '@/lib/interventionCreneau'
-import { useAuth } from '@/hooks/useAuth'
-import { hasRole } from '@/lib/permissions'
 import { MetricCard, FicheMain, FichePageShell, FicheTopbar, SectionCard } from '@/components/layout/FicheLayout'
 import CopyCopilotPromptButton from '@/components/copilot/CopyCopilotPromptButton'
 import CopilotImportPanel from '@/components/copilot/CopilotImportPanel'
 import LabName from '@/components/laboratoire/LabName'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
-import { buildLaboSelectOptions, resolveLaboDisplayName } from '@/lib/laboratoireCatalog'
+import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution } from '@/lib/executionLab'
+import { resolveLaboDisplayName } from '@/lib/laboratoireCatalog'
 import DocumentTrackingTable from '@/components/demande/DocumentTrackingTable'
 import { DEFAULT_DOCUMENT_DROP_TYPES } from '@/lib/documentDropCatalog'
 import { validateDemandeSitePlan, ensureSiteCaptureDocumentRows } from '@/lib/sitePlanRequirements'
@@ -706,6 +706,7 @@ function CampaignAccordion({
   setExpandedState,
   onDeleteSupportObject = null,
   deletingSupportKey = '',
+  canCreateIntervention = true,
 }) {
   const accordionKey = `campaign:${campaign?.uid || campaign?.reference || 'unknown'}`
   const isOpen = getExpandedState(accordionKey, false)
@@ -817,9 +818,11 @@ function CampaignAccordion({
               Configurer la campagne
             </Button>
           ) : null}
+          {canCreateIntervention ? (
           <Button size="sm" variant="primary" onClick={() => onCreateIntervention?.(campaign)}>
             Créer une intervention
           </Button>
+          ) : null}
         </div>
 
         {(campaign.interventions || []).length > 0 ? (
@@ -856,7 +859,7 @@ function FG({ label, children, full }) {
 function buildEditForm(demande) {
   if (!demande) return {}
   return {
-    labo_code: demande.labo_code || 'SP',
+    labo_code: demande.labo_code || '',
     statut: demande.statut || 'À qualifier',
     priorite: demande.priorite || 'Normale',
     type_mission: demande.type_mission || '',
@@ -1013,18 +1016,12 @@ export default function DemandePage() {
   const location = useLocation()
   const [searchParams] = useSearchParams()
   const qc = useQueryClient()
-  const { user } = useAuth()
-  const isAdmin = hasRole(user, ['admin'])
   const { catalog } = useLaboratoireCatalog()
-  const laboSelectOptions = useMemo(
-    () => buildLaboSelectOptions(catalog, ['RST']),
-    [catalog],
-  )
+  const { user } = useAuth()
+  const canCreateExecution = canCreateLabExecution(user)
   const [isEditing, setIsEditing] = useState(false)
   const [editForm, setEditForm] = useState({})
   const [interventionCreateDraft, setInterventionCreateDraft] = useState(null)
-  const [refEditOpen, setRefEditOpen] = useState(false)
-  const [refEditVal,  setRefEditVal]  = useState('')
   const [demande, setDemande] = useState(null)
   const [uiState, setUiState] = useState(() => loadDemandeUiState(uid))
   const uiStateRef = useRef(loadDemandeUiState(uid))
@@ -1172,7 +1169,7 @@ export default function DemandePage() {
 
   const sitePlanCapture = useMemo(() => {
     const affaireUid = demande?.affaire_rst_id
-    const laboCode = (isEditing ? editForm.labo_code : demande?.labo_code) || 'SP'
+    const laboCode = (isEditing ? editForm.labo_code : demande?.labo_code) || ''
     if (!affaireUid) return null
     return {
       laboCode,
@@ -1214,7 +1211,7 @@ export default function DemandePage() {
     }
   }, [demande?.affaire_rst_id, demande?.labo_code, isEditing, editForm.labo_code])
 
-  const demandeLaboCode = (isEditing ? editForm.labo_code : demande?.labo_code) || 'SP'
+  const demandeLaboCode = (isEditing ? editForm.labo_code : demande?.labo_code) || ''
   const { data: linkedAffaire } = useQuery({
     queryKey: ['affaire', String(demande?.affaire_rst_id), demandeLaboCode],
     queryFn: () => affairesApi.get(demande.affaire_rst_id, { labo_code: demandeLaboCode }),
@@ -1508,7 +1505,9 @@ export default function DemandePage() {
               <Button size="sm" variant="primary" onClick={startEditing}>Modifier</Button>
               <Button size="sm" onClick={openPreparationPage}>Préparation</Button>
               <Button size="sm" onClick={openCampaignPage}>Campagnes</Button>
+              {canCreateExecution ? (
               <Button size="sm" variant="primary" onClick={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, null, d, detailReturnTo), null)}>+ Intervention</Button>
+              ) : null}
               <Button size="sm" onClick={openInterventionPage}>Interventions</Button>
               <CopyCopilotPromptButton
                 affaireRef={d.affaire_ref}
@@ -1533,18 +1532,10 @@ export default function DemandePage() {
             <div>
               <div className="inline-flex items-center gap-2 mb-3.5 rounded-full border border-[rgba(255,204,0,0.55)] bg-[rgba(255,204,0,0.12)] px-2.5 py-1.5 text-[11px] font-black tracking-[.12em] uppercase">
                 <span className="w-[9px] h-[9px] rounded-full bg-[#ffcc00]" style={{ boxShadow: '0 0 0 4px rgba(255,204,0,0.18)' }} />
-                RaLab 5 · Demande RST
+                RaLab 5 · Demande
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-[32px] font-black leading-none tracking-tight m-0">{d.reference}</h1>
-                {isAdmin && (
-                  <button
-                    onClick={() => { setRefEditVal(d.reference); setRefEditOpen(true) }}
-                    className="rounded-full border border-white/25 bg-white/10 text-white px-2.5 py-1.5 text-[11px] font-black hover:bg-white/20 transition"
-                  >
-                    Modifier réf.
-                  </button>
-                )}
               </div>
               <div className="mt-3 text-[20px] font-black">{(isEditing ? editForm.nature : d.nature) || (isEditing ? editForm.type_mission : d.type_mission) || '—'}</div>
               <div className="flex flex-wrap gap-x-6 gap-y-1.5 mt-2.5 text-[13px] text-white/80">
@@ -1571,7 +1562,7 @@ export default function DemandePage() {
                   <span className="inline-flex items-center rounded-full border border-white/20 bg-white text-[#003170] px-2.5 py-1.5 text-[11px] font-black leading-none">DST {isEditing ? editForm.numero_dst : d.numero_dst}</span>
                 )}
               </div>
-              <div className="mt-4 text-white/65 text-[11px] font-black tracking-[.12em] uppercase">Laboratoire</div>
+              <div className="mt-4 text-white/65 text-[11px] font-black tracking-[.12em] uppercase">Rattachement</div>
               <div className="mt-1.5 text-[13px] font-black">
                 <LabName code={isEditing ? editForm.labo_code : d.labo_code} />
               </div>
@@ -1605,7 +1596,7 @@ export default function DemandePage() {
             <SectionCard
               title="Identité demande"
               subtitle="Affaire rattachée et contexte du projet"
-              chip={<span className="inline-flex items-center rounded-full border border-[#e6b900] bg-[#ffcc00] text-[#003170] px-2.5 py-1.5 text-[11px] font-black leading-none">{(isEditing ? editForm.labo_code : d.labo_code) || 'RST'}</span>}
+              chip={<span className="inline-flex items-center rounded-full border border-[#e6b900] bg-[#ffcc00] text-[#003170] px-2.5 py-1.5 text-[11px] font-black leading-none">{(isEditing ? editForm.labo_code : d.labo_code) || ''}</span>}
             >
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <FieldCard label="Référence" value={d.reference} highlight />
@@ -1673,10 +1664,8 @@ export default function DemandePage() {
                 <EditableFieldCard label="Urgence source" editing={isEditing} displayValue={d.urgence_source}>
                   <Input value={editForm.urgence_source || ''} onChange={e => patchEditField('urgence_source', e.target.value)} className={INLINE_INPUT_CLS} />
                 </EditableFieldCard>
-                <EditableFieldCard label="Laboratoire" editing={isEditing} displayValue={resolveLaboDisplayName(d.labo_code, catalog) || d.labo_code}>
-                  <Select value={editForm.labo_code || ''} onChange={e => patchEditField('labo_code', e.target.value)} className={`${INLINE_INPUT_CLS} w-full`}>
-                    {laboSelectOptions.map(({ code, label }) => <option key={code} value={code}>{label}</option>)}
-                  </Select>
+                <EditableFieldCard label="Rattachement" editing={false} displayValue={resolveLaboDisplayName(d.labo_code, catalog) || d.labo_code}>
+                  <Input value={d.labo_code || ''} readOnly className={`${INLINE_INPUT_CLS} w-full`} />
                 </EditableFieldCard>
               </div>
             </SectionCard>
@@ -1956,7 +1945,9 @@ export default function DemandePage() {
             subtitle={campaigns.length ? `${campaigns.length} campagne${campaigns.length > 1 ? 's' : ''} cadrée${campaigns.length > 1 ? 's' : ''}` : 'Aucune campagne'}
             actions={(
               <div className="flex flex-wrap items-center gap-2">
+                {canCreateExecution ? (
                 <Button size="sm" variant="primary" onClick={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, null, d, detailReturnTo), null)}>+ Intervention</Button>
+                ) : null}
                 <Button size="sm" onClick={openPreparationPage}>Créer via la préparation</Button>
               </div>
             )}
@@ -1971,6 +1962,7 @@ export default function DemandePage() {
                     detailReturnTo={detailReturnTo}
                     navigate={navigate}
                     onEditCampaign={openCampaignFiche}
+                    canCreateIntervention={canCreateExecution}
                     onCreateIntervention={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, campaign.is_virtual ? null : campaign, d, detailReturnTo), campaign.is_virtual ? null : campaign)}
                     getExpandedState={getExpandedState}
                     setExpandedState={setExpandedState}
@@ -1998,7 +1990,9 @@ export default function DemandePage() {
             title="Interventions hors campagne"
             subtitle={`${standaloneInterventions.length} intervention${standaloneInterventions.length > 1 ? 's' : ''}`}
             actions={(
+              canCreateExecution ? (
               <Button size="sm" variant="primary" onClick={() => openInterventionTypeModal(buildCreateInterventionHref(uid, preparation, null, d, detailReturnTo), null)}>+ Intervention</Button>
+              ) : null
             )}
           >
             <div className="flex flex-col gap-2">
@@ -2046,31 +2040,6 @@ export default function DemandePage() {
         subtitle={interventionCreateDraft?.campaignLabel ? `Campagne: ${interventionCreateDraft.campaignLabel}` : `Demande: ${d.reference}`}
         suggestedFamily={interventionCreateDraft?.suggestedFamily || ''}
       />
-      {refEditOpen && d && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-          <div className="bg-surface border border-border rounded-xl w-[400px] p-6 shadow-2xl">
-            <div className="text-[15px] font-semibold mb-1">Modifier la référence</div>
-            <p className="text-[12px] text-text-muted mb-3">Identifiant unique — ne modifier que si nécessaire.</p>
-            <input value={refEditVal} onChange={e => setRefEditVal(e.target.value)}
-              className="w-full px-3 py-2 border border-border rounded text-sm bg-bg outline-none focus:border-nge font-mono mb-4"
-              placeholder="2026-SP-D0024" />
-            <div className="flex justify-end gap-2">
-              <Button onClick={() => setRefEditOpen(false)}>Annuler</Button>
-              <Button variant="primary"
-                disabled={!refEditVal.trim() || refEditVal === d.reference}
-                onClick={() => demandesApi.update(d.uid, { reference: refEditVal.trim() })
-                  .then((saved) => {
-                    setDemande(saved)
-                    qc.setQueryData(['demande', uid], saved)
-                    qc.invalidateQueries({ queryKey: ['demandes'] })
-                    setRefEditOpen(false)
-                  })}>
-                ✓ Enregistrer
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
     </FichePageShell>
   )
 }

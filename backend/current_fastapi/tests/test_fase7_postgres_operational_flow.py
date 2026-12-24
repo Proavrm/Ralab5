@@ -226,6 +226,7 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
         "criteres_controle": "EV2 ≥ 80 MPa",
         "livrables_attendus": "Rapport PL NF P 94-117-1",
         "responsable_technique": TECHNICIEN,
+        "labo_code": "SP",
     })
     assert status == 201, raw[:400]
     campagne_id = campagne["uid"]
@@ -239,6 +240,7 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
         "statut": "En cours",
         "technicien": "",
         "date_intervention": "2099-06-15",
+        "labo_code": "SP",
     })
     assert status == 400, raw[:300]
 
@@ -250,6 +252,7 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
         "statut": "Planifiée",
         "technicien": TECHNICIEN,
         "date_intervention": "2099-06-15",
+        "labo_code": "SP",
         "zone": "PK 12+100 à 12+180",
     })
     assert status == 201, raw[:400]
@@ -264,6 +267,7 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
         "statut": "Planifiée",
         "technicien": TECHNICIEN,
         "date_intervention": "2099-06-16",
+        "labo_code": "SP",
         "zone": "PK 12+200",
     })
     assert status == 201, raw[:400]
@@ -281,6 +285,9 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
     assert status == 200, raw[:400]
     assert str(rescheduled.get("date_intervention") or "").startswith("2099-06-17")
 
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PL")
     status, feuille, raw = _post("/api/feuilles-terrain", headers, {
         "intervention_id": intervention_id,
         "code_feuille": "PL",
@@ -367,10 +374,9 @@ def test_fase7_flow_persists_on_postgres_only(monkeypatch):
     assert status == 409, raw[:300]
 
     status, correction, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
-        "action": "request_correction",
-        "status": "Correction demandée",
+        "action": "revision_requested",
         "comment": "Recalcul point 3",
-        "correction_reasons": ["point incomplet"],
+        "correction_reasons": ["error_after_validation"],
         "user": TECHNICIEN,
     })
     assert status == 200 and correction.get("persisted") is True, raw[:300]

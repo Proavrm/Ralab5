@@ -135,7 +135,7 @@ def test_deux_mesures_du_meme_parametre_sans_contexte_sont_nommees():
         return {
             "resolution": "associe",
             "parametre_code": "resistance_traction_indirecte",
-            "original": {"libelle": label, "nature": "mesure", "presence": "connue", "conditions": []},
+            "original": {"libelle": label, "nature": "mesure", "presence": "connue", "valeur": 836 if "ITS_D" in label else 698, "conditions": []},
         }
     text = "\n".join(publication_problems(_ready_sheet([row("ITS_D à 15°C"), row("ITS_W à 15°C")])))
     assert "ITS_D à 15°C" in text
@@ -185,6 +185,7 @@ def test_une_condition_seche_ou_humide_separe_deux_mesures_du_meme_parametre():
                 "libelle": label,
                 "nature": "mesure",
                 "presence": "connue",
+                "valeur": 836 if "ITS_D" in label else 698,
                 "conditions": [{"libelle": "État", "valeur": state}],
             },
         }
@@ -200,7 +201,7 @@ def test_le_libelle_distingue_deux_points_de_meme_coordonnee():
         return {
             "resolution": "associe",
             "parametre_code": "module_rigidite",
-            "original": {"libelle": label, "nature": "mesure", "presence": "connue", "coordonnees": {"annexe": "A"}},
+            "original": {"libelle": label, "nature": "mesure", "presence": "connue", "valeur": 12000 if label == "E" else 4.2, "coordonnees": {"annexe": "A"}},
         }
     assert publication_problems(_ready_sheet([], [{
         "original": {"famille_serie": "module", "libelle": "Module de rigidité"},

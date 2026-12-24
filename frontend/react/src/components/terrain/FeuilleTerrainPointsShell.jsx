@@ -257,6 +257,13 @@ export default function FeuilleTerrainPointsShell({
                 validation={validationInfo}
                 lifecycle={feuilleData}
                 reportId={`${normalizedCode}:${uid}`}
+                documentIdentity={{
+                  chrono: feuilleData?.reference || uid,
+                  indice: feuilleData?.working_revision || 1,
+                  affaireRalab: feuilleData?.affaire_reference || '',
+                  affaireNge: feuilleData?.affaire_nge || '',
+                  chantier: feuilleData?.affaire_chantier || feuilleData?.chantier || '',
+                }}
                 onReload={async () => {
                   const data = await feuillesTerrainApi.get(uid)
                   setFeuilleData(data)

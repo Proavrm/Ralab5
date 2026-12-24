@@ -102,7 +102,20 @@ def _rows(connection, sql: str) -> list[tuple]:
 
 
 def _apply_views() -> None:
-    script = (BACKEND / "postgres" / "operational_views.sql").read_text(encoding="utf-8")
+    views = BACKEND / "postgres" / "operational_views.sql"
+    with psycopg.connect(_url()) as probe:
+        evolved = probe.execute(
+            """
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_schema = 'core'
+              AND table_name = 'interventions'
+              AND column_name = 'date_debut_prevue'
+            """
+        ).fetchone()
+    if evolved:
+        views = BACKEND / "postgres" / "operational_views_0042.sql"
+    script = views.read_text(encoding="utf-8")
     statements: list[str] = []
     buffer: list[str] = []
     inside_body = False
@@ -373,9 +386,12 @@ def test_fastapi_operational_flow_rolls_back(monkeypatch):
     signatures = {table: _signature(table) for table in ("affaires_rst", "demandes", "passations", "campagnes", "affaire_contacts")}
     email = _pg(
         """
-        SELECT email FROM security.users
-        WHERE is_active = 1 AND employment_level_code = 'referent_scientifique_technique'
-        ORDER BY email LIMIT 1
+        SELECT u.email FROM security.users u
+        JOIN core.laboratoires l ON upper(u.service_code) = upper(l.code)
+        WHERE u.is_active = 1
+          AND u.employment_level_code IN ('chef_section_laboratoire', 'chef_section_laboratoire_principal')
+        ORDER BY CASE WHEN upper(u.service_code) = 'SP' THEN 0 ELSE 1 END, u.email
+        LIMIT 1
         """
     )[0]
     status, login, raw = _http(
@@ -450,7 +466,7 @@ def test_fastapi_operational_flow_rolls_back(monkeypatch):
             status, campaign, raw = _http(
                 "POST", "/api/intervention-campaigns", headers=headers,
                 body=json.dumps({
-                    "demande_id": demande["uid"], "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB",
+                    "demande_id": demande["uid"], "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB", "labo_code": "SP",
                 }).encode(),
                 content_type="application/json",
             )

@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Optional, Any
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Header, HTTPException, Query, Depends, UploadFile, File, Form
+from api.auth import authorizations_for_user, get_current_user
+from app.services.post_authorizations import cell_allowed
 from fastapi.responses import FileResponse
 from app.models.qualite import (
     EquipmentCreateSchema, EquipmentUpdateSchema, EquipmentResponseSchema,
@@ -2309,6 +2311,170 @@ def norme_dossier():
     return NormesDossierSchema(configured=bool(root), root=root)
 
 
+def _norme_admin_actor(current: dict) -> str:
+    resolved = authorizations_for_user(current)
+    if not cell_allowed(resolved, "qualite", "validate"):
+        raise HTTPException(403, "Un responsable habilité doit effectuer cette opération.")
+    actor = str((current or {}).get("sub") or "").strip()
+    if not actor:
+        raise HTTPException(401, "Identité authentifiée obligatoire.")
+    return actor
+
+
+def _association_conn():
+    from app.core.database import connect_domain
+
+    return connect_domain("core")
+
+
+class MethodologyAssociationWrite(BaseModel):
+    principal_norme_id: Optional[int] = None
+    complementary_norme_ids: list[int] = []
+    procedure_ids: list[int] = []
+    justification: str
+
+
+class ReferenceRegularisationWrite(BaseModel):
+    norme_id: int
+    edition_id: int
+    justification: str
+
+
+class ReferenceModificationWrite(BaseModel):
+    principal_norme_id: int
+    principal_edition_id: int
+    complementary: list[dict] = []
+    procedures: list[dict] = []
+    justification: str
+
+
+@router.get("/normes/methodologies")
+def list_methodology_associations():
+    from app.services.norme_associations import list_configurations
+
+    with _association_conn() as conn:
+        return list_configurations(conn)
+
+
+@router.get("/normes/methodologies/{essai_code}")
+def get_methodology_association(essai_code: str):
+    from app.services.norme_associations import NormeAssociationError, configuration
+
+    try:
+        with _association_conn() as conn:
+            return configuration(conn, essai_code)
+    except NormeAssociationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.put("/normes/methodologies/{essai_code}")
+def put_methodology_association(essai_code: str, data: MethodologyAssociationWrite, current=Depends(get_current_user)):
+    from app.services.norme_associations import NormeAssociationError, replace_configuration
+
+    actor = _norme_admin_actor(current)
+    try:
+        with _association_conn() as conn:
+            payload = replace_configuration(
+                conn,
+                essai_code,
+                principal_norme_id=data.principal_norme_id,
+                complementary_norme_ids=data.complementary_norme_ids,
+                procedure_ids=data.procedure_ids,
+                actor=actor,
+                justification=data.justification,
+            )
+            conn.commit()
+            return payload
+    except NormeAssociationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/normes/{uid}/associations")
+def get_norme_associations(uid: int):
+    from app.services.norme_associations import associations_for_norme
+
+    with _association_conn() as conn:
+        return associations_for_norme(conn, uid)
+
+
+@router.get("/references/{subject_kind}/{subject_id}")
+def get_subject_references(subject_kind: str, subject_id: int):
+    from app.services.norme_associations import NormeAssociationError, read_subject_references
+
+    try:
+        with _association_conn() as conn:
+            return read_subject_references(conn, subject_kind, subject_id)
+    except NormeAssociationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/references/{subject_kind}/{subject_id}/validation")
+def get_subject_validation(subject_kind: str, subject_id: int):
+    from app.services.norme_associations import NormeAssociationError, validation_status
+
+    try:
+        with _association_conn() as conn:
+            return validation_status(conn, subject_kind, subject_id)
+    except NormeAssociationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/references/{subject_kind}/{subject_id}/regularisation")
+def regularize_subject_references(
+    subject_kind: str,
+    subject_id: int,
+    data: ReferenceRegularisationWrite,
+    current=Depends(get_current_user),
+):
+    from app.services.norme_associations import NormeAssociationError, regularize_subject
+
+    actor = _norme_admin_actor(current)
+    try:
+        with _association_conn() as conn:
+            payload = regularize_subject(
+                conn,
+                subject_kind,
+                subject_id,
+                norme_id=data.norme_id,
+                edition_id=data.edition_id,
+                actor=actor,
+                justification=data.justification,
+            )
+            conn.commit()
+            return payload
+    except NormeAssociationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/references/{subject_kind}/{subject_id}/modification")
+def modify_subject_references_route(
+    subject_kind: str,
+    subject_id: int,
+    data: ReferenceModificationWrite,
+    current=Depends(get_current_user),
+):
+    from app.services.norme_associations import NormeAssociationError, modify_subject_references
+
+    actor = _norme_admin_actor(current)
+    try:
+        with _association_conn() as conn:
+            payload = modify_subject_references(
+                conn,
+                subject_kind,
+                subject_id,
+                principal_norme_id=data.principal_norme_id,
+                principal_edition_id=data.principal_edition_id,
+                complementary=data.complementary,
+                procedures=data.procedures,
+                actor=actor,
+                justification=data.justification,
+            )
+            conn.commit()
+            return payload
+    except NormeAssociationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/normes/{uid}", response_model=NormeResponseSchema)
 def get_norme(uid: int):
     row = _normes.get(uid)
@@ -2339,8 +2505,9 @@ def set_norme_reference_edition(uid: int, data: ReferenceEditionSchema):
 
 
 @router.post("/normes/{uid}/verifications", response_model=NormeResponseSchema)
-def record_norme_verification(uid: int, data: VerificationWriteSchema):
-    row = _norme_or_400(lambda: _normes.record_verification(uid, data))
+def record_norme_verification(uid: int, data: VerificationWriteSchema, current=Depends(get_current_user)):
+    actor = str((current or {}).get("sub") or "").strip()
+    row = _norme_or_400(lambda: _normes.record_verification(uid, data, actor=actor))
     if not row:
         raise HTTPException(404, "Norme non trouvée")
     return NormeResponseSchema(**row)

@@ -29,9 +29,12 @@ from tests.test_postgres_operational import (
 def _login_headers():
     email = _pg(
         """
-        SELECT email FROM security.users
-        WHERE is_active = 1 AND employment_level_code = 'referent_scientifique_technique'
-        ORDER BY email LIMIT 1
+        SELECT u.email FROM security.users u
+        JOIN core.laboratoires l ON upper(u.service_code) = upper(l.code)
+        WHERE u.is_active = 1
+          AND u.employment_level_code IN ('chef_section_laboratoire', 'chef_section_laboratoire_principal')
+        ORDER BY CASE WHEN upper(u.service_code) = 'SP' THEN 0 ELSE 1 END, u.email
+        LIMIT 1
         """
     )[0]
     status, login, raw = _http(
@@ -196,7 +199,7 @@ def test_sample_and_prelevement_flow(monkeypatch):
             assert {"interventions", "echantillons"} <= enabled
 
             status, campaign, raw = _post("/api/intervention-campaigns", headers, {
-                "demande_id": demande_id, "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB",
+                "demande_id": demande_id, "label": "ZZ-BETA", "notes": "ZZ-BETA", "code": "ZZB", "labo_code": "SP",
             })
             assert status == 201, raw[:400]
             status, intervention, raw = _post("/api/interventions", headers, {
@@ -206,6 +209,7 @@ def test_sample_and_prelevement_flow(monkeypatch):
                 "date_intervention": "2099-01-04",
                 "statut": "Planifiée",
                 "type_intervention": "Visite de contrôle",
+                "labo_code": "SP",
                 "zone": "Zone beta",
             })
             assert status == 201, raw[:500]
@@ -216,6 +220,7 @@ def test_sample_and_prelevement_flow(monkeypatch):
                 "date_intervention": "2099-01-04",
                 "statut": "Planifiée",
                 "type_intervention": "Visite de contrôle",
+                "labo_code": "SP",
             })
             assert status == 201, raw[:400]
 
@@ -229,7 +234,7 @@ def test_sample_and_prelevement_flow(monkeypatch):
             assert created["demande_id"] == demande_id
             assert created["intervention_id"] == intervention["uid"]
             assert created["affaire_reference"] == MARKER
-            assert str(created["reference"]).startswith("2099-ZZ-PRL")
+            assert str(created["reference"]).startswith(f"2099-{intervention['labo_code']}-PRL")
 
             status, rejected, raw = _http(
                 "PATCH", f"/api/intervention-requalification/prelevements/{prelevement_id}",
@@ -312,7 +317,7 @@ def test_sample_and_prelevement_flow(monkeypatch):
             assert sample["demande_id"] == demande_id
             assert sample["prelevement_id"] == prelevement_id
             assert sample["intervention_id"] == intervention["uid"]
-            assert str(sample["reference"]).startswith("2099-ZZ-E")
+            assert str(sample["reference"]).startswith(f"2099-{intervention['labo_code']}-E")
             status, updated, raw = _http(
                 "PUT", f"/api/essais/echantillons/{sample_id}", headers=headers,
                 body=json.dumps({"designation": "ZZ-BETA", "localisation": "Zone beta 2"}).encode(),

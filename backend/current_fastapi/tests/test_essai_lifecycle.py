@@ -94,24 +94,29 @@ def _context(headers, marker=None):
     )
     assert status == 200, raw[:300]
     status, campaign, raw = _post("/api/intervention-campaigns", headers, {
-        "demande_id": demande_id, "label": "ZZ-BETA", "code": "ZZL",
+        "demande_id": demande_id, "label": "ZZ-BETA", "code": "ZZL", "labo_code": "SP",
     })
     assert status == 201, raw[:300]
     status, intervention, raw = _post("/api/interventions", headers, {
         "demande_id": demande_id, "campagne_id": campaign["uid"], "sujet": "ZZ-BETA",
         "date_intervention": "2099-01-04", "statut": "Planifiée", "type_intervention": "Visite de contrôle",
+        "labo_code": "SP",
     })
     assert status == 201, raw[:400]
     return affaire, demande, campaign, intervention
 
 
 def _create_essai(headers, intervention_id, code="GR", payload=None):
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association(code)
     body = {
         "intervention_id": intervention_id,
         "essai_code": code,
         "type_essai": "Granulométrie" if code == "GR" else code,
         "statut": "En cours",
         "operateur": "ZZ-BETA",
+        "date_debut": "2099-01-04",
         "resultats": json.dumps(payload or {"passant_80": 33.3}),
     }
     status, essai, raw = _post("/api/essais", headers, body)
@@ -219,6 +224,10 @@ def test_feuille_points_locked_and_pmt_lock(monkeypatch):
     monkeypatch.setattr("api.affaires._dossiers.sync", lambda record: None)
     headers = _login_headers()
     _affaire, _demande, _campaign, intervention = _context(headers)
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PL")
+    ensure_principal_association("SC")
     status, feuille, raw = _post("/api/feuilles-terrain", headers, {
         "intervention_id": intervention["uid"],
         "code_feuille": "PL",
@@ -230,7 +239,7 @@ def test_feuille_points_locked_and_pmt_lock(monkeypatch):
     feuille_id = feuille["uid"]
     status, _saved, raw = _http(
         "PUT", f"/api/feuilles-terrain/{feuille_id}", headers=headers,
-        body=json.dumps({"payload": {"moyenne_ev2_mpa": 80}, "operateur": "ZZ-BETA"}).encode(),
+        body=json.dumps({"payload": {"moyenne_ev2_mpa": 80, "date_essai": "2099-01-04"}, "operateur": "ZZ-BETA"}).encode(),
         content_type="application/json",
     )
     assert status == 200, raw[:300]
@@ -368,6 +377,9 @@ def test_validated_nested_writes_keep_metadata(monkeypatch):
     assert _lifecycle_tuple("feuilles_terrain", sc_id) == feuille_guard
 
     assert _pg("SELECT to_regclass('core.pmt_essais')")[0] is None
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PMT")
     status, first_pmt, raw = _post("/api/feuilles-terrain", headers, {
         "intervention_id": intervention["uid"],
         "code_feuille": "PMT",
@@ -387,6 +399,12 @@ def test_validated_nested_writes_keep_metadata(monkeypatch):
     assert int(first_pmt["uid"]) != int(second_pmt["uid"])
     assert _pg("SELECT to_regclass('core.pmt_essais')")[0] is None
     pmt_id = first_pmt["uid"]
+    status, _pmt_saved, raw = _http(
+        "PUT", f"/api/feuilles-terrain/{pmt_id}", headers=headers,
+        body=json.dumps({"payload": {"meta": {"date_essai": "2099-01-04"}, "points_rows": [{"point": "P1"}]}, "date_feuille": "2099-01-04"}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
     status, _pmt_val, raw = _post(f"/api/rapports/validation/PMT:{pmt_id}/validate", headers, {"comment": "PMT feuille"})
     assert status == 200, raw[:400]
     pmt_guard = _lifecycle_tuple("feuilles_terrain", pmt_id)
@@ -504,6 +522,9 @@ def test_pmt_photos_equipment_concurrency_and_diff(monkeypatch):
     )
     assert status == 409, raw[:300]
 
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("PMT")
     status, pmt_feuille, raw = _post("/api/feuilles-terrain", headers, {
         "intervention_id": intervention["uid"],
         "code_feuille": "PMT",
@@ -513,6 +534,12 @@ def test_pmt_photos_equipment_concurrency_and_diff(monkeypatch):
     })
     assert status == 201, raw[:400]
     pmt_id = pmt_feuille["uid"]
+    status, _pmt_saved, raw = _http(
+        "PUT", f"/api/feuilles-terrain/{pmt_id}", headers=headers,
+        body=json.dumps({"payload": {"meta": {"date_essai": "2099-01-04"}, "points_rows": [{"point": "P1"}]}, "date_feuille": "2099-01-04"}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
     status, pmt_val, raw = _post(f"/api/rapports/validation/PMT:{pmt_id}/validate", headers, {"comment": "PMT"})
     assert status == 200, raw[:400]
     status, _pmt_write, raw = _http(
@@ -590,11 +617,9 @@ def test_correction_request_without_unlock_and_inbox_search(monkeypatch):
     essai_id = essai["uid"]
     report_id = f"ESSAI:{essai_id}"
 
-    status, submitted, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
-        "action": "submit",
-        "status": "À valider",
-    })
-    assert status == 200, raw[:400]
+    from tests.doc01_signature_fixture import signed_submit
+
+    submitted = signed_submit(headers, report_id)
     assert submitted.get("status") == "À valider"
 
     status, found, raw = _http(
@@ -636,13 +661,10 @@ def test_correction_request_without_unlock_and_inbox_search(monkeypatch):
     )
     assert status == 200, raw[:300]
 
-    status, done, raw = _post(f"/api/rapports/validation/{report_id}/status", headers, {
-        "action": "corrections_done",
-        "comment": "Valeur corrigée à 12.2",
-    })
-    assert status == 200, raw[:400]
+    from tests.doc01_signature_fixture import signed_corrections
+
+    done = signed_corrections(headers, report_id, reply="Valeur corrigée à 12.2")
     assert done.get("status") == "À valider"
-    assert done.get("action") == "corrections_done"
 
     status, current, raw = _http("GET", f"/api/essais/{essai_id}", headers=headers)
     assert status == 200, raw[:300]

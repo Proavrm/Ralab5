@@ -31,6 +31,7 @@ from app.services.essai_lifecycle import (
     record_preparation_change,
     touch_working_copy,
 )
+from app.services.realisation_date import assert_realisation_date
 from app.services.feuille_rapport_validation_service import parse_resultats_payload
 from app.services.temporal_coherence import coherence_ecarts
 from app.services.terrain_preparation import apply_common_preparation_edit
@@ -134,6 +135,9 @@ class EssaiUpdate(BaseModel):
     statut: Optional[str] = None
     date_debut: Optional[date] = None
     date_fin: Optional[date] = None
+    heure_debut_reelle: Optional[str] = None
+    heure_fin_reelle: Optional[str] = None
+    date_fin_reelle: Optional[date] = None
     resultats: Optional[str] = None
     operateur: Optional[str] = None
     observations: Optional[str] = None
@@ -822,10 +826,14 @@ def _intervention_import_entries(intervention_row: sqlite3.Row) -> list[dict]:
     """Les observations historiques ne sont plus une file de création."""
     return []
 
-def _next_ech_ref(conn, demande_id: int) -> tuple[str, int, str, int]:
+def _next_ech_ref(conn, demande_id: int, labo_code: str | None = None) -> tuple[str, int, str, int]:
+    from app.services.identification_codes import lab_from_reference
+
     row = conn.execute("SELECT annee, labo_code FROM demandes WHERE id = ?", (demande_id,)).fetchone()
     annee = row["annee"] if row else datetime.now().year
-    labo = row["labo_code"] if row else "SP"
+    labo = str(labo_code or "").strip().upper()
+    if not labo:
+        raise HTTPException(400, "Laboratoire d'origine manquant pour l'échantillon.")
     prefix = f"{annee}-{labo}-E"
     rows = conn.execute("SELECT reference FROM echantillons WHERE reference LIKE ?", (f"{prefix}%",)).fetchall()
     nums = []
@@ -841,6 +849,9 @@ def _row(row) -> dict:
     data = dict(row)
     data["uid"] = data.pop("id")
     is_essai_row = "echantillon_id" in data or "type_essai" in data
+    if is_essai_row and "date_debut_reelle" in data:
+        data["date_debut"] = data.get("date_debut_reelle") or ""
+        data["date_fin"] = data.get("date_fin_reelle") or ""
 
     data["essai_code"] = data.get("essai_code") or ""
     has_persisted_essai_code = bool(str(data["essai_code"]).strip())
@@ -937,7 +948,7 @@ def _sync_intervention_essais(conn: sqlite3.Connection, intervention_id: int) ->
         raise HTTPException(404, f"Intervention #{intervention_id} introuvable")
 
     rows = conn.execute(
-        "SELECT id FROM essais WHERE intervention_id = ? ORDER BY COALESCE(date_debut, created_at), id",
+        "SELECT id FROM essais WHERE intervention_id = ? ORDER BY COALESCE(to_char(date_debut_reelle, 'YYYY-MM-DD'), created_at), id",
         (intervention_id,),
     ).fetchall()
     return [get_essai(int(row["id"])) for row in rows]
@@ -1070,7 +1081,9 @@ def get_echantillon(uid: int):
 
 
 @router.post("/echantillons", status_code=201)
-def create_echantillon(body: EchantillonCreate):
+def create_echantillon(body: EchantillonCreate, user: dict = Depends(get_current_user)):
+    from app.services.actor_identity import require_lab_execution_actor
+
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with _sample_conn() as conn:
         _require_echantillons_enabled(conn, body.demande_id)
@@ -1087,7 +1100,26 @@ def create_echantillon(body: EchantillonCreate):
             body.intervention_reelle_id,
         )
 
-        ref, annee, labo, numero = _next_ech_ref(conn, body.demande_id)
+        from app.services.actor_identity import identification_http_error, load_actor
+        from app.services.identification_codes import IdentificationError, executing_lab_for_user, lab_from_reference
+
+        origin_lab = ""
+        if linked_prelevement:
+            origin_lab = lab_from_reference(linked_prelevement["reference"] if "reference" in linked_prelevement.keys() else "")
+        if not origin_lab and linked_intervention_id:
+            intervention_row = conn.execute(
+                "SELECT labo_code, reference FROM interventions WHERE id = ?",
+                (int(linked_intervention_id),),
+            ).fetchone()
+            if intervention_row:
+                origin_lab = str(intervention_row["labo_code"] or "").strip().upper() or lab_from_reference(intervention_row["reference"])
+        if not origin_lab:
+            try:
+                origin_lab = executing_lab_for_user(conn, load_actor(user))
+            except IdentificationError as exc:
+                raise identification_http_error(exc) from exc
+        require_lab_execution_actor(user, "echantillon_create", origin_lab)
+        ref, annee, labo, numero = _next_ech_ref(conn, body.demande_id, origin_lab)
         conn.execute(
             """
             INSERT INTO echantillons
@@ -1209,6 +1241,7 @@ def list_essais(
     statut: Optional[str] = Query(None),
     q: Optional[str] = Query(None),
     limit: Optional[int] = Query(None),
+    user: dict = Depends(get_current_user),
 ):
     sql = """
         SELECT
@@ -1300,12 +1333,14 @@ def list_essais(
             data["resultat_label"] = rl
             _attach_feuille_consolidee(conn, data)
             items.append(_row(data))
-    return items
+    from app.services.operational_access import filter_rows_by_lab
+
+    return filter_rows_by_lab(user, items)
 
 
 
 @router.get("/{uid}")
-def get_essai(uid: int):
+def get_essai(uid: int, user: dict = Depends(get_current_user)):
     with _conn() as conn:
         row = conn.execute(
             """
@@ -1325,7 +1360,7 @@ def get_essai(uid: int):
                 i.sujet AS intervention_subject,
                 i.type_intervention AS intervention_type,
                 i.date_intervention,
-                COALESCE(ech.labo_code, d.labo_code) AS labo_code,
+                COALESCE(ech.labo_code, i.labo_code) AS labo_code,
                 d.id AS demande_id,
                 d.reference AS demande_ref,
                 d.reference AS demande_reference,
@@ -1353,6 +1388,10 @@ def get_essai(uid: int):
         if demande_id is None:
             raise HTTPException(404, f"Essai #{uid} introuvable")
         _require_essai_module_for_parent(conn, demande_id, echantillon_id=row["echantillon_id"], intervention_id=row["intervention_id"])
+        from app.services.operational_access import require_operational_action
+
+        if isinstance(user, dict):
+            require_operational_action(user, "view", labo_code=row["labo_code"] if "labo_code" in row.keys() else None)
         data = dict(row)
         rp, ru, rl = _summary_for_response(conn, row)
         data["resultat_principal"] = rp
@@ -1360,12 +1399,16 @@ def get_essai(uid: int):
         data["resultat_label"] = rl
         data.update(public_lifecycle(KIND_ESSAI, data))
         _attach_feuille_consolidee(conn, data)
+        from app.services.norme_associations import read_subject_references
+        data["normative_references"] = read_subject_references(conn, "essai", int(uid))
     return _row(data)
 
 
 
 @router.post("", status_code=201)
-def create_essai(body: EssaiCreate):
+def create_essai(body: EssaiCreate, user: dict = Depends(get_current_user)):
+    from app.services.actor_identity import require_lab_execution_actor
+
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if _requires_operateur(body.statut) and not str(body.operateur or "").strip():
         raise HTTPException(
@@ -1374,6 +1417,20 @@ def create_essai(body: EssaiCreate):
         )
     with _conn() as conn:
         parent_kind, parent_id, demande_id = _resolve_essai_parent(conn, body.echantillon_id, body.intervention_id)
+        origin_lab = ""
+        if parent_kind == "intervention":
+            intervention_row = conn.execute(
+                "SELECT labo_code FROM interventions WHERE id = ?",
+                (int(parent_id),),
+            ).fetchone()
+            origin_lab = str((intervention_row["labo_code"] if intervention_row else "") or "").strip().upper()
+        elif parent_kind == "echantillon":
+            sample_row = conn.execute(
+                "SELECT labo_code FROM echantillons WHERE id = ?",
+                (int(parent_id),),
+            ).fetchone()
+            origin_lab = str((sample_row["labo_code"] if sample_row else "") or "").strip().upper()
+        require_lab_execution_actor(user, "sheet_create", origin_lab or None)
         _require_essai_module_for_parent(
             conn,
             demande_id,
@@ -1439,6 +1496,14 @@ def create_essai(body: EssaiCreate):
             payload = dict(assignment_row)
             payload["reference"] = build_essai_reference_from_row(payload)
             sync_essai_assignment(conn, payload)
+        from app.services.norme_associations import freeze_subject_references
+        freeze_subject_references(
+            conn,
+            "essai",
+            int(uid),
+            body.essai_code,
+            str((user or {}).get("sub") or "") or None,
+        )
     return get_essai(int(uid))
 
 
@@ -1478,6 +1543,21 @@ def update_essai_preparation(uid: int, body: EssaiPreparationPayload, current=De
         )
         date_changed = any(item.get("champ") in {"date_prevue", "date_fin_prevue", "heure_debut", "heure_fin"} for item in changes)
         ecarts = []
+        if date_changed:
+            from app.services.temporal_socle import assert_program_change, persist_essai_temporal
+
+            assert_program_change(row.get("statut") or row.get("lifecycle_status") or "", {item.get("champ"): item for item in changes})
+            prepared = edited.get("preparation") if isinstance(edited.get("preparation"), dict) else {}
+            persist_essai_temporal(
+                conn,
+                uid,
+                {
+                    "date_prevue": prepared.get("date_prevue"),
+                    "date_fin_prevue": prepared.get("date_fin_prevue"),
+                    "heure_debut": prepared.get("heure_debut"),
+                    "heure_fin": prepared.get("heure_fin"),
+                },
+            )
         if date_changed and stored["intervention_id"]:
             mission = conn.execute(
                 "SELECT date_intervention, date_fin, heure_debut, heure_fin FROM interventions WHERE id = ?",
@@ -1531,7 +1611,7 @@ def update_essai_preparation(uid: int, body: EssaiPreparationPayload, current=De
 
 @router.patch("/{uid}")
 @router.put("/{uid}")
-def update_essai(uid: int, body: EssaiUpdate):
+def update_essai(uid: int, body: EssaiUpdate, actor=Depends(get_current_user)):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     fields = body.model_dump(exclude_unset=True)
     for key in ("date_debut", "date_fin"):
@@ -1540,11 +1620,24 @@ def update_essai(uid: int, body: EssaiUpdate):
     expected_generation = fields.pop("write_generation", None)
     with _conn() as conn:
         current = conn.execute(
-            "SELECT essai_code, type_essai, resultats, echantillon_id, intervention_id, operateur, statut FROM essais WHERE id = ?",
+            "SELECT essai_code, type_essai, resultats, echantillon_id, intervention_id, operateur, statut, date_debut FROM essais WHERE id = ?",
             (uid,),
         ).fetchone()
         if not current:
             raise HTTPException(404, f"Essai #{uid} introuvable")
+        from app.services.operational_access import require_operational_action
+
+        lab_row = conn.execute(
+            """
+            SELECT COALESCE(ech.labo_code, i.labo_code) AS labo_code
+            FROM essais e
+            LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
+            LEFT JOIN interventions i ON i.id = e.intervention_id
+            WHERE e.id = ?
+            """,
+            (uid,),
+        ).fetchone()
+        require_operational_action(actor, "update", labo_code=(lab_row["labo_code"] if lab_row else None))
         assert_subject_writable(
             conn,
             KIND_ESSAI,
@@ -1592,10 +1685,52 @@ def update_essai(uid: int, body: EssaiUpdate):
                     status_code=400,
                     detail="Impossible de passer l'essai à ce statut sans opérateur assigné.",
                 )
+        if str(next_status or "") == "Terminé":
+            check_row = dict(current)
+            check_row.update(fields)
+            if "resultats" not in check_row:
+                check_row["resultats"] = current["resultats"]
+            stored_dates = conn.execute(
+                "SELECT date_debut, resultats FROM essais WHERE id = ?",
+                (uid,),
+            ).fetchone()
+            if stored_dates is not None:
+                check_row.setdefault("date_debut", stored_dates["date_debut"])
+                if "date_debut" in fields:
+                    check_row["date_debut"] = fields["date_debut"]
+                if "resultats" not in fields:
+                    check_row["resultats"] = stored_dates["resultats"]
+            assert_realisation_date(KIND_ESSAI, check_row)
 
         stored = conn.execute("SELECT * FROM essais WHERE id = ?", (uid,)).fetchone()
         if stored is not None and not _essai_fields_changed(stored, fields):
             return get_essai(uid)
+        from app.services.temporal_socle import essai_real_changed
+
+        if essai_real_changed(stored or current, fields):
+            from app.services.essai_lifecycle import lifecycle_status_from_row
+            from app.services.temporal_socle import assert_real_write_allowed
+
+            source = dict(stored or current)
+            assert_real_write_allowed(
+                status=current["statut"],
+                lifecycle=lifecycle_status_from_row(KIND_ESSAI, source),
+                working_revision=source.get("working_revision") or 1,
+            )
+        from app.services.temporal_socle import persist_essai_temporal
+
+        persist_essai_temporal(
+            conn,
+            uid,
+            {
+                key: fields[key]
+                for key in ("date_debut", "date_fin", "heure_debut_reelle", "heure_fin_reelle", "date_fin_reelle")
+                if key in fields
+            },
+        )
+        fields.pop("heure_debut_reelle", None)
+        fields.pop("heure_fin_reelle", None)
+        fields.pop("date_fin_reelle", None)
         fields["updated_at"] = now
 
         clause = ", ".join(f"{key} = ?" for key in fields)
@@ -1604,6 +1739,18 @@ def update_essai(uid: int, body: EssaiUpdate):
             raise HTTPException(404, f"Essai #{uid} introuvable")
         _require_essai_module_for_parent(conn, demande_id, echantillon_id=current["echantillon_id"], intervention_id=current["intervention_id"])
         conn.execute(f"UPDATE essais SET {clause} WHERE id = ?", list(fields.values()) + [uid])
+        from app.services.document_field_audit import record_documentary_field_changes
+        from app.services.essai_lifecycle import parse_resultats_payload
+
+        record_documentary_field_changes(
+            conn,
+            KIND_ESSAI,
+            uid,
+            before=parse_resultats_payload(current["resultats"]),
+            after=parse_resultats_payload(fields.get("resultats", current["resultats"])),
+            actor_email=str(actor.get("sub") or actor.get("email") or "").strip(),
+            actor_label=str(actor.get("display_name") or actor.get("name") or actor.get("sub") or "").strip(),
+        )
         touch_working_copy(conn, KIND_ESSAI, uid)
         assignment_row = conn.execute(
             """
@@ -1635,7 +1782,7 @@ def update_essai(uid: int, body: EssaiUpdate):
 
 
 @router.delete("/{uid}", status_code=204)
-def delete_essai(uid: int):
+def delete_essai(uid: int, user: dict = Depends(get_current_user)):
     with _conn() as conn:
         demande_id = _demande_id_for_essai(conn, uid)
         if demande_id is None:
@@ -1644,6 +1791,19 @@ def delete_essai(uid: int):
         if not current:
             raise HTTPException(404, f"Essai #{uid} introuvable")
         _require_essai_module_for_parent(conn, demande_id, echantillon_id=current["echantillon_id"], intervention_id=current["intervention_id"])
+        from app.services.operational_access import require_operational_action
+
+        lab_row = conn.execute(
+            """
+            SELECT COALESCE(ech.labo_code, i.labo_code) AS labo_code
+            FROM essais e
+            LEFT JOIN echantillons ech ON ech.id = e.echantillon_id
+            LEFT JOIN interventions i ON i.id = e.intervention_id
+            WHERE e.id = ?
+            """,
+            (uid,),
+        ).fetchone()
+        require_operational_action(user, "delete", labo_code=(lab_row["labo_code"] if lab_row else None))
         assert_subject_writable(conn, KIND_ESSAI, uid, action="supprimer cet essai")
         cur = conn.execute("DELETE FROM essais WHERE id = ?", (uid,))
     if not cur.rowcount:

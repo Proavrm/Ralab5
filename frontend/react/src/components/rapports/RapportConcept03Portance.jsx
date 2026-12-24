@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { adminApi } from '@/services/api'
-import { concept03ReportPageHtml, splitRowsByFit } from '@/lib/concept03Document'
+import { concept03PageFits, concept03ReportPageHtml, splitRowsByFit } from '@/lib/concept03Document'
 import { implantationPreviewPage, officialImplantationPages } from '@/lib/concept03Annex'
 import Concept03AnnexPage from '@/components/rapports/Concept03AnnexPage'
 import PmtImplantationFigure from '@/components/rapports/PmtImplantationFigure'
@@ -49,9 +49,7 @@ export default function RapportConcept03Portance({
       page.className = 'page report'
       page.innerHTML = concept03ReportPageHtml(documentModel, chunk, index, mode, 999, [{ point: 'P999' }])
       host.appendChild(page)
-      const foot = page.querySelector('.footer')
-      const bottom = page.getBoundingClientRect().bottom - parseFloat(getComputedStyle(page).paddingBottom)
-      const ok = Boolean(foot) && foot.getBoundingClientRect().bottom <= bottom + 0.5
+      const ok = concept03PageFits(page)
       page.remove()
       return ok
     })

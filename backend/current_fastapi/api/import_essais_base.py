@@ -170,11 +170,13 @@ def _find_interventions_by_campagne(
 
 def _next_demande_reference(
     conn: sqlite3.Connection,
-    labo_code: str = "SP",
+    labo_code: str,
     annee: Optional[int] = None,
 ) -> tuple[str, int, int]:
     year = annee or datetime.now().year
-    normalized_labo = (_clean(labo_code) or "SP").upper()
+    normalized_labo = _clean(labo_code).upper()
+    if not normalized_labo:
+        raise ValueError("Code de rattachement manquant pour la demande.")
 
     repo_reference = DemandesRstRepository().next_reference(normalized_labo, year)
     match = re.match(rf"^{re.escape(str(year))}-{re.escape(normalized_labo)}-D(\d+)$", repo_reference)
@@ -188,10 +190,12 @@ def _next_demande_reference(
     return candidate, year, number
 
 
-def _next_campaign_reference(conn: sqlite3.Connection, demande_id: int) -> str:
+def _next_campaign_reference(conn: sqlite3.Connection, demande_id: int, labo_code: str | None = None) -> str:
     row = conn.execute("SELECT annee, labo_code FROM demandes WHERE id = ?", (demande_id,)).fetchone()
     annee = row["annee"] if row and row["annee"] else datetime.now().year
-    labo = row["labo_code"] if row and row["labo_code"] else "SP"
+    labo = _clean(labo_code or (row["labo_code"] if row else "")).upper()
+    if not labo or labo.startswith("RST"):
+        raise ValueError("Laboratoire d'exécution manquant pour la campagne.")
     prefix = f"{annee}-{labo}-C"
     rows = conn.execute("SELECT reference FROM campagnes WHERE reference LIKE ?", (f"{prefix}%",)).fetchall()
     numbers: list[int] = []
@@ -202,19 +206,19 @@ def _next_campaign_reference(conn: sqlite3.Connection, demande_id: int) -> str:
     return f"{prefix}{max(numbers, default=0) + 1:03d}"
 
 
-def _next_intervention_reference(conn: sqlite3.Connection, demande_id: int) -> tuple[str, int, str, int]:
+def _next_intervention_reference(
+    conn: sqlite3.Connection,
+    demande_id: int,
+    labo_code: str | None = None,
+) -> tuple[str, int, str, int]:
+    from app.services.intervention_reference_service import next_intervention_reference
+
     row = conn.execute("SELECT annee, labo_code FROM demandes WHERE id = ?", (demande_id,)).fetchone()
     annee = row["annee"] if row and row["annee"] else datetime.now().year
-    labo = row["labo_code"] if row and row["labo_code"] else "SP"
-    prefix = f"{annee}-{labo}-I"
-    rows = conn.execute("SELECT reference FROM interventions WHERE reference LIKE ?", (f"{prefix}%",)).fetchall()
-    nums: list[int] = []
-    for item in rows:
-        match = re.match(rf"^{re.escape(prefix)}(\d+)$", _clean(item["reference"]))
-        if match:
-            nums.append(int(match.group(1)))
-    number = max(nums, default=0) + 1
-    return f"{prefix}{number:04d}", annee, labo, number
+    labo = _clean(labo_code or (row["labo_code"] if row else "")).upper()
+    if not labo or labo.startswith("RST"):
+        raise ValueError("Laboratoire d'exécution manquant pour l'intervention.")
+    return next_intervention_reference(conn, int(annee), labo)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -274,7 +278,7 @@ def _predict_references(
     def _i_next(year: int) -> int:
         key = (year, labo_code)
         if key not in i_max:
-            prefix = f"{year}-{labo_code}-I"
+            prefix = f"{year}-{labo_code}-INT"
             rows = conn.execute("SELECT reference FROM interventions WHERE reference LIKE ?", (f"{prefix}%",)).fetchall()
             nums: list[int] = []
             for row in rows:
@@ -317,7 +321,7 @@ def _predict_references(
             i_preds: list[dict[str, Any]] = []
             for sheet_row in c_group:
                 i_num = _i_next(year)
-                i_ref = f"{year}-{labo_code}-I{i_num:04d}"
+                i_ref = f"{year}-{labo_code}-INT{i_num:04d}"
                 i_preds.append({"sheet_name": sheet_row.get("sheet_name"), "predicted_intervention_reference": i_ref})
             c_preds.append({"predicted_campagne_reference": c_ref, "interventions": i_preds})
 
@@ -468,7 +472,7 @@ def ensure_hierarchy(
             campagne_id = picked_c
         else:
             # Create new campagne
-            ref = _next_campaign_reference(conn, int(demande_id))
+            ref = _next_campaign_reference(conn, int(demande_id), labo_code)
             campagnes_cols = table_columns(conn, "campagnes")
             values: dict[str, Any] = {
                 "reference": ref,
@@ -508,7 +512,7 @@ def ensure_hierarchy(
 
         if not intervention_id:
             # Create new intervention
-            ref, annee, labo, numero = _next_intervention_reference(conn, int(demande_id))
+            ref, annee, labo, numero = _next_intervention_reference(conn, int(demande_id), labo_code)
             interventions_cols = table_columns(conn, "interventions")
             values: dict[str, Any] = {
                 "reference": ref,

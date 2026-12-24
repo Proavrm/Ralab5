@@ -444,7 +444,7 @@ export const demandesApi = {
   create:   (data)        => api.post('/demandes_rst', data),
   update:   (uid, data)   => api.put(`/demandes_rst/${uid}`, data),
   delete:   (uid)         => api.delete(`/demandes_rst/${uid}`),
-  nextRef:  (labo_code = 'SP') => api.get(`/demandes_rst/next-ref?labo_code=${labo_code}`),
+  nextRef:  () => api.get('/demandes_rst/next-ref'),
   filters:  ()            => api.get('/demandes_rst/filters'),
 }
 
@@ -1056,6 +1056,14 @@ export const qualiteApi = {
           return api.get(`/qualite/normes${query ? `?${query}` : ''}`)
       },
       get: (id) => api.get(`/qualite/normes/${Number(id)}`),
+      associations: (id) => api.get(`/qualite/normes/${Number(id)}/associations`),
+      methodologies: () => api.get('/qualite/normes/methodologies'),
+      methodology: (code) => api.get(`/qualite/normes/methodologies/${encodeURIComponent(code)}`),
+      saveMethodology: (code, data) => api.put(`/qualite/normes/methodologies/${encodeURIComponent(code)}`, data),
+      subjectReferences: (kind, id) => api.get(`/qualite/references/${encodeURIComponent(kind)}/${Number(id)}`),
+      subjectValidation: (kind, id) => api.get(`/qualite/references/${encodeURIComponent(kind)}/${Number(id)}/validation`),
+      regularizeReferences: (kind, id, data) => api.post(`/qualite/references/${encodeURIComponent(kind)}/${Number(id)}/regularisation`, data),
+      modifyReferences: (kind, id, data) => api.post(`/qualite/references/${encodeURIComponent(kind)}/${Number(id)}/modification`, data),
       familles: () => api.get('/qualite/normes/familles'),
       setFamilles: (id, codes) => api.put(`/qualite/normes/${Number(id)}/familles`, { codes }),
       setReferenceEdition: (id, editionId) => api.put(`/qualite/normes/${Number(id)}/edition-reference`, { edition_id: editionId }),
@@ -1125,7 +1133,7 @@ export const adminApi = {
     deleteCompetencyAssessment: (email, assessmentId) => api.delete(`/admin/users/${encodeURIComponent(email)}/competency-assessments/${assessmentId}`),
     toggleActive: (email, active) => api.patch(`/admin/users/${encodeURIComponent(email)}/active`, { is_active: active }),
     authorizations: (email) => api.get(`/admin/users/${encodeURIComponent(email)}/authorizations`),
-    updateAuthorizations: (email, grants) => api.put(`/admin/users/${encodeURIComponent(email)}/authorizations`, { grants }),
+    updateAuthorizations: (email, payload) => api.put(`/admin/users/${encodeURIComponent(email)}/authorizations`, payload),
     pinSecurity: (email) => api.get(`/admin/users/${encodeURIComponent(email)}/pin-security`),
     authorizePinReset: (email, reason) => api.post(`/admin/users/${encodeURIComponent(email)}/pin-reset`, { reason }),
     revokePinReset: (email, reason) => api.post(`/admin/users/${encodeURIComponent(email)}/pin-reset/revoke`, { reason }),
@@ -1402,6 +1410,8 @@ export const ftpDocumentApi = {
   saveVerification: (revisionId, body) => api.put(`/referentiel-ftp/revisions/${revisionId}/verification`, body),
   reinterpretVerification: (revisionId, body) => api.post(`/referentiel-ftp/revisions/${revisionId}/verification/reinterpretation`, body),
   createManualSheet: (designation) => api.post('/referentiel-ftp/fiches-manuelles', { designation }),
+  productExploitation: (id) => api.get(`/referentiel-ftp/produits/${id}/exploitation`),
+  recordUtilisation: (body) => api.post('/referentiel-ftp/utilisations', body),
   beginManualTranscription: (revisionId) => api.post(`/referentiel-ftp/revisions/${revisionId}/saisie-manuelle`, {}),
   deleteUnpublishedDraft: (revisionId) => api.delete(`/referentiel-ftp/revisions/${revisionId}/brouillon`),
   publishVerification: (revisionId, extractionId) => api.post(`/referentiel-ftp/revisions/${revisionId}/verification/publier`, { extraction_id: extractionId }),
@@ -1448,7 +1458,16 @@ export const atelierPlansApi = {
   setRepresentation: (sourceId, niveau) => api.post(`/atelier/sources/${sourceId}/representation`, { niveau }),
   setRepresentationBatch: (sourceIds, niveau) => api.post('/atelier/sources/representation-batch', { source_ids: sourceIds, niveau }),
   readPublication: (planId, revisionId) => api.get(`/atelier/plans/${planId}/publications/${revisionId}`),
-  restorePublication: (planId, revisionId, confirm = true) => api.post(`/atelier/plans/${planId}/publications/${revisionId}/restaurer`, { confirm }),
+  previewRestorePublication: (planId, revisionId, writeVersion = null) => api.get(`/atelier/plans/${planId}/publications/${revisionId}/restaurer${writeVersion == null ? '' : `?write_version=${encodeURIComponent(writeVersion)}`}`),
+  restorePublication: (planId, revisionId, confirm = true, writeVersion = null) => api.post(`/atelier/plans/${planId}/publications/${revisionId}/restaurer`, { confirm, write_version: writeVersion }),
+  planState: (planId) => api.get(`/atelier/plans/${planId}/etat`),
+  deletePlan: (planId, confirm = true) => api.post(`/atelier/plans/${planId}/supprimer`, { confirm }),
+  archivePlan: (planId, confirm = true) => api.post(`/atelier/plans/${planId}/archiver`, { confirm }),
+  reactivatePlan: (planId, confirm = true) => api.post(`/atelier/plans/${planId}/reactiver`, { confirm }),
+  previewGeneralRevision: (planId, revisionId) => api.get(`/atelier/plans/${planId}/revision-generale/${revisionId}`),
+  changeGeneralRevision: (planId, revisionId, confirm = true, writeVersion = null) => api.post(`/atelier/plans/${planId}/revision-generale`, { revision_id: revisionId, confirm, write_version: writeVersion }),
+  prepareGeneralRevision: (planId, revisionId) => api.post(`/atelier/plans/${planId}/revision-generale/preparer`, { revision_id: revisionId }),
+  validatePreparedGeneralRevision: (planId, body) => api.post(`/atelier/plans/${planId}/revision-generale/valider`, body),
   exportProject: (espaceId) => api.get(`/atelier/espaces/${espaceId}/export`),
   exportProjectBlob: async (espaceId) => {
     const headers = {}
@@ -1472,6 +1491,12 @@ export const atelierPlansApi = {
   importProject: (document, renames) => api.post('/atelier/importer', { document, renames }),
   renameEspace: (espaceId, nom) => api.post(`/atelier/espaces/${espaceId}/renommer`, { nom }),
   deleteEspace: (espaceId, confirm = true) => api.post(`/atelier/espaces/${espaceId}/supprimer`, { confirm }),
+  symboles: () => api.get('/atelier/symboles'),
+  createRepere: (planId, body) => api.post(`/atelier/plans/${planId}/reperes`, body),
+  updateRepere: (repereId, body) => api.post(`/atelier/reperes/${repereId}`, body),
+  deleteRepere: (repereId, writeVersion, planId = null) => api.post(`/atelier/reperes/${repereId}/supprimer`, { write_version: writeVersion, plan_id: planId }),
+  undoRepere: (espaceId, body) => api.post(`/atelier/espaces/${espaceId}/reperes/annuler`, body),
+  redoRepere: (espaceId, body) => api.post(`/atelier/espaces/${espaceId}/reperes/retablir`, body),
   imageUrl: (id, niveau = 100) => {
     const query = Number(niveau) && Number(niveau) !== 100 ? `?niveau=${Number(niveau)}` : ''
     return fetchAuthorizedBlobUrl(`/api/atelier/sources/${id}/fichier${query}`)

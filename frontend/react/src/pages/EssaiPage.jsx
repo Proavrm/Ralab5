@@ -36,6 +36,7 @@ import {
 import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { FicheMain, FichePageShell, FicheTopbar, WorksheetSubbar } from '@/components/layout/FicheLayout'
 import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
+import { extractLiantMetrics, formatCompactNumber } from '@/lib/liantMetrics'
 import TeneurEnEauForm from '@/components/essais/TeneurEnEauForm'
 import GranulometrieForm from '@/components/essais/GranulometrieForm'
 import { sieveFinalizationBlock } from '@/lib/sieveBeforeUse'
@@ -136,6 +137,8 @@ function buildMetaFromEssai(essaiLike, fallback = {}) {
     operateur: essaiLike?.operateur || '',
     date_debut: toDateInputValue(essaiLike?.date_debut),
     date_fin: toDateInputValue(essaiLike?.date_fin),
+    heure_debut_reelle: essaiLike?.heure_debut_reelle || '',
+    heure_fin_reelle: essaiLike?.heure_fin_reelle || '',
   }
 }
 
@@ -887,6 +890,7 @@ export default function EssaiPage() {
               placement="bar"
               validation={validationInfo}
               lifecycle={currentEssai}
+              realDate={currentEssai?.date_debut || ''}
               reportId={uid ? `ESSAI:${uid}` : ''}
               onReload={() => qc.invalidateQueries({ queryKey: ['essai', String(uid)] })}
             />
@@ -977,10 +981,16 @@ export default function EssaiPage() {
                 <Input value={editingMeta.operateur} onChange={e => setMeta('operateur', e.target.value)} tabIndex={0} />
               </FG>
               <FG label="Date début">
-                <Input type="date" value={editingMeta.date_debut} onChange={e => setMeta('date_debut', e.target.value)} tabIndex={0} />
+                <Input type="date" value={editingMeta.date_debut} onChange={e => setMeta('date_debut', e.target.value)} tabIndex={0} readOnly={String(currentEssai?.statut || '') === 'Terminé' && String(currentEssai?.lifecycle_status || '') !== 'Correction demandée'} />
+              </FG>
+              <FG label="Heure début">
+                <Input type="time" value={editingMeta.heure_debut_reelle || ''} onChange={e => setMeta('heure_debut_reelle', e.target.value)} tabIndex={0} readOnly={String(currentEssai?.statut || '') === 'Terminé' && String(currentEssai?.lifecycle_status || '') !== 'Correction demandée'} />
               </FG>
               <FG label="Date fin">
-                <Input type="date" value={editingMeta.date_fin} onChange={e => setMeta('date_fin', e.target.value)} tabIndex={0} />
+                <Input type="date" value={editingMeta.date_fin} onChange={e => setMeta('date_fin', e.target.value)} tabIndex={0} readOnly={String(currentEssai?.statut || '') === 'Terminé' && String(currentEssai?.lifecycle_status || '') !== 'Correction demandée'} />
+              </FG>
+              <FG label="Heure fin">
+                <Input type="time" value={editingMeta.heure_fin_reelle || ''} onChange={e => setMeta('heure_fin_reelle', e.target.value)} tabIndex={0} readOnly={String(currentEssai?.statut || '') === 'Terminé' && String(currentEssai?.lifecycle_status || '') !== 'Correction demandée'} />
               </FG>
             </div>
           ) : (

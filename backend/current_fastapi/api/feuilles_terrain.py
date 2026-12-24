@@ -22,6 +22,7 @@ from app.services.essai_lifecycle import (
     touch_working_copy,
 )
 from api.auth import get_current_user
+from app.repositories.security_repository import SecurityRepository
 from app.services.feuille_rapport_validation_service import parse_resultats_payload
 from app.services.portance_family import preparation_document
 from app.services.temporal_coherence import coherence_ecarts
@@ -303,7 +304,7 @@ def _resolve_year_labo_for_point_reference(feuille_row: sqlite3.Row) -> tuple[in
     if match:
         return int(match.group(1)), match.group(2)
 
-    return datetime.now().year, 'SP'
+    raise HTTPException(status_code=400, detail='Laboratoire de la feuille introuvable')
 
 
 def _next_point_reference(conn: sqlite3.Connection, feuille_row: sqlite3.Row) -> str:
@@ -429,6 +430,7 @@ def _get_feuille_row(conn: sqlite3.Connection, uid: int) -> sqlite3.Row:
             c.reference AS campagne_reference,
             c.label AS campagne_label,
             i.reference AS intervention_reference,
+            i.labo_code AS intervention_labo_code,
             i.type_intervention,
             i.sujet AS intervention_subject
         FROM feuilles_terrain f
@@ -916,7 +918,7 @@ def delete_custom_value(champ: str, valeur: str):
 
 
 @router.get('')
-def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = ''):
+def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = '', user: dict = Depends(get_current_user)):
     text_query = str(q or '').strip()
     normalized_code = _normalize_feuille_code(code_feuille)
     normalized_limit = max(1, min(int(limit or 50), 200))
@@ -961,6 +963,7 @@ def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = ''):
                 d.reference AS demande_reference,
                 c.reference AS campagne_reference,
                 i.reference AS intervention_reference,
+                i.labo_code AS labo_code,
                 COALESCE((
                     SELECT COUNT(*)
                     FROM points_terrain p
@@ -980,7 +983,9 @@ def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = ''):
             (*params, normalized_limit),
         ).fetchall()
 
-    return [
+    from app.services.operational_access import filter_rows_by_lab
+
+    payload = [
         {
             'uid': int(row['uid']),
             'reference': row['reference'] or '',
@@ -992,15 +997,22 @@ def list_feuilles_terrain(q: str = '', limit: int = 50, code_feuille: str = ''):
             'demande_reference': row['demande_reference'] or '',
             'campagne_reference': row['campagne_reference'] or '',
             'intervention_reference': row['intervention_reference'] or '',
+            'labo_code': row['labo_code'] or '',
             'points_count': int(row['points_count'] or 0),
         }
         for row in rows
     ]
+    return filter_rows_by_lab(user, payload)
 
 @router.get('/{uid}')
-def get_feuille_terrain(uid: int):
+def get_feuille_terrain(uid: int, user: dict = Depends(get_current_user)):
     with _connect() as conn:
         row = _get_feuille_row(conn, uid)
+        from app.services.operational_access import require_operational_action
+
+        labo = str(row['intervention_labo_code'] or row['labo_code'] or '').strip().upper()
+        if isinstance(user, dict):
+            require_operational_action(user, 'view', labo_code=labo or None)
         _ensure_point_references_for_feuille(conn, row)
 
         rapport_rows = conn.execute(
@@ -1111,6 +1123,29 @@ def get_feuille_terrain(uid: int):
     payload = dict(row)
     payload['uid'] = int(payload.pop('id'))
     payload['payload'] = _parse_payload(payload.pop('resultats_json', None))
+    from app.services.temporal_socle import hydrate_program, hydrate_real
+
+    payload.update(hydrate_program(row))
+    payload.update(hydrate_real(row))
+    if isinstance(payload['payload'], dict):
+        document = payload['payload']
+        meta = document.get('meta') if isinstance(document.get('meta'), dict) else None
+        target = meta if meta is not None else document
+        target['heure_debut_reelle'] = payload.get('heure_debut_reelle') or target.get('heure_debut_reelle') or ''
+        target['date_fin_reelle'] = payload.get('date_fin_reelle') or target.get('date_fin_reelle') or ''
+        target['heure_fin_reelle'] = payload.get('heure_fin_reelle') or target.get('heure_fin_reelle') or ''
+        if payload.get('date_debut_reelle'):
+            if meta is not None:
+                meta['date_essai'] = payload['date_debut_reelle']
+            elif not document.get('date_essai'):
+                document['date_essai'] = payload['date_debut_reelle']
+    if str(payload.get('code_feuille') or '').strip().upper() == 'PMT':
+        from app.services.pmt_relational import load_pmt_operational_payload
+        with _connect() as pmt_conn:
+            payload['payload'] = load_pmt_operational_payload(
+                pmt_conn, uid, payload['payload'], payload.get('code_feuille'),
+            )
+            pmt_conn.commit()
     if isinstance(payload['payload'], dict):
         from app.services.document_signature_flow import attach_document_signatures
         from app.services.essai_lifecycle import KIND_FEUILLE
@@ -1153,7 +1188,46 @@ def get_feuille_terrain(uid: int):
 
     payload['points'] = points
     payload['prelevements'] = prelevements
-    payload.update(public_lifecycle(KIND_FEUILLE, dict(row)))
+    lifecycle_row = dict(row)
+    if str(payload.get('code_feuille') or '').strip().upper() == 'PMT' and isinstance(payload.get('payload'), dict):
+        lifecycle_row['resultats_json'] = _serialize_json(payload['payload'])
+    payload.update(public_lifecycle(KIND_FEUILLE, lifecycle_row))
+    if str(payload.get("lifecycle_status") or "") in {"Validé technique", "Émis"} and payload.get("current_immutable_revision_id"):
+        try:
+            with _connect() as revision_conn:
+                frozen = revision_conn.execute(
+                    "SELECT context FROM essai_revisions WHERE id = ?",
+                    (int(payload["current_immutable_revision_id"]),),
+                ).fetchone()
+            context = frozen["context"] if frozen is not None else None
+            if isinstance(context, str):
+                context = json.loads(context or "{}")
+            if isinstance(context, dict) and str(context.get("report_filename") or "").strip():
+                payload["report_filename"] = str(context.get("report_filename")).strip()
+        except Exception:
+            payload["report_filename"] = payload.get("report_filename") or ""
+    from app.services.norme_associations import read_subject_references
+    try:
+        with _connect() as references_conn:
+            payload['normative_references'] = read_subject_references(references_conn, 'feuille', int(payload.get('uid') or payload.get('id') or 0))
+    except Exception:
+        payload['normative_references'] = None
+    if str(payload.get('code_feuille') or '').strip().upper() == 'PMT':
+        from app.services.norme_conformite import methodology_documentary
+        try:
+            with _connect() as documentary_conn:
+                payload['documentary'] = methodology_documentary(documentary_conn, 'PMT')
+        except Exception:
+            payload['documentary'] = {
+                'essai_code': 'PMT',
+                'norme_reference': '',
+                'norme_id': None,
+                'edition_applicable': '',
+                'procedure_reference': '',
+                'procedure_identified': False,
+                'procedure_state': 'Procédure non identifiée',
+                'missing': ['référentiel documentaire indisponible'],
+            }
     return payload
 
 
@@ -1175,7 +1249,9 @@ def _initial_feuille_payload(intervention, code_feuille: str, creation: dict | N
 
 
 @router.post('', status_code=201)
-def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
+def create_feuille_terrain(body: FeuilleTerrainCreatePayload, user: dict = Depends(get_current_user)):
+    from app.services.actor_identity import require_lab_execution_actor
+
     code_feuille = _normalize_feuille_code(body.code_feuille)
     if not code_feuille:
         raise HTTPException(status_code=400, detail='Code feuille manquant')
@@ -1193,7 +1269,7 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
                 i.type_intervention,
                 i.observations,
                 d.annee,
-                d.labo_code,
+                i.labo_code,
                 d.reference AS demande_reference,
                 a.reference AS affaire_reference,
                 a.chantier AS chantier,
@@ -1213,9 +1289,13 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
         if intervention is None:
             raise HTTPException(status_code=404, detail=f'Intervention #{body.intervention_id} introuvable')
 
+        labo_ref = str(intervention['labo_code'] or '').strip().upper()
+        if not labo_ref:
+            raise HTTPException(status_code=400, detail='Laboratoire de l\'intervention manquant')
+        require_lab_execution_actor(user, 'sheet_create', labo_ref)
+
         # Manual flow rule: year is based on creation date.
         year_ref = datetime.now().year
-        labo_ref = str(intervention['labo_code'] or 'SP').strip().upper() or 'SP'
         reference = _next_feuille_reference(conn, year_ref, labo_ref, code_feuille)
         now_sql = _now_sql()
 
@@ -1234,11 +1314,13 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
         if code_feuille == 'PMT' and creation is not None:
             people = creation.get('techniciens_prevus') if isinstance(creation.get('techniciens_prevus'), list) else []
             planned_operator = ', '.join(str(item).strip() for item in people if str(item).strip()) or str(creation.get('technicien_prevu') or '').strip()
-            sheet_date = body.date_feuille or ''
+            planned = str(creation.get('date_prevue') or '').strip()
+            incoming = str(body.date_feuille or '').strip()
+            sheet_date = '' if planned and incoming == planned else incoming
             sheet_operator = body.operateur.strip() or planned_operator
             sheet_notes = body.observations.strip() or str(creation.get('instructions') or '').strip()
         else:
-            sheet_date = body.date_feuille or intervention['date_intervention'] or ''
+            sheet_date = body.date_feuille or ''
             sheet_operator = body.operateur.strip() or intervention['technicien'] or ''
             sheet_notes = body.observations.strip()
 
@@ -1254,7 +1336,7 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
             'group_signature': f'MANUAL|{int(intervention["id"])}|{code_feuille}|{reference}',
             'import_mode': 'manual_intervention_create',
             'statut': 'Planifiée',
-            'date_essai': sheet_date,
+            'date_essai': sheet_date or '',
             'operateur': sheet_operator,
             'section_controlee': '',
             'couche': '',
@@ -1285,8 +1367,8 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
             'serie_id': int(serie_id),
             'code_feuille': code_feuille,
             'label': body.label.strip() or _default_feuille_label(code_feuille),
-            'norme': 'NF EN 13036-1:2010' if code_feuille == 'PMT' and creation is not None else '',
-            'date_feuille': sheet_date,
+            'norme': '',
+            'date_feuille': sheet_date or None,
             'operateur': sheet_operator,
             'statut': 'Planifiée',
             'observations': sheet_notes or f'Création manuelle depuis {intervention["reference"]}',
@@ -1301,6 +1383,37 @@ def create_feuille_terrain(body: FeuilleTerrainCreatePayload):
             f'INSERT INTO feuilles_terrain ({feuille_sql}) VALUES ({feuille_placeholders})',
             tuple(feuille_insert.values()),
         ).lastrowid
+        from app.services.temporal_socle import persist_feuille_temporal
+
+        creation_program = creation if isinstance(creation, dict) else {}
+        persist_feuille_temporal(
+            conn,
+            int(feuille_id),
+            {
+                'date_prevue': creation_program.get('date_prevue') or '',
+                'date_fin_prevue': creation_program.get('date_fin_prevue') or '',
+                'heure_debut': creation_program.get('heure_debut') or '',
+                'heure_fin': creation_program.get('heure_fin') or '',
+                'date_feuille': sheet_date or None,
+            },
+        )
+        if code_feuille == 'PMT':
+            from app.services.pmt_relational import store_pmt_operational_payload
+            store_pmt_operational_payload(
+                conn,
+                int(feuille_id),
+                initial_payload,
+                code_feuille,
+                affaire_id=_affaire_id_for_feuille(conn, {'id': int(feuille_id)}),
+            )
+        from app.services.norme_associations import freeze_subject_references
+        freeze_subject_references(
+            conn,
+            'feuille',
+            int(feuille_id),
+            code_feuille,
+            str((user or {}).get('sub') or '') or None,
+        )
         conn.commit()
 
     return get_feuille_terrain(int(feuille_id))
@@ -1313,6 +1426,9 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
         code = str(feuille_row['code_feuille'] or '').strip().upper()
         row = assert_subject_writable(conn, KIND_FEUILLE, uid, action='modifier la préparation')
         existing_payload = parse_resultats_payload(feuille_row['resultats_json'])
+        if code == 'PMT':
+            from app.services.pmt_relational import load_pmt_operational_payload
+            existing_payload = load_pmt_operational_payload(conn, uid, existing_payload, code)
         submitted = body.model_dump()
         motif = str(submitted.get('motif') or '').strip()
         if code == 'PMT':
@@ -1328,6 +1444,12 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
         date_changed = any(item.get('champ') in {'date_prevue', 'date_fin_prevue', 'heure_debut', 'heure_fin'} for item in changes)
         ecarts = []
         if date_changed:
+            from app.services.temporal_socle import assert_program_change
+
+            assert_program_change(
+                feuille_row['statut'] if 'statut' in feuille_row.keys() else '',
+                {item.get('champ'): item for item in changes},
+            )
             mission = conn.execute(
                 'SELECT date_intervention, date_fin, heure_debut, heure_fin FROM interventions WHERE id = ?',
                 (feuille_row['intervention_id'],),
@@ -1347,10 +1469,27 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
         if changes:
             now_sql = _now_sql()
             meta = edited.get('meta') if isinstance(edited.get('meta'), dict) else {}
+            from app.services.temporal_socle import persist_feuille_temporal
+
+            prepared = edited.get('preparation') if isinstance(edited.get('preparation'), dict) else {}
+            persist_feuille_temporal(
+                conn,
+                uid,
+                {
+                    'date_prevue': prepared.get('date_prevue'),
+                    'date_fin_prevue': prepared.get('date_fin_prevue'),
+                    'heure_debut': prepared.get('heure_debut'),
+                    'heure_fin': prepared.get('heure_fin'),
+                },
+            )
             if code == 'PMT':
+                from app.services.pmt_relational import store_pmt_operational_payload
+                store_pmt_operational_payload(
+                    conn, uid, edited, code, affaire_id=_affaire_id_for_feuille(conn, feuille_row),
+                )
                 conn.execute(
-                    'UPDATE feuilles_terrain SET resultats_json = ?, operateur = ?, updated_at = ? WHERE id = ?',
-                    (_serialize_json(edited), str(meta.get('operateur') or ''), now_sql, uid),
+                    'UPDATE feuilles_terrain SET operateur = ?, updated_at = ? WHERE id = ?',
+                    (str(meta.get('operateur') or ''), now_sql, uid),
                 )
             else:
                 conn.execute(
@@ -1378,10 +1517,19 @@ def update_feuille_preparation(uid: int, body: FeuillePreparationPayload, curren
 
 
 @router.put('/{uid}')
-def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
+def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload, current=Depends(get_current_user)):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        from app.services.operational_access import require_operational_action
+
+        labo = str(feuille_row['intervention_labo_code'] or feuille_row['labo_code'] or '').strip().upper()
+        require_operational_action(current, 'update', labo_code=labo or None)
         existing_payload = parse_resultats_payload(feuille_row['resultats_json'])
+        if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+            from app.services.pmt_relational import load_pmt_operational_payload
+            existing_payload = load_pmt_operational_payload(
+                conn, uid, existing_payload, feuille_row['code_feuille'],
+            )
         assert_subject_writable(
             conn,
             KIND_FEUILLE,
@@ -1406,9 +1554,33 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
 
         label = body.label.strip() or feuille_row['label'] or _default_feuille_label(feuille_row['code_feuille'])
         date_feuille = body.date_feuille or feuille_row['date_feuille'] or ''
+        incoming_meta = body.payload.get('meta') if isinstance(body.payload, dict) and isinstance(body.payload.get('meta'), dict) else {}
+        if isinstance(body.payload, dict):
+            incoming_meta = dict(incoming_meta)
+            for key in ('heure_debut_reelle', 'date_fin_reelle', 'heure_fin_reelle', 'date_essai'):
+                if key in body.payload and key not in incoming_meta:
+                    incoming_meta[key] = body.payload.get(key)
+        from app.services.temporal_socle import persist_feuille_temporal
+
+        temporal_values = {'date_feuille': date_feuille or None}
+        for key in ('heure_debut_reelle', 'date_fin_reelle', 'heure_fin_reelle'):
+            if key in incoming_meta:
+                temporal_values[key] = incoming_meta.get(key)
+        from app.services.essai_lifecycle import lifecycle_status_from_row
+        from app.services.temporal_socle import assert_real_write_allowed, feuille_real_changed
+
+        if feuille_real_changed(feuille_row, temporal_values):
+            source = dict(feuille_row)
+            assert_real_write_allowed(
+                status=feuille_row['statut'],
+                lifecycle=lifecycle_status_from_row(KIND_FEUILLE, source),
+                working_revision=source.get('working_revision') or 1,
+            )
+        persist_feuille_temporal(conn, uid, temporal_values)
         operateur = body.operateur.strip() or feuille_row['operateur'] or ''
         observations = body.observations.strip() or feuille_row['observations'] or ''
         now_sql = _now_sql()
+        feuille_code = str(feuille_row['code_feuille'] or '').strip().upper()
 
         feuille_values = {
             'label': label,
@@ -1435,7 +1607,37 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                     feuille_row['code_feuille'],
                     merged_payload,
                 )
-            feuille_values['resultats_json'] = _serialize_json(merged_payload)
+            if feuille_code == 'PMT':
+                meta = merged_payload.get('meta') if isinstance(merged_payload, dict) and isinstance(merged_payload.get('meta'), dict) else {}
+                if 'date_essai' in meta:
+                    date_feuille = str(meta.get('date_essai') or '').strip()
+                    feuille_values['date_feuille'] = date_feuille
+            elif feuille_code in {'PL', 'PLD', 'WES', 'FWD'} and isinstance(merged_payload, dict):
+                operational = str(merged_payload.get('date_essai') or '').strip()
+                if operational:
+                    date_feuille = operational
+                    feuille_values['date_feuille'] = date_feuille
+            follow_up = {'date_feuille': date_feuille or None}
+            for key in ('heure_debut_reelle', 'date_fin_reelle', 'heure_fin_reelle'):
+                if key in incoming_meta:
+                    follow_up[key] = incoming_meta.get(key)
+            persist_feuille_temporal(conn, uid, follow_up)
+            if feuille_code == 'PMT':
+                from app.services.pmt_relational import store_pmt_operational_payload
+                merged_payload = store_pmt_operational_payload(
+                    conn,
+                    uid,
+                    merged_payload,
+                    feuille_row['code_feuille'],
+                    affaire_id=_affaire_id_for_feuille(conn, feuille_row),
+                )
+                stored_meta = merged_payload.get('meta') if isinstance(merged_payload, dict) and isinstance(merged_payload.get('meta'), dict) else {}
+                stored_operator = str(stored_meta.get('operateur') or '').strip()
+                if stored_operator:
+                    operateur = stored_operator
+                    feuille_values['operateur'] = stored_operator
+            else:
+                feuille_values['resultats_json'] = _serialize_json(merged_payload)
         feuille_update = {key: value for key, value in feuille_values.items() if key in feuilles_columns}
         if feuille_update:
             clause = ', '.join(f'{key} = ?' for key in feuille_update)
@@ -1449,13 +1651,17 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
         if serie_id is not None and series_columns:
             series_values = {
                 'libelle_essai': label,
-                'date_essai': date_feuille,
+                'date_essai': date_feuille or '',
                 'operateur': operateur,
                 'observations': observations,
                 'updated_at': now_sql,
             }
             if body.payload is not None:
-                series_values['payload_json'] = _serialize_json(body.payload)
+                series_payload = body.payload
+                if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+                    from app.services.pmt_relational import strip_pmt_operational_json
+                    series_payload = strip_pmt_operational_json(body.payload if isinstance(body.payload, dict) else {})
+                series_values['payload_json'] = _serialize_json(series_payload)
             series_update = {key: value for key, value in series_values.items() if key in series_columns}
             if series_update:
                 clause = ', '.join(f'{key} = ?' for key in series_update)
@@ -1464,6 +1670,46 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
                     list(series_update.values()) + [int(serie_id)],
                 )
 
+        from app.services.document_field_audit import record_feuille_documentary_edit
+
+        after_payload = merged_payload if body.payload is not None else existing_payload
+        if str(feuille_row['code_feuille'] or '').strip().upper() == 'PMT':
+            from app.services.pmt_relational import load_pmt_operational_payload
+            after_row = _get_feuille_row(conn, uid)
+            after_payload = load_pmt_operational_payload(
+                conn, uid, parse_resultats_payload(after_row['resultats_json']), 'PMT',
+            )
+        before_audit = dict(existing_payload) if isinstance(existing_payload, dict) else {}
+        after_audit = dict(after_payload) if isinstance(after_payload, dict) else {}
+        before_row = dict(feuille_row)
+        before_audit["feuille"] = {
+            "date_feuille": before_row.get("date_feuille") or "",
+            "heure_debut_reelle": before_row.get("heure_debut_reelle") or "",
+            "date_fin_reelle": before_row.get("date_fin_reelle") or "",
+            "heure_fin_reelle": before_row.get("heure_fin_reelle") or "",
+            "operateur": before_row.get("operateur") or "",
+            "observations": before_row.get("observations") or "",
+        }
+        after_row = dict(_get_feuille_row(conn, uid))
+        after_audit["feuille"] = {
+            "date_feuille": after_row.get("date_feuille") or "",
+            "heure_debut_reelle": after_row.get("heure_debut_reelle") or "",
+            "date_fin_reelle": after_row.get("date_fin_reelle") or "",
+            "heure_fin_reelle": after_row.get("heure_fin_reelle") or "",
+            "operateur": after_row.get("operateur") or "",
+            "observations": after_row.get("observations") or "",
+        }
+        actor_email = str(current.get("sub") or current.get("email") or "").strip()
+        actor_user = SecurityRepository().get_user_by_email(actor_email.lower()) if actor_email else None
+        actor_label = str((dict(actor_user) if actor_user is not None else {}).get("display_name") or actor_email).strip()
+        record_feuille_documentary_edit(
+            conn,
+            uid,
+            before_audit,
+            after_audit,
+            actor_email,
+            actor_label,
+        )
         touch_working_copy(conn, KIND_FEUILLE, uid)
         conn.commit()
 
@@ -1471,9 +1717,13 @@ def update_feuille_terrain(uid: int, body: FeuilleTerrainUpdatePayload):
 
 
 @router.delete('/{uid}', status_code=200)
-def delete_feuille_terrain(uid: int):
+def delete_feuille_terrain(uid: int, user: dict = Depends(get_current_user)):
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
+        from app.services.operational_access import require_operational_action
+
+        labo = str(feuille_row['intervention_labo_code'] or feuille_row['labo_code'] or '').strip().upper()
+        require_operational_action(user, 'delete', labo_code=labo or None)
         assert_subject_writable(conn, KIND_FEUILLE, uid, action='supprimer cette feuille')
         serie_id = feuille_row['serie_id']
         tables = {
@@ -1928,7 +2178,15 @@ def delete_sondage_couche(uid: int, point_uid: int, couche_uid: int):
     return get_feuille_terrain(uid)
 
 @router.post('/{uid}/points/{point_uid}/couches/{couche_uid}/prelevements', status_code=201)
-def create_prelevement_for_couche(uid: int, point_uid: int, couche_uid: int, body: PrelevementFromCouchePayload):
+def create_prelevement_for_couche(
+    uid: int,
+    point_uid: int,
+    couche_uid: int,
+    body: PrelevementFromCouchePayload,
+    user: dict = Depends(get_current_user),
+):
+    from app.services.actor_identity import require_lab_execution_actor
+
     with _connect() as conn:
         feuille_row = _get_feuille_row(conn, uid)
         assert_subject_writable(conn, KIND_FEUILLE, uid, action='ajouter un prélèvement')
@@ -1941,7 +2199,17 @@ def create_prelevement_for_couche(uid: int, point_uid: int, couche_uid: int, bod
         intervention_id = feuille_row['intervention_id']
         now = _now_sql()
 
-        reference = next_prelevement_reference(conn, demande_id=demande_id)
+        labo_prelevement = ""
+        if intervention_id:
+            intervention_labo = conn.execute(
+                "SELECT labo_code FROM interventions WHERE id = ?",
+                (int(intervention_id),),
+            ).fetchone()
+            labo_prelevement = str((intervention_labo["labo_code"] if intervention_labo else "") or "").strip().upper()
+        if not labo_prelevement:
+            raise HTTPException(status_code=400, detail="Laboratoire créateur manquant pour le prélèvement")
+        require_lab_execution_actor(user, 'prelevement_create', labo_prelevement)
+        reference = next_prelevement_reference(conn, demande_id=demande_id, labo_code=labo_prelevement)
         row_dem = conn.execute('SELECT annee FROM demandes WHERE id = ?', (demande_id,)).fetchone() if demande_id else None
         annee = row_dem['annee'] if row_dem else datetime.now().year
 

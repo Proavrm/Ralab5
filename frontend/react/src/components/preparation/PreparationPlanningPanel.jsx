@@ -9,6 +9,8 @@ import CreateEssaiModal from '@/components/preparation/CreateEssaiModal'
 import { buildPathWithReturnTo } from '@/lib/detailNavigation'
 import { filterPreparationPlanningItems, normalizePlanningItem, urgencyFromEch } from '@/lib/planningShared'
 import { interventionCampaignsApi, planningApi } from '@/services/api'
+import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution } from '@/lib/executionLab'
 
 const EMPTY_PLANNING_ROWS = []
 
@@ -30,6 +32,8 @@ export default function PreparationPlanningPanel({
 }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
+  const { user } = useAuth()
+  const canCreateExecution = canCreateLabExecution(user)
   const [campaignModalOpen, setCampaignModalOpen] = useState(false)
   const [essaiModalOpen, setEssaiModalOpen] = useState(false)
   const [localError, setLocalError] = useState('')
@@ -137,7 +141,7 @@ export default function PreparationPlanningPanel({
     }
   }
 
-  const toolbar = (
+  const toolbar = canCreateExecution ? (
     <>
       <Button size="sm" onClick={() => setCampaignModalOpen(true)} disabled={isCreatingCampaign}>
         {isCreatingCampaign ? 'Création…' : '+ Campagne'}
@@ -156,7 +160,7 @@ export default function PreparationPlanningPanel({
         <span className="ml-1">Essai</span>
       </Button>
     </>
-  )
+  ) : null
 
   return (
     <>

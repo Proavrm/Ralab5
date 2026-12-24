@@ -119,12 +119,13 @@ def _context(headers):
     )
     assert status == 200, raw[:300]
     status, campaign, raw = _post("/api/intervention-campaigns", headers, {
-        "demande_id": demande_id, "label": "ZZ-BETA", "code": "ZZB",
+        "demande_id": demande_id, "label": "ZZ-BETA", "code": "ZZB", "labo_code": "SP",
     })
     assert status == 201, raw[:300]
     status, intervention, raw = _post("/api/interventions", headers, {
         "demande_id": demande_id, "campagne_id": campaign["uid"], "sujet": "ZZ-BETA",
         "date_intervention": "2099-01-04", "statut": "Planifiée", "type_intervention": "Visite de contrôle",
+        "labo_code": "SP",
     })
     assert status == 201, raw[:400]
     return affaire, demande, campaign, intervention
@@ -160,7 +161,10 @@ def test_remaining_executable_codes_round_trip(monkeypatch):
         with use_bound_connection(core):
             _affaire, _demande, _campaign, intervention = _context(headers)
 
+            from tests.norme_association_fixture import ensure_principal_association
+
             for code, label, payload in FEUILLE_CODES:
+                ensure_principal_association(code)
                 status, feuille, raw = _post("/api/feuilles-terrain", headers, {
                     "intervention_id": intervention["uid"],
                     "code_feuille": code,
@@ -210,11 +214,13 @@ def test_remaining_executable_codes_round_trip(monkeypatch):
                     failures.append((code, "preview_feuille", status, raw[:300]))
 
             for code, type_essai, payload in ESSAI_CODES:
+                ensure_principal_association(code)
                 status, essai, raw = _post("/api/essais", headers, {
                     "intervention_id": intervention["uid"],
                     "essai_code": code,
                     "type_essai": type_essai,
                     "statut": "Programmé",
+                    "date_debut": "2099-01-04",
                     "resultats": json.dumps(payload),
                 })
                 if status != 201:

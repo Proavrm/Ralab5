@@ -11,7 +11,7 @@ import RapportRevisionBanner from '@/components/rapports/RapportRevisionBanner'
 import { authApi, feuillesTerrainApi } from '@/services/api'
 import { reportNavigationTargets } from '@/lib/detailNavigation'
 import { consultedReportIsApproved, officialReportSignature } from '@/lib/rapportOfficialActions'
-import { reportModelStorageKey, resolveReportModel } from '@/lib/reportModels'
+import { reportModelStorageKey, resolveReportModel, usesSelfContainedReport } from '@/lib/reportModels'
 import { publishReportPresentation } from '@/lib/reportViewBridge'
 import { suppliedPlanOrientation } from '@/lib/concept03Annex'
 import { canChooseReportModel } from '@/lib/essaiValidation'
@@ -28,6 +28,7 @@ import {
   useHistoricalReport,
 } from '@/lib/rapportRevision'
 import { useReportAutoPrint } from '@/lib/reportAutoPrint'
+import { applyReportDocumentTitle, reportFilenameFromConsultation } from '@/lib/reportFilename'
 import '@/styles/rapport-nge.css'
 import '@/styles/rapport-de.css'
 
@@ -94,6 +95,18 @@ export default function RapportTerrainShell({
   const [limitations, setLimitations] = useState([])
 
   useReportAutoPrint(searchParams, !loading && !historicalState.loading && !historicalState.error)
+  useEffect(() => {
+    if (loading || !feuille) return undefined
+    const filename = reportFilenameFromConsultation({
+      feuille,
+      revision: historicalState.revision,
+      historical: historicalState.historical,
+      draft: !historicalState.historical && !['Validé technique', 'Émis'].includes(String(feuille?.lifecycle_status || '').trim()),
+      indice: historicalState.historical ? historicalState.revisionNo : (feuille?.working_revision || 1),
+    })
+    document.body.dataset.rapportFilename = filename
+    return applyReportDocumentTitle(filename)
+  }, [loading, feuille, historicalState.historical, historicalState.revision, historicalState.revisionNo, searchParams])
 
   useEffect(() => {
     let cancelled = false
@@ -198,7 +211,8 @@ export default function RapportTerrainShell({
   })
   const embeddedValidation = readRapportEmbedParams(searchParams).isEmbed
   const comparisonPrint = modelChoices.length > 1
-  const distributionAllowed = comparisonPrint || consultedReportIsApproved(approvalContext) || embeddedValidation
+  const draftCircuit = String(searchParams.get('mode') || '').trim() === 'work' && !historicalState.historical
+  const distributionAllowed = draftCircuit || comparisonPrint || consultedReportIsApproved(approvalContext) || embeddedValidation
   const requestedPlan = searchParams.get('plan')
   const suppliedPlan = suppliedPlanOrientation(payload?.implantation_pages || payload?.implantationPages)
   const [frameOrientation, setFrameOrientation] = useState('')
@@ -234,6 +248,7 @@ export default function RapportTerrainShell({
     requested: requestedModel,
     code: normalizedCode,
   })
+  const selfContainedReport = usesSelfContainedReport(presentationModel)
   function changePresentationModel(next) {
     if (!modelChoiceAllowed) return
     const model = resolveReportModel({ requested: next, code: normalizedCode })
@@ -248,14 +263,14 @@ export default function RapportTerrainShell({
     setSearchParams(params, { replace: true })
   }
   useEffect(() => {
-    if (loading || presentationModel === 'concept03' || !annexCount) return undefined
+    if (loading || selfContainedReport || !annexCount) return undefined
     publishReportPresentation({
       pages: sheetCount,
       model: presentationModel,
       orientation: planOrientation,
     })
     return undefined
-  }, [loading, presentationModel, annexCount, sheetCount, planOrientation])
+  }, [loading, presentationModel, selfContainedReport, annexCount, sheetCount, planOrientation])
   const unvalidated = !historicalState.historical && isUnvalidatedStatus(approvalContext.status)
   if (!loading && isMissingHistoricalRevision(historicalState)) {
     return (
@@ -278,17 +293,18 @@ export default function RapportTerrainShell({
           onModelChange={changePresentationModel}
           modelLocked={!modelChoiceAllowed}
           context={embeddedValidation ? 'validation' : 'consultation'}
-          hideValidate={String(approvalContext.status || '').trim() === 'Émis'}
+          hideValidate={draftCircuit || String(approvalContext.status || '').trim() === 'Émis'}
+          draftCircuit={draftCircuit}
           planOrientation={['PMT', 'PL', 'PLD', 'WES'].includes(normalizedCode) ? planOrientation : ''}
           onPlanOrientationChange={['PMT', 'PL', 'PLD', 'WES'].includes(normalizedCode) ? changePlanOrientation : null}
           returnTarget={returnTarget}
           feuilleTarget={feuilleTarget}
           distributionAllowed={distributionAllowed}
-          printHint={comparisonPrint ? "Essai d'impression : aucun changement de statut, de validation ou d'émission." : ''}
+          printHint={draftCircuit || comparisonPrint ? "Aperçu de travail : aucun changement de statut, de validation ou d'émission." : ''}
         />
       )}
     >
-      {presentationModel === 'concept03' ? (
+      {selfContainedReport ? (
         <div className="rapport-de-paper-stack">
           {loading ? <div className="rapport-de-inline-alert">Chargement du rapport {normalizedCode}…</div> : null}
           {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
@@ -305,6 +321,7 @@ export default function RapportTerrainShell({
               planOrientation,
               implantationRestitution: frozenImplantation,
               onFrameOrientation: setFrameOrientation,
+              draftCircuit,
               page: null,
               pageIndex: 0,
               pageCount: 1,
@@ -312,12 +329,13 @@ export default function RapportTerrainShell({
             : children}
         </div>
       ) : null}
-      {presentationModel === 'concept03' ? null : (
+      {selfContainedReport ? null : (
       <div className="rapport-de-paper-stack">
         {loading ? <div className="rapport-de-inline-alert">Chargement du rapport {normalizedCode}…</div> : null}
         {error ? <div className="rapport-de-inline-alert rapport-de-inline-alert-warning">{error}</div> : null}
         {pages.map((page, pageIndex) => {
           const isLastPage = pageIndex === pages.length - 1
+          const showPmtConclusion = normalizedCode === 'PMT' ? pageIndex === 0 : isLastPage
           const body = typeof children === 'function'
             ? children({
               feuille,
@@ -329,6 +347,7 @@ export default function RapportTerrainShell({
               planOrientation,
               implantationRestitution: frozenImplantation,
               onFrameOrientation: setFrameOrientation,
+              draftCircuit,
             })
             : children
           return (
@@ -341,6 +360,7 @@ export default function RapportTerrainShell({
               key={`rapport-${normalizedCode.toLowerCase()}-page-${pageIndex + 1}`}
             >
               <div className="rapport-print-frame rapport-de-frame">
+                {draftCircuit ? <div className="rapport-draft-mark">BROUILLON</div> : null}
                 <RapportRevisionBanner
                   historical={historicalState.historical}
                   unvalidated={unvalidated}
@@ -357,13 +377,13 @@ export default function RapportTerrainShell({
                   editionDate={editionDate}
                   siteTitle={siteTitle}
                   subtitle={subtitle}
-                  standardLabel={standardLabel}
+                  standardLabel={typeof standardLabel === 'function' ? standardLabel({ feuille, payload, historical: historicalState.historical }) : standardLabel}
                 />
                 {sheetCount > 1 ? (
                   <div className="text-right text-[11px] text-text-muted">{`Page ${pageIndex + 1}/${sheetCount}`}</div>
                 ) : null}
                 {body}
-                {isLastPage ? (
+                {showPmtConclusion ? (
                   <RapportConclusionBlock
                     controlLabel={conclusion.controlLabel || 'Contrôle'}
                     conformityLabel={conclusion.conformityLabel || ''}
@@ -371,12 +391,15 @@ export default function RapportTerrainShell({
                     name={signature.name}
                     functionName={signature.functionName}
                     visa={signature.visa}
+                    signatures={payload?.document_signatures}
+                    revisionNo={historicalState.historical ? historicalState.revisionNo : (feuille?.working_revision || 1)}
                   />
                 ) : (
                   <RapportSignatureReserve
                     name={signature.name}
                     functionName={signature.functionName}
                     visa={signature.visa}
+                    compact={normalizedCode === 'PMT'}
                   />
                 )}
                 {isLastPage ? (
@@ -404,6 +427,7 @@ export default function RapportTerrainShell({
               resultPageCount: pages.length,
               pageNumber: pages.length + 1,
               pageCount: sheetCount,
+              draftCircuit,
             })}
           </div>
         ) : null}

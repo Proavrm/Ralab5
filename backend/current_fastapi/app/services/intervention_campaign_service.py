@@ -64,9 +64,11 @@ def _load_campagne(conn, campagne_id: int) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM campagnes WHERE id=?", (campagne_id,)).fetchone()
 
 
-def _next_reference(conn, demande: sqlite3.Row) -> str:
+def _next_reference(conn, demande: sqlite3.Row, labo_code: object = None) -> str:
     annee = int(demande["annee"]) if demande["annee"] is not None else datetime.now().year
-    labo = _str(demande["labo_code"]) or "SP"
+    labo = _str(labo_code) or _str(demande["labo_code"])
+    if not labo or labo.startswith("RST"):
+        raise ValueError("Laboratoire d'exécution manquant pour la campagne.")
     prefix = f"{annee}-{labo}-C"
     rows = conn.execute(
         "SELECT reference FROM campagnes WHERE reference LIKE ?",
@@ -311,6 +313,7 @@ def create_campaign(
     responsable_travaux: object = "",
     responsable_controle: object = "",
     responsable_suivi: object = "",
+    labo_code: object = None,
 ) -> dict[str, Any]:
     with _conn() as conn:
         demande = _load_demande(conn, demande_id)
@@ -334,7 +337,7 @@ def create_campaign(
             """,
             (
                 int(demande_id),
-                _next_reference(conn, demande),
+                _next_reference(conn, demande, labo_code),
                 normalized_label,
                 normalized_code,
                 normalized_code,

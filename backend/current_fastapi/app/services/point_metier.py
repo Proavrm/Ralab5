@@ -71,6 +71,21 @@ def identity_token(point: object) -> str:
     return f"t:{str(point or '').strip()}"
 
 
+def sheet_point_label(point: object) -> str:
+    number = permanent_point_number(point)
+    if number is None:
+        return str(point if point is not None else "").strip()
+    return f"P{number}"
+
+
+def plan_point_label(point: object, method: object = "PMT") -> str:
+    sheet = sheet_point_label(point)
+    code = str(method or "PMT").strip().upper() or "PMT"
+    if not sheet:
+        return ""
+    return sheet.upper().startswith(f"{code}-") and sheet or f"{code}-{sheet}"
+
+
 def business_point_label(method: object, intervention_reference: object, point: object) -> str:
     raw = str(point if point is not None else "").strip()
     complete = _COMPLETE.match(raw)

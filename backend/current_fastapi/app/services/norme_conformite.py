@@ -507,6 +507,42 @@ def _action_for(row: sqlite3.Row, state: str) -> str:
     return "Confirmer l'édition applicable. Le statut déclaré du fichier ne suffit pas."
 
 
+def methodology_documentary(connection: sqlite3.Connection, essai_code: str) -> dict:
+    code = str(essai_code or "").strip().upper()
+    board = conformity_board(connection)
+    row = next((item for item in board.get("rows") or [] if str(item.get("essai_code") or "").strip().upper() == code), None)
+    if row is None:
+        return {
+            "essai_code": code,
+            "norme_reference": "",
+            "norme_id": None,
+            "edition_applicable": "",
+            "procedure_reference": "",
+            "procedure_identified": False,
+            "missing": ["application méthodologique absente du référentiel"],
+        }
+    missing = []
+    norme_reference = "" if row.get("reference_texte") in (None, "", "Référence non fixée") else str(row.get("reference_texte"))
+    if not norme_reference or row.get("norme_id") is None:
+        missing.append("référence normative applicable non confirmée")
+    if str(row.get("edition_applicable") or "") in ("", "Non confirmée"):
+        missing.append("édition applicable non confirmée")
+    procedure = str(row.get("procedure") or "")
+    procedure_identified = procedure.startswith("Identifiée")
+    if not procedure_identified:
+        missing.append("procédure non identifiée")
+    return {
+        "essai_code": code,
+        "norme_reference": norme_reference,
+        "norme_id": row.get("norme_id"),
+        "edition_applicable": row.get("edition_applicable") or "",
+        "procedure_reference": procedure if procedure_identified else "",
+        "procedure_identified": procedure_identified,
+        "procedure_state": procedure or "Procédure non identifiée",
+        "missing": missing,
+    }
+
+
 def conformity_board(connection: sqlite3.Connection) -> dict:
     coverage = _coverage_index(connection)
     rows = []

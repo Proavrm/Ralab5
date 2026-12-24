@@ -12,7 +12,14 @@ from datetime import datetime
 from typing import Any, Mapping, Optional
 
 
-_REF_YEAR_LABO = re.compile(r"^(\d{4})-([A-Z]+)-", re.IGNORECASE)
+_REF_YEAR_LABO = re.compile(r"^(\d{4})-([A-Z0-9]+)-", re.IGNORECASE)
+
+
+def _execution_lab(code: str) -> str:
+    labo = _clean(code).upper()
+    if not labo or labo.startswith("RST"):
+        return ""
+    return labo
 
 
 def _clean(value: Any) -> str:
@@ -27,13 +34,18 @@ def resolve_essai_year_labo(
     labo_code: str = "",
     annee: Optional[int] = None,
 ) -> tuple[int, str]:
-    for candidate in (demande_reference, echantillon_reference, intervention_reference):
+    year = int(annee) if annee else datetime.now().year
+    for candidate in (intervention_reference, echantillon_reference, demande_reference):
         match = _REF_YEAR_LABO.match(_clean(candidate).upper())
         if match:
-            return int(match.group(1)), match.group(2).upper()
+            year = int(match.group(1))
+            labo = _execution_lab(match.group(2))
+            if labo:
+                return year, labo
 
-    year = int(annee) if annee else datetime.now().year
-    labo = _clean(labo_code).upper() or "SP"
+    labo = _execution_lab(labo_code)
+    if not labo:
+        raise ValueError("Laboratoire d'origine manquant pour l'essai.")
     return year, labo
 
 
@@ -53,13 +65,16 @@ def build_essai_reference(
     if not code:
         return f"ESSAI-{uid:04d}"
 
-    year, labo = resolve_essai_year_labo(
-        demande_reference=demande_reference,
-        echantillon_reference=echantillon_reference,
-        intervention_reference=intervention_reference,
-        labo_code=labo_code,
-        annee=annee,
-    )
+    try:
+        year, labo = resolve_essai_year_labo(
+            demande_reference=demande_reference,
+            echantillon_reference=echantillon_reference,
+            intervention_reference=intervention_reference,
+            labo_code=labo_code,
+            annee=annee,
+        )
+    except ValueError:
+        return f"ESSAI-{uid:04d}"
     return f"{year}-{labo}-{code}{uid:04d}"
 
 

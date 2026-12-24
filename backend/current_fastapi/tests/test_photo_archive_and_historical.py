@@ -73,6 +73,9 @@ def _upload_essai_photo(headers, essai_id, affaire, content, filename="a.png", r
 
 def test_sc_photos_are_immutable_across_revisions(monkeypatch, tmp_path):
     photos, photo_archive, operational = _isolate(monkeypatch, tmp_path)
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("SC")
     headers = _login_headers()
     affaire, _demande, _campaign, intervention = _context(headers)
     status, feuille, raw = _post("/api/feuilles-terrain", headers, {
@@ -199,6 +202,10 @@ def test_replace_before_validation_keeps_new_identity(monkeypatch, tmp_path):
 
 def test_tv_pl_pld_historical_sources(monkeypatch, tmp_path):
     _isolate(monkeypatch, tmp_path)
+    from tests.norme_association_fixture import ensure_principal_association
+
+    for code in ("ID", "TX", "PH", "MO", "CA", "PL", "PLD"):
+        ensure_principal_association(code)
     headers = _login_headers()
     _affaire, demande, _campaign, intervention = _context(headers)
     demande_id = demande["uid"]
@@ -272,7 +279,7 @@ def test_tv_pl_pld_historical_sources(monkeypatch, tmp_path):
     pl_id = pl["uid"]
     status, _saved, raw = _http(
         "PUT", f"/api/feuilles-terrain/{pl_id}", headers=headers,
-        body=json.dumps({"payload": {"moyenne_ev2_mpa": 77, "mesures": [{"ev2": 77}]}, "operateur": "ZZ-BETA"}).encode(),
+        body=json.dumps({"payload": {"moyenne_ev2_mpa": 77, "date_essai": "2099-01-04", "mesures": [{"ev2": 77}]}, "operateur": "ZZ-BETA"}).encode(),
         content_type="application/json",
     )
     assert status == 200, raw[:300]
@@ -291,7 +298,7 @@ def test_tv_pl_pld_historical_sources(monkeypatch, tmp_path):
     assert status == 200, raw[:300]
     status, _v2write, raw = _http(
         "PUT", f"/api/feuilles-terrain/{pl_id}", headers=headers,
-        body=json.dumps({"payload": {"moyenne_ev2_mpa": 81}}).encode(),
+        body=json.dumps({"payload": {"moyenne_ev2_mpa": 81, "date_essai": "2099-01-04"}}).encode(),
         content_type="application/json",
     )
     assert status == 200, raw[:300]
@@ -320,6 +327,12 @@ def test_tv_pl_pld_historical_sources(monkeypatch, tmp_path):
     })
     assert status == 201, raw[:400]
     assert pld_feuille["uid"] != pld_essai["uid"]
+    status, _pld_saved, raw = _http(
+        "PUT", f"/api/feuilles-terrain/{pld_feuille['uid']}", headers=headers,
+        body=json.dumps({"payload": {"date_essai": "2099-01-04"}, "operateur": "ZZ-BETA"}).encode(),
+        content_type="application/json",
+    )
+    assert status == 200, raw[:300]
     status, pld_val, raw = _post(
         f"/api/rapports/validation/PLD:{pld_feuille['uid']}/validate",
         headers,
@@ -330,6 +343,10 @@ def test_tv_pl_pld_historical_sources(monkeypatch, tmp_path):
 
 def test_gr_mva_cfe_snapshots_do_not_invent_values(monkeypatch, tmp_path):
     _isolate(monkeypatch, tmp_path)
+    from tests.norme_association_fixture import ensure_principal_association
+
+    for code in ("GR", "MVA", "CFE"):
+        ensure_principal_association(code)
     headers = _login_headers()
     _affaire, _demande, _campaign, intervention = _context(headers)
     gr = _create_essai(headers, intervention["uid"], "GR", {
@@ -384,6 +401,10 @@ def test_archive_authorization_and_static_routes(monkeypatch, tmp_path):
     assert not is_blocked_static_photo_path("Plans/REF/plan.pdf")
 
     photos, photo_archive, _operational = _isolate(monkeypatch, tmp_path)
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("SC")
+    ensure_principal_association("WE")
     headers = _login_headers()
     affaire, _demande, _campaign, intervention = _context(headers)
     status, feuille, raw = _post("/api/feuilles-terrain", headers, {

@@ -421,6 +421,15 @@ function renderDeView({
                     <Field label="Date essai" tone="manual">
                         <Input type="date" value={toDateInputValue(meta.date_essai)} onChange={(event) => handleMetaChange('date_essai', event.target.value)} readOnly={isApproved} />
                     </Field>
+                    <Field label="Heure début" tone="manual">
+                        <Input type="time" value={meta.heure_debut_reelle || ''} onChange={(event) => handleMetaChange('heure_debut_reelle', event.target.value)} readOnly={isApproved} />
+                    </Field>
+                    <Field label="Date fin" tone="manual">
+                        <Input type="date" value={toDateInputValue(meta.date_fin_reelle)} onChange={(event) => handleMetaChange('date_fin_reelle', event.target.value)} readOnly={isApproved} />
+                    </Field>
+                    <Field label="Heure fin" tone="manual">
+                        <Input type="time" value={meta.heure_fin_reelle || ''} onChange={(event) => handleMetaChange('heure_fin_reelle', event.target.value)} readOnly={isApproved} />
+                    </Field>
                     <Field label="Opérateur" tone="manual">
                         <Select value={meta.operateur || ''} onChange={(value) => handleMetaChange('operateur', value)} readOnly={isApproved}>
                             <option value="">Sélectionner un opérateur</option>

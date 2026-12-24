@@ -260,12 +260,14 @@ def _find_interventions_by_campagne(
 
 def _next_demande_reference_sql(
     conn: sqlite3.Connection,
-    labo_code: str = "SP",
+    labo_code: str,
     annee: Optional[int] = None,
 ) -> tuple[str, int, int]:
     """Next D reference from SQLite only (no external repo)."""
     year = annee or datetime.now().year
-    lab = (_clean(labo_code) or "SP").upper()
+    lab = _clean(labo_code).upper()
+    if not lab:
+        raise ValueError("Code de rattachement manquant pour la demande.")
     prefix = f"{year}-{lab}-D"
     rows = conn.execute("SELECT reference FROM demandes WHERE reference LIKE ?", (f"{prefix}%",)).fetchall()
     nums: list[int] = []
@@ -285,7 +287,9 @@ def _next_demande_reference_sql(
 def _next_campaign_reference_sql(conn: sqlite3.Connection, demande_id: int) -> str:
     row = conn.execute("SELECT annee, labo_code FROM demandes WHERE id = ?", (demande_id,)).fetchone()
     annee = row["annee"] if row and row["annee"] else datetime.now().year
-    labo = row["labo_code"] if row and row["labo_code"] else "SP"
+    labo = str(row["labo_code"] if row and row["labo_code"] else "").strip().upper()
+    if not labo or labo.startswith("RST"):
+        raise ValueError("Laboratoire d'exécution manquant pour la campagne.")
     prefix = f"{annee}-{labo}-C"
     rows = conn.execute("SELECT reference FROM campagnes WHERE reference LIKE ?", (f"{prefix}%",)).fetchall()
     numbers: list[int] = []
@@ -297,18 +301,14 @@ def _next_campaign_reference_sql(conn: sqlite3.Connection, demande_id: int) -> s
 
 
 def _next_intervention_reference_sql(conn: sqlite3.Connection, demande_id: int) -> tuple[str, int, str, int]:
+    from app.services.intervention_reference_service import next_intervention_reference
+
     row = conn.execute("SELECT annee, labo_code FROM demandes WHERE id = ?", (demande_id,)).fetchone()
     annee = row["annee"] if row and row["annee"] else datetime.now().year
-    labo = row["labo_code"] if row and row["labo_code"] else "SP"
-    prefix = f"{annee}-{labo}-I"
-    rows = conn.execute("SELECT reference FROM interventions WHERE reference LIKE ?", (f"{prefix}%",)).fetchall()
-    nums: list[int] = []
-    for item in rows:
-        match = re.match(rf"^{re.escape(prefix)}(\d+)$", _clean(item["reference"]))
-        if match:
-            nums.append(int(match.group(1)))
-    number = max(nums, default=0) + 1
-    return f"{prefix}{number:04d}", annee, labo, number
+    labo = str(row["labo_code"] if row and row["labo_code"] else "").strip().upper()
+    if not labo or labo.startswith("RST"):
+        raise ValueError("Laboratoire d'exécution manquant pour l'intervention.")
+    return next_intervention_reference(conn, int(annee), labo)
 
 
 def ensure_hierarchy_sqlite(

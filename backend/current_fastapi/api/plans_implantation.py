@@ -639,7 +639,10 @@ def _normalize_scope(raw_scope: str | None, *, has_campagne: bool, has_intervent
 
 
 def _next_plan_reference(conn: sqlite3.Connection, year: int, labo_code: str) -> str:
-    prefix = f'{year}-{str(labo_code or "RST").strip().upper()}-PI'
+    labo = str(labo_code or '').strip().upper()
+    if not labo:
+        raise HTTPException(status_code=400, detail='Laboratoire manquant pour le plan')
+    prefix = f'{year}-{labo}-PI'
     rows = conn.execute('SELECT reference FROM plans_implantation WHERE reference IS NOT NULL ORDER BY id ASC').fetchall()
     pattern = re.compile(rf'^{re.escape(prefix)}(\d+)$', re.IGNORECASE)
     next_index = 1
@@ -1415,7 +1418,7 @@ def create_plan_implantation(body: PlanImplantationCreatePayload):
         reference = _next_plan_reference(
             conn,
             int(demande_row['annee'] or datetime.now().year),
-            str(demande_row['labo_code'] or 'RST'),
+            str((intervention['labo_code'] if intervention and intervention['labo_code'] else '') or ''),
         )
         titre = body.titre.strip() or (
             f"Plan d'implantation {intervention['type_intervention'] or intervention['reference']}"

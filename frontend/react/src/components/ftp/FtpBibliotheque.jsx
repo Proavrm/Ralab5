@@ -18,6 +18,7 @@ import {
   suggestPath,
   writePreference,
 } from '@/lib/ftp/bibliotheque'
+import { libraryItemAllowed } from '@/lib/ftp/sheetCascade'
 import { compatibleSite, siteSearch, sitesForOrganisation } from '@/lib/ftp/siteChoices'
 import './ftp-bibliotheque.css'
 
@@ -219,10 +220,10 @@ export default function FtpBibliotheque({
     }
     let cancelled = false
     ftpDocumentApi.libraryEntries({ ids: recent.join(','), limit: '5' }).then((result) => {
-      if (!cancelled) setRecentEntries(result.entrees || [])
+      if (!cancelled) setRecentEntries((result.entrees || []).filter((item) => libraryItemAllowed(item, context)))
     }).catch(() => { if (!cancelled) setRecentEntries([]) })
     return () => { cancelled = true }
-  }, [recent, showHome])
+  }, [context, recent, showHome])
 
   useEffect(() => {
     if (!key) return undefined
@@ -234,7 +235,7 @@ export default function FtpBibliotheque({
       avec_vides: topLevel ? '1' : '',
     }))).then((result) => {
       if (cancelled) return
-      const rows = result.entrees || []
+      const rows = (result.entrees || []).filter((item) => libraryItemAllowed(item, context, key))
       setFacets(rows)
       if (key === 'type' && !debounced && rows.length === 0) setScopeAll(true)
       setError('')
@@ -246,7 +247,7 @@ export default function FtpBibliotheque({
         : (reason?.message || 'Les portes d’entrée n’ont pas pu être chargées.'))
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [debounced, key, path, pathKey])
+  }, [context, debounced, key, path, pathKey])
 
   useEffect(() => {
     if (showHome || key) return undefined
@@ -261,8 +262,9 @@ export default function FtpBibliotheque({
       ...(organisationId ? { organisation: organisationId } : {}),
     }))).then((result) => {
       if (cancelled) return
-      setEntries(result.entrees || [])
-      setTotal(result.total || 0)
+      const rows = (result.entrees || []).filter((item) => libraryItemAllowed(item, context))
+      setEntries(rows)
+      setTotal(rows.length === (result.entrees || []).length ? (result.total || 0) : rows.length)
       setError('')
     }).catch((reason) => {
       if (cancelled) return
@@ -273,7 +275,7 @@ export default function FtpBibliotheque({
         : (reason?.message || 'La recherche n’a pas abouti.'))
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [debounced, filter, key, organisationId, path, pathKey, route, showHome, siteId])
+  }, [context, debounced, filter, key, organisationId, path, pathKey, route, showHome, siteId])
 
   useEffect(() => {
     if (route !== 'material' || key || showHome) return undefined
@@ -356,7 +358,8 @@ export default function FtpBibliotheque({
       ...(siteId ? { site: siteId } : {}),
       ...(organisationId ? { organisation: organisationId } : {}),
     }))
-    setEntries((current) => [...current, ...(result.entrees || [])])
+    const rows = (result.entrees || []).filter((item) => libraryItemAllowed(item, context))
+    setEntries((current) => [...current, ...rows])
     setTotal(result.total || 0)
   }
 

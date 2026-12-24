@@ -17,7 +17,9 @@ import {
   contextConflicts,
   groupSheet,
   seriesTable,
+  binderColumnLabel,
   binderGrid,
+  visibleBinderColumns,
   compositionTable,
   contactTable,
   isDocumentary,
@@ -32,6 +34,8 @@ import {
   restoreEntry,
   rowEditors,
   retainValue,
+  retainedValue,
+  originalValue,
   updateConditions,
   sourceReport,
   validateRow,
@@ -67,9 +71,11 @@ test('les métadonnées documentaires ne sont pas des paramètres', () => {
   assert.equal(isDocumentary('Date étude'), true)
   assert.equal(isDocumentary('Module de richesse K'), false)
   const sheet = groupSheet({ resultats: hydrovia, series: [] })
-  assert.equal(sheet.documentary.length, 7)
+  assert.equal(sheet.documentary.length, 6)
+  assert.equal(sheet.normative.some((item) => item.original.libelle === 'Norme produit'), true)
   assert.equal(validateRow(sheet.documentary[0]).resolution, 'documentaire')
-  assert.equal(sheet.mixture.some((item) => item.original.libelle === 'Module de richesse K'), true)
+  assert.equal(sheet.formule.some((item) => item.original.libelle === 'Module de richesse K'), true)
+  assert.equal(sheet.formule.some((item) => item.original.libelle === 'Liant total'), true)
 })
 
 test('les essais Hydrovia sont regroupés et une exigence absente de mesure reste visible', () => {
@@ -280,6 +286,10 @@ test('modifier la valeur retenue annule la validation', () => {
   assert.equal(next.corrige.valeur, '80')
   assert.equal(next.original.valeur, 82)
   assert.equal(pendingLabels({ resultats: [next], series: [] }).length, 0)
+  const cleared = retainValue(item, '')
+  assert.equal(cleared.corrige.valeur, '')
+  assert.equal(retainedValue(cleared), '')
+  assert.equal(originalValue(cleared), '82')
 })
 
 test('la granulométrie SEG 060 P sépare la formule des constituants', () => {
@@ -328,7 +338,8 @@ test('060 P classe le niveau, le grade, la densité et la condition d orniérage
   assert.equal(sheet.binderIdentity[0].cle, 'grade')
   assert.equal(sheet.binder[0].cle, 'densite')
   assert.equal(sheet.constituentRows.some((item) => item.cle === 'dosage'), true)
-  assert.equal(sheet.constituentRows.some((item) => item.cle === 'mvrg'), true)
+  assert.equal(sheet.formule.some((item) => item.cle === 'mvrg'), true)
+  assert.equal(sheet.constituentRows.some((item) => item.cle === 'mvrg'), false)
   assert.equal(sheet.performances.find((item) => item.id === 'ornierage').conditions[0].cle, 'vides')
   assert.equal(sheet.fractions[0].cle, 'mv')
   assert.equal(technicalRole(sheet.formulation[0]), 'formulation')
@@ -392,6 +403,15 @@ test('les resultats se repartissent selon le contexte technique', () => {
   assert.equal(sheet.mixture.length, 0)
   const grid = binderGrid(sheet.binder)
   assert.equal(grid.columns[0], '50/70')
+  assert.equal(binderColumnLabel("Liant d'apport 1", { recycled: false, populated: 1 }), 'Liant')
+  assert.equal(binderColumnLabel("Liant d'apport 1", { recycled: true, populated: 2 }), "Liant d'apport")
+  assert.equal(binderColumnLabel('Liant issu des AE', { recycled: true, populated: 2 }), "Liant issu des agrégats d'enrobés")
+  assert.equal(binderColumnLabel('Liant total', { recycled: true, populated: 2 }), 'Liant total')
+  const columns = visibleBinderColumns([
+    { original: { coordonnees: { liant: "Liant d'apport 1" }, valeur: 66 } },
+    { original: { coordonnees: { liant: "Liant d'apport 2" }, valeur: null, valeur_texte: '' } },
+  ], { recycled: false })
+  assert.deepEqual(columns.map((column) => column.label), ['Liant'])
 })
 
 test('pcg et ornierage deviennent une ligne par repere', () => {
@@ -489,8 +509,9 @@ test('les agregats, la classification et la composition utilisent les donnees pr
   assert.equal(recycledAggregate({ produit: {} }, null).label, 'Non indiquée')
   assert.equal(visibleClassification(contenu.resultats, 'GB', 'GB').some((item) => item.cle === 'type'), false)
   const rows = organisationRows(contenu, { organisation: 'P2R', site: 'Pusignan' })
-  assert.deepEqual(rows.map((item) => item.name), ['P2R', 'Pusignan', 'EPSILON'])
-  assert.equal(rows[2].provenance, 'FTP originale')
+  assert.equal(rows.find((item) => item.role === 'fabricant').name, '')
+  assert.equal(rows.find((item) => item.role === 'site').name, '')
+  assert.equal(rows.find((item) => item.role === 'laboratoire_formulateur').name, 'EPSILON')
   const contacts = contactTable(groupSheet(contenu).contacts)
   assert.equal(contacts.telephone, '04 78 31 38 94')
   assert.equal(contacts.fax, '04 78 31 38 85')

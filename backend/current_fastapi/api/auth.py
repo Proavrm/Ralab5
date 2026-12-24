@@ -337,11 +337,15 @@ def _authorizations_for_current(current: dict) -> dict:
         }
         for item in _sec_repo.list_user_authorization_overrides(user["email"])
     ]
+    perimeter = _sec_repo.user_authorization_perimeter(user["email"])
     return resolve_authorizations(
         user["employment_level_code"],
         user["email"],
         overrides,
         _sec_repo.saved_post_authorizations(),
+        user_lab_scope=perimeter.get("lab_scope_code") or None,
+        user_lab_codes=perimeter.get("lab_codes"),
+        user_action_scopes=perimeter.get("action_scopes") or None,
     )
 
 
@@ -978,21 +982,53 @@ def my_authorizations(current=Depends(get_current_user)):
         }
         for item in _sec_repo.list_user_authorization_overrides(user["email"])
     ]
+    perimeter = _sec_repo.user_authorization_perimeter(user["email"])
     resolved = resolve_authorizations(
         user["employment_level_code"],
         user["email"],
         overrides,
         _sec_repo.saved_post_authorizations(),
+        user_lab_scope=perimeter.get("lab_scope_code") or None,
+        user_lab_codes=perimeter.get("lab_codes"),
+        user_action_scopes=perimeter.get("action_scopes") or None,
     )
+    from app.services.operational_access import authorized_labs_for_action
+
+    actor = {
+        "email": str(user["email"] or "").strip().lower(),
+        "service_code": str(user["service_code"] or "").strip(),
+        "employment_level_code": str(user["employment_level_code"] or "").strip(),
+    }
     return {
         "full_control": resolved["full_control"],
+        "superadmin": resolved.get("superadmin"),
         "scope_code": resolved["scope_code"],
         "scope_label": resolved["scope_label"],
+        "lab_scope_code": resolved.get("lab_scope_code"),
+        "lab_scope_label": resolved.get("lab_scope_label"),
+        "lab_codes": resolved.get("lab_codes") or [],
+        "authorized_labs": {
+            action: sorted(authorized_labs_for_action(resolved, actor, "laboratoire", action))
+            for action in (
+                "view",
+                "create",
+                "campaign_create",
+                "intervention_create",
+                "prelevement_create",
+                "echantillon_create",
+                "sheet_create",
+                "update",
+                "delete",
+            )
+        },
         "cells": [
             {
                 "module_code": cell["module_code"],
                 "action_code": cell["action_code"],
                 "allowed": cell["allowed"],
+                "origin": cell.get("origin"),
+                "state": cell.get("state"),
+                "lab_scope_code": cell.get("lab_scope_code"),
             }
             for cell in resolved["cells"]
         ],

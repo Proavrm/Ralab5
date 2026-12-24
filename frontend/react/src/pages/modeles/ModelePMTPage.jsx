@@ -1,19 +1,29 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import EquipmentMultiSelect, { OperatorCompetenceNote } from '@/components/essais/EquipmentMultiSelect'
+import EquipmentMultiSelect from '@/components/essais/EquipmentMultiSelect'
 import { qualiteApi } from '@/services/api'
+import {
+  complementaryNorms,
+  formatNormReference,
+  normativeReferencesOf,
+  openNormDocument,
+  principalNorm,
+  procedureLabels,
+  realizationNormLabel,
+  realizationNormMissing,
+} from '@/lib/normativeReferences'
 import EssaiCorrectionBanner from '@/components/essais/EssaiCorrectionBanner'
 import EssaiLifecycleBar from '@/components/essais/EssaiLifecycleBar'
 import { getPmtValidationInfo, isRecordLocked } from '@/lib/essaiValidation'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
-import FtpTrialAssociation from '@/components/ftp/FtpTrialAssociation'
+import FtpSheetSelect from '@/components/ftp/FtpSheetSelect'
+import { combinedVisualDescription } from '@/lib/ftp/sheetCascade'
 import OperatorRoster from '@/components/terrain/OperatorRoster'
 import EssaiQuickSwitcher from '@/components/essais/EssaiQuickSwitcher'
 import { WorksheetMain, WorksheetPageShell, WorksheetSubbar, WorksheetTopbar } from '@/components/layout/FicheLayout'
 import { feuilleHeaderIdentity } from '@/lib/feuilleHeaderIdentity'
-import { meanCriterionDetail } from '@/lib/pmt/criterionPresentation'
 import { businessReturnPath, buildPathWithReturnTo } from '@/lib/detailNavigation'
 import { buildImplantationAtelierPath } from '@/lib/implantation/atelierNavigation'
 import { pmtImplantationContext, prepareImplantationRestitution } from '@/services/implantationApi'
@@ -22,7 +32,6 @@ import { feuillesTerrainApi } from '../../services/api'
 import { allocateBusinessPoint } from '@/lib/businessPointAllocation'
 import {
   commitSignedEquipment,
-  competenceLines,
   evaluationContext,
   combineOperatorEntries,
   signedEquipmentRecord,
@@ -33,26 +42,23 @@ import { clearObsoletePmtLocalDrafts, emptyPmtCriteria, PMT_CRITERION_SOURCES } 
 import { emptyForecastPmtRow } from '@/lib/pmt/forecast'
 import {
   PMT_ACQUISITION,
+  evaluatePmtPoint,
   inferPmtAcquisition,
   integratePmtPoint,
+  parsePmtNumber,
   pmtCriteriaSignals,
 } from '@/lib/pmt/engine'
 import { normalizePmtRuntimeValues } from '../../lib/pmt/normalize'
 import { publicationOptionLabel } from '@/lib/implantation/publicationLabel'
-import { businessPointLabel } from '@/lib/pointMetier'
-import { presentStoredSummary } from '@/lib/storedResults'
+import { sheetPointLabel } from '@/lib/pointMetier'
 import { pmtPreparationNoticeVisible } from '@/lib/pmt/reportPresentation'
 
 function hydratePmtDraft(values) {
   const source = values && typeof values === 'object' ? values : {}
-  const storedResume = source.resume && typeof source.resume === 'object' && !Array.isArray(source.resume)
-    ? source.resume
-    : null
-  const normalized = normalizePmtRuntimeValues(source)
-  return storedResume ? { ...normalized, resume: storedResume } : normalized
+  return normalizePmtRuntimeValues(source)
 }
 import { individualPmtForDisplay, sanitizePmtNumberFieldInput, summarizePmtRows } from '../../lib/pmt/compute'
-import { pmtConstatTargets, writeConstat } from '@/lib/constatVisuel'
+import { pmtConstatTargets } from '@/lib/constatVisuel'
 import { normalizePositionCodes } from '../../lib/positionCodes'
 
 function cleanModelReference(value) {
@@ -89,11 +95,55 @@ function criterionDetail(criterion, judgement) {
 
 function formatResult(value, unit) {
   if (value == null || value === '') return ''
-  const numeric = Number(value)
+  const numeric = Number(String(value).replace(',', '.'))
   if (Number.isFinite(numeric)) {
-    return `${numeric.toLocaleString('fr-FR', { maximumFractionDigits: 2 })}${unit ? ` ${unit}` : ''}`
+    return `${numeric.toLocaleString('fr-FR', { minimumFractionDigits: unit === 'mm' ? 2 : 0, maximumFractionDigits: 2 })}${unit ? ` ${unit}` : ''}`
   }
   return `${value}${unit ? ` ${unit}` : ''}`
+}
+
+function displayDecimal(value) {
+  if (value == null || value === '') return ''
+  return String(value).replace('.', ',')
+}
+
+function displayMm(value) {
+  if (value == null || value === '') return ''
+  const numeric = Number(String(value).replace(',', '.'))
+  if (!Number.isFinite(numeric)) return displayDecimal(value)
+  return numeric.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+function MmCriterionInput({ value, onChange, readOnly, placeholder, className }) {
+  const [editing, setEditing] = useState(false)
+  return (
+    <Input
+      value={editing ? displayDecimal(value) : displayMm(value)}
+      placeholder={placeholder}
+      onFocus={() => setEditing(true)}
+      onBlur={() => setEditing(false)}
+      onChange={onChange}
+      readOnly={readOnly}
+      className={className}
+    />
+  )
+}
+
+function criterionEvaluationClass(state) {
+  if (state === 'conforme') return 'font-bold text-[#006644]'
+  if (state === 'non_conforme') return 'font-bold text-[#9f1239]'
+  return 'text-text-muted'
+}
+
+function criterionResultText(kind, criterion, judgement, summary) {
+  if (!criterion?.actif) return '—'
+  if (kind === 'individuel') {
+    if (judgement?.atteints == null || !summary?.points) return '—'
+    return `${judgement.atteints}/${summary.points}`
+  }
+  if (kind === 'moyenne') return formatResult(summary?.profondeur_macrotexture_generale_mm, 'mm') || '—'
+  if (judgement?.proportion == null) return '—'
+  return formatResult(judgement.proportion, '%') || '—'
 }
 
 const ACQUISITION_OPTIONS = [
@@ -157,7 +207,7 @@ function Textarea({ value, onChange, rows = 3, readOnly = false }) {
 function NumericInput({ value, onChange, readOnly, className = '' }) {
   return (
     <Input
-      value={value ?? ''}
+      value={displayDecimal(value)}
       onChange={onChange}
       readOnly={readOnly}
       className={`min-w-[95px] text-right tabular-nums ${className}`}
@@ -220,15 +270,7 @@ function proposedHint(meta, key) {
   return heritage.includes(key) ? 'Proposé par la préparation' : ''
 }
 
-function frenchDate(value) {
-  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
-  return match ? `${match[3]}/${match[2]}/${match[1]}` : ''
-}
-
-function dateEssaiHint(meta, stored, planned) {
-  const proposed = proposedHint(meta, 'date_essai')
-  if (proposed) return proposed
-  if (!stored && planned) return `Date prévisionnelle ${frenchDate(planned)}. Elle n'est pas la date d'essai.`
+function dateEssaiHint() {
   return ''
 }
 
@@ -258,6 +300,11 @@ export default function ModelePMTPage() {
   const [savedSnapshot, setSavedSnapshot] = useState('')
 
   const isModelLocked = Boolean(pmtValidationMeta.lifecycle_locked) || isRecordLocked(pmtValidationMeta, getPmtValidationInfo(pmtValidationMeta))
+  const realDatesLocked = isModelLocked || (
+    ['terminé', 'termine'].includes(String(pmtValidationMeta.operational_status || '').trim().toLowerCase())
+    && String(pmtValidationMeta.lifecycle_status || '').trim() !== 'Correction demandée'
+    && !(String(pmtValidationMeta.lifecycle_status || 'Brouillon').trim() === 'Brouillon' && Number(pmtValidationMeta.working_revision || 1) > 1)
+  )
   const [extraDiameterColumns, setExtraDiameterColumns] = useState(0)
   const liveSummary = useMemo(
     () => summarizePmtRows(draft?.points_rows || [], draft?.meta?.criteres, {
@@ -285,7 +332,7 @@ export default function ModelePMTPage() {
     draft: draft || {},
   }), [reference, draft])
   const hasUnsavedChanges = Boolean(savedSnapshot) && currentSnapshot !== savedSnapshot
-  const summary = presentStoredSummary(draft?.resume, liveSummary, !hasUnsavedChanges)
+  const summary = liveSummary
   const computedConformite = liveSummary?.conformite || 'non_evaluee'
   const validationInfo = useMemo(
     () => getPmtValidationInfo(pmtValidationMeta),
@@ -308,6 +355,7 @@ export default function ModelePMTPage() {
       technician_replied_by: String(data?.technician_replied_by || ''),
       lifecycle_locked: Boolean(data?.lifecycle_locked),
       working_revision: Number(data?.working_revision || 1),
+      write_generation: Number(data?.write_generation || 1),
       validated_by: String(data?.validated_by || ''),
       validated_at: String(data?.validated_at || ''),
     })
@@ -317,7 +365,19 @@ export default function ModelePMTPage() {
     const id = String(feuilleUid || selectedEssaiId || '').trim()
     if (!id) return
     const data = await feuillesTerrainApi.get(id)
+    const payload = data?.payload && typeof data.payload === 'object' ? data.payload : {}
+    const hydratedDraft = hydratePmtDraft({
+      ...payload,
+      meta: {
+        ...(payload.meta && typeof payload.meta === 'object' ? payload.meta : {}),
+        demande_id: data?.demande_id || payload?.meta?.demande_id || '',
+        intervention_id: data?.intervention_id || payload?.meta?.intervention_id || '',
+        campaign_id: data?.campagne_id || data?.campaign_id || payload?.meta?.campaign_id || '',
+      },
+    })
     applyLoadedPmtEssai(data)
+    setDraft(hydratedDraft)
+    setSavedSnapshot(JSON.stringify({ reference: String(cleanModelReference(data?.reference || reference) || ''), draft: hydratedDraft }))
   }
 
   useEffect(() => {
@@ -418,6 +478,7 @@ export default function ModelePMTPage() {
         setSelectedEssaiId(String(persisted.feuilleUid))
         if (nextReference) setReference(cleanModelReference(nextReference))
         setSavedSnapshot(JSON.stringify({ reference: String(cleanModelReference(nextReference) || ''), draft: storedDraft }))
+        if (persisted.saved) applyLoadedPmtEssai(persisted.saved)
         if (persisted.created) {
           const query = new URLSearchParams(searchParams)
           query.delete('vierge')
@@ -480,24 +541,6 @@ export default function ModelePMTPage() {
       return normalizePmtRuntimeValues({
         ...prev,
         meta: { ...(prev?.meta || {}), criteres: next },
-      })
-    })
-  }
-
-  function patchConstat(target, slot, value) {
-    setDraft((prev) => {
-      if (target.grain === 'surface') {
-        const surfaces = (Array.isArray(prev?.preparation?.surfaces) ? prev.preparation.surfaces : []).map((surface) => (
-          String(surface?.id || '') === target.id ? writeConstat(surface, { [slot]: value }) : surface
-        ))
-        return normalizePmtRuntimeValues({
-          ...prev,
-          preparation: { ...(prev?.preparation || {}), surfaces },
-        })
-      }
-      return normalizePmtRuntimeValues({
-        ...prev,
-        meta: writeConstat(prev?.meta, { [slot]: value }),
       })
     })
   }
@@ -698,11 +741,19 @@ export default function ModelePMTPage() {
     })
     return [...groups.values()]
   }, [implantationContextQuery.data])
-  const competenceNotes = competenceLines(competence, operatorIdentityRows)
+  const normativeQuery = useQuery({
+    queryKey: ['normative-references', 'feuille', feuilleUid],
+    queryFn: () => qualiteApi.normes.subjectReferences('feuille', feuilleUid),
+    enabled: Boolean(feuilleUid && feuilleUid !== 'new'),
+    retry: false,
+  })
+  const normativeReferences = normativeReferencesOf({ normative_references: normativeQuery.data }) || normativeReferencesOf(sheetRecord)
+  const principalReference = principalNorm(normativeReferences)
+  const complementaryReferences = complementaryNorms(normativeReferences)
+  const frozenProcedures = procedureLabels(normativeReferences)
+  const principalDocuments = Array.isArray(principalReference?.documents) ? principalReference.documents : []
   const dateEssaiHintText = dateEssaiHint(draft?.meta, dateEssaiStockee, dateDebutPrevue)
   const sectionAffiche = String(draft?.meta?.section_controlee || draft?.meta?.emplacement || plan?.identification || '')
-  const formuleAffiche = String(draft?.meta?.numero_formule || plan?.reference_formulation || '')
-  const produitAffiche = String(draft?.meta?.produit_controle || plan?.nature_revetement || plan?.type_enrobe || '')
   const coucheAffiche = String(draft?.meta?.couche || plan?.couche || '')
   const miseEnOeuvreAffiche = String(draft?.meta?.date_mise_en_oeuvre || plan?.date_mise_en_oeuvre || '')
 
@@ -744,8 +795,16 @@ export default function ModelePMTPage() {
               if (outcome === 'saved') return 'clean'
               return hasUnsavedChanges ? true : 'clean'
             }}
+            realDate={dateEssaiStockee}
             designatedRedacteur={draft?.document_signatures?.redacteur?.email || draft?.redacteur?.email || ''}
             signedRealisation={(draft?.document_signatures?.applicable?.realisation || []).map((item) => item.signature_display_name || item.email).filter(Boolean).join(', ')}
+            documentIdentity={{
+              chrono: sheetRecord?.reference || selectedEssaiId || '',
+              indice: pmtValidationMeta.working_revision || 1,
+              affaireRalab: sheetRecord?.affaire_reference || '',
+              affaireNge: sheetRecord?.affaire_nge || '',
+              chantier: sheetRecord?.affaire_chantier || sheetRecord?.chantier || '',
+            }}
             beforeSubmit={async () => {
               const outcome = await freezePmtEquipment()
               if (outcome === false) {
@@ -756,12 +815,19 @@ export default function ModelePMTPage() {
               const warnings = submissionWarnings(equipment, equipmentCandidates, competence, operatorIdentityRows)
               if (!warnings.length) return true
               return window.confirm(`${warnings.join('\n')}\n\nSoumettre quand même à validation ?`)
+                ? warnings.join('\n')
+                : false
             }}
           />
           <Button variant="primary" size="sm" onClick={() => { void handleSaveModel() }} disabled={isModelLocked || saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</Button>
-          <Button variant="secondary" size="sm" onClick={handleOpenRapport}>Imprimer / Rapport</Button>
+          <Button variant="secondary" size="sm" onClick={handleOpenRapport}>Aperçu du rapport</Button>
         </div>
       </WorksheetSubbar>
+      {result ? (
+        <div className={`mx-4 mt-2 rounded border px-3 py-2 text-sm ${result.type === 'ok' ? 'border-[#b6d98b] bg-[#eaf3de] text-[#3b6d11]' : 'border-[#f0a0a0] bg-[#fcebeb] text-[#a32d2d]'}`}>
+          {result.message}
+        </div>
+      ) : null}
 
       <WorksheetMain>
       {pmtPreparationNoticeVisible({
@@ -778,21 +844,115 @@ export default function ModelePMTPage() {
         essaiLabel="essai PMT"
         reportId={selectedEssaiId ? `PMT:${selectedEssaiId}` : ''}
         onReload={reloadPmt}
+        dirty={hasUnsavedChanges}
+        documentIdentity={{
+          chrono: sheetRecord?.reference || selectedEssaiId || '',
+          indice: pmtValidationMeta.working_revision || 1,
+          affaireRalab: sheetRecord?.affaire_reference || '',
+          affaireNge: sheetRecord?.affaire_nge || '',
+          chantier: sheetRecord?.affaire_chantier || sheetRecord?.chantier || '',
+        }}
       />
 
       <div className="flex flex-col gap-4">
-          <StructureCard title="Identification" description="Données de réalisation de l’essai ou de l’intervention.">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <span className="text-[12px] text-text-muted">Norme</span>
-                <span className="text-sm text-text">{String(draft?.meta?.norme || '').trim() || 'NF EN 13036-1'}</span>
+          <StructureCard
+            title="Identification"
+            description="Données de réalisation de l’essai ou de l’intervention."
+            right={(
+              <div className="flex max-w-xl flex-col items-end gap-1 text-sm">
+                <span>
+                  Norme principale :{' '}
+                  {realizationNormMissing(normativeReferences) ? (
+                    <span className="text-text-muted">Référence normative à configurer</span>
+                  ) : principalReference ? (
+                    principalDocuments.length ? (
+                      <button
+                        type="button"
+                        className="font-medium text-[#003170] underline"
+                        onClick={() => { void openNormDocument(principalDocuments[0]) }}
+                      >
+                        {realizationNormLabel(normativeReferences)}
+                      </button>
+                    ) : (
+                      <span>
+                        {realizationNormLabel(normativeReferences)}
+                        <span className="ml-1 text-xs text-text-muted">document indisponible</span>
+                      </span>
+                    )
+                  ) : (
+                    <span className="text-text-muted">Référence historique non figée</span>
+                  )}
+                </span>
+                {complementaryReferences.length ? (
+                  <span>
+                    Normes complémentaires :{' '}
+                    {complementaryReferences.map((item, index) => {
+                      const documents = Array.isArray(item.documents) ? item.documents : []
+                      const label = formatNormReference(item)
+                      return (
+                        <span key={item.norme_id || label}>
+                          {index ? ' · ' : ''}
+                          {documents.length ? (
+                            <button
+                              type="button"
+                              className="font-medium text-[#003170] underline"
+                              onClick={() => { void openNormDocument(documents[0]) }}
+                            >
+                              {label}
+                            </button>
+                          ) : (
+                            <span>
+                              {label}
+                              <span className="ml-1 text-xs text-text-muted">document indisponible</span>
+                            </span>
+                          )}
+                        </span>
+                      )
+                    })}
+                  </span>
+                ) : null}
+                <span>
+                  Procédures :{' '}
+                  {frozenProcedures.length ? (
+                    <span>{frozenProcedures.join(' · ')}</span>
+                  ) : (
+                    <span className="text-text-muted">Aucune procédure associée</span>
+                  )}
+                </span>
               </div>
-              <FieldBox plain label="Date essai" hint={dateEssaiHintText}>
+            )}
+          >
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <FieldBox plain label="Date de début" hint={dateEssaiHintText}>
                 <Input
                   type={/^\d{4}-\d{2}-\d{2}$/.test(dateEssaiAffichee) || !dateEssaiAffichee ? 'date' : 'text'}
                   value={dateEssaiAffichee}
                   onChange={(event) => handleMetaChange('date_essai', event.target.value)}
-                  readOnly={isModelLocked}
+                  readOnly={realDatesLocked}
+                />
+              </FieldBox>
+              <FieldBox plain label="Heure de début">
+                <Input
+                  type="time"
+                  value={String(draft?.meta?.heure_debut_reelle || '')}
+                  onChange={(event) => handleMetaChange('heure_debut_reelle', event.target.value)}
+                  readOnly={realDatesLocked}
+                />
+              </FieldBox>
+              <FieldBox plain label="Date de fin">
+                <Input
+                  type="date"
+                  value={String(draft?.meta?.date_fin_reelle || '')}
+                  onChange={(event) => handleMetaChange('date_fin_reelle', event.target.value)}
+                  readOnly={realDatesLocked}
+                />
+              </FieldBox>
+              <FieldBox plain label="Heure de fin">
+                <Input
+                  type="time"
+                  value={String(draft?.meta?.heure_fin_reelle || '')}
+                  onChange={(event) => handleMetaChange('heure_fin_reelle', event.target.value)}
+                  readOnly={realDatesLocked}
                 />
               </FieldBox>
               <FieldBox plain label="Opérateurs" hint={proposedHint(draft?.meta, 'operateur')}>
@@ -816,7 +976,6 @@ export default function ModelePMTPage() {
                     }))
                   }}
                 />
-                <OperatorCompetenceNote lines={competenceNotes} />
               </FieldBox>
               <FieldBox plain label="Matériel utilisé" hint={proposedHint(draft?.meta, 'equipement_utilise')}>
                 <EquipmentMultiSelect
@@ -840,20 +999,24 @@ export default function ModelePMTPage() {
                   }}
                 />
               </FieldBox>
-              <FieldBox plain label="Conditions météo"><Input value={String(draft?.meta?.conditions_meteo || '')} onChange={(event) => handleMetaChange('conditions_meteo', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Conditions météo" full><Input value={String(draft?.meta?.conditions_meteo || '')} onChange={(event) => handleMetaChange('conditions_meteo', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Section contrôlée" full hint={proposedHint(draft?.meta, 'section_controlee')}><Input value={sectionAffiche} onChange={(event) => handleMetaChange('section_controlee', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Description visuelle, état apparent et anomalies visibles" full>
+                <textarea
+                  className="min-h-[4.5rem] w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-nge disabled:opacity-70"
+                  value={combinedVisualDescription(draft?.meta) || constatTargets.map((target) => combinedVisualDescription(target.constat)).filter(Boolean).join('\n')}
+                  readOnly={isModelLocked}
+                  onChange={(event) => handleMetaChange('description_visuelle', event.target.value)}
+                />
+              </FieldBox>
             </div>
           </StructureCard>
 
-          <StructureCard title="Produit / chantier">
+          <StructureCard title="Produit contrôlé">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <FtpTrialAssociation
+              <FtpSheetSelect
                 profile="pmt"
-                values={{
-                  ...(draft?.meta || {}),
-                  numero_formule: formuleAffiche,
-                  produit_controle: produitAffiche,
-                }}
+                values={draft?.meta || {}}
                 readOnly={isModelLocked}
                 onApply={(patch) => setDraft((prev) => normalizePmtRuntimeValues({
                   ...prev,
@@ -864,33 +1027,13 @@ export default function ModelePMTPage() {
                   },
                 }))}
               />
-              <FieldBox plain label="Lieu de fabrication">
-                <Input value={draft?.meta?.lieu_fabrication || ''} onChange={(event) => handleMetaChange('lieu_fabrication', event.target.value)} readOnly={isModelLocked} />
-              </FieldBox>
-              <FieldBox plain label="Numéro formule" hint={proposedHint(draft?.meta, 'numero_formule')}>
-                <Input value={formuleAffiche} onChange={(event) => handleMetaChange('numero_formule', event.target.value)} readOnly={isModelLocked} />
-              </FieldBox>
-              <FieldBox plain label="Produit contrôlé" hint={proposedHint(draft?.meta, 'produit_controle')}>
-                <Input value={produitAffiche} onChange={(event) => handleMetaChange('produit_controle', event.target.value)} readOnly={isModelLocked} />
-              </FieldBox>
-              <FieldBox plain label="Désignation de l’enrobé">
-                <Input value={String(draft?.meta?.designation_enrobe || '')} onChange={(event) => handleMetaChange('designation_enrobe', event.target.value)} readOnly={isModelLocked} />
-              </FieldBox>
-              <FieldBox plain label="Granularité">
-                <Input value={String(draft?.meta?.granularite || '')} onChange={(event) => handleMetaChange('granularite', event.target.value)} readOnly={isModelLocked} />
-              </FieldBox>
-              {draft?.meta?.ftp_lien ? null : (
-                <FieldBox plain label="Référence FTP">
-                  <Input value={String(draft?.meta?.ftp_identifiant || '')} onChange={(event) => handleMetaChange('ftp_identifiant', event.target.value)} readOnly={isModelLocked} />
-                </FieldBox>
-              )}
-              <FieldBox plain label="Version publiée">
-                <Input value={String(draft?.meta?.ftp_version || '')} onChange={(event) => handleMetaChange('ftp_version', event.target.value)} readOnly={isModelLocked || Boolean(draft?.meta?.ftp_lien)} />
+              <FieldBox plain label="Partie d’ouvrage">
+                <Input value={String(draft?.meta?.partie_ouvrage || '')} onChange={(event) => handleMetaChange('partie_ouvrage', event.target.value)} readOnly={isModelLocked} />
               </FieldBox>
               <FieldBox plain label="Couche" hint={proposedHint(draft?.meta, 'couche')}><Input value={coucheAffiche} onChange={(event) => handleMetaChange('couche', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              <FieldBox plain label="Épaisseur couche (cm)"><Input value={String(draft?.meta?.epaisseur_couche_cm || '')} onChange={(event) => handleMetaChange('epaisseur_couche_cm', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              <FieldBox plain label="Date mise en œuvre" hint={proposedHint(draft?.meta, 'date_mise_en_oeuvre')}><Input type={/^\d{4}-\d{2}-\d{2}$/.test(miseEnOeuvreAffiche) || !miseEnOeuvreAffiche ? 'date' : 'text'} value={miseEnOeuvreAffiche} onChange={(event) => handleMetaChange('date_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
-              <FieldBox plain label="Atelier mise en œuvre"><Input value={String(draft?.meta?.atelier_mise_en_oeuvre || '')} onChange={(event) => handleMetaChange('atelier_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Épaisseur de la couche (cm)"><Input value={displayDecimal(draft?.meta?.epaisseur_couche_cm || '')} onChange={(event) => handleMetaChange('epaisseur_couche_cm', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Date de mise en œuvre" hint={proposedHint(draft?.meta, 'date_mise_en_oeuvre')}><Input type={/^\d{4}-\d{2}-\d{2}$/.test(miseEnOeuvreAffiche) || !miseEnOeuvreAffiche ? 'date' : 'text'} value={miseEnOeuvreAffiche} onChange={(event) => handleMetaChange('date_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
+              <FieldBox plain label="Atelier de mise en œuvre" span="md:col-span-2"><Input value={String(draft?.meta?.atelier_mise_en_oeuvre || '')} onChange={(event) => handleMetaChange('atelier_mise_en_oeuvre', event.target.value)} readOnly={isModelLocked} /></FieldBox>
               <FieldBox plain label="Implantation" full>
                 <div className="flex flex-wrap items-center gap-2">
                   <Select
@@ -969,39 +1112,14 @@ export default function ModelePMTPage() {
                     Préparer la restitution
                   </Button>
                 </div>
+                {implantationContextQuery.isError ? (
+                  <p className="mt-1 text-[11px] text-[#a32d2d]">Les représentations publiées n’ont pas pu être chargées.</p>
+                ) : null}
                 {restitutionNotice ? <p className="mt-1 text-[11px] text-text-muted">{restitutionNotice}</p> : null}
                 {plan?.plan_reference ? (
                   <p className="mt-1 text-[11px] text-text-muted">Plan historique conservé : {plan.plan_reference}</p>
                 ) : null}
               </FieldBox>
-            </div>
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[640px] text-sm">
-                <thead>
-                  <tr className="text-xs text-text-muted">
-                    {constatTargets.some((item) => item.grain === 'surface') ? <th className="px-2 py-2 text-left font-medium">Surface</th> : null}
-                    <th className="px-2 py-2 text-left font-medium">Description visuelle</th>
-                    <th className="px-2 py-2 text-left font-medium">État apparent</th>
-                    <th className="px-2 py-2 text-left font-medium">Anomalies visibles</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {constatTargets.map((target) => (
-                    <tr className="border-t border-border" key={target.grain === 'surface' ? target.id || target.libelle : 'fiche'}>
-                      {target.grain === 'surface' ? <td className="px-2 py-1.5 align-middle">{target.libelle}</td> : null}
-                      <td className="px-2 py-1.5 align-middle">
-                        <Input value={target.constat.description} onChange={(event) => patchConstat(target, 'description', event.target.value)} readOnly={isModelLocked} />
-                      </td>
-                      <td className="px-2 py-1.5 align-middle">
-                        <Input value={target.constat.etat_apparent} onChange={(event) => patchConstat(target, 'etat_apparent', event.target.value)} readOnly={isModelLocked} />
-                      </td>
-                      <td className="px-2 py-1.5 align-middle">
-                        <Input value={target.constat.anomalies} onChange={(event) => patchConstat(target, 'anomalies', event.target.value)} readOnly={isModelLocked} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
           </StructureCard>
 
@@ -1057,20 +1175,18 @@ export default function ModelePMTPage() {
                     const diameters = Array.isArray(row?.diametres_mm) ? row.diametres_mm : []
                     const calculatedMean = row?.diametre_moyen_calcule_mm || (historical ? row?.diametre_moyen_tache_mm : '')
                     const storedPoint = String(row?.point || '')
-                    const pointLabel = businessPointLabel({
-                      method: 'PMT',
-                      interventionReference: sheetRecord?.intervention_reference,
-                      point: storedPoint,
-                    })
+                    const pointLabel = sheetPointLabel(storedPoint) || storedPoint
+                    const evaluatedPoint = evaluatePmtPoint(row, draft?.meta?.volume_materiau_mm3)
+                    const individualThreshold = parsePmtNumber(sheetCriteria.individuel?.pmt_min_mm)
+                    const individualTone = !sheetCriteria.individuel?.actif || !evaluatedPoint?.exploitable || individualThreshold == null
+                      ? 'neutral'
+                      : (evaluatedPoint.pmt >= individualThreshold ? 'conforme' : 'non_conforme')
                     return (
                       <tr key={row?.id || index} className="border-t border-border">
                         <td className="px-2 py-1.5 align-middle">
-                          {pointLabel !== storedPoint ? (
-                            <div className="whitespace-nowrap text-[12px] font-semibold text-[#172033]">{pointLabel}</div>
-                          ) : null}
                           <Input
-                            aria-label={pointLabel !== storedPoint ? `Numéro enregistré de ${pointLabel}` : 'Numéro du point'}
-                            value={storedPoint}
+                            aria-label={`Numéro du point ${pointLabel}`}
+                            value={pointLabel}
                             onChange={(event) => handleRowChange(index, 'point', event.target.value)}
                             readOnly
                             className="min-w-[4.5rem]"
@@ -1120,10 +1236,10 @@ export default function ModelePMTPage() {
                               value={row?.pmt_saisie_mm}
                               onChange={(event) => handleRowChange(index, 'profondeur_macrotexture_mm', event.target.value)}
                               readOnly={isModelLocked}
-                              className="min-w-0 text-center"
+                              className={`min-w-0 text-center ${individualTone === 'conforme' ? 'font-bold text-[#006644]' : individualTone === 'non_conforme' ? 'font-bold text-[#9f1239]' : ''}`}
                             />
                           ) : (
-                            <span className="block text-center tabular-nums">{formatResult(individualPmtForDisplay(row, draft?.meta?.volume_materiau_mm3)) || '—'}</span>
+                            <span className={`block text-center tabular-nums ${individualTone === 'conforme' ? 'font-bold text-[#006644]' : individualTone === 'non_conforme' ? 'font-bold text-[#9f1239]' : ''}`}>{formatResult(individualPmtForDisplay(row, draft?.meta?.volume_materiau_mm3)) || '—'}</span>
                           )}
                         </td>
                         {showSpecificVolume ? (
@@ -1161,12 +1277,12 @@ export default function ModelePMTPage() {
               <button type="button" className="text-sm font-medium text-[#003170] disabled:opacity-40" onClick={handleAddRow} disabled={isModelLocked}>+ Ajouter un point</button>
             </div>
             <div className="mt-4 flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
-              <span className="whitespace-nowrap"><span className="text-text-muted">Mesures exploitables</span> {liveSummary?.points ? String(liveSummary.points) : '—'}</span>
-              <span className="whitespace-nowrap"><span className="text-text-muted">Profondeur macrotexture générale</span> {formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.profondeur_macrotexture_generale_mm, 'mm') || '—'}</span>
-              <span className="whitespace-nowrap"><span className="text-text-muted">PMT mini</span> {formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.min_pmt_mm, 'mm') || '—'}</span>
-              <span className="whitespace-nowrap"><span className="text-text-muted">PMT maxi</span> {formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.max_pmt_mm, 'mm') || '—'}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">Mesures exploitables</span> {String(Number(liveSummary?.points) || 0)}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">Profondeur macrotexture générale</span> {Number(liveSummary?.points) ? (formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.profondeur_macrotexture_generale_mm, 'mm') || '—') : '—'}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">PMT mini</span> {Number(liveSummary?.points) ? (formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.min_pmt_mm, 'mm') || '—') : '—'}</span>
+              <span className="whitespace-nowrap"><span className="text-text-muted">PMT maxi</span> {Number(liveSummary?.points) ? (formatResult((liveSummary?.synthese_unique ? summary : liveSummary)?.max_pmt_mm, 'mm') || '—') : '—'}</span>
               <span className="whitespace-nowrap"><span className="text-text-muted">Écart-type expérimental</span> {liveSummary?.synthese_unique
-                ? (liveSummary?.ecart_type_mm == null ? (liveSummary?.points ? 'Absent, n < 2' : '—') : formatResult(liveSummary.ecart_type_mm, 'mm'))
+                ? (Number(liveSummary?.points) < 2 ? '—' : (liveSummary?.ecart_type_mm == null ? 'Absent, n < 2' : formatResult(liveSummary.ecart_type_mm, 'mm')))
                 : 'Par surface'}</span>
             </div>
             {!liveSummary?.synthese_unique ? (
@@ -1186,16 +1302,13 @@ export default function ModelePMTPage() {
             {liveSummary?.recommandation_54 ? (
               <p className="mt-2 text-xs text-slate-600">Recommandation NF EN 13036-1 §5.4 : moins de quatre mesures ponctuelles sur une surface. Cette indication n'empêche pas la conclusion contractuelle.</p>
             ) : null}
-            {liveSummary?.synthese_unique && liveSummary?.ecart_type_convention ? (
-              <p className="mt-2 text-xs text-slate-500">Écart-type expérimental, diviseur n − 1.</p>
-            ) : null}
             {draft?.meta?.statistiques_historiques ? (
               <p className="mt-2 text-xs text-slate-600">
                 Statistiques historiques conservées :
-                {' '}moyenne {String(draft.meta.statistiques_historiques.pmt_moyenne_mm ?? '')}
-                {' '}mm, mini {String(draft.meta.statistiques_historiques.pmt_min_mm ?? '')}
-                {' '}mm, maxi {String(draft.meta.statistiques_historiques.pmt_max_mm ?? '')}
-                {' '}mm, écart-type {String(draft.meta.statistiques_historiques.pmt_ecart_type_mm ?? '')}
+                {' '}moyenne {displayDecimal(draft.meta.statistiques_historiques.pmt_moyenne_mm ?? '')}
+                {' '}mm, mini {displayDecimal(draft.meta.statistiques_historiques.pmt_min_mm ?? '')}
+                {' '}mm, maxi {displayDecimal(draft.meta.statistiques_historiques.pmt_max_mm ?? '')}
+                {' '}mm, écart-type {displayDecimal(draft.meta.statistiques_historiques.pmt_ecart_type_mm ?? '')}
                 {' '}mm. Le résumé affiché reste celui enregistré tant que les profondeurs ne sont pas modifiées.
               </p>
             ) : null}
@@ -1212,6 +1325,8 @@ export default function ModelePMTPage() {
                     <th className="px-2 py-2 text-left font-medium">Proportion</th>
                     <th className="px-2 py-2 text-left font-medium">Source</th>
                     <th className="px-2 py-2 text-left font-medium">Référence documentaire</th>
+                    <th className="px-2 py-2 text-left font-medium">Résultat</th>
+                    <th className="px-2 py-2 text-left font-medium">Évaluation</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1221,9 +1336,9 @@ export default function ModelePMTPage() {
                     </td>
                     <td className="px-2 py-1.5 align-middle">Seuil individuel minimal</td>
                     <td className="px-2 py-1.5 align-middle">
-                      <Input
+                      <MmCriterionInput
                         value={sheetCriteria.individuel.pmt_min_mm}
-                        placeholder={historicalThreshold ? `Historique ${historicalThreshold}` : 'mm'}
+                        placeholder={historicalThreshold ? `Historique ${displayMm(historicalThreshold)}` : 'mm'}
                         onChange={(event) => patchCriterion('individuel', { pmt_min_mm: event.target.value })}
                         readOnly={isModelLocked}
                         className="min-w-[5.5rem]"
@@ -1238,6 +1353,10 @@ export default function ModelePMTPage() {
                     <td className="px-2 py-1.5 align-middle">
                       <Input value={sheetCriteria.individuel.reference} onChange={(event) => patchCriterion('individuel', { reference: event.target.value })} readOnly={isModelLocked} />
                     </td>
+                    <td className="px-2 py-1.5 align-middle">{criterionResultText('individuel', sheetCriteria.individuel, liveSummary?.evaluation?.individuel, liveSummary)}</td>
+                    <td className={`px-2 py-1.5 align-middle ${criterionEvaluationClass(sheetCriteria.individuel.actif ? liveSummary?.evaluation?.individuel?.etat : '')}`}>
+                      {sheetCriteria.individuel.actif ? conclusionLabel(liveSummary?.evaluation?.individuel?.etat) : 'Neutre'}
+                    </td>
                   </tr>
                   <tr className="border-t border-border">
                     <td className="px-2 py-1.5 align-middle">
@@ -1245,7 +1364,7 @@ export default function ModelePMTPage() {
                     </td>
                     <td className="px-2 py-1.5 align-middle">PMT moyenne minimale</td>
                     <td className="px-2 py-1.5 align-middle">
-                      <Input value={sheetCriteria.moyenne.pmt_moyenne_min_mm} placeholder="mm" onChange={(event) => patchCriterion('moyenne', { pmt_moyenne_min_mm: event.target.value })} readOnly={isModelLocked} className="min-w-[5.5rem]" />
+                      <MmCriterionInput value={sheetCriteria.moyenne.pmt_moyenne_min_mm} placeholder="mm" onChange={(event) => patchCriterion('moyenne', { pmt_moyenne_min_mm: event.target.value })} readOnly={isModelLocked} className="min-w-[5.5rem]" />
                     </td>
                     <td className="px-2 py-1.5 align-middle text-text-muted">—</td>
                     <td className="px-2 py-1.5 align-middle">
@@ -1256,6 +1375,10 @@ export default function ModelePMTPage() {
                     <td className="px-2 py-1.5 align-middle">
                       <Input value={sheetCriteria.moyenne.reference} onChange={(event) => patchCriterion('moyenne', { reference: event.target.value })} readOnly={isModelLocked} />
                     </td>
+                    <td className="px-2 py-1.5 align-middle">{criterionResultText('moyenne', sheetCriteria.moyenne, liveSummary?.evaluation?.moyenne, liveSummary)}</td>
+                    <td className={`px-2 py-1.5 align-middle ${criterionEvaluationClass(sheetCriteria.moyenne.actif ? liveSummary?.evaluation?.moyenne?.etat : '')}`}>
+                      {sheetCriteria.moyenne.actif ? conclusionLabel(liveSummary?.evaluation?.moyenne?.etat) : 'Neutre'}
+                    </td>
                   </tr>
                   <tr className="border-t border-border">
                     <td className="px-2 py-1.5 align-middle">
@@ -1263,10 +1386,10 @@ export default function ModelePMTPage() {
                     </td>
                     <td className="px-2 py-1.5 align-middle">Critère statistique</td>
                     <td className="px-2 py-1.5 align-middle">
-                      <Input value={sheetCriteria.statistique.seuil_pmt_mm} placeholder="mm" onChange={(event) => patchCriterion('statistique', { seuil_pmt_mm: event.target.value })} readOnly={isModelLocked} className="min-w-[5.5rem]" />
+                      <MmCriterionInput value={sheetCriteria.statistique.seuil_pmt_mm} placeholder="mm" onChange={(event) => patchCriterion('statistique', { seuil_pmt_mm: event.target.value })} readOnly={isModelLocked} className="min-w-[5.5rem]" />
                     </td>
                     <td className="px-2 py-1.5 align-middle">
-                      <Input value={sheetCriteria.statistique.proportion_min_pct} placeholder="%" onChange={(event) => patchCriterion('statistique', { proportion_min_pct: event.target.value })} readOnly={isModelLocked} className="min-w-[5.5rem]" />
+                      <Input value={displayDecimal(sheetCriteria.statistique.proportion_min_pct)} placeholder="%" onChange={(event) => patchCriterion('statistique', { proportion_min_pct: event.target.value })} readOnly={isModelLocked} className="min-w-[5.5rem]" />
                     </td>
                     <td className="px-2 py-1.5 align-middle">
                       <Select value={sheetCriteria.statistique.source} onChange={(value) => patchCriterion('statistique', { source: value })} readOnly={isModelLocked}>
@@ -1276,18 +1399,14 @@ export default function ModelePMTPage() {
                     <td className="px-2 py-1.5 align-middle">
                       <Input value={sheetCriteria.statistique.reference} onChange={(event) => patchCriterion('statistique', { reference: event.target.value })} readOnly={isModelLocked} />
                     </td>
+                    <td className="px-2 py-1.5 align-middle">{criterionResultText('statistique', sheetCriteria.statistique, liveSummary?.evaluation?.statistique, liveSummary)}</td>
+                    <td className={`px-2 py-1.5 align-middle ${criterionEvaluationClass(sheetCriteria.statistique.actif ? liveSummary?.evaluation?.statistique?.etat : '')}`}>
+                      {sheetCriteria.statistique.actif ? conclusionLabel(liveSummary?.evaluation?.statistique?.etat) : 'Neutre'}
+                    </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <div className="mt-3 space-y-1 text-xs text-slate-700">
-                <div>Individuel · {criterionDetail(liveSummary?.criteres?.individuel, liveSummary?.evaluation?.individuel)}</div>
-                <div>Moyenne · {meanCriterionDetail(liveSummary?.criteres?.moyenne, liveSummary?.evaluation?.moyenne, liveSummary?.profondeur_macrotexture_generale_mm)}</div>
-                <div>Proportion · {criterionDetail(liveSummary?.criteres?.statistique, liveSummary?.evaluation?.statistique)}{liveSummary?.criteres?.statistique?.actif && liveSummary?.criteres?.statistique?.proportion_min_pct ? ` · minimum ${liveSummary.criteres.statistique.proportion_min_pct} %` : ''}</div>
-                {liveSummary?.criteres?.nombre_min_mesures ? (
-                  <div>Nombre minimal contractuel · {criterionDetail(liveSummary.criteres.nombre_min_mesures, liveSummary.evaluation?.nombre_min_mesures)}</div>
-                ) : null}
-              </div>
               {criteriaSignals.length ? (
                 <div className="mt-3 text-xs text-amber-800">
                   {criteriaSignals.map((signal) => <p key={signal.code}>{signal.message}</p>)}
@@ -1331,11 +1450,6 @@ export default function ModelePMTPage() {
           </StructureCard>
       </div>
 
-      {result ? (
-        <div className={`rounded border px-3 py-2 text-sm ${result.type === 'ok' ? 'border-[#b6d98b] bg-[#eaf3de] text-[#3b6d11]' : 'border-[#f0a0a0] bg-[#fcebeb] text-[#a32d2d]'}`}>
-          {result.message}
-        </div>
-      ) : null}
       </WorksheetMain>
     </WorksheetPageShell>
   )

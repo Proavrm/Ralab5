@@ -16,7 +16,12 @@ function sessionEmail() {
 export default function SignatureDialog({
   open,
   reference = '',
+  indice = '',
+  affaireRalab = '',
+  affaireNge = '',
+  chantier = '',
   signerName = '',
+  signerRole = '',
   responsibility = '',
   declaration = '',
   image = '',
@@ -29,6 +34,7 @@ export default function SignatureDialog({
   const [pinState, setPinState] = useState(null)
 
   useEffect(() => {
+    setPin('')
     if (!open) return undefined
     let cancelled = false
     authApi.signaturePin()
@@ -45,14 +51,21 @@ export default function SignatureDialog({
 
   function confirm() {
     if (busy || !pin.trim()) return
-    onConfirm?.(pin.trim())
+    const entered = pin.trim()
+    setPin('')
+    onConfirm?.(entered)
   }
 
   return (
     <Modal open={open} onClose={close} title="Confirmer et signer" size="md">
       <div className="space-y-3 text-sm">
-        <p><strong>Document :</strong> {reference || '—'}</p>
+        <p><strong>Chrono :</strong> {reference || '—'}</p>
+        <p><strong>Indice :</strong> {indice ? String(indice).padStart(2, '0') : '—'}</p>
+        <p><strong>Affaire RaLab :</strong> {affaireRalab || '—'}</p>
+        <p><strong>Affaire NGE :</strong> {affaireNge || '—'}</p>
+        <p><strong>Chantier :</strong> {chantier || '—'}</p>
         <p><strong>Signataire :</strong> {signerName || '—'}</p>
+        <p><strong>Fonction :</strong> {signerRole || '—'}</p>
         <p><strong>Responsabilité :</strong> {responsibility || '—'}</p>
         {image ? <img alt="" src={image} className="max-h-16 max-w-[220px] object-contain" /> : <p className="text-text-muted">Aucune signature graphique enregistrée.</p>}
         <p>{declaration}</p>
@@ -63,12 +76,19 @@ export default function SignatureDialog({
         <label className="block">
           Code PIN
           <input
-            type="password"
+            type="text"
             inputMode="numeric"
-            autoComplete="off"
+            autoComplete="one-time-code"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            name="ralab-signature-pin"
+            readOnly
             value={pin}
-            onChange={(event) => setPin(event.target.value)}
+            onFocus={(event) => event.currentTarget.removeAttribute('readonly')}
+            onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
             className="mt-1 w-full rounded border border-border px-2 py-1"
+            style={{ WebkitTextSecurity: 'disc' }}
           />
         </label>
         {pinState && !pinState.configured ? <p className="text-text-muted">Aucun PIN n’est défini. Créez-le dans votre fiche avant de signer.</p> : null}

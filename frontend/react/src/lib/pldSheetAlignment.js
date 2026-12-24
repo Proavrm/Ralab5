@@ -104,6 +104,9 @@ export function pldProduitValues(payload) {
     couche: text(source.couche),
     epaisseur_prevue: text(source.epaisseur_prevue),
     epaisseur_reelle: text(source.epaisseur_reelle),
+    epaisseur_couche: text(source.epaisseur_couche),
     date_mise_en_oeuvre: text(source.date_mise_en_oeuvre),
+    description_visuelle: text(source.description_visuelle),
+    constat_visuel: source.constat_visuel && typeof source.constat_visuel === 'object' ? source.constat_visuel : null,
   }
 }

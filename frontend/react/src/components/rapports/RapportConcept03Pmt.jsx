@@ -4,7 +4,7 @@ import { adminApi } from '@/services/api'
 import { reportImplantationPages } from '@/lib/concept03Annex'
 import Concept03AnnexPage from '@/components/rapports/Concept03AnnexPage'
 import PmtImplantationFigure from '@/components/rapports/PmtImplantationFigure'
-import { concept03ReportPageHtml, splitRowsByFit } from '@/lib/concept03Document'
+import { concept03PageFits, concept03ReportPageHtml, splitRowsByFit } from '@/lib/concept03Document'
 import { publishReportPresentation } from '@/lib/reportViewBridge'
 import { formatStoredNumber } from '@/lib/pmt/reportPresentation'
 import '@/styles/rapport-concept03.css'
@@ -23,6 +23,7 @@ export default function RapportConcept03Pmt({
   feuilleId = null,
   implantationRestitution = null,
   onFrameOrientation = null,
+  draft = false,
 }) {
   const rows = report?.rows || []
   const rootRef = useRef(null)
@@ -70,7 +71,7 @@ export default function RapportConcept03Pmt({
     criteria: report?.criteria?.active || [],
     criteriaDefinition: report?.criteria?.definition || '',
     criteriaStandard: report?.criteria?.standard || '',
-    norm: report?.criteria?.standard || 'NF EN 13036-1:2010',
+    norm: report?.realizationNorm || '',
     laboratoryName,
     laboratoryAddress: String(laboratory?.address || '').trim(),
     surfaceLabel: summaries.length === 1 ? (summaries[0].libelle || '') : '',
@@ -89,8 +90,9 @@ export default function RapportConcept03Pmt({
     validatedAt,
     documentSignatures: report?.documentSignatures || null,
     unvalidated,
+    draft,
     }
-  }, [report, revisionLabel, validatedAt, unvalidated, signature.name, laboratoryName, laboratory?.address])
+  }, [report, revisionLabel, validatedAt, unvalidated, signature.name, laboratoryName, laboratory?.address, draft])
   const [chunks, setChunks] = useState(() => [{ rows, mode: 'final' }])
   const orientation = planOrientation === 'landscape' ? 'landscape' : 'portrait'
   const [planReference, setPlanReference] = useState('')
@@ -105,9 +107,7 @@ export default function RapportConcept03Pmt({
       page.className = 'page report'
       page.innerHTML = concept03ReportPageHtml(model, chunk, index, mode, 999, [{ point: 'P999' }])
       host.appendChild(page)
-      const foot = page.querySelector('.footer')
-      const bottom = page.getBoundingClientRect().bottom - parseFloat(getComputedStyle(page).paddingBottom)
-      const ok = Boolean(foot) && foot.getBoundingClientRect().bottom <= bottom + 0.5
+      const ok = concept03PageFits(page)
       page.remove()
       return ok
     })
@@ -171,6 +171,7 @@ export default function RapportConcept03Pmt({
           planSrc={plan.planSrc || ''}
           validatorName={(model.documentSignatures?.applicable?.validation || [])[0]?.signature_display_name || model.validatorName || ''}
           validatorRole={(model.documentSignatures?.applicable?.validation || [])[0]?.signature_role_title || ''}
+          draft={draft}
         >
           <PmtImplantationFigure feuilleId={feuilleId} restitution={implantationRestitution} onFrameOrientation={onFrameOrientation} onPlanReference={setPlanReference} />
         </Concept03AnnexPage>

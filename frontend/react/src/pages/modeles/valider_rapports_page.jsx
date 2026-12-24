@@ -5,7 +5,7 @@ import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/hooks/useAuth";
 import { buildEssaiTarget, isCorrectionRequested } from "@/lib/essaiValidation";
-import { authApi, rapportsValidationApi } from "@/services/api";
+import { authApi, qualiteApi, rapportsValidationApi } from "@/services/api";
 import SignaturePinForm from "@/components/admin/SignaturePinForm";
 import { readProgrammingReturn } from "@/lib/sessionPreview";
 import { isTechnicallyApprovedStatus } from "@/lib/rapportOfficialActions";
@@ -25,6 +25,13 @@ const CORRECTION_REASONS = [
     { id: "layout_format", label: "Mise en forme du rapport" },
     { id: "identification_layers", label: "Identification des couches / matériaux" },
     { id: "lab_results", label: "Résultats de laboratoire à revoir" },
+    { id: "affaire_chantier", label: "Identification de l'affaire ou du chantier" },
+    { id: "date_conditions", label: "Date ou conditions de réalisation" },
+    { id: "materiel_metrologie", label: "Matériel ou métrologie" },
+    { id: "criteres", label: "Critères de conformité" },
+    { id: "implantation", label: "Implantation des points" },
+    { id: "conclusion", label: "Conclusion ou interprétation" },
+    { id: "norme", label: "Référence normative ou documentaire" },
     { id: "other", label: "Autre motif" },
 ];
 
@@ -169,6 +176,8 @@ function normalizeReport(rawReport) {
         warnings: Math.max(0, normalizeNumber(rawReport.warnings || rawReport.warning_count || rawReport.alertes, 0)),
         blockers: Math.max(0, normalizeNumber(rawReport.blockers || rawReport.blocking_count || rawReport.bloquants, 0)),
         source: rawReport.source || rawReport.criteria_source || rawReport.source_criteres || "",
+        criterionSources: Array.isArray(rawReport.criterion_sources) ? rawReport.criterion_sources.filter(Boolean) : [],
+        missingCriterionSources: Array.isArray(rawReport.missing_criterion_sources) ? rawReport.missing_criterion_sources.filter(Boolean) : [],
         model: rawReport.model || rawReport.model_version || rawReport.template_version || "",
         previewUrl: rawReport.previewUrl || rawReport.preview_url || rawReport.pdf_url || rawReport.current_pdf_url || "",
         history,
@@ -184,6 +193,11 @@ function normalizeReport(rawReport) {
         technicianReply: String(rawReport.technician_reply || ""),
         technicianRepliedAt: String(rawReport.technician_replied_at || ""),
         technicianRepliedBy: String(rawReport.technician_replied_by || ""),
+        affaireNge: String(rawReport.affaire_nge || ""),
+        chantier: String(rawReport.chantier || rawReport.site || ""),
+        workingRevision: Number(rawReport.working_revision || 1) || 1,
+        redacteur: readablePerson(rawReport.redacteur || rawReport.author || ""),
+        chrono: String(rawReport.essai_reference || rawReport.reference || rawReport.id || ""),
     };
 }
 
@@ -367,6 +381,19 @@ function printValidationPreview() {
     }
 
     try {
+        const filename = String(frameWindow.document?.body?.dataset?.rapportFilename || document.body?.dataset?.rapportFilename || '').trim();
+        const previous = document.title;
+        const previousFrame = frameWindow.document.title;
+        if (filename) {
+            frameWindow.document.title = filename.replace(/\.pdf$/i, '');
+            document.title = filename.replace(/\.pdf$/i, '');
+        }
+        const restore = () => {
+            document.title = previous;
+            try { frameWindow.document.title = previousFrame; } catch { /* iframe déjà fermée */ }
+            frameWindow.removeEventListener('afterprint', restore);
+        };
+        frameWindow.addEventListener('afterprint', restore);
         frameWindow.focus();
         frameWindow.print();
         return true;
@@ -887,7 +914,7 @@ function QuickControls({ report }) {
         { label: "Version du modèle", state: "ok" },
         { label: "Résultats visibles", state: "ok" },
         { label: "Conclusion présente", state: "ok" },
-        { label: "Critère source", state: report.source ? "ok" : "warning" },
+        { label: "Critère source", state: report.type === "PMT" ? (report.missingCriterionSources?.length ? "warning" : "ok") : (report.source ? "ok" : "warning") },
         { label: "Aucun blocage", state: report.blockers === 0 ? "ok" : "blocked" }
     ];
 
@@ -925,7 +952,7 @@ function buildCorrectionComment(selectedReasonIds, detail) {
     return lines.join("\n");
 }
 
-function CorrectionRequestModal({ open, onClose, onSubmit, loading, reportId }) {
+function CorrectionRequestModal({ open, onClose, onSubmit, loading, reportId, report = null, validatorName = "" }) {
     const [selectedReasons, setSelectedReasons] = useState([]);
     const [detail, setDetail] = useState("");
 
@@ -951,6 +978,9 @@ function CorrectionRequestModal({ open, onClose, onSubmit, loading, reportId }) 
         if (!selectedReasons.length && !cleanDetail) {
             return;
         }
+        if (selectedReasons.includes("other") && !cleanDetail) {
+            return;
+        }
         onSubmit({
             reasonIds: selectedReasons,
             detail: cleanDetail,
@@ -958,15 +988,22 @@ function CorrectionRequestModal({ open, onClose, onSubmit, loading, reportId }) 
         });
     }
 
-    const canSubmit = selectedReasons.length > 0 || String(detail || "").trim().length > 0;
+    const canSubmit = (selectedReasons.length > 0 || String(detail || "").trim().length > 0)
+        && !(selectedReasons.includes("other") && !String(detail || "").trim());
 
     return (
         <Modal open={open} onClose={onClose} title="Demande de correction" size="lg">
             <form className="vrp-correction-modal" onSubmit={handleSubmit}>
                 <p className="vrp-correction-modal-intro">
-                    Indiquez le motif et les corrections à apporter sur l&apos;essai
-                    {reportId ? <strong> {reportId}</strong> : null}
-                    . Le motif ou les précisions sont obligatoires.
+                    Référence : {report?.chrono || report?.essaiReference || reportId || "—"}.
+                    Indice {String(report?.workingRevision || 1).padStart(2, "0")}.
+                    Affaire {report?.affair || "—"}.
+                    Chantier {report?.chantier || report?.site || "—"}.
+                    Rédacteur destinataire : {report?.redacteur || report?.author || "—"}.
+                    Validateur demandeur : {validatorName || "—"}.
+                    Le rapport sera retourné au rédacteur pour correction. L&apos;indice sera conservé.
+                    Une nouvelle signature du rédacteur et une nouvelle soumission à validation seront nécessaires.
+                    « Autre motif » exige une précision écrite.
                 </p>
 
                 <div className="vrp-correction-reasons">
@@ -1006,6 +1043,84 @@ function CorrectionRequestModal({ open, onClose, onSubmit, loading, reportId }) 
                     <Button type="submit" variant="danger" disabled={!canSubmit || loading}>
                         {loading ? "Envoi…" : "Envoyer la demande de correction"}
                     </Button>
+                </div>
+            </form>
+        </Modal>
+    );
+}
+
+const REVISION_REASONS = [
+    { id: "error_after_validation", label: "Erreur constatée après validation" },
+    { id: "client_return", label: "Retour du client" },
+    { id: "additional_info", label: "Information complémentaire" },
+    { id: "technical_change", label: "Modification technique" },
+    { id: "documentary_change", label: "Modification documentaire" },
+    { id: "other", label: "Autre motif" },
+];
+
+function RevisionCreateModal({ open, onClose, onSubmit, loading, report, actorName = "" }) {
+    const [reasonId, setReasonId] = useState("");
+    const [detail, setDetail] = useState("");
+    const [reviserEmail, setReviserEmail] = useState("");
+    const [signers, setSigners] = useState([]);
+    useEffect(() => {
+        if (!open) return undefined;
+        setReasonId("");
+        setDetail("");
+        setReviserEmail("");
+        const reportId = report?.uid || report?.id || "";
+        if (!reportId) return undefined;
+        let cancelled = false;
+        rapportsValidationApi.signataires(reportId)
+            .then((response) => { if (!cancelled) setSigners(response?.signataires || []); })
+            .catch(() => { if (!cancelled) setSigners([]); });
+        return () => { cancelled = true; };
+    }, [open, report]);
+    const current = Number(report?.workingRevision || 1) || 1;
+    const otherNeedsDetail = reasonId === "other" && !String(detail || "").trim();
+    const canSubmit = Boolean(reasonId) && Boolean(reviserEmail) && !otherNeedsDetail;
+    const reviserName = signers.find((person) => person.email === reviserEmail)?.display_name || reviserEmail;
+    return (
+        <Modal open={open} onClose={onClose} title="Créer une révision" size="md">
+            <form
+                className="vrp-correction-modal"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!canSubmit) return;
+                    const label = REVISION_REASONS.find((item) => item.id === reasonId)?.label || reasonId;
+                    const comment = [label, String(detail || "").trim()].filter(Boolean).join(" — ");
+                    onSubmit({ comment, reasonIds: [reasonId], reviserEmail, reviserName });
+                }}
+            >
+                <p>Rapport {report?.chrono || report?.essaiReference || report?.id || "—"}.</p>
+                <p>Indice actuel {String(current).padStart(2, "0")}. Nouvel indice proposé {String(current + 1).padStart(2, "0")}.</p>
+                <p>Demandeur : {actorName || "—"}.</p>
+                <label className="vrp-correction-detail-label">
+                    Réviseur désigné
+                    <select value={reviserEmail} onChange={(event) => setReviserEmail(event.target.value)}>
+                        <option value="">Choisir le réviseur</option>
+                        {signers.map((person) => (
+                            <option key={person.email} value={person.email}>{person.display_name || person.email}</option>
+                        ))}
+                    </select>
+                </label>
+                <p>La version précédente, ses signatures, événements et émissions sont conservés. La nouvelle révision revient au brouillon et exige une nouvelle signature et une nouvelle validation. Aucune nouvelle feuille ni aucun nouveau chrono n&apos;est créé.</p>
+                <label className="vrp-correction-detail-label">
+                    Motif obligatoire
+                    <select value={reasonId} onChange={(event) => setReasonId(event.target.value)}>
+                        <option value="">Choisir un motif</option>
+                        {REVISION_REASONS.map((item) => (
+                            <option key={item.id} value={item.id}>{item.label}</option>
+                        ))}
+                    </select>
+                </label>
+                <label className="vrp-correction-detail-label">
+                    Précision {reasonId === "other" ? "(obligatoire)" : "(facultatif)"}
+                    <textarea value={detail} onChange={(event) => setDetail(event.target.value)} rows={4} />
+                </label>
+                <div className="vrp-correction-modal-actions">
+                    <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>Annuler</Button>
+                    <Button type="submit" disabled={!canSubmit || loading}>{loading ? "Création…" : "Créer une révision"}</Button>
                 </div>
             </form>
         </Modal>
@@ -1293,7 +1408,7 @@ function selectedModelLabel(report, presentation) {
         || "";
 }
 
-function ValidationPanel({ report, sessionUser, comment, setComment, onAction, onOpenCorrectionModal, onOpenIssueModal, onOpenValidationConfirm, onOpenEssaiFeuille, actionLoading, revisions = [], events = [], onSelectRevision = null, presentation = null }) {
+function ValidationPanel({ report, sessionUser, comment, setComment, onAction, onOpenCorrectionModal, onOpenRevisionModal, onOpenIssueModal, onOpenValidationConfirm, onOpenEssaiFeuille, actionLoading, revisions = [], events = [], onSelectRevision = null, presentation = null }) {
     const canRunValidation = canValidateReport(report);
     const showValidateAction = !["Validé technique", "Émis"].includes(normalizeReportStatus(report?.status));
     const canRunIssue = canIssueReport(report);
@@ -1380,6 +1495,9 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
 
             <div className="vrp-validation-scroll">
                 <ValidationGauge report={report} />
+                {report?.normativeBlockReason ? (
+                    <p role="alert" className="vrp-correction-target-copy">{report.normativeBlockReason}</p>
+                ) : null}
 
                 {needsEssaiCorrection ? (
                     <section className="vrp-panel-card vrp-correction-target-card">
@@ -1412,7 +1530,12 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                         <InfoBox label="Type" value={report.type} />
                         <InfoBox label="Pages" value={presentation?.pages || ""} />
                         <InfoBox label="Rédacteur" value={readablePerson(report.author)} />
-                        <InfoBox label="Source des critères" value={report.source} />
+                        <InfoBox
+                            label="Sources des critères"
+                            value={report.criterionSources?.length
+                                ? report.criterionSources.map((item) => `• ${item}`).join("\n")
+                                : (report.source || "—")}
+                        />
                         <InfoBox label="Modèle" value={selectedModelLabel(report, presentation)} />
                     </div>
                 </section>
@@ -1573,6 +1696,7 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
 
             <div className="vrp-action-bar">
                 <div className="vrp-action-grid">
+                    {normalizeReportStatus(report?.status) === "À valider" ? (
                     <button
                         type="button"
                         className="vrp-secondary-action"
@@ -1581,20 +1705,17 @@ function ValidationPanel({ report, sessionUser, comment, setComment, onAction, o
                     >
                         Demander une correction
                     </button>
+                    ) : null}
+                    {isLockedReport && normalizeReportStatus(report?.status) !== "Refusé" ? (
                     <button
                         type="button"
                         className="vrp-secondary-action"
                         disabled={actionLoading}
-                        onClick={() => {
-                            if (isLockedReport) {
-                                onOpenCorrectionModal();
-                                return;
-                            }
-                            onAction("revision_requested");
-                        }}
+                        onClick={() => onOpenRevisionModal()}
                     >
-                        Révision
+                        Créer une révision
                     </button>
+                    ) : null}
                 </div>
                 {showValidateAction ? (
                     <button
@@ -1626,7 +1747,7 @@ function InfoBox({ label, value }) {
     return (
         <div className="vrp-info-box">
             <div>{label}</div>
-            <strong>{value || "-"}</strong>
+            <strong style={{ whiteSpace: "pre-line" }}>{value || "-"}</strong>
         </div>
     );
 }
@@ -1700,6 +1821,9 @@ export default function ValiderRapportsPage() {
     const [loading, setLoading] = useState(true);
     const [actionLoading, setActionLoading] = useState(false);
     const [correctionModalOpen, setCorrectionModalOpen] = useState(false);
+    const [revisionModalOpen, setRevisionModalOpen] = useState(false);
+    const [revisionMotif, setRevisionMotif] = useState("");
+    const [revisionDetail, setRevisionDetail] = useState("");
     const [issueModalOpen, setIssueModalOpen] = useState(false);
     const [validationConfirmOpen, setValidationConfirmOpen] = useState(false);
     const [errorMessage, setErrorMessage] = useState("");
@@ -1794,6 +1918,41 @@ export default function ValiderRapportsPage() {
     const selectedReport = useMemo(() => {
         return reports.find((report) => report.id === selectedReportId) || reports[0] || null;
     }, [reports, selectedReportId]);
+    const [normativeGate, setNormativeGate] = useState(null);
+
+    useEffect(() => {
+        const type = String(selectedReport?.type || "").trim().toUpperCase();
+        const feuilleUid = Number(selectedReport?.sourceUid || 0);
+        const essaiUid = Number(selectedReport?.sourceId || 0);
+        const feuilleCodes = new Set(["PMT", "DE", "SC", "SO", "VC", "DF", "PL", "PLD", "WES", "FWD", "ADH", "ACO", "PA", "PER", "TV"]);
+        const kind = feuilleUid || feuilleCodes.has(type) ? "feuille" : "essai";
+        const sourceUid = kind === "feuille" ? (feuilleUid || essaiUid) : (essaiUid || feuilleUid);
+        if (!sourceUid || !type) {
+            setNormativeGate(null);
+            return undefined;
+        }
+        let cancelled = false;
+        qualiteApi.normes.subjectValidation(kind, sourceUid)
+            .then((payload) => {
+                if (!cancelled) setNormativeGate(payload || null);
+            })
+            .catch(() => {
+                if (!cancelled) setNormativeGate(null);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [selectedReport?.sourceUid, selectedReport?.sourceId, selectedReport?.type]);
+
+    const selectedReportForValidation = useMemo(() => {
+        if (!selectedReport) return null;
+        if (!normativeGate || normativeGate.allowed !== false) return selectedReport;
+        return {
+            ...selectedReport,
+            blockers: Math.max(1, Number(selectedReport.blockers) || 0),
+            normativeBlockReason: normativeGate.reason || normativeGate.missing_label || "Référence normative à configurer",
+        };
+    }, [selectedReport, normativeGate]);
 
     useEffect(() => {
         setComment("");
@@ -1896,6 +2055,7 @@ export default function ValiderRapportsPage() {
             ...(Array.isArray(options.correctionReasons) && options.correctionReasons.length
                 ? { correction_reasons: options.correctionReasons }
                 : {}),
+            ...(options.reviserEmail ? { reviser_email: options.reviserEmail, reviser_name: options.reviserName || "" } : {}),
         };
 
         setActionLoading(true);
@@ -1908,6 +2068,7 @@ export default function ValiderRapportsPage() {
                     responsibility: "validation",
                     pin: options.pin || "",
                     identity_email: sessionUser?.email || "",
+                    write_generation: selectedReport.writeGeneration || selectedReport.write_generation || undefined,
                 })
                 : await rapportsValidationApi.updateStatus(selectedReport.uid || selectedReport.id, payload);
 
@@ -2193,21 +2354,30 @@ export default function ValiderRapportsPage() {
                     <div className="vrp-reader-area">
                         {listBusy && !selectedReport ? <LoadingState /> : null}
                         {!listBusy && !selectedReport ? <EmptyState /> : null}
-                        {selectedReport ? <ReportReader report={selectedReport} revisionNo={previewRevisionNo} /> : null}
+                        {selectedReportForValidation ? <ReportReader report={selectedReportForValidation} revisionNo={previewRevisionNo} /> : selectedReport ? <ReportReader report={selectedReport} revisionNo={previewRevisionNo} /> : null}
                     </div>
                 </main>
 
                 <aside className="vrp-validation-column">
                     {selectedReport && (
                         <ValidationPanel
-                            report={selectedReport}
+                            report={selectedReportForValidation || selectedReport}
                             sessionUser={sessionUser}
                             comment={comment}
                             setComment={setComment}
                             onAction={handleAction}
                             onOpenCorrectionModal={() => setCorrectionModalOpen(true)}
+                            onOpenRevisionModal={() => {
+                                setRevisionMotif("");
+                                setRevisionDetail("");
+                                setRevisionModalOpen(true);
+                            }}
                             onOpenIssueModal={() => setIssueModalOpen(true)}
                             onOpenValidationConfirm={() => {
+                                if (selectedReportForValidation?.blockers > 0) {
+                                    setErrorMessage(selectedReportForValidation.normativeBlockReason || "Validation bloquée.");
+                                    return;
+                                }
                                 setErrorMessage("");
                                 setValidationConfirmOpen(true);
                             }}
@@ -2232,6 +2402,27 @@ export default function ValiderRapportsPage() {
                 onSubmit={handleCorrectionSubmit}
                 loading={actionLoading}
                 reportId={selectedReport?.id || ""}
+                report={selectedReport}
+                validatorName={formatSessionUserLabel(sessionUser)}
+            />
+
+            <RevisionCreateModal
+                open={revisionModalOpen}
+                onClose={() => {
+                    if (!actionLoading) setRevisionModalOpen(false);
+                }}
+                    onSubmit={async ({ comment: revisionComment, reasonIds, reviserEmail, reviserName }) => {
+                    await handleAction("revision_requested", {
+                        comment: revisionComment,
+                        correctionReasons: reasonIds,
+                        reviserEmail,
+                        reviserName,
+                    });
+                    setRevisionModalOpen(false);
+                }}
+                loading={actionLoading}
+                report={selectedReport}
+                actorName={formatSessionUserLabel(sessionUser)}
             />
 
             <TechnicalValidationModal

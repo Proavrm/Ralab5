@@ -19,6 +19,8 @@ import {
   formatInterventionCreneau,
   interventionCreneauFromRecord,
   interventionCreneauPayload,
+  interventionProgramMode,
+  interventionRealDatesLocked,
   omitOperationalHours,
 } from '@/lib/interventionCreneau'
 import InterventionPlansPanel from '@/components/plans/InterventionPlansPanel'
@@ -54,6 +56,8 @@ import {
 } from '@/lib/missionDocumentEssaiCodes'
 import { formatDate } from '@/lib/utils'
 import { useLaboratoireCatalog } from '@/hooks/useLaboratoireCatalog'
+import { useAuth } from '@/hooks/useAuth'
+import { canCreateLabExecution, canCreateLabSheet } from '@/lib/executionLab'
 import { buildLaboSelectOptions, resolveLaboDisplayName } from '@/lib/laboratoireCatalog'
 import {
   DEMANDE_STAT_CLS,
@@ -1133,6 +1137,10 @@ function mergeFormFromIntervention(data) {
         type_intervention: data?.type_intervention || '',
         finalite_intervention: observations.finalite_intervention || '',
         ...interventionCreneauFromRecord(data, observations),
+        date_debut_reelle: String(data?.date_debut_reelle || '').slice(0, 10),
+        heure_debut_reelle: String(data?.heure_debut_reelle || '').slice(0, 5),
+        date_fin_reelle: String(data?.date_fin_reelle || '').slice(0, 10),
+        heure_fin_reelle: String(data?.heure_fin_reelle || '').slice(0, 5),
         technicien: data?.technicien || '',
         zone_intervention: observations.zone_intervention || '',
         nature_materiau: observations.nature_materiau || '',
@@ -1216,6 +1224,10 @@ function prefillFromQuery(searchParams) {
         plusieurs_jours: false,
         heure_debut: '',
         heure_fin: '',
+        date_debut_reelle: '',
+        heure_debut_reelle: '',
+        date_fin_reelle: '',
+        heure_fin_reelle: '',
         technicien: '',
         zone_intervention: campaignPrefill.zone_intervention || searchParams.get('zone') || '',
         nature_materiau: searchParams.get('materiau') || '',
@@ -1301,12 +1313,17 @@ export default function InterventionPage() {
     const [form, setForm] = useState({
         demande_id: '',
         type_intervention: '',
+        labo_code: '',
         finalite_intervention: '',
         date_intervention: '',
         date_fin: '',
         plusieurs_jours: false,
         heure_debut: '',
         heure_fin: '',
+        date_debut_reelle: '',
+        heure_debut_reelle: '',
+        date_fin_reelle: '',
+        heure_fin_reelle: '',
         technicien: '',
         zone_intervention: '',
         nature_materiau: '',
@@ -1393,6 +1410,8 @@ export default function InterventionPage() {
     const [typePickerOpen, setTypePickerOpen] = useState(false)
 
     const { catalog } = useLaboratoireCatalog()
+    const { user } = useAuth()
+    const rstCannotCreateExecution = isCreate && Boolean(user) && !canCreateLabExecution(user)
 
     const demandeId = form.demande_id || ''
     const campaignInfo = useMemo(() => ({
@@ -1912,7 +1931,7 @@ export default function InterventionPage() {
         [catalog, demandeInfo?.labo_code, form.sortie_destination_labo],
     )
     const contextLaboLabel = resolveLaboDisplayName(demandeInfo?.labo_code, catalog) || demandeInfo?.labo_code || ''
-    const canCreateDirectEssai = !isCreate && Boolean(uid)
+    const canCreateDirectEssai = !isCreate && Boolean(uid) && canCreateLabSheet(user)
     const contextDemandeLabel = demandeInfo?.reference || (demandeId ? `#${demandeId}` : '')
     const contextCampaignLabel = campaignInfo.reference || campaignInfo.code || campaignInfo.label || campaignInfo.designation || ''
     const hasContextBanner = Boolean(contextDemandeLabel || contextCampaignLabel)
@@ -2166,8 +2185,13 @@ export default function InterventionPage() {
             demande_id: Number(demandeId),
             campaign_id: campaignInfo.uid ? Number(campaignInfo.uid) : null,
             type_intervention: sourceForm.type_intervention,
+            labo_code: sourceForm.labo_code || '',
             sujet: sourceForm.objectif_intervention || sourceForm.type_intervention || '',
             ...interventionCreneauPayload(sourceForm),
+            date_debut_reelle: sourceForm.date_debut_reelle || null,
+            heure_debut_reelle: sourceForm.heure_debut_reelle || null,
+            date_fin_reelle: sourceForm.date_fin_reelle || null,
+            heure_fin_reelle: sourceForm.heure_fin_reelle || null,
             geotechnicien: '',
             technicien: sourceForm.technicien,
             observations: buildObservationsPayload(sourceForm, originalObservations),
@@ -2276,7 +2300,7 @@ export default function InterventionPage() {
                 interventionId: Number(uid),
                 code: essaiCode,
                 label: selected.type_essai || template.typeEssai || template.label,
-                dateFeuille: extractIsoDate(form.date_intervention || interventionInfo?.date_intervention),
+                dateFeuille: '',
                 operateur: form.technicien || interventionInfo?.technicien || '',
             })
             await refreshLinkedChain()
@@ -2369,7 +2393,7 @@ export default function InterventionPage() {
                 interventionId: Number(uid),
                 code: 'PMT',
                 label: feuilleCreation.label,
-                dateFeuille: creation.date_prevue,
+                dateFeuille: '',
                 operateur: creation.technicien_prevu,
                 creation,
             })
@@ -2440,8 +2464,7 @@ export default function InterventionPage() {
                 return
             }
 
-            const rows = await fetchDirectLinkedEchantillons(interventionInfo.intervention_reelle_id)
-            setLinkedEchantillons(rows)
+            await refreshLinkedChain()
             setSuccess(created.length > 1 ? `${created.length} groupes d’essais créés.` : 'Groupe d’essais créé.')
         } catch (err) {
             setError(err.message || 'Impossible de créer les groupes d’essais.')
@@ -2600,6 +2623,10 @@ export default function InterventionPage() {
         const confirmedMotif = typeof motif === 'string' ? motif.trim() : ''
         if (!demandeId) {
             setError('Aucune demande liée à cette intervention.')
+            return
+        }
+        if (rstCannotCreateExecution) {
+            setError('Le laboratoire crée lui-même ses interventions, prélèvements et essais.')
             return
         }
 
@@ -2973,6 +3000,11 @@ export default function InterventionPage() {
                                         placeholder="Intitulé affiché sous le type d'intervention."
                                     />
                                 </FrameField>
+                                {rstCannotCreateExecution ? (
+                                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+                                    Le laboratoire crée lui-même ses interventions, prélèvements et essais.
+                                </div>
+                                ) : null}
                                 <FrameField label="Type d'intervention" wide>
                                     <div className="flex flex-wrap gap-2">
                                         <Select
@@ -3020,7 +3052,17 @@ export default function InterventionPage() {
                                     <InterventionCreneauField
                                         value={form}
                                         onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                        disabled={interventionProgramMode(form.statut) === 'forbidden'}
+                                        endOnly={interventionProgramMode(form.statut) === 'end_only'}
                                     />
+                                </FrameField>
+                                <FrameField label="Réalisation">
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <input type="date" className="h-8 rounded border border-border px-2 text-sm" value={form.date_debut_reelle || ''} disabled={interventionRealDatesLocked(form.statut)} onChange={(event) => setField('date_debut_reelle', event.target.value)} />
+                                        <input type="time" className="h-8 rounded border border-border px-2 text-sm" value={form.heure_debut_reelle || ''} disabled={interventionRealDatesLocked(form.statut)} onChange={(event) => setField('heure_debut_reelle', event.target.value)} />
+                                        <input type="date" className="h-8 rounded border border-border px-2 text-sm" value={form.date_fin_reelle || ''} disabled={interventionRealDatesLocked(form.statut)} onChange={(event) => setField('date_fin_reelle', event.target.value)} />
+                                        <input type="time" className="h-8 rounded border border-border px-2 text-sm" value={form.heure_fin_reelle || ''} disabled={interventionRealDatesLocked(form.statut)} onChange={(event) => setField('heure_fin_reelle', event.target.value)} />
+                                    </div>
                                 </FrameField>
                                 <FrameField label="Technicien / opérateur">
                                     <PlannedPersonField value={form.technicien} onChange={(value) => setField('technicien', value)} />
@@ -3816,6 +3858,8 @@ export default function InterventionPage() {
                                 <InterventionCreneauField
                                     value={form}
                                     onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                    disabled={interventionProgramMode(form.statut) === 'forbidden'}
+                                    endOnly={interventionProgramMode(form.statut) === 'end_only'}
                                 />
                             </Field>
 
@@ -3909,6 +3953,8 @@ export default function InterventionPage() {
                                 <InterventionCreneauField
                                     value={form}
                                     onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                                    disabled={interventionProgramMode(form.statut) === 'forbidden'}
+                                    endOnly={interventionProgramMode(form.statut) === 'end_only'}
                                 />
                             </Field>
 

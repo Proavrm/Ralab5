@@ -233,6 +233,21 @@ def test_unauthorized_and_confidential_access_are_refused():
     ensure_ftp(validator, "view", "confidentiel")
 
 
+def test_alias_row_keeps_ftp_dates_native():
+    from datetime import date, datetime, timezone
+
+    from app.services.temporal_socle import alias_row
+
+    stamp = datetime(2026, 12, 21, 10, 34, tzinfo=timezone.utc)
+    _columns, values = alias_row(
+        ["date_depot", "date_emission", "date_debut_prevue"],
+        (stamp, date(2026, 1, 2), date(2026, 3, 4)),
+    )
+    assert values[0] is stamp
+    assert values[1] == date(2026, 1, 2)
+    assert values[2] == "2026-03-04"
+
+
 def test_domain_connection_accepts_the_native_placeholders(database_url, root):
     from app.core.domain_connection import PostgresDomainConnection, translate_sql
 
@@ -245,6 +260,12 @@ def test_domain_connection_accepts_the_native_placeholders(database_url, root):
         result = depot.complete_deposit(
             connection, root, io.BytesIO(_pdf(b"domaine")), "fiche domaine.pdf", "marco@nge.fr", {},
         )
+        listed = depot.list_documents(connection)
+        history = depot.list_history(connection)
         raw.commit()
     assert result["issue"] == "cree"
     assert result["revision"]["nom_original"] == "fiche domaine.pdf"
+    assert "T" in result["revision"]["date_depot"]
+    current = next(item for item in listed if item["revision"]["id"] == result["revision"]["id"])
+    assert current["revision"]["date_depot"] == result["revision"]["date_depot"]
+    assert any(item["survenu_le"] for item in history)

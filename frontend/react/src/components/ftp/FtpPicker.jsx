@@ -24,6 +24,7 @@ export default function FtpPicker({
   const [parameters, setParameters] = useState([])
   const [organisations, setOrganisations] = useState([])
   const [sites, setSites] = useState([])
+  const [laboratories, setLaboratories] = useState([])
 
   useEffect(() => {
     if (open) return undefined
@@ -55,6 +56,7 @@ export default function FtpPicker({
       setParameters(parameterList.parametres || [])
       setOrganisations(organisationList.organisations || [])
       setSites(organisationList.sites || [])
+      setLaboratories(organisationList.laboratoires || [])
     }).catch(() => {})
     return () => { cancelled = true }
   }, [dossier])
@@ -103,6 +105,7 @@ export default function FtpPicker({
                   parameters={parameters}
                   organisations={organisations}
                   sites={sites}
+                  laboratories={laboratories}
                   onReturn={() => setDossier(null)}
                 />
               ) : (

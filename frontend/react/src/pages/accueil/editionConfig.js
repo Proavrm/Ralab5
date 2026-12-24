@@ -154,8 +154,8 @@ function baseEdition(id, label) {
     },
     seasonalMessage: null,
     seasonalSub: null,
-    /** Cadrage hero : baie + chantier + cheminée + canapé + table (sans zoom excessif). */
-    heroObjectPosition: '46% 48%',
+    /** Cadrage hero Default : table, tasse et carnet RaLab (cover, sans déformation). */
+    heroObjectPosition: '50% 82%',
     /** Horizon bas — viaduc / route visibles */
     paysageObjectPosition: '50% 78%',
   }
@@ -179,8 +179,8 @@ export function getAccueilEditionConfig(editionId, now = new Date()) {
         goldLights: true,
       },
       seasonalMessage: 'Joyeuses fêtes',
-      seasonalSub: 'à toutes les équipes NGE DST',
-      heroObjectPosition: '44% 50%',
+      seasonalSub: 'À toutes les équipes NGE DST',
+      heroObjectPosition: '48% 76%',
       paysageObjectPosition: '50% 80%',
     }
   }
@@ -196,7 +196,7 @@ export function getAccueilEditionConfig(editionId, now = new Date()) {
       },
       seasonalMessage: `Bonne Année ${year} !`,
       seasonalSub: 'À toutes les équipes NGE DST',
-      heroObjectPosition: '48% 46%',
+      heroObjectPosition: '50% 90%',
       paysageObjectPosition: '50% 76%',
     }
   }

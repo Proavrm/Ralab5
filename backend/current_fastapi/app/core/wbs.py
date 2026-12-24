@@ -25,18 +25,18 @@ def build_sc_wbs_short(
     sc_code: str,
 ) -> str:
     # SC compact short WBS, aligned with DE compact style.
-    m_aff = re.match(r"\d{4}-([A-Z]+)-(\d+)", str(affaire_ref or "").strip())
+    m_aff = re.match(r"\d{4}-([A-Z0-9]+)-(\d+)", str(affaire_ref or "").strip())
     affaire_lab = m_aff.group(1) if m_aff else ""
     affaire_num = str(int(m_aff.group(2))) if m_aff else "0"
 
-    m_dem = re.match(r"\d{4}-([A-Z]+)-D(\d+)", str(demande_ref or "").strip())
+    m_dem = re.match(r"\d{4}-([A-Z0-9]+)-D(\d+)", str(demande_ref or "").strip())
     demande_lab = m_dem.group(1) if m_dem else ""
     demande_num = str(int(m_dem.group(2))) if m_dem else "0"
 
-    camp_num = _num_from_pattern(str(campagne_ref or "").strip(), r"\d{4}-[A-Z]+-C(\d+)")
-    int_num = _num_from_pattern(str(intervention_ref or "").strip(), r"\d{4}-[A-Z]+-I(\d+)")
-    sc_num = _num_from_pattern(str(sc_reference or "").strip(), r"\d{4}-[A-Z]+-SC(\d+)")
+    camp_num = _num_from_pattern(str(campagne_ref or "").strip(), r"\d{4}-[A-Z0-9]+-C(\d+)")
+    int_num = _num_from_pattern(str(intervention_ref or "").strip(), r"\d{4}-[A-Z0-9]+-(?:INT|I)(\d+)")
+    sc_num = _num_from_pattern(str(sc_reference or "").strip(), r"\d{4}-[A-Z0-9]+-SC(\d+)")
     point_num = _num_from_pattern(str(sc_code or "").strip().upper(), r"SC(\d+)")
 
-    return f"{affaire_lab}-{demande_lab}-A{affaire_num}-D{demande_num}-C{camp_num}-I{int_num}-SC{sc_num}-P{point_num}"
+    return f"{affaire_lab}-{demande_lab}-A{affaire_num}-D{demande_num}-C{camp_num}-INT{int_num}-SC{sc_num}-P{point_num}"
 

@@ -1310,7 +1310,7 @@ export default function ToolsPage() {
 
           <div className="grid grid-cols-2 gap-2">
             <div className="flex flex-col gap-1">
-              <label className="text-xs text-text-muted">Affaire RST (référence, auto si vide)</label>
+              <label className="text-xs text-text-muted">Affaire (référence, auto si vide)</label>
               <input
                 value={deAffaireRef}
                 onChange={(e) => setDeAffaireRef(e.target.value)}
@@ -1614,8 +1614,8 @@ export default function ToolsPage() {
 
         {/* État des bases */}
         <Card icon="🗄️" title="État des bases de données" desc="Compteurs et disponibilité">
-          <DbStatRow label="Affaires RST"       value={`${affaires.length} entrées`} />
-          <DbStatRow label="Demandes RST"        value={`${demandes.length} entrées`} />
+          <DbStatRow label="Affaires"       value={`${affaires.length} entrées`} />
+          <DbStatRow label="Demandes"        value={`${demandes.length} entrées`} />
           <DbStatRow label="Base DST"            value={dstStatus?.available ? `${dstStatus.row_count} entrées` : 'Non disponible'} warn={!dstStatus?.available} />
           <DbStatRow label="Demandes actives"    value={String(demandes_actives)} />
           <DbStatRow label="Affaires À qualifier" value={String(affaires_qualifier)} warn={affaires_qualifier > 0} />
@@ -1666,7 +1666,7 @@ export default function ToolsPage() {
 
         {/* Admin — DST → Affaires */}
         {isAdmin && (
-          <Card icon="🔗" title="DST → Affaires RST" desc="Créer des affaires depuis les entrées DST non liées">
+          <Card icon="🔗" title="DST → Affaires" desc="Créer des affaires depuis les entrées DST non liées">
             <p className="text-xs text-text-muted">
               Parcourt la base DST et crée une affaire RST pour chaque entrée
               qui n'est pas encore liée à une affaire existante.

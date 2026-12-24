@@ -1,6 +1,7 @@
 export const CORRECTION_REQUESTED_STATUS = 'Correction demandée'
 
 export const FEUILLE_RAPPORT_LOCKED_STATUSES = [
+    'À valider',
     'Validé technique',
     'Émis',
     'Refusé',
@@ -15,6 +16,13 @@ export const CORRECTION_REASON_LABELS = {
     layout_format: 'Mise en forme du rapport',
     identification_layers: 'Identification des couches / matériaux',
     lab_results: 'Résultats de laboratoire à revoir',
+    affaire_chantier: 'Identification de l’affaire ou du chantier',
+    date_conditions: 'Date ou conditions de réalisation',
+    materiel_metrologie: 'Matériel ou métrologie',
+    criteres: 'Critères de conformité',
+    implantation: 'Implantation des points',
+    conclusion: 'Conclusion ou interprétation',
+    norme: 'Référence normative ou documentaire',
     other: 'Autre motif',
 }
 
@@ -41,7 +49,7 @@ export function isFeuilleRapportLocked(validationInfo) {
     if (validationInfo.isCorrection) return false
 
     const status = getRapportStatusLabel(validationInfo.status)
-    if (!status || status === 'Brouillon' || status === 'À valider') {
+    if (!status || status === 'Brouillon') {
         return false
     }
 
@@ -75,6 +83,7 @@ export function buildValidationInfo({
     technicianRepliedAt = '',
     technicianRepliedBy = '',
     reportId = '',
+    writeGeneration = '',
 } = {}) {
     const normalizedStatus = normalizeValidationStatus(status)
     const resolvedComment = String(comment || '').trim() || resolveCommentFromHistory(history)
@@ -101,6 +110,8 @@ export function buildValidationInfo({
         technicianRepliedAt: String(technicianRepliedAt || '').trim(),
         technicianRepliedBy: String(technicianRepliedBy || '').trim(),
         reportId: String(reportId || '').trim(),
+        writeGeneration: writeGeneration === '' || writeGeneration == null ? '' : Number(writeGeneration) || '',
+        write_generation: writeGeneration === '' || writeGeneration == null ? '' : Number(writeGeneration) || '',
     }
 }
 
@@ -160,6 +171,7 @@ export function getPmtValidationInfo(essai) {
         technicianReply: essai?.technician_reply || '',
         technicianRepliedAt: essai?.technician_replied_at || '',
         technicianRepliedBy: essai?.technician_replied_by || '',
+        writeGeneration: essai?.write_generation || essai?.writeGeneration || '',
     })
 }
 
@@ -174,7 +186,6 @@ export function correctionCircuitIsOpen(validation) {
 
 export function canChooseReportModel(authorizations, { designatedRedacteur = '', actorEmail = '' } = {}) {
     if (!authorizations) return false
-    if (authorizations.full_control) return true
     if (canAuthorizationsAction(authorizations, 'validate')) return true
     const actor = String(actorEmail || '').trim().toLowerCase()
     const redactor = String(designatedRedacteur || '').trim().toLowerCase()
@@ -183,7 +194,6 @@ export function canChooseReportModel(authorizations, { designatedRedacteur = '',
 
 export function canAuthorizationsAction(authorizations, actionCode, modules = ['laboratoire', 'affaires_rst']) {
     if (!authorizations) return false
-    if (authorizations.full_control) return true
     const cells = Array.isArray(authorizations.cells) ? authorizations.cells : []
     return cells.some((cell) => (
         Boolean(cell?.allowed)

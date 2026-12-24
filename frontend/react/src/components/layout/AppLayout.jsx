@@ -5,6 +5,7 @@ import RaLabLogo from '@/branding/RaLabLogo'
 import { useAuth } from '@/hooks/useAuth'
 import { confirmLogout } from '@/lib/unsavedChanges'
 import { authApi } from '@/services/api'
+import { rememberAuthorizations } from '@/lib/executionLab'
 import {
     Archive,
     BookOpen,
@@ -46,7 +47,7 @@ import { FtpDemoProvider } from '@/lib/ftp/FtpDemoProvider'
 
 const SECTION_MODULE = {
     Pilotage: 'pilotage',
-    'Affaires RST': 'affaires_rst',
+    'Affaires': 'affaires_rst',
     'Affaires NGE & études': 'referentiels',
     G3: 'g3_calculs',
     Calculs: 'g3_calculs',
@@ -214,6 +215,7 @@ export default function AppLayout() {
         enabled: !!user?.email,
     })
     const authorizations = authorizationsQuery.data
+    rememberAuthorizations(authorizations)
     const location = useLocation()
     const [sidebarOpen, setSidebarOpen] = useState(() => {
         if (typeof window === 'undefined') {
@@ -288,7 +290,7 @@ export default function AppLayout() {
             ],
         },
         {
-            section: 'Affaires RST',
+            section: 'Affaires',
             items: [
                 { to: '/affaires', icon: Briefcase, label: 'Affaires' },
                 { to: '/demandes', icon: FolderOpen, label: 'Demandes', permission: 'view_demandes' },
@@ -321,9 +323,8 @@ export default function AppLayout() {
         {
             section: 'Implantation',
             items: [
-                { to: '/implantation/plans', icon: Map, label: 'Plans & Calage' },
-                { to: '/atelier/plans', icon: Map, label: 'Plans & Calage V18.7' },
-                { to: '/implantation/registre', icon: Layers, label: 'Implantations' },
+                { to: '/atelier/plans', icon: Layers, label: 'Implantations' },
+                { to: '/atelier/libre', icon: Map, label: 'Implantation libre' },
                 { to: '/implantation/outils', icon: Compass, label: 'Outils d’implantation' },
             ],
         },

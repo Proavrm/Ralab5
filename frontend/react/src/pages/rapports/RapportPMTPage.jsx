@@ -1,16 +1,19 @@
 import { useState } from 'react'
 import RapportTerrainShell, { valueOrEmpty } from '@/components/rapports/RapportTerrainShell'
 import RapportConcept03Pmt from '@/components/rapports/RapportConcept03Pmt'
+import RapportConcep04Pmt from '@/components/rapports/RapportConcep04Pmt'
 import Concept03AnnexPage from '@/components/rapports/Concept03AnnexPage'
 import PmtImplantationFigure from '@/components/rapports/PmtImplantationFigure'
 import { reportModelChoices } from '@/lib/reportModels'
 import { hasPositionCode } from '@/lib/positionCodes'
 import {
+  formatPmtReportNumber,
   formatStoredNumber,
   paginatePmtRows,
   pmtConclusion,
   presentPmtReport,
 } from '@/lib/pmt/reportPresentation'
+import { normativeReferencesOf, realizationNormHeader } from '@/lib/normativeReferences'
 
 function hasStoredSummary(summary) {
   return [summary?.count, summary?.meanMm, summary?.conformityPercent, summary?.minMm, summary?.maxMm]
@@ -23,7 +26,7 @@ export default function RapportPMTPage() {
     <RapportTerrainShell
       code="PMT"
       subtitle="MESURE DE LA PROFONDEUR DE MACROTEXTURE DE LA SURFACE D'UN REVETEMENT"
-      standardLabel="(NF EN 13036-1)"
+      standardLabel={({ feuille }) => realizationNormHeader(normativeReferencesOf(feuille))}
       documentCode="DG-Q / RE PMT"
       preserveFeuilleReturn
       resolveAffaireNumber={({ payload, feuille }) => presentPmtReport(payload, feuille).affaireNumber}
@@ -32,7 +35,7 @@ export default function RapportPMTPage() {
       conclusionFromPayload={pmtConclusion}
       modelChoices={reportModelChoices('PMT')}
       splitDocument={({ payload, feuille }) => paginatePmtRows(presentPmtReport(payload, feuille).rows)}
-      renderAnnex={({ payload, feuille, signature, orientation, revisionNo, resultPageCount, pageNumber, pageCount, implantationRestitution, onFrameOrientation }) => {
+      renderAnnex={({ payload, feuille, signature, orientation, revisionNo, resultPageCount, pageNumber, pageCount, implantationRestitution, onFrameOrientation, draftCircuit }) => {
         const annexReport = presentPmtReport(payload, feuille)
         const annexSurfaces = Array.isArray(payload?.preparation?.surfaces) ? payload.preparation.surfaces : []
         const annexSurface = annexSurfaces.map((item) => item?.libelle || item?.nom || '').filter(Boolean).join(', ')
@@ -59,20 +62,22 @@ export default function RapportPMTPage() {
             planSrc=""
             validatorName={validator.signature_display_name || signature?.name || ''}
             validatorRole={validator.signature_role_title || signature?.functionName || ''}
+            draft={Boolean(draftCircuit)}
           >
             <PmtImplantationFigure feuilleId={feuille?.uid || feuille?.id} restitution={implantationRestitution} onFrameOrientation={onFrameOrientation} onPlanReference={setPlanReference} />
           </Concept03AnnexPage>
         )
       }}
     >
-      {({ payload, feuille, page, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation, implantationRestitution, onFrameOrientation }) => {
+      {({ payload, feuille, page, presentationModel, signature, revisionNo, validatedAt, unvalidated, planOrientation, implantationRestitution, onFrameOrientation, draftCircuit }) => {
         const report = presentPmtReport(payload, feuille)
-        if (presentationModel === 'concept03') {
+        if (presentationModel === 'concept03' || presentationModel === 'concept04') {
           const indice = Number.isInteger(Number(revisionNo)) && Number(revisionNo) > 0
             ? String(Number(revisionNo)).padStart(2, '0')
             : ''
+          const ReportView = presentationModel === 'concept04' ? RapportConcep04Pmt : RapportConcept03Pmt
           return (
-            <RapportConcept03Pmt
+            <ReportView
               report={report}
               feuilleId={feuille?.uid || feuille?.id}
               implantationRestitution={implantationRestitution}
@@ -82,6 +87,7 @@ export default function RapportPMTPage() {
               validatedAt={validatedAt}
               unvalidated={unvalidated}
               planOrientation={planOrientation}
+              draft={Boolean(draftCircuit)}
             />
           )
         }
@@ -195,7 +201,7 @@ export default function RapportPMTPage() {
                         <td>{hasPositionCode(row.positionCodes, 'D') ? 'X' : ''}</td>
                         {report.showPointVolumes ? <td>{formatStoredNumber(row.volume)}</td> : null}
                         <td>{formatStoredNumber(row.diameter)}</td>
-                        <td>{formatStoredNumber(row.depth)}</td>
+                        <td>{formatPmtReportNumber(row.depth)}</td>
                       </tr>
                     )
                   })}
@@ -230,47 +236,31 @@ export default function RapportPMTPage() {
                       </div>
                     </div>
                   ) : null}
-                  {(report.surfaceSummaries || []).map((item) => (
-                    <div className="rapport-criteria-grid" key={`surface-${item.id || item.libelle}`}>
-                      <div>
-                        <span>{item.libelle ? `Surface ${item.libelle} :` : 'Surface :'}</span>
-                        <strong>
-                          {[
-                            item.count !== '' && item.count != null ? `${formatStoredNumber(item.count)} mesures` : '',
-                            item.meanMm !== '' && item.meanMm != null ? `moyenne ${formatStoredNumber(item.meanMm)} mm` : '',
-                            item.minMm !== '' && item.minMm != null ? `mini ${formatStoredNumber(item.minMm)} mm` : '',
-                            item.maxMm !== '' && item.maxMm != null ? `maxi ${formatStoredNumber(item.maxMm)} mm` : '',
-                            item.stdevMm !== '' && item.stdevMm != null ? `écart-type ${formatStoredNumber(item.stdevMm)} mm` : '',
-                          ].filter(Boolean).join(' — ')}
-                        </strong>
-                      </div>
-                    </div>
-                  ))}
-                  {hasStoredSummary(report.storedSummary) && (report.surfaceSummaries || []).length <= 1 ? (
+                  {hasStoredSummary(report.storedSummary) ? (
                     <div className="rapport-criteria-grid">
                       <div>
-                        <span>Résultats enregistrés sur la feuille :</span>
+                        <span>Synthèse statistique :</span>
                         <strong>
-                          {report.storedSummary.count !== '' && report.storedSummary.count != null
-                            ? `${formatStoredNumber(report.storedSummary.count)} points`
-                            : ''}
-                          {report.storedSummary.meanMm !== '' && report.storedSummary.meanMm != null
-                            ? ` — moyenne ${formatStoredNumber(report.storedSummary.meanMm)} mm`
-                            : ''}
-                          {report.storedSummary.minMm !== '' && report.storedSummary.minMm != null
-                            ? ` — mini ${formatStoredNumber(report.storedSummary.minMm)} mm`
-                            : ''}
-                          {report.storedSummary.maxMm !== '' && report.storedSummary.maxMm != null
-                            ? ` — maxi ${formatStoredNumber(report.storedSummary.maxMm)} mm`
-                            : ''}
-                        </strong>
-                      </div>
-                      <div>
-                        <span>Pourcentage enregistré sur la feuille :</span>
-                        <strong>
-                          {report.storedSummary.conformityPercent !== '' && report.storedSummary.conformityPercent != null
-                            ? `${formatStoredNumber(report.storedSummary.conformityPercent)} %`
-                            : ''}
+                          {[
+                            report.storedSummary.count !== '' && report.storedSummary.count != null
+                              ? `Mesures exploitables : ${formatStoredNumber(report.storedSummary.count)}`
+                              : '',
+                            report.storedSummary.meanMm !== '' && report.storedSummary.meanMm != null
+                              ? `Moyenne : ${formatPmtReportNumber(report.storedSummary.meanMm)} mm`
+                              : '',
+                            report.storedSummary.minMm !== '' && report.storedSummary.minMm != null
+                              ? `Minimum : ${formatPmtReportNumber(report.storedSummary.minMm)} mm`
+                              : '',
+                            report.storedSummary.maxMm !== '' && report.storedSummary.maxMm != null
+                              ? `Maximum : ${formatPmtReportNumber(report.storedSummary.maxMm)} mm`
+                              : '',
+                            report.storedSummary.stdevMm !== '' && report.storedSummary.stdevMm != null
+                              ? `Écart-type : ${formatPmtReportNumber(report.storedSummary.stdevMm)} mm`
+                              : '',
+                            report.storedSummary.conformityPercent !== '' && report.storedSummary.conformityPercent != null
+                              ? `Conformité individuelle : ${report.storedSummary.conformityCount !== '' && report.storedSummary.count !== '' ? `${report.storedSummary.conformityCount}/${report.storedSummary.count}, soit ` : ''}${formatPmtReportNumber(report.storedSummary.conformityPercent)} %`
+                              : '',
+                          ].filter(Boolean).join(' — ')}
                         </strong>
                       </div>
                     </div>

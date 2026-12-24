@@ -1340,6 +1340,10 @@ export default function FeuilleTerrainPage() {
 
     const deleteErrorMessage = deletePointMutation.error?.message || deleteCoucheMutation.error?.message || deletePrelevementMutation.error?.message || ''
 
+    function handleDeletePoint(pointUid) {
+        deletePointMutation.mutate(pointUid)
+    }
+
     function startEditCell(coucheUid, field, currentValue) {
         setEditingCell({ coucheUid, field })
         setEditingCellValue(currentValue == null ? '' : String(currentValue))

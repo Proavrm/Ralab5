@@ -43,6 +43,9 @@ def test_historical_results_stay_unchanged(monkeypatch):
     )
     signatures = {table: _signature(table) for table in tables}
     headers = _login_headers()
+    from tests.norme_association_fixture import ensure_principal_association
+
+    ensure_principal_association("DE")
     core = open_domain("core", rollback=True)
     try:
         with use_bound_connection(core):

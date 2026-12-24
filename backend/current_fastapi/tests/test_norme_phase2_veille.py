@@ -93,14 +93,20 @@ def test_verification_keeps_source_actor_and_company_reference(db_path):
     documents_before = _count(database, "qualite_norme_documents")
     essais_before = _count(database, "essais")
 
-    started = repository.record_verification(norme["uid"], VerificationWriteSchema(
-        edition_id=newer["uid"],
-        verified_by="Responsable normes",
-        follow_up="en_cours",
-    ))
-    assert started["suivi_state"] == "en_cours"
-    assert started["official_status_source"] == "absent"
-    assert started["reference_edition_id"] == older["uid"]
+    try:
+        repository.record_verification(norme["uid"], VerificationWriteSchema(
+            edition_id=newer["uid"],
+            verified_by="Responsable normes",
+            follow_up="en_cours",
+        ))
+    except NormeReferentielError as exc:
+        assert "démarrage" in str(exc)
+    else:
+        raise AssertionError("un démarrage de vérification a été accepté")
+    untouched = repository.get(norme["uid"])
+    assert untouched["suivi_state"] == "a_verifier"
+    assert untouched["official_status_source"] == "absent"
+    assert untouched["reference_edition_id"] == older["uid"]
 
     saved = repository.record_verification(norme["uid"], VerificationWriteSchema(
         edition_id=older["uid"],

@@ -25,6 +25,14 @@ export function requestOfficialReportPrint(action) {
     window.alert("Impression et export PDF indisponibles : le rapport consulté n'est pas approuvé.")
     return false
   }
+  const filename = String(document.body?.dataset?.rapportFilename || '').trim()
+  const previous = document.title
+  if (filename) document.title = filename.replace(/\.pdf$/i, '')
+  const restore = () => {
+    document.title = previous
+    window.removeEventListener('afterprint', restore)
+  }
+  window.addEventListener('afterprint', restore)
   if (typeof action === 'function') action()
   return true
 }

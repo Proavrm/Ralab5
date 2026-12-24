@@ -5,7 +5,10 @@ import {
   experimentalStdev,
   plCriteriaRecords,
   portanceDateHint,
+  portanceReportStats,
   portanceZoneStats,
+  rawAcquisitionOffered,
+  usablePortanceValues,
 } from './commonSheet.js'
 
 test('une date prévisionnelle n est pas présentée comme une date d essai', () => {
@@ -40,4 +43,24 @@ test('les statistiques ne mélangent pas deux zones et l écart-type est expéri
   assert.equal(stats.rows.length, 2)
   assert.equal(stats.rows[0].mean, 50)
   assert.equal(stats.rows[1].mean, 100)
+})
+
+test('les lignes vides ne sont pas des résultats exploitables', () => {
+  const values = usablePortanceValues([
+    { module_dyn_mpa: '' },
+    { module_dyn_mpa: null },
+    { module_dyn_mpa: 80 },
+    { module_dyn_mpa: 0 },
+  ], (row) => row.module_dyn_mpa)
+  assert.deepEqual(values, [80, 0])
+  const empty = portanceReportStats([{ module_dyn_mpa: '' }, { module_dyn_mpa: null }], (row) => row.module_dyn_mpa, 'MPa')
+  assert.equal(empty.summary.count, 0)
+  assert.equal(empty.summary.mean, undefined)
+})
+
+test('le mode mesures brutes n est proposé que lorsque le moteur PL peut calculer EV2', () => {
+  assert.equal(rawAcquisitionOffered('PL'), true)
+  assert.equal(rawAcquisitionOffered('PLD'), false)
+  assert.equal(rawAcquisitionOffered('WES'), false)
+  assert.equal(rawAcquisitionOffered('PMT'), false)
 })

@@ -2231,7 +2231,7 @@ export default function DashboardPage() {
                     : item?.module_type === 'ESSAI'
                       ? 'Essai'
                       : item?.module_type === 'DEMANDE'
-                        ? 'Demande RST'
+                        ? 'Demande'
                         : (item?.module_type || 'Tâche')
                 const dueLabel = item?.due_date ? formatDeadline(item.due_date) : 'Sans échéance'
 

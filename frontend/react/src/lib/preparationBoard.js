@@ -128,7 +128,7 @@ export async function openEssaiCreation({
       interventionId: Number(intervention.uid),
       code,
       label: template.label,
-      dateFeuille: intervention.date_intervention || '',
+      dateFeuille: '',
       operateur: intervention.technicien || '',
     })
     navigate(buildPathWithReturnTo(buildTerrainFeuilleOpenPath(feuilleUid, code), returnTo))

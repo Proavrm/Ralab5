@@ -9,7 +9,8 @@ import sqlite3
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from api.auth import get_current_user
 from pydantic import BaseModel, Field
 
 from app.core.database import ensure_ralab4_schema, get_db_path
@@ -350,7 +351,9 @@ def update_prelevement(uid: int, payload: UpdatePrelevementPayload) -> dict:
 
 
 @router.post("/prelevements", status_code=201)
-def create_prelevement(payload: CreatePrelevementPayload) -> dict:
+def create_prelevement(payload: CreatePrelevementPayload, user: dict = Depends(get_current_user)) -> dict:
+    from app.services.actor_identity import require_lab_execution_actor
+
     raw_ids = [int(value) for value in payload.raw_ids if value]
     if not raw_ids:
         raise HTTPException(400, "Aucune intervention source fournie")
@@ -362,7 +365,11 @@ def create_prelevement(payload: CreatePrelevementPayload) -> dict:
         if not first:
             raise HTTPException(404, "Intervention source introuvable")
         demande_id = int(first["demande_id"]) if first["demande_id"] is not None else None
-        reference = next_prelevement_reference(conn, demande_id=demande_id or 0)
+        labo_prelevement = str(first["labo_code"] or "").strip().upper()
+        if not labo_prelevement:
+            raise HTTPException(400, "Laboratoire créateur manquant pour le prélèvement")
+        require_lab_execution_actor(user, "prelevement_create", labo_prelevement)
+        reference = next_prelevement_reference(conn, demande_id=demande_id or 0, labo_code=labo_prelevement)
         now = _now_sql()
         conn.execute(
             """

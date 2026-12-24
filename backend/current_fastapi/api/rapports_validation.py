@@ -77,6 +77,59 @@ def _clean(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
+def _pmt_criteria_map(payload: dict[str, Any]) -> dict[str, Any]:
+    meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+    criteres = meta.get("criteres") if isinstance(meta.get("criteres"), dict) else {}
+    return criteres
+
+
+_PMT_SOURCE_LABELS = {
+    "CCTP": "CCTP",
+    "FTP": "FTP",
+    "NORME": "Norme ou référentiel",
+    "CLIENT": "Exigence client",
+    "INTERNE": "Objectif interne",
+    "AUTRE": "Autre",
+}
+
+
+def _pmt_source_label(value: Any) -> str:
+    raw = _clean(value)
+    return _PMT_SOURCE_LABELS.get(raw.upper(), raw)
+
+
+def _pmt_active_criterion_sources(payload: dict[str, Any]) -> list[str]:
+    sources: list[str] = []
+    criteres = _pmt_criteria_map(payload)
+    for key in ("individuel", "moyenne", "statistique"):
+        item = criteres.get(key) if isinstance(criteres.get(key), dict) else {}
+        if item.get("actif") is not True:
+            continue
+        source = _pmt_source_label(item.get("source"))
+        if source and source not in sources:
+            sources.append(source)
+    return sources
+
+
+def _pmt_missing_criterion_sources(payload: dict[str, Any]) -> list[str]:
+    labels = {
+        "individuel": "Seuil individuel minimal",
+        "moyenne": "PMT moyenne minimale",
+        "statistique": "Critère statistique",
+    }
+    missing: list[str] = []
+    criteres = _pmt_criteria_map(payload)
+    for key, label in labels.items():
+        item = criteres.get(key) if isinstance(criteres.get(key), dict) else {}
+        if item.get("actif") is True and not _clean(item.get("source")):
+            missing.append(label)
+    return missing
+
+
+def _pmt_criteria_sources(payload: dict[str, Any]) -> str:
+    return " · ".join(_pmt_active_criterion_sources(payload))
+
+
 def _person_label(value: Any) -> str:
     if isinstance(value, dict):
         return _clean(value.get("display_name") or value.get("nom") or value.get("name") or value.get("email"))
@@ -229,6 +282,14 @@ def _persist_feuille_validation(conn: sqlite3.Connection, feuille_id: int, body:
         return False
 
     payload = _parse_json_dict(row["resultats_json"])
+    feuille = conn.execute(
+        "SELECT code_feuille FROM feuilles_terrain WHERE id = ?",
+        (feuille_id,),
+    ).fetchone()
+    if feuille is not None and str(feuille["code_feuille"] or "").strip().upper() == "PMT":
+        from app.services.pmt_relational import load_pmt_operational_payload
+
+        payload = load_pmt_operational_payload(conn, int(feuille_id), payload, "PMT")
     payload["rapport_status"] = next_status
     payload["validation_status"] = next_status
     payload["report_status"] = next_status
@@ -243,14 +304,23 @@ def _persist_feuille_validation(conn: sqlite3.Connection, feuille_id: int, body:
 
     _append_validation_history(payload, body, next_status)
 
-    conn.execute(
-        """
-        UPDATE feuilles_terrain
-        SET resultats_json = ?, updated_at = datetime('now')
-        WHERE id = ?
-        """,
-        (json.dumps(payload, ensure_ascii=False), feuille_id),
-    )
+    if feuille is not None and str(feuille["code_feuille"] or "").strip().upper() == "PMT":
+        from app.services.pmt_relational import store_pmt_operational_payload
+
+        store_pmt_operational_payload(conn, int(feuille_id), payload, "PMT")
+        conn.execute(
+            "UPDATE feuilles_terrain SET updated_at = datetime('now') WHERE id = ?",
+            (feuille_id,),
+        )
+    else:
+        conn.execute(
+            """
+            UPDATE feuilles_terrain
+            SET resultats_json = ?, updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (json.dumps(payload, ensure_ascii=False), feuille_id),
+        )
     return True
 
 
@@ -797,6 +867,7 @@ def list_validation_reports(
                     ft.code_feuille,
                     ft.reference,
                     ft.lifecycle_status,
+                    ft.working_revision,
                     ft.resultats_json,
                     ft.demande_id,
                     ft.intervention_id,
@@ -812,6 +883,8 @@ def list_validation_reports(
                     ) AS sc_point_uid,
                     d.reference AS demande_reference,
                     a.reference AS affaire_reference,
+                    a.affaire_nge AS affaire_nge,
+                    a.chantier AS affaire_chantier,
                     a.client AS affaire_client,
                     COALESCE(i.sujet, i.type_intervention, '') AS intervention_label
                 FROM feuilles_terrain ft
@@ -838,6 +911,7 @@ def list_validation_reports(
                     ft.code_feuille,
                     ft.reference,
                     ft.lifecycle_status,
+                    ft.working_revision,
                     ft.resultats_json,
                     ft.demande_id,
                     ft.intervention_id,
@@ -853,6 +927,8 @@ def list_validation_reports(
                     ) AS sc_point_uid,
                     d.reference AS demande_reference,
                     a.reference AS affaire_reference,
+                    a.affaire_nge AS affaire_nge,
+                    a.chantier AS affaire_chantier,
                     a.client AS affaire_client,
                     COALESCE(i.sujet, i.type_intervention, '') AS intervention_label
                 FROM feuilles_terrain ft
@@ -870,6 +946,10 @@ def list_validation_reports(
             code = _clean(row["code_feuille"]).upper()
             ref = _clean(row["reference"])
             payload = _parse_json_dict(row["resultats_json"])
+            if code == "PMT":
+                from app.services.pmt_relational import load_pmt_operational_payload
+
+                payload = load_pmt_operational_payload(conn, int(row["id"]), payload, "PMT")
             terrain_validation = _validation_fields_from_payload(payload)
             uid = _clean(row["id"])
             sc_point_uid = (
@@ -899,11 +979,17 @@ def list_validation_reports(
                     else max(1, int(payload.get("pages") or 1)),
                     "warnings": int(payload.get("warnings") or 0),
                     "blockers": int(payload.get("blockers") or 0),
-                    "source": _clean(payload.get("criteria_source") or payload.get("source_criteres")),
+                    "source": _pmt_criteria_sources(payload) if code == "PMT" else _clean(payload.get("criteria_source") or payload.get("source_criteres")),
+                    "criterion_sources": _pmt_active_criterion_sources(payload) if code == "PMT" else [],
+                    "missing_criterion_sources": _pmt_missing_criterion_sources(payload) if code == "PMT" else [],
                     "model": _clean(payload.get("model_version") or payload.get("template_version")),
                     "affair": _clean(row["affaire_reference"]),
+                    "affaire_nge": _clean(row["affaire_nge"]),
                     "client": _clean(row["affaire_client"]),
                     "site": site,
+                    "chantier": _clean(row["affaire_chantier"]) or site,
+                    "working_revision": int(row["working_revision"] or 1),
+                    "redacteur": _person_label(payload.get("redacteur")),
                     "source_uid": uid,
                     "source_id": ref,
                     "essai_reference": ref,
@@ -1016,6 +1102,8 @@ def update_report_status(report_id: str, body: UpdateStatusBody, current=Depends
             reason_codes=list(body.correction_reasons or []),
             presentation_model=_clean(body.presentation_model),
             resolved=authorizations_for_user(current),
+            reviser_email=_clean(getattr(body, "reviser_email", None) or (body.model_extra or {}).get("reviser_email")),
+            reviser_name=_clean(getattr(body, "reviser_name", None) or (body.model_extra or {}).get("reviser_name")),
         )
     result.update({
         "ok": True,
@@ -1076,6 +1164,8 @@ def unlock_report(report_id: str, body: UnlockBody, current=Depends(get_current_
             actor_label=label,
             reason=_clean(body.reason) or _clean(body.comment),
             reason_codes=list(body.correction_reasons or []),
+            reviser_email=_clean(getattr(body, "reviser_email", None) or (body.model_extra or {}).get("reviser_email")),
+            reviser_name=_clean(getattr(body, "reviser_name", None) or (body.model_extra or {}).get("reviser_name")),
         )
     result.update({"ok": True, "persisted": True, "report_id": _clean(report_id)})
     return result
@@ -1103,6 +1193,8 @@ class SignatureBody(BaseModel):
     responsibility: str
     pin: str
     identity_email: str
+    competence_ack: str | None = None
+    write_generation: int | None = None
 
 
 class RedacteurBody(BaseModel):
@@ -1168,6 +1260,8 @@ def sign_report(report_id: str, body: SignatureBody, current=Depends(get_current
             pin=body.pin,
             resolved=resolved,
             preview_actor=_preview_actor(current),
+            competence_ack=_clean(body.competence_ack),
+            write_generation=body.write_generation,
         )
     result.update({
         "ok": True,

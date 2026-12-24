@@ -39,7 +39,7 @@ Le résultat calculé porte `moteur = pmt-macrotexture-1` et `moteur_version = 1
 
 Les statistiques descriptives utilisent les résultats exploitables : nombre, moyenne arithmétique, minimum et maximum. Une ligne vide, une série incomplète ou un diamètre sans PMT ne compte pas comme une mesure réalisée.
 
-Si plusieurs surfaces portent des critères distincts, chaque surface garde sa moyenne. Elles ne sont pas mélangées.
+Une feuille PMT porte une seule surface. Sa moyenne n'est pas mélangée avec celle d'une autre feuille.
 
 Sans exigence renseignée, la conformité est `non_evaluee` et aucun pourcentage n'est produit. Même lorsqu'un seuil est déjà saisi, cette phase ne déclare pas la conformité : cette évaluation reste PMT05.
 
